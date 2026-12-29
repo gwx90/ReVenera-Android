@@ -1,0 +1,30 @@
+[Unit]
+Description=ReVenera private follow relay
+After=network.target
+
+[Service]
+User=revenera-follow
+Group=revenera-follow
+StateDirectory=revenera-follow
+StateDirectoryMode=0700
+Environment=RELAY_DATA=/var/lib/revenera-follow
+EnvironmentFile=-/etc/revenera-follow.env
+ExecStart=/usr/local/bin/revenera-follow daemon
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+QuickJS-NG vendored source
+Version: v0.18.0
+Commit: d7215b0ad3fc2c562e8317fd9bca058fd4863804
+Source: https://github.com/quickjs-ng/quickjs/tree/v0.18.0
+Local patch: quickjs.c carries the runtime opaque invocation id through promise reactions and queued jobs.

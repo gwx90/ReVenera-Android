@@ -1,0 +1,39 @@
+# Gradle and Android build output
+.gradle/
+**/build/
+*.apk
+*.aab
+*.apks
+*.dex
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine configuration
+local.properties
+*.iml
+.idea/
+.DS_Store
+**/google-services.json
+
+# Signing and private release material
+key.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+.env
+.env.*
+signing.env
+
+# Kotlin/Native and generated tooling
+.kotlin/
+.kotlin-js-store/
+
+# Native crash and profiling artifacts
+*.hprof
+*.log
+
+# Keep the Gradle wrapper JAR under version control.
+!gradle/wrapper/gradle-wrapper.jar

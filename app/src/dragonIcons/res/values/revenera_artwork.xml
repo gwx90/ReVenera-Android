@@ -1,0 +1,7 @@
+<resources>
+    <string name="revenera_artwork_variant" translatable="false">dragon</string>
+    <color name="ic_dragon_background">#5438BB</color>
+    <style name="SplashDragon" parent="Theme.ReVenera">
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_alternate</item>
+    </style>
+</resources>

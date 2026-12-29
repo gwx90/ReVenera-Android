@@ -1,0 +1,8 @@
+/dist/
+/data/
+/relay
+/fcm_relay_go
+/sources.json
+/project.json
+/*.pem
+/vapid.der

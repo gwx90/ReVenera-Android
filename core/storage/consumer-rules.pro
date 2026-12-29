@@ -1,0 +1,1 @@
+-keep class com.github.gwx90.revenera.core.storage.SevenZipNative { native <methods>; }

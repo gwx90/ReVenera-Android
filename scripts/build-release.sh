@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Usage: scripts/build-release.sh [output directory]
+# Unsigned by default. For signing, export REVENERA_KEYSTORE, REVENERA_STORE_PASSWORD,
+# REVENERA_KEY_ALIAS and REVENERA_KEY_PASSWORD together. Gradle reads them directly.
+set +x
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:-app/build/phase5-release}
+suffix=-unsigned
+if [[ -n ${REVENERA_KEYSTORE:-} ]]; then suffix=; fi
+mkdir -p "$out"
+stage=$(mktemp -d "$out/.build.XXXXXXXX")
+trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage"' EXIT
+for mode in default no-dragon; do
+    dragon=true
+    if [[ $mode == no-dragon ]]; then dragon=false; fi
+    gradle=(./gradlew --offline --no-configuration-cache --console=plain "-PreveneraDragonIcon=$dragon")
+    "${gradle[@]}" :verifyShiftLeft :app:assembleFossRelease :app:assembleFcmRelease
+    for flavor in foss fcm; do
+        dir="$stage/$mode/$flavor"
+        mkdir -p "$dir"
+        cp "app/build/outputs/apk/$flavor/release/app-$flavor-release$suffix.apk" "$dir/"
+        cp "app/build/outputs/mapping/${flavor}Release/mapping.txt" "$dir/"
+    done
+    "${gradle[@]}" -q :app:dependencies --configuration fossReleaseRuntimeClasspath > "$stage/$mode/foss/runtime.txt"
+done
+(cd "$stage" && shasum -a 256 */*/*.apk */*/mapping.txt */foss/runtime.txt > SHA256SUMS)
+scripts/verify-release.py "$stage"
+# Only replace known release artifacts after both configurations have passed.
+for mode in default no-dragon; do
+    for flavor in foss fcm; do
+        dir="$out/$mode/$flavor"
+        mkdir -p "$dir"
+        cp "$stage/$mode/$flavor/"* "$dir/"
+        other=
+        if [[ -z $suffix ]]; then other=-unsigned; fi
+        old="$dir/app-$flavor-release$other.apk"
+        if [[ -f $old ]]; then unlink "$old"; fi
+    done
+done
+mv "$stage/SHA256SUMS" "$out/"
+(cd "$out" && shasum -a 256 -c SHA256SUMS)
+echo "Release artifacts: $out"

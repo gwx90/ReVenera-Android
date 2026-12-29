@@ -1,0 +1,31 @@
+# Cold start, Hilt injection and the first Compose frame.
+Lcom/github/gwx90/revenera/ReVeneraApplication;
+HSPLcom/github/gwx90/revenera/ReVeneraApplication;->onCreate()V
+HSPLcom/github/gwx90/revenera/Hilt_ReVeneraApplication;->onCreate()V
+HSPLcom/github/gwx90/revenera/Hilt_MainActivity;->inject()V
+Lcom/github/gwx90/revenera/MainActivity;
+HSPLcom/github/gwx90/revenera/MainActivity;->onCreate*(**)**
+HSPLcom/github/gwx90/revenera/MainActivityKt;->PrivacyGate(**)V
+HSPLcom/github/gwx90/revenera/ReVeneraAppShellKt;->ReVeneraAppShell(**)V
+HSPLcom/github/gwx90/revenera/ReVeneraAppShellKt;->MainTabs(**)V
+HSPLcom/github/gwx90/revenera/core/designsystem/ReVeneraThemeKt;->ReVeneraTheme(**)V
+HSPLcom/github/gwx90/revenera/core/designsystem/ThemeRevealKt;->ThemeReveal(**)V
+HSPLcom/github/gwx90/revenera/feature/home/ui/HomeRouteKt;->HomeRoute(**)V
+HSPLcom/github/gwx90/revenera/feature/home/ui/HomeViewModel;-><init>(**)V
+
+# Library, appearance and cover loading. Merge with the AndroidX and Coil profiles.
+Lcom/github/gwx90/revenera/core/database/ReVeneraDatabase_Impl;
+HSPLcom/github/gwx90/revenera/core/database/ReVeneraDatabase_Impl;-><init>()V
+HSPLcom/github/gwx90/revenera/core/database/ReVeneraDatabase_Impl;->createOpenDelegate(**)**
+HSPLcom/github/gwx90/revenera/core/database/di/DatabaseModule;->provideDatabase(**)**
+HSPLcom/github/gwx90/revenera/core/datastore/AppSettingsStore;-><init>(**)V
+HSPLcom/github/gwx90/revenera/core/datastore/AppSettingsStore;->current(**)**
+HPLcom/github/gwx90/revenera/core/image/di/ImageModule;->imageLoader(**)**
+HPLcom/github/gwx90/revenera/core/image/ImageDownloader;->load(**)**
+
+# Opening a book and turning pages are post-startup work.
+Lcom/github/gwx90/revenera/feature/reader/ReaderRouteKt;
+HPLcom/github/gwx90/revenera/feature/reader/ReaderRouteKt;->ReaderRoute(**)V
+HPLcom/github/gwx90/revenera/feature/reader/ReaderViewModel;-><init>(**)V
+HPLcom/github/gwx90/revenera/feature/reader/NativeReaderCanvasKt;->NativeReaderCanvas(**)V
+HPLcom/github/gwx90/revenera/feature/reader/PageAdapter;->onBindViewHolder(**)V

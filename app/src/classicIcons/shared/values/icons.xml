@@ -1,0 +1,6 @@
+<resources>
+    <color name="ic_write_background">#1729DE</color>
+    <style name="SplashClassic" parent="Theme.ReVenera">
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

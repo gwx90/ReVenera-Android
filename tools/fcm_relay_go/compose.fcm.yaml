@@ -1,0 +1,14 @@
+services:
+  follow:
+    environment:
+      RELAY_FCM_DIR: /run/fcm
+    volumes:
+      - fcm-data:/data
+      - type: bind
+        source: "${FOLLOW_FCM_DIR:-/etc/revenera-follow-fcm}"
+        target: /run/fcm
+        read_only: true
+        bind:
+          create_host_path: false
+volumes:
+  fcm-data:

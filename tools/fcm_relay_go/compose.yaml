@@ -1,0 +1,21 @@
+services:
+  follow:
+    build: .
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    environment:
+      RELAY_PLAIN_HOST: "${RELAY_PLAIN_HOST:-}"
+    ports:
+      - "${FOLLOW_PORT:-8787}:8787/tcp"
+    volumes:
+      - follow-data:/data
+    healthcheck:
+      test: ["CMD", "/relay", "health"]
+      interval: 30s
+      timeout: 4s
+      start_period: 10s
+volumes:
+  follow-data:

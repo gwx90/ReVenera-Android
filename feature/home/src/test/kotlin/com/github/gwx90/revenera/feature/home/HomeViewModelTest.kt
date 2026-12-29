@@ -1,0 +1,1035 @@
+package com.github.gwx90.revenera.feature.home
+
+import android.content.Context
+import android.os.Looper
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.inspector.WindowInspector
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.core.view.allViews
+import androidx.lifecycle.viewModelScope
+import androidx.test.core.app.ApplicationProvider
+import com.github.gwx90.revenera.core.common.text.EhTagAssetLoader
+import com.github.gwx90.revenera.core.common.text.TagVariant
+import com.github.gwx90.revenera.core.database.entity.ImageFavoriteComicEntity
+import com.github.gwx90.revenera.core.database.entity.ImageFavoriteItemEntity
+import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
+import com.github.gwx90.revenera.core.designsystem.LocalDockSearchShown
+import com.github.gwx90.revenera.core.designsystem.LocalFloatingDockInset
+import com.github.gwx90.revenera.core.designsystem.LocalHomeLogoBadge
+import com.github.gwx90.revenera.core.designsystem.HapticCoalescer
+import com.github.gwx90.revenera.core.designsystem.ReVeneraHapticKind
+import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
+import com.github.gwx90.revenera.core.designsystem.LocalThemeRevealOrigin
+import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics
+import com.github.gwx90.revenera.core.designsystem.sharedCoverKey
+import com.github.gwx90.revenera.core.jsengine.SourceCatalogEntry
+import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.DailySelection
+import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.ThemeMode
+import com.github.gwx90.revenera.feature.home.ui.DailyRecommendations
+import com.github.gwx90.revenera.feature.home.ui.HomeRoute
+import com.github.gwx90.revenera.feature.home.ui.HomeViewModel
+import com.github.gwx90.revenera.feature.home.ui.dailyFeed
+import java.io.IOException
+import java.time.Duration
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowChoreographer
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class HomeViewModelTest {
+    private lateinit var environment: HomeTestEnvironment
+    private lateinit var viewModel: HomeViewModel
+
+    private val daily by lazy {
+        DailyRecommendations(ApplicationProvider.getApplicationContext(), environment.history, environment.local)
+    }
+
+    @Test fun dailyLabelsRespectEachSourceWithoutTranslatingRequestsOrCache() = runBlocking {
+        val manager = environment.manager
+        for (key in listOf("first", "second")) {
+            manager.install("""
+                class Feed extends ComicSource {
+                    key = '$key'; name = 'Feed-$key'; version = '1.0.0';
+                    translation = {zh_TW: {'Feed-$key':'來源-$key', Special:'特選'}};
+                    comic = {enableTagsTranslate: ${key == "first"}};
+                    category = {title:'Browse', parts:[
+                        {name:'Languages', categories:['english','Special'], itemType:'search'}
+                    ]};
+                    search = {loadNext(q, opts, next) {
+                        globalThis.calls = (globalThis.calls || 0) + 1;
+                        return {comics:[{id:'raw', title:q, tags:['language:english','Special']}]};
+                    }};
+                }
+            """.trimIndent(), "$key.js")
+        }
+        val selection = DailySelection(sources = listOf("first"), tags = listOf("english"))
+        environment.settings.update { it.copy(language = "zh-TW", dailyRecommendations = selection) }
+        openHome()
+        val day = LocalDate.of(2026, 12, 3)
+        viewModel.checkDaily(day = day).join()
+        val state = withTimeout(10_000) { viewModel.state.first { it.translator?.variant == TagVariant.TRADITIONAL } }
+        val labels = requireNotNull(state.dailyLabels)
+        assertEquals("來源-first", state.dailySources["first"])
+        assertEquals("來源-first", labels.sourceName("first", manager.sourceNames.value.getValue("first")))
+        assertTrue("來源-first" in state.sourceNames)
+        assertEquals(listOf("english", "Special"), labels.tags)
+        assertEquals("特選", labels.filter("Special", selection.sources, null))
+        assertEquals("英語", labels.filter("english", selection.sources, state.translator))
+        assertEquals("english", labels.filter("english", listOf("second"), state.translator))
+        val book = state.daily.single()
+        assertEquals("english", book.title)
+        assertEquals(listOf("language:english", "Special"), book.tags)
+        assertEquals("語言:english", labels.poster(book.tags.first(), "first", null))
+        assertEquals("語言:英語", labels.poster(book.tags.first(), "first", state.translator))
+        assertEquals("語言:english", labels.poster(book.tags.first(), "second", state.translator))
+        assertEquals("特選", labels.poster("Special", "second", state.translator))
+        assertEquals(selection, environment.settings.current().dailyRecommendations)
+        val feed = dailyFeed(manager.all(), environment.settings.current(), day)
+        assertEquals(book, daily.load(feed) { error("Translated labels must not invalidate the cache") }.single())
+        assertEquals(1, (manager.evaluateDebugJs("calls") as Number).toInt())
+    }
+
+    @Test fun dailyCacheHonorsAllSourcesDateFiltersAndPreviousBatch() = runBlocking {
+        val source = environment.manager.install("""
+            class Feed extends ComicSource {
+                key = 'feed'; name = 'Feed'; version = '1.0.0';
+                explore = [{title:'Today',type:'multiPageComicList',load(page) {
+                    globalThis.loads = (globalThis.loads || 0) + 1;
+                    return {comics:Array.from({length:24}, (_,i)=>({id:String(i),title:'Book-'+i+'!',cover:'a'}))};
+                }}];
+            }
+        """.trimIndent(), "feed.js")
+        val sources = listOf(source)
+        val day = LocalDate.of(2026,12,1)
+        val prefs = environment.settings.current()
+        val first = daily.load(dailyFeed(sources, prefs, day))
+        assertEquals(10, first.size)
+        assertTrue(first.all { it.sourceKey == "feed" })
+        environment.history.recordVisit(HistoryRecord(comicId = first[0].id, sourceKey = "feed",
+            title = "read", cover = "", updatedAtEpochMs = 1000))
+        environment.local.upsert(LocalComicEntity(first[1].id, "feed", "local", directory = "books", cover = "", createdAt = 1))
+        val blocked = prefs.copy(blockedWords = listOf(first[2].title))
+        assertEquals(first.drop(3), daily.load(dailyFeed(sources, blocked, day)))
+        assertEquals(1, (environment.manager.evaluateDebugJs("loads") as Number).toInt())
+        val changed = daily.load(dailyFeed(sources, blocked, day), first)
+        assertEquals(10, changed.size)
+        assertTrue(changed.none { item -> first.any { it.id == item.id } })
+        daily.load(dailyFeed(sources, blocked, day.plusDays(1)))
+        assertEquals(3, (environment.manager.evaluateDebugJs("loads") as Number).toInt())
+        assertTrue(daily.load(dailyFeed(sources, prefs.copy(explorePages = listOf("#none")), day)).isEmpty())
+        assertTrue(daily.load(dailyFeed(sources, prefs.copy(dailyRecommendations = DailySelection(false)), day)).isEmpty())
+    }
+
+    @Test fun returningAfterReadingKeepsTheEntireBatchWithoutRequeryingTheSource() = runBlocking {
+        environment.manager.install("""
+            class Feed extends ComicSource {
+                key = 'feed'; name = 'Feed'; version = '1.0.0';
+                explore = [{title:'Today',type:'multiPageComicList',load() {
+                    globalThis.loads = (globalThis.loads || 0) + 1;
+                    return {comics:Array.from({length:4}, (_,i)=>({id:String(i), title:'Book-'+i+'!'}))};
+                }}];
+            }
+        """.trimIndent(), "feed.js")
+        openHome()
+        viewModel.checkDaily()
+        awaitUntil { viewModel.state.value.daily.size == 4 }
+        val original = viewModel.state.value.daily
+        val second = original[1]
+        environment.history.recordVisit(HistoryRecord(second.id, second.title, "", 1, second.sourceKey))
+        val batch = viewModel.state.value.dailyBatch
+        val selected = second.sourceKey to second.id
+        viewModel.selectPoster(batch, selected)
+        viewModel.checkDaily().join()
+        assertTrue(original === viewModel.state.value.daily)
+        assertEquals(selected, viewModel.state.value.selectedDailyKey)
+        assertEquals(batch, viewModel.state.value.dailyBatch)
+        assertEquals(1, (environment.manager.evaluateDebugJs("loads") as Number).toInt())
+
+        environment.settings.update { it.copy(blockedWords = listOf(original.first().title)) }
+        viewModel.checkDaily().join()
+        assertEquals(original.drop(2), viewModel.state.value.daily)
+        viewModel.selectPoster(batch, original.last().sourceKey to original.last().id)
+        assertEquals(original[2].id, viewModel.state.value.selectedDailyKey?.second)
+        val tomorrow = LocalDate.now().plusDays(1)
+        repeat(2) { viewModel.checkDaily(day = tomorrow).join() }
+        assertEquals(2, (environment.manager.evaluateDebugJs("loads") as Number).toInt())
+        assertTrue(viewModel.state.value.daily.none { it.id == second.id || it.id == original.first().id })
+    }
+
+    @Test fun resumeSkipsCatalogScanButStillChecksLoginAndSourceReplacement() = runBlocking {
+        val manager = environment.manager
+        val script = """
+            class Feed extends ComicSource {
+                key = 'feed'; name = 'Feed'; version = '1.0.0';
+                get isLogged() { return !!globalThis.signedIn }
+                explore = [{title:'Today',type:'multiPageComicList',load() {
+                    return {comics:[{id:'1',title:globalThis.signedIn ? '会员' : '访客'}]};
+                }}];
+            }
+        """.trimIndent()
+        val source = manager.install(script, "feed.js")
+        // Count actual reads in availableUpdates without adding a test hook to the manager.
+        val scans = ConcurrentLinkedQueue<Thread>()
+        val catalog = object : AbstractList<SourceCatalogEntry>() {
+            override val size = 1
+            override fun get(index: Int): SourceCatalogEntry {
+                scans += Thread.currentThread()
+                return SourceCatalogEntry("Feed", "feed", "2.0.0", "feed.js")
+            }
+        }
+        manager.javaClass.getDeclaredField("builtInCatalog").apply { isAccessible = true }.set(manager, catalog)
+        openHome()
+        awaitUntil { viewModel.state.value.sourceUpdates == 1 }
+        viewModel.checkDaily().join()
+        assertEquals("访客", viewModel.state.value.daily.single().title)
+        manager.evaluateDebugJs("globalThis.signedIn = true")
+        viewModel.checkDaily().join()
+        assertEquals("会员", viewModel.state.value.daily.single().title)
+        assertEquals("same sources must reuse the catalog result", 1, scans.size)
+        assertFalse("catalog scanned on UI", Looper.getMainLooper().thread in scans)
+
+        manager.replace(source, script.replace("name = 'Feed'", "name = 'Edited'"))
+        viewModel.checkDaily().join()
+        assertEquals(listOf("Edited"), viewModel.state.value.sourceNames)
+        assertEquals(2, scans.size)
+        manager.remove("feed")
+        viewModel.checkDaily().join()
+        assertTrue(viewModel.state.value.sourceNames.isEmpty())
+        assertEquals(0, viewModel.state.value.sourceUpdates)
+    }
+
+    @Test fun sameVersionSourceEditsReloadOnceAndResumeDoesNotCancelShuffle() = runBlocking {
+        val manager = environment.manager
+        fun script(title: String) = """
+            class Feed extends ComicSource {
+                key = 'feed'; name = 'Feed'; version = '1.0.0';
+                explore = [{title:'Today',type:'multiPageComicList',load() {
+                    globalThis.calls = (globalThis.calls || 0) + 1;
+                    return {comics:[{id:'1', title:'$title'}]};
+                }}];
+            }
+        """.trimIndent()
+        val source = manager.install(script("原始"), "feed.js")
+        openHome()
+        viewModel.checkDaily().join()
+        assertEquals("原始", viewModel.state.value.daily.single().title)
+        manager.replace(source, script("已修改"))
+        viewModel.checkDaily().join()
+        assertEquals("已修改", viewModel.state.value.daily.single().title)
+        val initial = (manager.evaluateDebugJs("calls") as Number).toInt()
+        val shuffle = viewModel.checkDaily(changeBatch = true)
+        viewModel.checkDaily().join()
+        shuffle.join()
+        assertFalse(shuffle.isCancelled)
+        assertEquals(initial + 1, (manager.evaluateDebugJs("calls") as Number).toInt())
+        assertFalse(viewModel.state.value.dailyLoading)
+    }
+
+    @Test fun replacedSourceCannotPublishOrDetachAnInFlightRefresh() = runBlocking {
+        val manager = environment.manager
+        fun script(title: String, wait: String) = """
+            class Feed extends ComicSource {
+                key = 'feed'; name = 'Feed'; version = '1.0.0';
+                explore = [{title:'Today',type:'multiPageComicList',async load() {
+                    $wait
+                    return {comics:[{id:'1', title:'$title'}]};
+                }}];
+            }
+        """.trimIndent()
+        val old = manager.install(script("旧", "await new Promise(r => globalThis.release = r);"), "feed.js")
+        openHome()
+        val check = viewModel.checkDaily()
+        withTimeout(4_000) {
+            while (manager.evaluateDebugJs("typeof globalThis.release") != "function") delay(10)
+        }
+        manager.replace(old, script("新", ""))
+        manager.evaluateDebugJs("globalThis.release(); true")
+        withTimeout(4_000) { check.join() }
+        assertFalse(check.isCancelled)
+        assertFalse(viewModel.state.value.dailyLoading)
+        assertEquals("新", viewModel.state.value.daily.single().title)
+    }
+
+    @Test fun removingTheOnlySelectedFeedRestoresAllAndUsesTheSameCacheKey() = runBlocking {
+        val manager = environment.manager
+        manager.install("class Old extends ComicSource { key='old'; name='Old'; version='1.0.0'; }", "old.js")
+        manager.install("""
+            class Other extends ComicSource {
+                key='other'; name='Other'; version='1.0.0';
+                explore = [{title:'Today',type:'multiPageComicList',load(page) {
+                    globalThis.calls = (globalThis.calls || 0) + 1;
+                    return {comics:[{id:'remaining',title:'Remaining'}]};
+                }}];
+            }
+        """.trimIndent(), "other.js")
+        environment.settings.update { it.copy(dailyRecommendations = DailySelection(sources = listOf("old"))) }
+        openHome()
+        manager.remove("old")
+        viewModel.checkDaily()
+        awaitUntil { viewModel.state.value.run { dailySources.keys == setOf("other") && !dailyLoading } }
+        val state = viewModel.state.value
+        assertEquals(DailySelection.DEFAULT, state.dailySelection)
+        val prefs = environment.settings.current()
+        assertEquals(state.dailySelection, prefs.dailyRecommendations)
+        assertEquals("other", state.daily.single().sourceKey)
+        assertEquals(state.daily, daily.load(dailyFeed(manager.all(), prefs, LocalDate.now())))
+        assertEquals(1, (manager.evaluateDebugJs("calls") as Number).toInt())
+    }
+
+    @Test fun onlyUninstalledKeysAreRemovedEvenWhenDailyPicksAreDisabled() = runBlocking {
+        val original = DailySelection(enabled = false, sources = listOf("gone", "kept"), tags = listOf("风景"))
+        environment.settings.update { it.copy(dailyRecommendations = original) }
+        val manager = environment.manager
+        manager.install("class Kept extends ComicSource { key='kept'; name='Kept'; version='1.0.0'; }", "kept.js")
+        openHome()
+        viewModel.checkDaily().join()
+        assertTrue("kept" in viewModel.state.value.dailySources)
+        assertTrue(viewModel.state.value.dailyCacheChecked)
+        assertFalse(viewModel.state.value.dailyLoading)
+        val expected = original.copy(sources = listOf("kept"))
+        assertEquals(expected, viewModel.state.value.dailySelection)
+        assertEquals(expected, environment.settings.current().dailyRecommendations)
+        manager.remove("kept")
+        viewModel.checkDaily()
+        awaitUntil { viewModel.state.value.dailySources.isEmpty() }
+        assertEquals(original.copy(sources = emptyList()), environment.settings.current().dailyRecommendations)
+    }
+
+    @Test fun recommendationsBoundParallelWorkAndIsolateFailedFeeds() = runBlocking {
+        val sources = (1..7).map { i ->
+            environment.manager.install("""
+                class Feed extends ComicSource {
+                    key = 'feed$i'; name = 'Feed'; version = '1.0.0';
+                    explore = [{title:'Today',type:'multiPageComicList',async load(page) {
+                        globalThis.calls = (globalThis.calls || 0) + 1;
+                        globalThis.active = (globalThis.active || 0) + 1;
+                        globalThis.high = Math.max(globalThis.high || 0, active);
+                        const first = calls === 1;
+                        await new Promise(resolve => setTimeout(resolve, 45));
+                        globalThis.active--;
+                        if (first) throw new Error('offline');
+                        return {comics:[{id:'same-id',title:'book$i'}]};
+                    }}];
+                }
+            """.trimIndent(), "feed$i.js")
+        }
+        val rows = daily.load(dailyFeed(sources, environment.settings.current(), LocalDate.of(2026,12,3)))
+        assertEquals(6, (environment.manager.evaluateDebugJs("calls") as Number).toInt())
+        assertTrue((environment.manager.evaluateDebugJs("high") as Number).toInt() in 1..3)
+        assertEquals(5, rows.map { it.sourceKey }.distinct().size)
+    }
+
+    @Test fun customTagSearchRespectsSelectedSourcesAndDoesNotPolluteHistory() = runBlocking {
+        val source = environment.manager.install("""
+            class TagSearch extends ComicSource {
+                key = 'tagged'; name = 'Tagged'; version = '1.0.0';
+                search = {loadNext(q, opts, next) { return {comics:[{id:'a',title:q}]}; }};
+            }
+        """.trimIndent(), "tagged.js")
+        val prefs = environment.settings.current().copy(dailyRecommendations = DailySelection(tags = listOf("风景")))
+        val day = LocalDate.of(2026,12,2)
+        assertEquals("风景", daily.load(dailyFeed(listOf(source), prefs, day)).single().title)
+        assertTrue(daily.load(dailyFeed(listOf(source), prefs.copy(searchSources = emptyList()), day)).isEmpty())
+        assertTrue(environment.settings.searchHistory.first().isEmpty())
+    }
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        environment = HomeTestEnvironment(ApplicationProvider.getApplicationContext<Context>())
+    }
+
+    @After
+    fun tearDown() {
+        if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
+        environment.close()
+        Dispatchers.resetMain()
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+    }
+
+    private fun openHome() {
+        viewModel = with(environment) {
+            HomeViewModel(manager, history, favorites, settings, daily, local, images,
+                EhTagAssetLoader(ApplicationProvider.getApplicationContext<Context>()))
+        }
+    }
+
+    private fun awaitUntil(timeoutMs: Long = 4_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline && !condition()) Thread.sleep(20)
+        assertTrue("condition not met within " + timeoutMs + "ms", condition())
+    }
+
+    private val feedback = mutableListOf<String>()
+    private val origins = mutableListOf<Offset>()
+
+    private fun withDashboard(
+        onLogoEasterEgg: (() -> Unit)? = null,
+        navigate: (String) -> Unit = {},
+        visible: () -> Boolean = { true },
+        dockSearch: () -> Boolean = { false },
+        dockInset: () -> Dp = { 0.dp },
+        awaitContent: Boolean = true,
+        check: (RootForTest) -> Unit,
+    ) {
+        // Compose and the lifecycle collector share Robolectric's main looper in the UI tests.
+        Dispatchers.resetMain()
+        ShadowChoreographer.setPaused(true)
+        openHome()
+        val haptics = object : ReVeneraHaptics {
+            override fun tap() { feedback += "tap" }
+            override fun select() { feedback += "select" }
+            override fun longPress() { feedback += "long" }
+        }
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            activity.setContent {
+                CompositionLocalProvider(
+                    LocalFloatingDockInset provides dockInset(),
+                    LocalDockSearchShown provides dockSearch(),
+                    LocalHomeLogoBadge provides { Text("测试徽标") },
+                    LocalReVeneraHaptics provides haptics,
+                    LocalThemeRevealOrigin provides { origins += it },
+                ) {
+                    if (visible()) HomeRoute(
+                        onOpenComic = { source, id, _, _, key -> navigate("open/$source/$id/$key") },
+                        onResumeComic = { source, id, ep, page, group -> navigate("resume/$source/$id/$ep/$page/$group") },
+                        onOpenHistory = { navigate("history") }, onOpenSources = { navigate("sources") },
+                        onOpenSearch = { navigate("search") }, onOpenSettings = { navigate("settings") },
+                        viewModel = viewModel,
+                        onOpenLibrary = { navigate("shelf") },
+                        onOpenImageFavorites = { navigate("images") },
+                        onLogoEasterEgg = onLogoEasterEgg,
+                        onOpenFollow = { navigate("follow") },
+                    )
+                }
+            }
+            fun composeRoot() = activity.window.decorView.allViews.filterIsInstance<RootForTest>().singleOrNull()
+            awaitUntil {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                composeRoot() != null
+            }
+            val root = checkNotNull(composeRoot())
+            awaitUntil {
+                root.frame()
+                root.shows("ReVenera") && (!awaitContent || (viewModel.state.value.ready && root.shows("历史")))
+            }
+            check(root)
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+    }
+
+    private fun RootForTest.frame(ms: Long = 16) {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+        measureAndLayoutForTest()
+    }
+
+    private fun RootForTest.shows(label: String) = semanticsOwner.getAllSemanticsNodes(true).any {
+        it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == label } ||
+            label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+    }
+
+    private fun RootForTest.node(label: String) =
+        semanticsOwner.getAllSemanticsNodes(mergingEnabled = true).single {
+            it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == label ||
+                label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        }
+
+    @Implements(HistoryRepository::class, isInAndroidSdk = false)
+    class PendingHistory {
+        companion object {
+            val recent = CompletableDeferred<List<HistoryRecord>>()
+        }
+
+        @Implementation
+        fun observeRecent(limit: Int) = flow { emit(recent.await().take(limit)) }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, shadows = [PendingHistory::class])
+    fun emptySourcesWaitForTheFirstHistoryEmission() {
+        withDashboard(awaitContent = false) { root ->
+            val check = viewModel.checkDaily()
+            awaitUntil { root.frame(); check.isCompleted }
+            assertTrue(viewModel.state.value.loading)
+            assertTrue(root.shows("正在加载首页"))
+            assertFalse(root.shows("还没有漫画源"))
+            assertFalse(root.shows("历史"))
+            PendingHistory.recent.complete(listOf(HistoryRecord("old", "上次阅读", "", 1, "demo")))
+            awaitUntil { root.frame(); root.shows("上次阅读") }
+            assertTrue(viewModel.state.value.ready)
+            assertTrue(root.shows("还没有漫画源"))
+            assertTrue(root.shows("历史"))
+            assertFalse(root.shows("正在加载首页"))
+        }
+    }
+
+    private fun pendingFeed() = runBlocking {
+        environment.manager.install("""
+            class Pending extends ComicSource {
+                key='feed'; name='Feed'; version='1.0.0';
+                explore=[{title:'Slow',type:'multiPageComicList',async load(){
+                    globalThis.calls = (globalThis.calls || 0) + 1;
+                    if (calls === 1) await new Promise(r => globalThis.resumeFeed = r);
+                    return {comics:[{id:'1', title:'今日样书'}]};
+                }}];
+            }
+        """.trimIndent(), "pending.js")
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w400dp-h560dp-mdpi")
+    fun slowFeedReservesThePosterAndKeepsReadingAboveTheDock() {
+        pendingFeed()
+        runBlocking { environment.history.recordVisit(HistoryRecord("old", "上次阅读", "", 1, "feed")) }
+        val dock = mutableStateOf(0.dp)
+        withDashboard(dockInset = { dock.value }, awaitContent = false) { root ->
+            awaitUntil {
+                root.frame()
+                assertFalse(root.shows("还没有漫画源"))
+                assertFalse(root.shows("暂无推荐，试试调整筛选条件"))
+                root.shows("上次阅读") && root.shows("正在加载每日推荐")
+            }
+            assertFalse(root.shows("正在加载首页"))
+            assertTrue(viewModel.state.value.dailyLoading)
+            val duplicate = viewModel.checkDaily()
+            awaitUntil { root.frame(); duplicate.isCompleted }
+            val top = root.node("上次阅读").positionInRoot.y
+            assertTrue(top > 0f)
+            awaitUntil { runBlocking { environment.manager.evaluateDebugJs("typeof globalThis.resumeFeed") == "function" } }
+            runBlocking { environment.manager.evaluateDebugJs("resumeFeed(); true") }
+            awaitUntil { root.frame(); root.shows("今日样书") }
+            assertEquals(1, (runBlocking { environment.manager.evaluateDebugJs("calls") } as Number).toInt())
+            assertFalse(root.shows("正在加载每日推荐"))
+            assertEquals(top, root.node("上次阅读").positionInRoot.y, 1f)
+            fun endGap(): Float {
+                val scroll = root.semanticsOwner.getAllSemanticsNodes(true).single {
+                    SemanticsProperties.VerticalScrollAxisRange in it.config
+                }
+                val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
+                assertTrue(range.maxValue() > 0f)
+                assertTrue(scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, range.maxValue()))
+                awaitUntil { root.frame(64); range.value() == range.maxValue() }
+                val history = root.node("历史").boundsInRoot
+                assertFalse(history.isEmpty)
+                return (root as View).height - history.bottom
+            }
+            val original = endGap()
+            dock.value = 96.dp
+            repeat(4) { root.frame() }
+            assertEquals(96f, endGap() - original, 1f)
+        }
+    }
+
+    @Test fun failedLocalScanKeepsInstalledSourcesVisibleAndCanRetry() = runBlocking {
+        installDailyFeed()
+        val manager = environment.manager
+        val catalog = manager.javaClass.getDeclaredField("builtInCatalog").apply { isAccessible = true }
+        val original = catalog.get(manager)
+        catalog.set(manager, object : AbstractList<SourceCatalogEntry>() {
+            override val size = 1
+            override fun get(index: Int): SourceCatalogEntry = throw IOException("Catalog unavailable")
+        })
+        openHome()
+        viewModel.checkDaily().join()
+        awaitUntil { viewModel.state.value.ready }
+        assertEquals(listOf("Feed"), viewModel.state.value.sourceNames)
+        assertFalse(viewModel.state.value.dailyLoading)
+        catalog.set(manager, original)
+        viewModel.checkDaily().join()
+        assertEquals(3, viewModel.state.value.daily.size)
+    }
+
+    @Test fun cacheHitReleasesTheDashboardWithBooksInTheSameState() = runBlocking {
+        installDailyFeed()
+        val manager = environment.manager
+        val feed = dailyFeed(manager.all(), environment.settings.current(), LocalDate.now())
+        val books = daily.load(feed)
+        assertEquals(3, books.size)
+        assertEquals(books, daily.load(feed) { error("A cache hit must not trigger onCacheMiss") })
+        openHome()
+        val first = async(Dispatchers.Unconfined) { viewModel.state.first { it.dailyCacheChecked } }
+        viewModel.checkDaily().join()
+        val released = withTimeout(4_000) { first.await() }
+        assertEquals(books, released.daily)
+        assertFalse(released.dailyLoading)
+        assertTrue(released.sourcesReady)
+        assertEquals(1, (manager.evaluateDebugJs("calls") as Number).toInt())
+    }
+
+    @Test fun cancellingTheCurrentRequestAllowsASameDayRetry() = runBlocking {
+        pendingFeed()
+        openHome()
+        val check = viewModel.checkDaily()
+        val manager = environment.manager
+        withTimeout(4_000) {
+            while (manager.evaluateDebugJs("typeof globalThis.resumeFeed") != "function") delay(10)
+        }
+        check.cancelAndJoin()
+        manager.evaluateDebugJs("resumeFeed(); true")
+        viewModel.checkDaily().join()
+        assertEquals(2, (manager.evaluateDebugJs("calls") as Number).toInt())
+        assertEquals("今日样书", viewModel.state.value.daily.single().title)
+        assertFalse(viewModel.state.value.dailyLoading)
+    }
+
+    @Test fun homeShortcutsDispatchToTheirOwnDestinations() {
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }) { root ->
+            assertFalse(root.semanticsOwner.getAllSemanticsNodes(true).any { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "下载队列" } ||
+                    "下载队列" in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            })
+            for (label in listOf("历史", "本地", "追更", "图收", "漫画源", "搜索", "设置")) {
+                assertTrue(label, root.node(label).config[SemanticsActions.OnClick].action?.invoke() == true)
+            }
+            assertEquals(listOf("history", "shelf", "follow", "images", "sources", "search", "settings"), clicks)
+            assertEquals(List(7) { "tap" }, feedback)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w400dp-h800dp-port")
+    fun stripShowsLiveCountsAndReadingHasTwoIndependentActions() {
+        val clicks = mutableListOf<String>()
+        val labels = listOf("历史", "本地", "追更", "图收")
+        withDashboard(navigate = { clicks += it }) { root ->
+            fun expectCounts(vararg expected: Int) {
+                awaitUntil {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(48))
+                    labels.map { root.node(it).config[SemanticsProperties.StateDescription] } == expected.map { it.toString() }
+                }
+            }
+            expectCounts(0, 0, 0, 0)
+            runBlocking {
+                environment.history.recordVisit(HistoryRecord("one", "续读测试", "", 1, "demo", ep = 3, page = 7,
+                    chapterGroup = 2, maxPage = 20))
+                environment.local.upsert(LocalComicEntity("a", "demo", "本地测试", directory = "a", cover = "", createdAt = 1))
+                environment.images.upsertComic(ImageFavoriteComicEntity("a", "demo", "一本两图", updatedAt = 1))
+                for (page in 1..2) {
+                    environment.images.upsertItem(ImageFavoriteItemEntity("a", "demo", "a", 1, "第一话",
+                        page = page, imageKey = "page-$page"))
+                }
+                for (folder in listOf("A", "B")) {
+                    val favorites = environment.favorites
+                    repeat(if (folder == "A") 1 else 2) { favorites.addToFolder(folder, Comic("$it", "书", "demo")) }
+                    favorites.followPage(folder, null).forEach { favorites.recordCheck(it, null, 1L) }
+                }
+            }
+            expectCounts(1, 1, 0, 2)
+            for ((folder, unread) in listOf("A" to 1, "B" to 2, null to 0)) {
+                runBlocking { environment.settings.update { it.copy(followUpdatesFolder = folder) } }
+                expectCounts(1, 1, unread, 2)
+            }
+            runBlocking {
+                environment.images.deleteItem("a", "demo", "a", 2)
+                environment.local.delete("a", "demo")
+            }
+            expectCounts(1, 0, 0, 1)
+            for (label in listOf("续读测试", "继续阅读")) {
+                assertTrue(root.node(label).config[SemanticsActions.OnClick].action?.invoke() == true)
+            }
+            val key = sharedCoverKey("home.resume", "demo", "one")
+            assertEquals(listOf("open/demo/one/$key", "resume/demo/one/3/7/2"), clicks)
+            assertEquals(listOf("tap", "tap"), feedback)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class)
+    fun recentBooksRetainTheirOwnSourceAndKeyWhenTheLatestChanges() {
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }) { root ->
+            assertFalse(root.shows("继续阅读"))
+            val records = listOf(
+                HistoryRecord("id", "甲", "", 1, "first"),
+                HistoryRecord("id", "乙", "", 2, "second"),
+                HistoryRecord("other", "丙", "", 3, "first"),
+            )
+            fun open(book: HistoryRecord) {
+                val node = root.node(book.title)
+                assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+                val key = sharedCoverKey("home.resume", book.sourceKey, book.comicId)
+                assertEquals("open/" + book.sourceKey + "/" + book.comicId + "/" + key, clicks.last())
+            }
+            records.forEachIndexed { index, record ->
+                runBlocking { environment.history.recordVisit(record) }
+                awaitUntil { root.frame(); root.shows(record.title) }
+                records.take(index + 1).forEach(::open)
+            }
+            runBlocking { environment.history.recordVisit(records.first().copy(updatedAtEpochMs = 4)) }
+            awaitUntil { root.frame(); root.node("甲").positionInRoot.y < root.node("丙").positionInRoot.y }
+            records.forEach(::open)
+            assertEquals(List(9) { "tap" }, feedback)
+            runBlocking { environment.history.recordVisit(HistoryRecord("four", "丁", "", 5, "first")) }
+            awaitUntil { root.frame(); root.shows("丁") }
+            assertFalse(root.shows("乙"))
+            assertEquals(4, viewModel.state.value.historyCount)
+        }
+    }
+
+    private fun installDailyFeed() {
+        runBlocking {
+            environment.manager.install("""
+                class Feed extends ComicSource {
+                    key='feed'; name='Feed'; version='1.0.0';
+                    explore = [{title:'Today',type:'multiPageComicList',load() {
+                        globalThis.calls = (globalThis.calls || 0) + 1;
+                        return {comics:[1,2,3].map(id=>({id:String(id),title:'推荐'+id}))};
+                    }}];
+                }
+            """.trimIndent(), "feed.js")
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w400dp-h800dp-port")
+    fun returningHomeRestoresTheReadHeroOnItsFirstFrameWithoutRefetching() {
+        installDailyFeed()
+        val visible = mutableStateOf(true)
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it; visible.value = false }, visible = { visible.value }) { root ->
+            fun advance(ms: Long = 16) {
+                Snapshot.sendApplyNotifications()
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+                root.measureAndLayoutForTest()
+            }
+            awaitUntil {
+                advance()
+                viewModel.state.value.daily.size == 3
+            }
+            advance(80)
+            val batch = viewModel.state.value.daily
+            val second = batch[1]
+            val pager = root.semanticsOwner.getAllSemanticsNodes(true).single {
+                SemanticsProperties.HorizontalScrollAxisRange in it.config
+            }
+            assertTrue(pager.config[SemanticsActions.ScrollBy].action!!.invoke(pager.size.width.toFloat(), 0f))
+            awaitUntil {
+                advance()
+                viewModel.state.value.selectedDailyKey == (second.sourceKey to second.id)
+            }
+            val poster = root.node(second.title)
+            assertEquals("打开详情", poster.config[SemanticsActions.OnClick].label)
+            assertTrue(poster.config[SemanticsActions.OnClick].action!!.invoke())
+            advance(64)
+            assertTrue(root.semanticsOwner.getAllSemanticsNodes(true).none {
+                second.title in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            })
+            val key = sharedCoverKey("home.daily", second.sourceKey, second.id)
+            assertEquals(listOf("open/feed/${second.id}/$key"), clicks)
+            runBlocking { environment.history.recordVisit(HistoryRecord(second.id, "续读", "", 1, "feed")) }
+            awaitUntil { advance(); viewModel.state.value.lastRead?.comicId == second.id }
+            visible.value = true
+            advance()
+            assertEquals("打开详情", root.node(second.title).config[SemanticsActions.OnClick].label)
+            assertFalse(root.shows("正在加载首页"))
+            val checked = viewModel.checkDaily()
+            awaitUntil { advance(); checked.isCompleted && !viewModel.state.value.dailyLoading }
+            assertSame(batch, viewModel.state.value.daily)
+            assertEquals(second.sourceKey to second.id, viewModel.state.value.selectedDailyKey)
+            assertEquals(1, runBlocking { environment.manager.evaluateDebugJs("calls") as Number }.toInt())
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w400dp-h800dp-port")
+    fun dashboardShowsSourceUpdateAndDailyBookBetweenControlsAndLibrary() {
+        runBlocking {
+            environment.manager.install("""
+                class Source extends ComicSource {
+                    key = 'copy_manga'; name = 'Sample'; version = '0.0.1';
+                    explore = [{title:'Today',type:'multiPageComicList',load(page) {
+                        return {comics:[{id:'1',title:'推荐样书'}]};
+                    }}];
+                }
+            """.trimIndent(), "copy_manga.js")
+        }
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }) { root ->
+            awaitUntil {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                viewModel.state.value.daily.size == 1
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80))
+            root.measureAndLayoutForTest()
+            val sources = root.node("漫画源")
+            assertTrue(sources.config[SemanticsProperties.Text].any { it.text == "1 个更新" })
+            val book = root.node("推荐样书")
+            assertTrue(sources.boundsInRoot.bottom <= root.node("每日推荐").boundsInRoot.top)
+            assertTrue(book.boundsInRoot.bottom <= root.node("历史").boundsInRoot.top)
+            assertTrue(book.config[SemanticsActions.OnClick].action!!.invoke())
+            val key = sharedCoverKey("home.daily", "copy_manga", "1")
+            assertEquals(listOf("open/copy_manga/1/$key"), clicks)
+            assertEquals(listOf("tap"), feedback)
+
+            // A visit updates the last-read tile while the current recommendation is still visible.
+            runBlocking { environment.history.recordVisit(HistoryRecord("1", "续读样书", "", 1, "copy_manga")) }
+            awaitUntil {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                viewModel.state.value.lastRead?.comicId == "1"
+            }
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+            assertTrue(root.node("续读样书").config[SemanticsActions.OnClick].action!!.invoke())
+            assertTrue(root.node("推荐样书").config[SemanticsActions.OnClick].action!!.invoke())
+            val resume = sharedCoverKey("home.resume", "copy_manga", "1")
+            assertTrue(resume != key)
+            assertEquals(listOf("open/copy_manga/1/$resume", "open/copy_manga/1/$key"), clicks.takeLast(2))
+            assertEquals(List(3) { "tap" }, feedback)
+        }
+    }
+
+    @Test fun dockSearchReplacesOnlyTheToolbarSearch() {
+        val dock = mutableStateOf(true)
+        val clicks = mutableListOf<String>()
+        withDashboard(dockSearch = { dock.value }, navigate = { clicks += it }) { root ->
+            assertFalse(root.semanticsOwner.getAllSemanticsNodes(true).any {
+                "搜索" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            })
+            assertTrue(SemanticsActions.OnClick in root.node("设置").config)
+            dock.value = false
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+            root.measureAndLayoutForTest()
+            assertTrue(root.node("搜索").config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(listOf("search"), clicks)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w900dp-h600dp-land-mdpi")
+    fun wideHomeKeepsTheHeroBesideTheLibrary() {
+        installDailyFeed()
+        withDashboard { root ->
+            val main = shadowOf(Looper.getMainLooper())
+            awaitUntil {
+                Snapshot.sendApplyNotifications()
+                main.idleFor(Duration.ofMillis(32))
+                viewModel.state.value.daily.size == 3
+            }
+            Snapshot.sendApplyNotifications()
+            main.idleFor(Duration.ofMillis(80))
+            root.measureAndLayoutForTest()
+            val hero = root.node(viewModel.state.value.daily.first().title)
+            val history = root.node("历史").boundsInRoot
+            assertTrue("library must be alongside the hero",
+                history.left > hero.boundsInRoot.right && history.top < hero.boundsInRoot.bottom)
+            val cover = root.semanticsOwner.getAllSemanticsNodes(false).single {
+                it.config.getOrNull(SemanticsProperties.TestTag) == "daily.cover"
+            }
+            assertEquals(92, cover.size.width)
+            assertEquals(.75f, cover.size.width.toFloat() / cover.size.height, .006f)
+            assertTrue(hero.size.width > hero.size.height)
+        }
+    }
+
+    @Test fun logoWithoutCallbackHasNoClickAction() {
+        withDashboard { root ->
+            assertFalse(root.node("测试徽标").boundsInRoot.isEmpty)
+            assertFalse(SemanticsActions.OnClick in root.node("ReVenera").config)
+        }
+    }
+
+    @Test fun logoOnlyUnlocksOnTheEighthConsecutiveTap() {
+        var unlocks = 0
+        withDashboard(onLogoEasterEgg = { unlocks++ }) { root ->
+            val logo = root.node("ReVenera") // The visible wordmark must not duplicate this announcement.
+            val density = (root as View).resources.displayMetrics.density
+            assertEquals(48f, logo.size.width / density, .5f)
+            assertEquals(48f, logo.size.height / density, .5f)
+            val tap = checkNotNull(logo.config[SemanticsActions.OnClick].action)
+            tap()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1601))
+            repeat(7) { assertTrue(tap()) }
+            assertEquals(0, unlocks)
+            assertTrue(tap())
+            assertEquals(1, unlocks)
+            assertEquals(List(8) { "select" } + "tap", feedback)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "night")
+    fun themeButtonReportsTouchOriginAndLongPressRestoresSystemMode() {
+        withDashboard { root ->
+            val main = shadowOf(Looper.getMainLooper())
+            fun awaitTheme(mode: ThemeMode) {
+                awaitUntil {
+                    main.idleFor(Duration.ofMillis(32))
+                    viewModel.state.value.themeMode == mode
+                }
+                assertEquals(mode, runBlocking { environment.settings.current().themeMode })
+                main.idleFor(Duration.ofMillis(400))
+                root.measureAndLayoutForTest()
+            }
+
+            val button = root.node("切换至日间")
+            assertTrue(SemanticsActions.OnLongClick in button.config)
+            val point = button.boundsInRoot.center
+            assertFalse("Button bounds ${button.boundsInRoot}", button.boundsInRoot.isEmpty)
+            val time = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(time, time, action, point.x, point.y, 0)
+                event.source = InputDevice.SOURCE_TOUCHSCREEN
+                val handled = (root as View).dispatchTouchEvent(event)
+                event.recycle()
+                assertTrue("Unhandled ${MotionEvent.actionToString(action)} at $point in ${root.width}x${root.height}", handled)
+            }
+            awaitTheme(ThemeMode.LIGHT)
+            assertEquals(point, origins.single())
+            assertEquals(listOf("tap"), feedback)
+
+            assertTrue(root.node("切换至夜间").config[SemanticsActions.OnLongClick].action?.invoke() == true)
+            main.idleFor(Duration.ofMillis(200))
+            val menu = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+                .filterIsInstance<RootForTest>().single { it !== root }
+            assertEquals(listOf("tap", "long"), feedback)
+            assertTrue(menu.node("跟随系统").config[SemanticsActions.OnClick].action?.invoke() == true)
+            // Menu action and theme selection run in one frame, so only SELECT reaches the device.
+            val menuFeedback = feedback.drop(2)
+            assertTrue(menuFeedback == listOf("select") || menuFeedback == listOf("tap", "select"))
+            val frame = HapticCoalescer()
+            menuFeedback.forEach { frame.offer(ReVeneraHapticKind.valueOf(it.uppercase())) }
+            assertEquals(ReVeneraHapticKind.SELECT, frame.drain())
+            assertNull(frame.drain())
+            awaitTheme(ThemeMode.SYSTEM)
+            assertTrue(SemanticsActions.OnClick in root.node("切换至日间").config)
+        }
+    }
+
+    @Test
+    fun dashboardShowsTheMostRecentReadAndCounts() = runBlocking {
+        environment.history.recordVisit(
+            HistoryRecord(
+                comicId = "old",
+                title = "Old",
+                cover = "",
+                updatedAtEpochMs = 1_000L,
+            ),
+        )
+        environment.history.recordVisit(
+            HistoryRecord(
+                comicId = "new",
+                title = "New",
+                cover = "",
+                updatedAtEpochMs = 5_000L,
+                sourceKey = "demo",
+                ep = 3,
+                page = 7,
+                maxPage = 20,
+            ),
+        )
+        openHome()
+        awaitUntil { viewModel.state.value.lastRead != null && viewModel.state.value.historyCount == 2 }
+        val state = viewModel.state.value
+        assertEquals("new", state.lastRead?.comicId)
+        assertEquals(3, state.lastRead?.ep)
+        assertEquals(7, state.lastRead?.page)
+        assertEquals(2, state.historyCount)
+        assertEquals(0, state.sourceCount)
+    }
+
+    @Test
+    fun themeTogglePersistsDayAndNight() = runBlocking {
+        openHome()
+        awaitUntil { !viewModel.state.value.loading }
+        assertEquals(ThemeMode.SYSTEM, viewModel.state.value.themeMode)
+
+        viewModel.toggleTheme()
+        awaitUntil { viewModel.state.value.themeMode == ThemeMode.DARK }
+        viewModel.toggleTheme()
+        awaitUntil { viewModel.state.value.themeMode == ThemeMode.LIGHT }
+        withTimeout(4_000) {
+            while (environment.settings.current().themeMode != ThemeMode.LIGHT) delay(20)
+        }
+        assertEquals(ThemeMode.LIGHT, environment.settings.current().themeMode)
+    }
+
+    @Test
+    fun sourceCountRefreshesWithoutRestart() = runBlocking {
+        environment.manager.install(
+            """
+            class One extends ComicSource {
+                key = 'one';
+                name = 'One';
+                version = '1.0.0';
+            }
+            """.trimIndent(),
+            "one.js",
+        )
+        openHome()
+        awaitUntil { viewModel.state.value.sourceCount == 1 }
+
+        // Installing elsewhere then coming back must not need a restart.
+        environment.manager.install(
+            """
+            class Two extends ComicSource {
+                key = 'two';
+                name = 'Two';
+                version = '1.0.0';
+            }
+            """.trimIndent(),
+            "two.js",
+        )
+        viewModel.checkDaily().join()
+        awaitUntil { viewModel.state.value.sourceCount == 2 }
+        assertEquals(listOf("One", "Two"), viewModel.state.value.sourceNames)
+        assertEquals(environment.manager.availableUpdates().size, viewModel.state.value.sourceUpdates)
+
+        environment.manager.remove("one")
+        viewModel.checkDaily().join()
+        awaitUntil { viewModel.state.value.sourceCount == 1 }
+    }
+}

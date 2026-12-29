@@ -1,0 +1,283 @@
+package com.github.gwx90.revenera.feature.explore.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
+import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.feature.details.data.ExploreBlock
+import com.github.gwx90.revenera.feature.details.data.ExploreKind
+import com.github.gwx90.revenera.feature.details.data.exploreBlocks
+import com.github.gwx90.revenera.feature.details.data.exploreMixed
+import com.github.gwx90.revenera.feature.details.data.exploreNext
+import com.github.gwx90.revenera.feature.details.data.explorePage
+import com.github.gwx90.revenera.feature.details.data.exploreUsesLoadNext
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class ExploreTabState(
+    val tab: ExploreTab,
+    val loading: Boolean = false,
+    val refreshing: Boolean = false,
+    val loaded: Boolean = false,
+    val error: String? = null,
+    val blocks: List<ExploreBlock> = emptyList(),
+    val page: Int = 0,
+    val next: String? = null,
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = true,
+) {
+    val comics: List<Comic> get() = blocks.flatMap { it.comics }
+}
+
+data class ExploreUiState(
+    val loading: Boolean = true,
+    val tabs: List<ExploreTabState> = emptyList(),
+    val selected: Int = 0,
+    val message: String? = null,
+)
+
+/** Explore page: configured source tabs, their content and paging. */
+@HiltViewModel
+class ExploreViewModel @Inject constructor(
+    private val manager: ComicSourceManager,
+    private val settings: AppSettingsStore,
+) : ViewModel() {
+    internal fun source(key: String) = manager.find(key)
+
+    private val _state = MutableStateFlow(ExploreUiState())
+    val state: StateFlow<ExploreUiState> = _state.asStateFlow()
+
+    /** Tab identity plus request numbers; a reorder or a newer request invalidates old work. */
+    private var epoch = 0
+    private val requests = mutableMapOf<String, Int>()
+
+    init {
+        viewModelScope.launch {
+            manager.initialize()
+            settings.settings.map { it.explorePages }.distinctUntilChanged().collect { ids ->
+                val tabs = resolveExploreTabs(ids, manager.all())
+                val previous = _state.value
+                if (!previous.loading && previous.tabs.map { it.tab } == tabs) return@collect
+                val previousId = previous.tabs.getOrNull(previous.selected)?.tab?.id
+                val selected = tabs.indexOfFirst { it.id == previousId }.coerceAtLeast(0)
+                val retained = previous.tabs.filter { it.loaded && !it.refreshing && !it.loadingMore }
+                    .associateBy { it.tab.id }
+                val next = tabs.map { tab ->
+                    retained[tab.id]?.takeIf { it.tab == tab } ?: ExploreTabState(tab)
+                }
+                epoch++
+                requests.clear()
+                _state.update { it.copy(loading = false, tabs = next, selected = selected) }
+                if (next.getOrNull(selected)?.loaded == false) load(selected)
+            }
+        }
+    }
+
+    fun select(index: Int, tabIds: List<String>) {
+        val state = _state.value
+        if (index !in state.tabs.indices || state.tabs.map { it.tab.id } != tabIds) return
+        _state.update { it.copy(selected = index) }
+        if (!state.tabs[index].loaded && !state.tabs[index].loading) load(index)
+    }
+
+    /** Pull to refresh; a failure keeps the shown blocks and reports through the snackbar. */
+    fun refresh(index: Int) = load(index, refreshing = true)
+
+    fun retry(index: Int) = load(index)
+
+    fun loadMore(index: Int) {
+        val tab = _state.value.tabs.getOrNull(index) ?: return
+        val entry = tab.tab.entry
+        if (tab.loading || tab.refreshing || tab.loadingMore || !tab.hasMore) return
+        if (entry.kind != ExploreKind.MULTI_PAGE_LIST && entry.kind != ExploreKind.MIXED) return
+        val source = manager.find(tab.tab.sourceKey) ?: return
+        val cursorPaged = entry.kind == ExploreKind.MULTI_PAGE_LIST && source.exploreUsesLoadNext(entry.index)
+        val tabId = tab.tab.id
+        val request = nextRequest(tabId)
+        val requestEpoch = epoch
+        _state.update { it.copy(tabs = it.tabs.replace(index) { tab -> tab.copy(loadingMore = true, error = null) }) }
+        viewModelScope.launch {
+            try {
+                val result = when {
+                    entry.kind == ExploreKind.MIXED -> source.exploreMixed(entry.index, tab.page + 1)
+                    cursorPaged -> source.exploreNext(entry.index, tab.next)
+                    else -> source.explorePage(entry.index, tab.page + 1)
+                }
+                val pageBlocks = result.blocks.ifEmpty {
+                    if (result.comics.isEmpty()) emptyList() else listOf(ExploreBlock("", result.comics))
+                }
+                val next = result.next?.takeIf { it.isNotBlank() }
+                val nextPage = tab.page + 1
+                val hasMore = when {
+                    cursorPaged -> next != null
+                    else -> result.maxPage?.let { nextPage < it } ?: pageBlocks.isNotEmpty()
+                }
+                val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
+                _state.update {
+                    it.copy(
+                        tabs = it.tabs.replace(target) { current ->
+                            current.copy(
+                                loadingMore = false,
+                                blocks = current.blocks + pageBlocks,
+                                page = nextPage,
+                                next = if (cursorPaged) next else null,
+                                hasMore = hasMore,
+                            )
+                        },
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
+                _state.update { it.copy(tabs = it.tabs.replace(target) { tab -> tab.copy(loadingMore = false) }) }
+                notify(error.message ?: "加载失败")
+            }
+        }
+    }
+
+    fun consumeMessage() = _state.update { it.copy(message = null) }
+
+    /** The settings collector is the only writer of tab order, including changes from Settings. */
+    fun saveTabs(tabs: List<ExploreTab>) {
+        val ids = tabs.map { it.id }.ifEmpty { clearedExploreTabs }
+        // Even a same-order save retires in-flight pages, without reloading page one.
+        val pending = _state.value.tabs.filter { it.loadingMore }
+        if (pending.isNotEmpty()) {
+            pending.forEach { nextRequest(it.tab.id) }
+            _state.update { state ->
+                state.copy(tabs = state.tabs.map { if (it.loadingMore) it.copy(loadingMore = false) else it })
+            }
+        }
+        viewModelScope.launch {
+            settings.update { it.copy(explorePages = ids) }
+        }
+    }
+
+    /** A request is current only while its tab id still exists and nothing newer ran. */
+    private fun targetIndex(tabId: String, request: Int, requestEpoch: Int): Int? {
+        if (requestEpoch != epoch || requests[tabId] != request) return null
+        val index = _state.value.tabs.indexOfFirst { it.tab.id == tabId }
+        return index.takeIf { it >= 0 }
+    }
+
+    private fun nextRequest(tabId: String): Int {
+        val next = (requests[tabId] ?: 0) + 1
+        requests[tabId] = next
+        return next
+    }
+
+    /** Every tab the installed sources could offer, for the tab manager. */
+    fun availableTabs(): List<ExploreTab> = allExploreTabs(manager.all())
+
+    private fun load(index: Int, refreshing: Boolean = false) {
+        val current = _state.value.tabs.getOrNull(index) ?: return
+        if (current.loading || current.refreshing || current.loadingMore) return
+        val source = manager.find(current.tab.sourceKey) ?: return
+        val hasContent = current.blocks.isNotEmpty()
+        val tabId = current.tab.id
+        val request = nextRequest(tabId)
+        val requestEpoch = epoch
+        _state.update {
+            it.copy(
+                tabs = it.tabs.replace(index) { tab ->
+                    tab.copy(
+                        loading = !hasContent,
+                        refreshing = refreshing && hasContent,
+                        error = null,
+                    )
+                },
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val entry = current.tab.entry
+                val cursorPaged = entry.kind == ExploreKind.MULTI_PAGE_LIST && source.exploreUsesLoadNext(entry.index)
+                val result = when (entry.kind) {
+                    ExploreKind.MULTI_PART_PAGE, ExploreKind.SINGLE_PAGE_MULTI_PART ->
+                        PageResultHolder(source.exploreBlocks(entry.index), 0, null, null, terminal = true)
+                    ExploreKind.MULTI_PAGE_LIST -> {
+                        val page = if (cursorPaged) {
+                            source.exploreNext(entry.index, null)
+                        } else {
+                            source.explorePage(entry.index, 1)
+                        }
+                        PageResultHolder(
+                            blocks = page.blocks.ifEmpty { listOf(ExploreBlock("", page.comics)) },
+                            page = 1,
+                            next = page.next?.takeIf { it.isNotBlank() },
+                            maxPage = page.maxPage,
+                            terminal = false,
+                        )
+                    }
+                    ExploreKind.MIXED -> {
+                        val mixed = source.exploreMixed(entry.index, 1)
+                        PageResultHolder(mixed.blocks, 1, null, mixed.maxPage, terminal = false)
+                    }
+                }
+                val hasMore = when {
+                    result.terminal -> false
+                    cursorPaged -> result.next != null
+                    else -> result.maxPage?.let { result.page < it } ?: result.blocks.any { it.comics.isNotEmpty() }
+                }
+                val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
+                _state.update {
+                    it.copy(
+                        tabs = it.tabs.replace(target) { tab ->
+                            tab.copy(
+                                loading = false,
+                                refreshing = false,
+                                loaded = true,
+                                error = null,
+                                blocks = result.blocks,
+                                page = result.page,
+                                next = result.next,
+                                hasMore = hasMore,
+                            )
+                        },
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                val message = error.message ?: "加载失败"
+                val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
+                _state.update {
+                    it.copy(
+                        tabs = it.tabs.replace(target) { tab ->
+                            tab.copy(
+                                loading = false,
+                                refreshing = false,
+                                loaded = tab.loaded || tab.blocks.isNotEmpty(),
+                                error = message,
+                            )
+                        },
+                    )
+                }
+                if (refreshing && current.blocks.isNotEmpty()) notify(message)
+            }
+        }
+    }
+
+    private fun notify(text: String) = _state.update { it.copy(message = text) }
+
+    private data class PageResultHolder(
+        val blocks: List<ExploreBlock>,
+        val page: Int,
+        val next: String?,
+        val maxPage: Int?,
+        val terminal: Boolean,
+    )
+
+    private fun List<ExploreTabState>.replace(index: Int, transform: (ExploreTabState) -> ExploreTabState): List<ExploreTabState> =
+        mapIndexed { position, tab -> if (position == index) transform(tab) else tab }
+}

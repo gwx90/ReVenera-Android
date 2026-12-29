@@ -1,0 +1,283 @@
+package com.github.gwx90.revenera.core.storage
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.withTransaction
+import com.github.gwx90.revenera.core.database.ReVeneraDatabase
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
+import java.io.File
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.*
+import okio.ByteString.Companion.encodeUtf8
+
+private const val FORMAT = "reveneraAndroid"
+private const val VERSION = 1
+internal const val BACKUP_ZIP_LIMIT = BACKUP_TOTAL + TEXT_LIMIT
+
+/** Serialized across startup recovery, document imports, exports and DAV transfers. */
+class LibraryBackup(
+    private val context: Context,
+    private val db: ReVeneraDatabase,
+    private val settings: AppSettingsStore,
+    private val implicit: ImplicitDataStore,
+    private val catalog: suspend () -> Collection<String>,
+    private val afterRestore: suspend () -> Unit = {},
+    /** Returns the digests actually mounted by the source manager, keyed by file name. */
+    private val reload: suspend (Sequence<Pair<String, JsonObject?>>) -> Map<String, String>,
+) {
+    private val mutex = Mutex()
+    private val sources = context.filesDir.resolve(SOURCES)
+    private val root = context.noBackupFilesDir.resolve("library-restore")
+    private val pending = root.resolve("pending")
+    private val previous = root.resolve("previous")
+
+    // Do not hold the transfer mutex while recording edits. A PUT may take longer than the debounce.
+    private val edits = Mutex()
+    private val restoreEpoch = MutableStateFlow(0L)
+
+    /** Even epochs observe local writes. A restore invalidates both collectors and their queued emissions. */
+    suspend fun trackChanges(ready: () -> Unit) {
+        restoreEpoch.collectLatest { epoch ->
+            if (epoch % 2 != 0L) return@collectLatest
+            val rows = db.invalidationTracker.createFlow(
+                "history", "favorite_folders", "favorite_items", "image_favorite_comics", "image_favorite_items",
+            )
+            var initial = true
+            combine(rows, settings.syncContent) { _, _ -> Unit }.collect {
+                if (initial) {
+                    initial = false
+                    ready()
+                } else edits.withLock {
+                    if (restoreEpoch.value == epoch) implicit.markWebdavUpload()
+                }
+            }
+        }
+    }
+
+    private suspend fun <T> exclusive(block: suspend (File) -> T): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            recoverLocked()
+            val work = root.resolve("work")
+            check(work.mkdirs())
+            try {
+                block(work)
+            } finally {
+                if (!pending.exists()) root.deleteRecursively()
+            }
+        }
+    }
+
+    suspend fun recover() = withContext(Dispatchers.IO) { mutex.withLock { recoverLocked() } }
+
+    private suspend fun recoverLocked() {
+        if (!root.exists()) return
+        if (pending.exists()) {
+            val snapshot = previous.resolve(APP_DATA).backupObject()
+            val rows = previous.resolve(NATIVE_DB)
+            db.withTransaction {
+                val tables = rows.readOnlyDb().use { backupTables.keys.intersect(it.tables()) }
+                db.openHelper.writableDatabase.replaceRows(rows, tables) {}
+            }
+            restoreExternal(snapshot)
+            check(pending.delete())
+        }
+        check(root.deleteRecursively())
+    }
+
+    internal suspend fun <T> exportTo(write: suspend (File) -> T) = exclusive { work -> write(archive(work, null)) }
+
+    suspend fun export(): Uri = exportTo { file ->
+        val job = currentCoroutineContext().job
+        publish(context.contentResolver, "${System.currentTimeMillis() / 1000}.venera", "application/zip", false, job::ensureActive) {
+            file.inputStream().use { input -> input.transfer(it, BACKUP_ZIP_LIMIT, checkActive = job::ensureActive) }
+        }
+    }
+
+    suspend fun import(input: InputStream, pica: Boolean): Unit = exclusive { work ->
+        val file = work.resolve("backup.zip")
+        val job = currentCoroutineContext().job
+        file.outputStream().use { input.transfer(it, BACKUP_ZIP_LIMIT, checkActive = job::ensureActive) }
+        restore(work, file, pica, null)
+    }
+
+    suspend fun sync(client: WebDavClient, action: SyncAction): SyncResult = exclusive { work ->
+        // A deferred upload may have waited behind a manual transfer or import that cleared its token.
+        if (action == SyncAction.AUTO && implicit.webdavPendingUpload.first() == null) return@exclusive SyncResult.CURRENT
+        val local = settings.current().dataVersion
+        val remote = client.list()
+        val latest = remote.maxByOrNull { it.version }
+        val revision = implicit.webdavPendingUpload.first()
+        val cleanStartup = action == SyncAction.STARTUP && revision == null
+        when {
+            action == SyncAction.TEST -> SyncResult.CONNECTED
+            latest != null && latest.version > local -> {
+                if (action != SyncAction.DOWNLOAD && !cleanStartup) return@exclusive SyncResult.NEWER_REMOTE
+                val file = work.resolve("remote.zip")
+                client.download(latest, file)
+                if (restore(work, file, false, latest.version, automatic = action == SyncAction.STARTUP)) {
+                    SyncResult.DOWNLOADED
+                } else SyncResult.NEWER_REMOTE
+            }
+            action == SyncAction.DOWNLOAD || cleanStartup && latest?.version == local -> SyncResult.CURRENT
+            else -> {
+                val next = Math.addExact(local, 1)
+                val file = archive(work, next)
+                val uploaded = client.upload(next, file)
+                settings.update { it.copy(dataVersion = maxOf(it.dataVersion, next)) }
+                implicit.confirmWebdavUpload(revision)
+                client.prune(remote, uploaded)
+                SyncResult.UPLOADED
+            }
+        }
+    }
+
+    private suspend fun archive(work: File, remoteVersion: Int?): File {
+        val job = currentCoroutineContext().job
+        val data = settings.backupSnapshot()
+        val remote = remoteVersion != null
+        val tables = if (remote) backupTables.keys - "cookies" else backupTables.keys
+        db.withTransaction { db.openHelper.writableDatabase.snapshotRows(work.resolve(NATIVE_DB), tables, job::ensureActive) }
+        val meta = buildJsonObject {
+            data.forEach { (key, value) -> put(key, value) }
+            put(FORMAT, VERSION)
+            if (remoteVersion != null) put("dataVersion", remoteVersion)
+        }
+        work.resolve(APP_DATA).store(meta)
+        val target = work.resolve("native.venera")
+        BackupBudget(job::ensureActive).pack(work, sources, remote, target)
+        require(target.length() <= BACKUP_ZIP_LIMIT)
+        return target
+    }
+
+    private suspend fun restore(
+        work: File, file: File, pica: Boolean, remoteVersion: Int?, automatic: Boolean = false,
+    ): Boolean {
+        val job = currentCoroutineContext().job
+        val remote = remoteVersion != null
+        BackupBudget(job::ensureActive).unpack(file, work, remote)
+        val scripts = work.resolve(SOURCES)
+        val data = work.resolve(APP_DATA).takeIf { it.exists() }?.backupObject() ?: JsonObject(emptyMap())
+        val rows = work.resolve(NATIVE_DB)
+        if (rows.exists()) {
+            require(data[FORMAT]?.jsonPrimitive?.int == VERSION) { "无法识别的原生备份版本" }
+        } else {
+            require(FORMAT !in data)
+            LegacyBackup(LegacySourceKeys(catalog(), scripts), pica, job::ensureActive).convert(work)
+        }
+        val tables = rows.readOnlyDb().use { backupTables.keys.intersect(it.tables()) } -
+            (if (remote) setOf("cookies") else emptySet())
+        if (FORMAT in data) require(tables.containsAll(backupTables.keys - "cookies"))
+        val incoming = scripts.sourceFiles()
+        val changes = incoming.filter { it.extension == "data" }
+        val expectedScripts = mutableMapOf<String, String>()
+        for (item in incoming) {
+            job.ensureActive()
+            if (item.extension == "data") item.backupObject()
+            else expectedScripts[item.name] = item.backupText().encodeUtf8().sha256().hex()
+        }
+        val current = settings.current()
+        val version = (data["dataVersion"] ?: data["settings"]?.jsonObject?.get("dataVersion"))?.jsonPrimitive?.int
+        if (remoteVersion != null) {
+            require(remoteVersion > current.dataVersion && (version == null || version == remoteVersion)) { "远端版本不一致" }
+        }
+        val before = settings.backupSnapshot()
+        val old = previous.resolve(SOURCES)
+        check(old.mkdirs())
+        previous.resolve(APP_DATA).store(JsonObject(before + ("dataVersion" to JsonPrimitive(current.dataVersion))))
+        val added = buildJsonArray {
+            for (item in incoming) {
+                job.ensureActive()
+                val src = sources.resolve(item.name)
+                require(!Files.isSymbolicLink(src.toPath()))
+                if (src.isFile) copySource(src, old.resolve(item.name), job)
+                else add(item.name)
+            }
+        }
+        previous.resolve("added.json").store(added)
+        val revision = edits.withLock {
+            // A local edit during GET or validation must also veto an unattended replacement.
+            val latest = implicit.webdavPendingUpload.first()
+            if (automatic && latest != null) return false
+            restoreEpoch.value++
+            latest
+        }
+        try {
+            db.withTransaction {
+                val database = db.openHelper.writableDatabase
+                database.snapshotRows(previous.resolve(NATIVE_DB), tables, job::ensureActive)
+                database.replaceRows(rows, tables, job::ensureActive)
+                job.ensureActive()
+                check(pending.createNewFile())
+                if (incoming.isNotEmpty()) {
+                    sources.mkdirs()
+                    for (item in incoming) {
+                        job.ensureActive()
+                        Files.move(item.toPath(), sources.resolve(item.name).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    }
+                }
+                settings.restoreSnapshot(data, remoteVersion)
+                job.ensureActive()
+            }
+            if (incoming.isNotEmpty()) {
+                val mounted = reload(changes.asSequence().map {
+                    job.ensureActive()
+                    it.nameWithoutExtension to sources.resolve(it.name).backupObject()
+                })
+                if (expectedScripts.any { (name, digest) -> mounted[name] != digest }) {
+                    throw BackupProblem("备份中的漫画源未能载入，请检查脚本和已安装源的版本")
+                }
+            }
+            job.ensureActive()
+            check(pending.delete())
+            afterRestore()
+            implicit.confirmWebdavUpload(revision)
+            return true
+        } catch (failure: Throwable) {
+            // A reload can fail after Room committed. The restart path and cancellation use the same undo log.
+            if (pending.exists()) withContext(NonCancellable) { recoverLocked() }
+            throw failure
+        } finally {
+            restoreEpoch.value++
+        }
+    }
+
+    private suspend fun restoreExternal(snapshot: JsonObject) {
+        val added = Json.parseToJsonElement(previous.resolve("added.json").backupText()).jsonArray
+        val old = previous.resolve(SOURCES).sourceFiles()
+        val removed = mutableListOf<File>()
+        for (name in added) {
+            val dest = sources.resolve(safeName(name.jsonPrimitive.content))
+            if (dest.extension == "data") removed.add(dest)
+            Files.deleteIfExists(dest.toPath())
+        }
+        for (item in old) {
+            val temp = previous.resolve("restore.tmp")
+            copySource(item, temp, currentCoroutineContext().job)
+            Files.move(temp.toPath(), sources.resolve(item.name).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+        }
+        settings.restoreSnapshot(snapshot, snapshot.getValue("dataVersion").jsonPrimitive.int)
+        if (added.isNotEmpty() || old.isNotEmpty()) {
+            reload(removed.asSequence().map { it.nameWithoutExtension to null } +
+                old.asSequence().filter { it.extension == "data" }.map { it.nameWithoutExtension to it.backupObject() })
+            // The dispatcher persists an empty map while invalidating newly created session data.
+            for (file in removed) Files.deleteIfExists(file.toPath())
+        }
+    }
+
+    private fun copySource(src: File, dest: File, job: Job) {
+        src.inputStream().use { input -> dest.outputStream().use { input.transfer(it, TEXT_LIMIT, checkActive = job::ensureActive) } }
+    }
+
+    private fun File.store(json: JsonElement) {
+        val bytes = json.toString().toByteArray()
+        require(bytes.size <= TEXT_LIMIT)
+        outputStream().use { it.write(bytes); it.fd.sync() }
+    }
+}
