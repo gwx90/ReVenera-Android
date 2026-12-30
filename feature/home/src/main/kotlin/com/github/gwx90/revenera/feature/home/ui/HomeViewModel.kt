@@ -8,8 +8,8 @@ import com.github.gwx90.revenera.core.database.dao.ImageFavoriteDao
 import com.github.gwx90.revenera.core.database.dao.LocalComicDao
 import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.database.repository.LocalFavoritesRepository
-import com.github.gwx90.revenera.core.datastore.AppSettings
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
@@ -57,18 +57,20 @@ data class HomeUiState(
     val localCount: Int = 0,
     val imageFavoriteCount: Int = 0,
     val followUnreadCount: Int = 0,
-    val sourceNames: List<String> = emptyList(),
+    val installedSources: Map<String, String> = emptyMap(),
+    val allSourcesDisabled: Boolean = false,
     val sourceUpdates: Int = 0,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
 ) {
     val lastRead: HistoryRecord? get() = recent.firstOrNull()
     val ready: Boolean get() = !loading && sourcesReady && dailyCacheChecked
-    val sourceCount: Int get() = sourceNames.size
+    val sourceNames: List<String> get() = installedSources.values.toList()
+    val sourceCount: Int get() = installedSources.size
 }
 
 /** Dashboard: continue reading, live counts and the theme switch. */
 @HiltViewModel
-class HomeViewModel @Inject constructor(
+class HomeViewModel @Inject internal constructor(
     private val manager: ComicSourceManager,
     private val history: HistoryRepository,
     private val favorites: LocalFavoritesRepository,
@@ -77,14 +79,16 @@ class HomeViewModel @Inject constructor(
     local: LocalComicDao,
     images: ImageFavoriteDao,
     tagAssets: EhTagAssetLoader,
+    implicit: ImplicitDataStore,
+    internal val registry: HomeModuleRegistry,
 ) : ViewModel() {
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
-
-    private data class SourceSnapshot(val sources: List<ComicSource>, val names: Map<String, String>)
+    internal val layout = HomeLayoutEditor(registry, implicit, viewModelScope)
+    internal val sourceMenu = HomeSourceSelection(manager, implicit, viewModelScope) { checkDaily(settledDisabled = it) }
 
     private val dailyCheck = Mutex()
-    private var sourceSnapshot: SourceSnapshot? = null
+    private var sourceSnapshot: List<ComicSource>? = null
     private var dailyJob: Job? = null
     private var feedKey: String? = null
     private var blockedWords: List<String> = emptyList()
@@ -140,21 +144,20 @@ class HomeViewModel @Inject constructor(
     }
 
     // Called under dailyCheck. A replaced script has a new instance even at the same key/version.
-    private suspend fun syncSources(): SourceSnapshot {
-        sourceSnapshot?.let { if (manager.all() == it.sources) return it }
+    private suspend fun syncSources(): List<ComicSource> {
+        sourceSnapshot?.let { if (manager.all() == it) return it }
         while (true) {
             val sources = withContext(Dispatchers.IO) { manager.initialize() }
-            val (names, updates) = withContext(Dispatchers.Default) {
+            val (values, updates) = withContext(Dispatchers.Default) {
                 sources.associate { it.key to it.name } to manager.availableUpdates().size
             }
             currentCoroutineContext().ensureActive()
             if (manager.all() != sources) continue
-            val values = names.values.toList()
             val current = state.value
-            if (!current.sourcesReady || current.sourceNames != values || current.sourceUpdates != updates) {
-                _state.update { it.copy(sourcesReady = true, sourceNames = values, sourceUpdates = updates) }
+            if (!current.sourcesReady || current.installedSources != values || current.sourceUpdates != updates) {
+                _state.update { it.copy(sourcesReady = true, installedSources = values, sourceUpdates = updates) }
             }
-            return SourceSnapshot(sources, names).also { sourceSnapshot = it }
+            return sources.also { sourceSnapshot = it }
         }
     }
 
@@ -170,37 +173,33 @@ class HomeViewModel @Inject constructor(
     fun selectDaily(selection: DailySelection) {
         viewModelScope.launch {
             settings.update { it.copy(dailyRecommendations = selection) }
+            ensureActive()
             checkDaily()
         }
     }
 
-    private suspend fun dailySettings(installed: Set<String>): AppSettings {
-        val prefs = settings.current()
-        val saved = prefs.dailyRecommendations
-        val valid = saved.sources.filter { it in installed }
-        if (valid == saved.sources) return prefs
-
-        // An empty selection means all installed sources. Preserve a newer edit made during refresh.
-        settings.update { current ->
-            if (current.dailyRecommendations == saved) current.copy(dailyRecommendations = saved.copy(sources = valid))
-            else current
-        }
-        return settings.current()
-    }
-
     /** Serialize only the signature check. A same-day resume cannot displace a pending shuffle. */
-    internal fun checkDaily(changeBatch: Boolean = false, day: LocalDate = LocalDate.now()): Job =
+    internal fun checkDaily(
+        changeBatch: Boolean = false,
+        day: LocalDate = LocalDate.now(),
+        settledDisabled: Set<String>? = null,
+    ): Job =
         viewModelScope.launch {
             val job = coroutineContext.job
+            // A new menu session may open before the last dismissal finishes loading metadata.
+            fun deferUntilClose() = settledDisabled == null && sourceMenu.active
             while (true) {
                 val (feed, previous, snapshot) = checkLocal {
-                    val installed = syncSources()
-                    val sources = installed.sources
-                    val prefs = dailySettings(installed.names.keys)
+                    if (deferUntilClose()) return@launch
+                    val sources = syncSources()
+                    // A manager snapshot can be partial. Never normalize stored preferences against it.
+                    val prefs = settings.current()
+                    val disabled = settledDisabled ?: sourceMenu.readDisabled()
+                    if (deferUntilClose()) return@launch
                     val language = effectiveLanguage(prefs.language)
                     val names = sources.associate { it.key to it.translate(it.name, language) }
                     val selection = prefs.dailyRecommendations
-                    val feed = withContext(Dispatchers.IO) { dailyFeed(sources, prefs, day) }
+                    val feed = withContext(Dispatchers.IO) { dailyFeed(sources, prefs, day, disabled) }
                     val current = state.value
                     val same = feedKey == feed.cacheKey && selection == current.dailySelection &&
                         blockedWords == prefs.blockedWords && names == current.dailySources
@@ -208,8 +207,14 @@ class HomeViewModel @Inject constructor(
                         DailyLabels(sources, language)
                     }
                     ensureActive()
+                    if (deferUntilClose()) return@launch
                     if (manager.all() != sources) continue
-                    if (!changeBatch && same && dailyJob?.isCancelled != true) return@launch
+                    // Keep the card underneath the menu still until the last write has settled.
+                    val noneEnabled = names.isNotEmpty() && names.keys.all { it in disabled }
+                    if (!changeBatch && same && dailyJob?.isCancelled != true) {
+                        _state.update { it.copy(installedSources = names, allSourcesDisabled = noneEnabled) }
+                        return@launch
+                    }
 
                     if (dailyJob !== job) dailyJob?.cancel()
                     dailyJob = job
@@ -218,24 +223,25 @@ class HomeViewModel @Inject constructor(
                     val previous = if (same) current.daily else emptyList()
                     _state.update {
                         it.copy(
-                            dailySources = names, sourceNames = names.values.toList(), dailyLabels = labels,
+                            installedSources = names, allSourcesDisabled = noneEnabled,
+                            dailySources = names, dailyLabels = labels,
                             dailyTags = labels?.tags.orEmpty(), dailySelection = selection,
-                            dailyLoading = selection.enabled, daily = previous,
+                            dailyLoading = feed.sources.isNotEmpty(), daily = previous,
                         )
                     }
-                    Triple(feed, previous, installed)
+                    Triple(feed, previous, sources)
                 } ?: run {
                     // A failed metadata check must not hide installed sources or finish another request.
                     if (dailyJob?.isActive != true || dailyJob === job) {
-                        val names = manager.all().map { it.name }
+                        val names = manager.all().associate { it.key to it.name }
                         _state.update {
-                            it.copy(sourceNames = names, sourcesReady = true, dailyCacheChecked = true, dailyLoading = false)
+                            it.copy(installedSources = names, sourcesReady = true, dailyCacheChecked = true, dailyLoading = false)
                         }
                     }
                     return@launch
                 }
 
-                fun currentSources() = snapshot === sourceSnapshot && manager.all() == snapshot.sources
+                fun currentSources() = snapshot === sourceSnapshot && manager.all() == snapshot
                 val books = try {
                     recommendations.load(feed, previous) {
                         if (!state.value.dailyCacheChecked) withContext(Dispatchers.Main.immediate) {
@@ -248,6 +254,7 @@ class HomeViewModel @Inject constructor(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
+                    ensureActive()
                     previous
                 }
                 ensureActive()

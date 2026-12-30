@@ -158,6 +158,23 @@ func (w webPush) send(ctx context.Context, ep endpoint, body []byte, ttl int, ke
 	if t.key != nil {
 		req.Header.Set("Content-Encoding", "aes128gcm")
 	}
+	client := w.pinnedClient(t)
+	// Do not expose subscription URLs through transport errors.
+	res, err := client.Do(req)
+	if err != nil {
+		return errPushDelivery
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		return errPushDelivery
+	}
+	if _, err := readLimit(res.Body, 16<<10); err != nil {
+		return errPushDelivery
+	}
+	return nil
+}
+
+func (w webPush) pinnedClient(t pushTarget) *http.Client {
 	port := t.url.Port()
 	if port == "" {
 		port = "443"
@@ -183,18 +200,5 @@ func (w webPush) send(ctx context.Context, ep endpoint, body []byte, ttl int, ke
 			return nil, errPushDelivery
 		},
 	}
-	client := http.Client{Transport: tr, CheckRedirect: noRedirect}
-	// Do not expose subscription URLs through transport errors.
-	res, err := client.Do(req)
-	if err != nil {
-		return errPushDelivery
-	}
-	defer res.Body.Close()
-	if res.StatusCode/100 != 2 {
-		return errPushDelivery
-	}
-	if _, err := readLimit(res.Body, 16<<10); err != nil {
-		return errPushDelivery
-	}
-	return nil
+	return &http.Client{Transport: tr, CheckRedirect: noRedirect}
 }

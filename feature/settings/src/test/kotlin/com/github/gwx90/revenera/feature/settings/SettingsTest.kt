@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.feature.settings
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -13,6 +14,18 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+internal fun assertCustomizeHomeAction(nodes: List<SemanticsNode>, calls: () -> Int) {
+    fun row(title: String) = nodes.single { node ->
+        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == title } == true
+    }
+    val action = row("自定义首页")
+    assertTrue(action.config[SemanticsProperties.Text].any { it.text == "调整首页模块顺序与显示" })
+    assertTrue(action.boundsInRoot.bottom <= row("应用图标").boundsInRoot.top)
+    val before = calls()
+    assertTrue(action.config[SemanticsActions.OnClick].action!!.invoke())
+    assertEquals(before + 1, calls())
+}
 
 // Both the visible card and the badge are measured in the same mdpi window.
 internal fun assertSectionAlignment(nodes: List<SemanticsNode>): Float {
@@ -40,6 +53,7 @@ class SettingsTest {
         assertEquals(8, Section.entries.size)
         assertEquals(70, fields.size)
         assertEquals(AppSettingsKeys.ALL.toSet(), fields.toSet())
+        assertTrue(setOf("homeLayout", "disabledComicSources").intersect(syncChoices.keys).isEmpty())
         val defaults = AppSettings()
         assertEquals(fields.toSet(), defaults.values().keys)
         assertEquals(defaults, defaults.patch(defaults.values()))

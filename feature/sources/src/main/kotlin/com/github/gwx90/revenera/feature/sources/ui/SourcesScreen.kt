@@ -2,7 +2,6 @@
 
 package com.github.gwx90.revenera.feature.sources.ui
 
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +54,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,8 +77,6 @@ import com.github.gwx90.revenera.core.designsystem.ReVeneraWavyProgressIndicator
 import com.github.gwx90.revenera.feature.sources.R
 import com.github.gwx90.revenera.feature.sources.data.BuiltInCatalog
 import java.net.URI
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /** Comic source store: catalog selection, local import and the installed source list. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,23 +101,9 @@ fun SourcesRoute(
     var address by rememberSaveable { mutableStateOf("") }
     var scriptUrl by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
-            val text = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()
-            val name = runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            }.getOrNull() ?: "source.js"
-            if (text.isNullOrBlank()) {
-                viewModel.importScript(name, "")
-            } else {
-                viewModel.importScript(name, text)
-            }
-        }
+        viewModel.importScript(context.contentResolver, uri)
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

@@ -37,11 +37,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -79,6 +79,9 @@ import com.github.gwx90.revenera.core.database.di.DatabaseModule
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.datastore.AppSettings
 import com.github.gwx90.revenera.core.datastore.AppearanceSettings
+import com.github.gwx90.revenera.core.designsystem.HomeEditActions
+import com.github.gwx90.revenera.core.designsystem.HomeEditBridge
+import com.github.gwx90.revenera.core.designsystem.LocalHomeEditBridge
 import com.github.gwx90.revenera.core.designsystem.LocalAnimatedVisibilityScope
 import com.github.gwx90.revenera.core.designsystem.LocalDockSearchShown
 import com.github.gwx90.revenera.core.designsystem.LocalFloatingDockInset
@@ -446,9 +449,16 @@ class BrowseNavHostTest {
             assertTrue(root.node("分类").config[SemanticsProperties.Selected])
             assertEquals(MainTabRoute(0), nav.currentBackStackEntry!!.toRoute<MainTabRoute>())
             val tab = nav.currentBackStackEntry
-            root.touch(root.node("搜索").boundsInRoot.center)
+            val searchBounds = root.node("搜索").boundsInRoot
+            val density = activity.resources.displayMetrics.density
+            assertEquals(64f * density, searchBounds.width, 1f)
+            assertEquals(searchBounds.width, searchBounds.height, 1f)
+            root.touch(searchBounds.center)
             root.frames(60)
             val search = nav.currentBackStackEntry
+            val origin = checkNotNull(search).savedStateHandle.get<android.graphics.RectF>("flowerOrigin")!!
+            assertEquals(searchBounds.left, origin.left, 1f)
+            assertEquals(searchBounds.width, origin.width(), 1f)
             assertTrue(nav.currentDestination!!.hasRoute<SearchRoute>())
             val title = root.node("搜索漫画").boundsInRoot
             val view = root as View
@@ -490,11 +500,13 @@ class BrowseNavHostTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun connectedDockMorphsOnPressAndOnlyTapsSwitchTabsInBothDirections() {
+    fun sharedDockMarksOnlyTheIconAndOnlyTapsSwitchTabsInBothDirections() {
         ShadowChoreographer.setPaused(true)
         for (direction in LayoutDirection.entries) {
             Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
                 val selected = mutableListOf<MainTab>()
+                var accept = true
+                var tab by mutableStateOf(MainTab.HOME)
                 var ticks = 0
                 val feedback = object : ReVeneraHaptics {
                     override fun select() { ticks++ }
@@ -503,8 +515,10 @@ class BrowseNavHostTest {
                 }
                 host.get().setContent {
                     CompositionLocalProvider(LocalLayoutDirection provides direction, LocalReVeneraHaptics provides feedback) {
-                        var tab by remember { mutableStateOf(MainTab.HOME) }
-                        CompactNavigationBar(tab, true, true, { selected += it; tab = it }, { error("Search") })
+                        CompactNavigationBar(tab, true, true, {
+                            selected += it
+                            if (accept) tab = it
+                        }, { error("Search") })
                     }
                 }
                 val root = host.get().root
@@ -520,7 +534,8 @@ class BrowseNavHostTest {
                     return pixels.getPixel(at.x.toInt(), at.y.toInt())
                 }
                 fun fill(at: Offset) = sample(at.copy(y = at.y - 20 * density))
-                val pill = fill(start)
+                val markerOffset = (if (direction == LayoutDirection.Ltr) -16f else 16f) * density
+                val pill = fill(start.copy(x = start.x + markerOffset))
                 val button = fill(end)
                 val bounds = root.node("分类").boundsInRoot
                 val sign = if (direction == LayoutDirection.Ltr) 1f else -1f
@@ -529,7 +544,9 @@ class BrowseNavHostTest {
                 val tray = sample(Offset(inner - sign * 2 * density, end.y))
                 val outer = Offset(inner + sign * (bounds.width - 7 * density), bounds.top + 7 * density)
                 assertEquals(tray, sample(outer))
-                assertTrue(pill != button && button != tray)
+                assertTrue(pill != tray)
+                assertEquals(tray, button)
+                assertEquals(tray, fill(start.copy(x = start.x - markerOffset)))
                 assertEquals(button, sample(corner))
                 root.touch(start, end, cancel = true)
                 root.touch(root.node("收藏").boundsInRoot.center, end)
@@ -540,7 +557,7 @@ class BrowseNavHostTest {
                 root.touch(end) {
                     root.frames(16)
                     assertTrue(selected.isEmpty())
-                    // The inner corner rounds away from this pixel. Ripple must stay inside.
+                    // Press feedback stays round, even without a separate item background.
                     assertEquals(tray, sample(corner))
                     assertEquals(tray, sample(outer))
                 }
@@ -550,7 +567,7 @@ class BrowseNavHostTest {
                 val active = root.node("分类")
                 assertTrue(active.config[SemanticsProperties.Selected])
                 assertTrue(active.boundsInRoot.width > bounds.width)
-                assertEquals(pill, fill(active.boundsInRoot.center))
+                assertEquals(pill, sample(active.boundsInRoot.center + Offset(markerOffset, -15f * density)))
                 val label = root.semanticsOwner.getAllSemanticsNodes(false).single {
                     it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "分类"
                 }
@@ -561,7 +578,163 @@ class BrowseNavHostTest {
                 root.touch(root.node("首页").boundsInRoot.center)
                 assertEquals(listOf(MainTab.CATEGORIES, MainTab.HOME), selected)
                 assertEquals(2, ticks)
+                accept = false
+                root.touch(root.node("收藏").boundsInRoot.center)
+                assertEquals(MainTab.HOME, tab)
+                assertEquals(2, ticks)
+                tab = MainTab.FAVORITES
+                root.frames(3)
+                assertEquals("A later programmatic change must not inherit an ignored tap", 2, ticks)
             }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w400dp-h800dp-port-mdpi")
+    fun dockInterruptsFromTheVisibleOutlineAndSnapsWhenMotionIsReduced() {
+        ShadowChoreographer.setPaused(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            var selected by mutableStateOf(MainTab.HOME)
+            var reduce by mutableStateOf(false)
+            var tint = 0
+            host.get().setContent {
+                CompositionLocalProvider(LocalReduceMotion provides reduce) {
+                    tint = MaterialTheme.colorScheme.tertiary.toArgb()
+                    CompactNavigationBar(selected, true, true, { selected = it }, {})
+                }
+            }
+            val root = host.get().root
+            val view = root as View
+            val pixels = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(pixels)
+            fun mark(): List<Int> {
+                view.draw(canvas)
+                return (0 until 72).flatMap { y ->
+                    (0 until view.width - 80).filter { pixels.getPixel(it, y) == tint }.map { it + y * view.width }
+                }
+            }
+            fun center() = mark().map { it % view.width }.average()
+            fun tap(tab: MainTab) {
+                assertTrue(root.node(tab.title).config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(tab, selected)
+            }
+            val home = center()
+            tap(MainTab.CATEGORIES)
+            root.frames(5)
+            val mid = center()
+            assertTrue("indicator never left home", mid > home + 2)
+            tap(MainTab.FAVORITES)
+            root.frames(1)
+            assertTrue("interruption reset the marker", center() > home + 2)
+            tap(MainTab.EXPLORE)
+            root.frames(40)
+            val explore = center()
+            assertTrue(root.node("发现").config[SemanticsProperties.Selected])
+            reduce = true
+            root.frames(2)
+            val shapes = MainTab.compactTabs.map { tab ->
+                tap(tab)
+                root.frames(2)
+                val frame = mark()
+                val left = frame.minOf { it % view.width }
+                val right = frame.maxOf { it % view.width }
+                assertTrue("$tab marker from $left to $right", right - left + 1 in 44..49)
+                assertEquals(root.node(tab.title).boundsInRoot.center.x - 16f, (left + right) / 2f, 2f)
+                if (tab == MainTab.EXPLORE) assertEquals(explore, center(), 1.0)
+                // Compare the outer profiles alone, excluding the different icon cutouts.
+                frame.groupBy { it / view.width }.map { (_, row) -> row.last() - row.first() }
+            }
+            assertEquals(4, shapes.distinct().size)
+        }
+    }
+
+    @Test
+    fun homeEditRequestsAreConsumedOnceAndActionsReplaceEveryNavigationMode() {
+        ShadowChoreographer.setPaused(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            val activity = host.get()
+            var width by mutableStateOf(400.dp)
+            var floating by mutableStateOf(true)
+            val window = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerDpSize get() = DpSize(width, 800.dp)
+            }
+            var bridge: HomeEditBridge? = null
+            lateinit var nav: NavHostController
+            activity.setContent {
+                nav = rememberNavController()
+                NavHost(nav, startDestination = MainTabRoute(2)) {
+                    composable<MainTabRoute> { entry ->
+                        CompositionLocalProvider(LocalWindowInfo provides window) {
+                            MainTabs(nav, entry, floating, true) { tab, _ ->
+                                val local = LocalHomeEditBridge.current
+                                if (tab != MainTab.HOME) assertNull(local)
+                                if (tab == MainTab.HOME) SideEffect { bridge = local }
+                                Text("当前${tab.title}")
+                            }
+                        }
+                    }
+                    composable<SettingsRoute> { Text("设置入口") }
+                }
+            }
+            val root = activity.root
+            val home = nav.currentBackStackEntry
+            root.node("当前发现")
+            nav.navigate(SettingsRoute)
+            root.frames(40)
+            nav.customizeHome(checkNotNull(nav.currentBackStackEntry))
+            root.frames(40)
+            assertSame(home, nav.currentBackStackEntry)
+            root.node("当前首页")
+            val old = checkNotNull(bridge)
+            val id = checkNotNull(old.requestId)
+            old.consume(id + 1)
+            root.frames(2)
+            assertEquals(id, bridge?.requestId)
+            old.consume(id)
+            root.frames(3)
+            assertNull(checkNotNull(bridge).requestId)
+            val events = mutableListOf<String>()
+            val actions = HomeEditActions(true, false, { events += "reset" }, { events += "add" },
+                { events += "done" }, { events += "cancel" })
+            fun click(title: String) = assertTrue(root.node(title).config[SemanticsActions.OnClick].action!!.invoke())
+            for ((size, docked) in listOf(400.dp to true, 400.dp to false, 840.dp to false)) {
+                width = size
+                floating = docked
+                root.frames(5)
+                val owner = checkNotNull(bridge)
+                assertNull(owner.requestId)
+                owner.publish(actions)
+                root.frames(4)
+                assertFalse(root.semanticsOwner.getAllSemanticsNodes(true).any { SemanticsProperties.Selected in it.config })
+                events.clear()
+                click("恢复默认")
+                click("添加模块")
+                click("完成")
+                owner.publish(actions.copy(saving = true))
+                root.frames(4)
+                assertTrue(SemanticsProperties.Disabled in root.node("完成").config)
+                activity.onBackPressedDispatcher.onBackPressed()
+                assertEquals(listOf("reset", "add", "done"), events)
+                owner.publish(actions.copy(canAdd = false))
+                root.frames(4)
+                assertTrue(SemanticsProperties.Disabled in root.node("添加模块").config)
+                activity.onBackPressedDispatcher.onBackPressed()
+                assertEquals("cancel", events.last())
+                owner.publish(null)
+                root.frames(4)
+                assertTrue(root.node("首页", true).config[SemanticsProperties.Selected])
+            }
+            click("发现")
+            root.frames(40)
+            old.publish(actions)
+            root.frames(4)
+            root.node("当前发现")
+            click("首页")
+            root.frames(40)
+            assertNull(checkNotNull(bridge).requestId)
+            assertTrue(root.node("首页", true).config[SemanticsProperties.Selected])
         }
     }
 
@@ -713,7 +886,10 @@ class BrowseNavHostTest {
             val body = root.node("正文").boundsInRoot
             assertEquals(view.height.toFloat(), body.bottom, 1f)
             assertEquals(30f, body.left, 1f)
-            assertEquals(body.left + 16 * density, root.node("首页").boundsInRoot.left, 1f)
+            // Cutout leaves 290dp. Reserve four 48dp targets plus 64dp search and 8dp gap first.
+            val left = root.node("首页").boundsInRoot.left
+            assertEquals(body.left + (body.width - (4 * 48 + 64 + 8) * density) / 2, left, 1f)
+            assertEquals(48 * density, root.node("首页").boundsInRoot.width, 1f)
         }
     }
 
@@ -943,6 +1119,79 @@ class BrowseNavHostTest {
         application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
     )
     fun settingsFromRailReturnsDirectlyToThePreviousScreen() = checkSettingsNavigation(wide = true)
+
+    @Test
+    @Config(
+        sdk = [34], qualifiers = "w412dp-h900dp",
+        application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
+    )
+    fun customizeHomeFromAppearanceSection() = checkCustomizeHome(wide = false)
+
+    @Test
+    @Config(
+        sdk = [34], qualifiers = "w1024dp-h900dp",
+        application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
+    )
+    fun customizeHomeFromAppearancePaneSwitchesTabs() = checkCustomizeHome(wide = true)
+
+    private fun checkCustomizeHome(wide: Boolean) {
+        val delivered = mutableListOf<Long>()
+        lateinit var saved: Bundle
+        // Use the home slot to observe and acknowledge the same request the editor receives.
+        withHomeShell(badge = {
+            val bridge = LocalHomeEditBridge.current
+            LaunchedEffect(bridge?.requestId) {
+                bridge?.requestId?.let { id ->
+                    delivered += id
+                    bridge.consume(id)
+                }
+            }
+        }) { nav ->
+            val root = checkNotNull(nav.currentBackStackEntry)
+            val handle = root.savedStateHandle
+            if (wide) {
+                tapAndSettle(node("发现", rail = true))
+                assertTrue(node("发现", rail = true).config[SemanticsProperties.Selected])
+            }
+            tapAndSettle(node("设置", rail = wide))
+            val settings = checkNotNull(nav.currentBackStackEntry)
+            assertTrue(settings.destination.hasRoute<SettingsRoute>())
+            tapAndSettle(node("外观"))
+            if (wide) {
+                assertSame(settings, nav.currentBackStackEntry)
+            } else {
+                assertEquals(SettingsSectionRoute("appearance"), nav.currentBackStackEntry!!.toRoute<SettingsSectionRoute>())
+            }
+            val customize = checkNotNull(node("自定义首页").config[SemanticsActions.OnClick].action)
+            assertTrue(customize())
+            assertSame(root, nav.currentBackStackEntry)
+            assertTrue(root.destination.hasRoute<MainTabRoute>())
+            assertNull(nav.previousBackStackEntry)
+            val id = checkNotNull(handle.get<Long>("customizeHome"))
+            assertTrue(id > 0)
+            // A second click from the exiting settings composition cannot create a new request.
+            customize()
+            assertEquals(id, handle.get<Long>("customizeHome"))
+            frames(60)
+            // Only active HOME receives the bridge. The editor replaces the selected tab when mounted.
+            assertEquals(listOf(id), delivered)
+            val nodes = semanticsOwner.getAllSemanticsNodes(true)
+            assertTrue(nodes.any { it.hasLabel(MainTab.HOME.title) && it.config.getOrNull(SemanticsProperties.Selected) == true } ||
+                nodes.any { it.hasLabel("添加模块") && SemanticsActions.OnClick in it.config })
+            assertNull(handle.get<Long>("customizeHome"))
+            saved = checkNotNull(nav.saveState())
+        }
+        // Rebuild the stack at the opposite width, without retaining the old ViewModelStore.
+        RuntimeEnvironment.setQualifiers(if (wide) "+w412dp-h900dp-port" else "+w900dp-h412dp-land")
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            val nav = navigation(host.get(), saved)
+            val handle = checkNotNull(nav.currentBackStackEntry).savedStateHandle
+            assertNull(handle.get<Long>("customizeHome"))
+            nav.navigate(SettingsRoute)
+            nav.customizeHome(checkNotNull(nav.currentBackStackEntry))
+            assertTrue(checkNotNull(handle.get<Long>("customizeHome")) > delivered.single())
+        }
+    }
 
     @Test
     @Config(
@@ -1395,13 +1644,12 @@ class BrowseNavHostTest {
             val batch = awaitFrame("加载推荐批次") {
                 vm.state.value.takeIf { it.dailyBatch > 0 && !it.dailyLoading }?.dailyBatch
             }
-            node("1/3")
+            assertEquals("feed" to "id0", vm.state.value.selectedDailyKey)
             val first = node("海报0").boundsInRoot
             val offset = Offset(first.width * .34f, 0f)
             touch(first.center + offset, first.center - offset)
             frames(48)
             assertEquals("feed" to "id1", vm.state.value.selectedDailyKey)
-            node("2/3")
             val poster = node("海报1")
             val art = semanticsOwner.getAllSemanticsNodes(false).single {
                 it.config.getOrNull(SemanticsProperties.TestTag) == "daily.cover"
@@ -1514,7 +1762,9 @@ class BrowseNavHostTest {
             ordinaryReturn()
             assertEquals(batch, vm.state.value.dailyBatch)
             assertEquals("feed" to "id1", vm.state.value.selectedDailyKey)
-            node("2/3")
+            assertEquals(1, semanticsOwner.getAllSemanticsNodes(false).count {
+                it.config.getOrNull(SemanticsProperties.TestTag) == "daily.cover"
+            })
             assertEquals("打开详情", node("海报1").config[SemanticsActions.OnClick].label)
         }
     }
@@ -1777,6 +2027,7 @@ class BrowseNavHostTest {
         activity.setContent {
             NavHost(nav, startDestination = MainTabRoute(0)) {
                 composable<MainTabRoute> { home(nav) }
+                composable<SettingsRoute> {}
                 composable<FollowRoute> {}
                 composable<ComicDetailsRoute> {}
                 composable<CategoryComicsRoute> {}

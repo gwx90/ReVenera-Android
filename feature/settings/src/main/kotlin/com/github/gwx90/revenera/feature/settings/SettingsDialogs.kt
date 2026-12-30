@@ -99,13 +99,16 @@ private fun OrderedSelection(
         else -> sources.names
     }
     val ordered = key in listOf("explore_pages", "categories", "favorites")
-    var selected by remember {
-        mutableStateOf(when (value) {
+    // A null draft follows the first page of each source, including sources loaded later.
+    var draft by remember(key, value) {
+        mutableStateOf<List<String>?>(when (value) {
             JsonNull -> emptyList()
-            is JsonArray -> value.map { it.jsonPrimitive.content }.filter { it != "#none" }.distinct()
+            is JsonArray -> if (key == "explore_pages" && value.isEmpty()) null
+                else value.map { it.jsonPrimitive.content }.filter { it != "#none" }.distinct()
             else -> value.jsonPrimitive.content.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         })
     }
+    val selected = draft ?: entries.keys.distinctBy { it.substringBeforeLast('#') }
     AlertDialog(onDismissRequest = close, title = { Text(fieldLabels.getValue(key)) },
         text = {
             LazyColumn {
@@ -123,13 +126,13 @@ private fun OrderedSelection(
                     val index = selected.indexOf(id)
                     ReVeneraListItem(
                         position, ids.size, selected = index >= 0,
-                        onClick = { selected = if (index == -1) selected + id else selected - id },
+                        onClick = { draft = if (index == -1) selected + id else selected - id },
                         leading = { Checkbox(index >= 0, null) },
                         trailing = if (!ordered || index <= 0) null else {
                             {
                                 TextButton(shapes = ButtonDefaults.shapes(), onClick = {
                                     haptics.select()
-                                    selected = selected.toMutableList().apply { add(index - 1, removeAt(index)) }
+                                    draft = selected.toMutableList().apply { add(index - 1, removeAt(index)) }
                                 }) { Text("上移") }
                             }
                         },
@@ -137,7 +140,10 @@ private fun OrderedSelection(
                 }
             }
         },
-        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); save(selectedIds(key, selected, false)) }) { Text("保存") } },
+        confirmButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = {
+            haptics.tap()
+            save(selectedIds(key, draft.orEmpty(), useDefault = draft == null))
+        }) { Text("保存") } },
         dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); close() }) { Text("取消") } })
 }
 
@@ -151,7 +157,10 @@ private fun DailyDialog(value: JsonObject, sources: Map<String, String>, close: 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ToggleRow("启用每日推荐", enabled) { enabled = it }
-                Text("未选源时使用全部漫画源", style = MaterialTheme.typography.bodySmall)
+                TextButton(shapes = ButtonDefaults.shapes(), enabled = selected.isNotEmpty(), onClick = {
+                    haptics.tap()
+                    selected = emptyList()
+                }) { Text("使用全部漫画源") }
                 sources.entries.forEachIndexed { index, (id, label) ->
                     ToggleRow(label, id in selected, index = index, count = sources.size) {
                         selected = if (it) selected + id else selected - id

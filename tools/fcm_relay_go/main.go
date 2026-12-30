@@ -167,7 +167,7 @@ func run(ctx context.Context, args []string) error {
 	default:
 		return errInvalid
 	}
-	r := &relay{web: webPush{PlainHost: os.Getenv("RELAY_PLAIN_HOST")}, wake: make(chan struct{}, 1)}
+	r := &relay{trustedDir: os.Getenv("RELAY_TRUSTED_DIR"), socket: os.Getenv("RELAY_SANDBOX_SOCKET"), web: webPush{PlainHost: os.Getenv("RELAY_PLAIN_HOST")}, wake: make(chan struct{}, 1)}
 	project := ""
 	configDir := dir
 	if d := os.Getenv("RELAY_FCM_DIR"); d != "" {
@@ -207,6 +207,15 @@ func run(ctx context.Context, args []string) error {
 
 func main() {
 	syscall.Umask(0077)
+	if len(os.Args) == 2 && os.Args[1] == "--sandbox" {
+		os.Exit(sandboxMain())
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--sandbox-server" {
+		if serveSandbox(os.Getenv("RELAY_SANDBOX_SOCKET")) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	if err := run(ctx, os.Args[1:]); err != nil && !errors.Is(err, context.Canceled) {

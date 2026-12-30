@@ -1,0 +1,5 @@
+<resources>
+    <string name="home_daily">每日推荐</string>
+    <string name="home_shortcuts">快捷入口</string>
+    <string name="home_continue_reading">继续阅读</string>
+</resources>

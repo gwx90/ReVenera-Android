@@ -41,6 +41,17 @@ import org.junit.Test
 
 class ComicMappingTest {
     @Test
+    fun legacyReadMarkFollowsOnlyTheSavedIdAfterInsertion() {
+        val items = chapterItems(ComicMapping.chapters(linkedMapOf("a" to "A", "c" to "C", "b" to "B"))!!, null)
+        val row = HistoryRecord("series", "Title", "", 1L, ep = 2, eid = "b", readEpisodes = setOf("1", "2"))
+        fun read(history: HistoryRecord) = items.filter { it.isRead(history) }.map { it.id }
+        assertEquals(listOf("a", "b"), read(row))
+        assertEquals(listOf("a"), read(row.copy(eid = "removed")))
+        assertEquals(listOf("a", "c"), read(row.copy(eid = null)))
+        assertEquals(listOf("a"), read(row.copy(readEpisodes = setOf("1"))))
+    }
+
+    @Test
     fun continueAndThumbnailFollowTheSavedChapterAfterInsertion() {
         val chapters = linkedMapOf("a" to "Spring", "c" to "NewLeaves", "b" to "Summer")
         val book = ComicMapping.details(mapOf("chapters" to chapters), "demo", "series")
@@ -61,6 +72,21 @@ class ComicMappingTest {
             ),
             opened,
         )
+    }
+
+    @Test
+    fun repeatedLegacyIdStaysInItsGroupAfterInsertion() {
+        val groups = linkedMapOf(
+            "A" to linkedMapOf("b" to "Other"),
+            "B" to linkedMapOf("c" to "New", "b" to "Read"),
+        )
+        val book = ComicMapping.details(mapOf("chapters" to groups), "demo", "series")
+        val chapters = checkNotNull(book.chapters)
+        val row = HistoryRecord("series", "Title", "", 1L, eid = "b", chapterGroup = 2, readEpisodes = setOf("2-1"))
+        val items = chapterItems(chapters, 0) + chapterItems(chapters, 1)
+        assertEquals("Read", items.single { it.isRead(row) }.title)
+        assertEquals("Read", items.single { it.isCurrent(row) }.title)
+        assertEquals(ReadingPoint(2, 1, 2), ComicDetailsUiState(details = book, history = row).readingPoint)
     }
 
     @Test

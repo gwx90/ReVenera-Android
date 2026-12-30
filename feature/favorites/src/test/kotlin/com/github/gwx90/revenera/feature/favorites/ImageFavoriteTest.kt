@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.common.text.EhTagTranslator
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
+import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.model.ImageFavoriteComic
 import com.github.gwx90.revenera.core.model.ImageFavoriteItem
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,39 @@ class ImageFavoriteTest {
         comic.copy(sourceKey = "two", updatedAtEpochMs = 90),
         listOf(page.copy(sourceKey = "two", epMaxPage = 3)),
     )
+
+    @Test fun reorderedPagesShareOneManualCoverAndOneChapterTotal() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), ReVeneraDatabase::class.java)
+            .allowMainThreadQueries().build()
+        try {
+            val store = ImageFavoriteStore(db.imageFavoriteDao())
+            val original = page.copy(eid = "b", ep = 2)
+            val manual = original.copy(page = 1, imageKey = "manual")
+            store.add(comic, manual)
+            store.add(comic, original)
+            store.add(comic, original.copy(ep = 3, page = 3), "auto")
+            val group = store.groups.first().single()
+            assertEquals(3, group.pages.size)
+            assertEquals(manual, group.pages.single { it.page == 1 })
+            assertEquals(10, group.total)
+            val dao = db.imageFavoriteDao()
+            assertEquals(3, dao.allItems().size)
+
+            // A restored backup can already contain both positions.
+            dao.upsertItem(original.copy(ep = 3, imageKey = "duplicate").toEntity())
+            val restored = store.groups.first().single()
+            assertEquals(3, restored.pages.size)
+            assertEquals(3, imageBars(listOf(restored), ImageMetric.Comic).single().count)
+            val snapshot = restored.pages.single { it.page == 2 }
+            val renewed = original.copy(ep = 4, imageKey = "renewed")
+            store.add(comic, renewed)
+            store.remove(listOf(snapshot))
+            assertEquals(3, dao.allItems().size)
+            assertEquals(renewed, store.groups.first().single().pages.single { it.page == 2 })
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun compoundFiltersAndRatiosRespectEpisodeTotalsAndPendingRemoval() {

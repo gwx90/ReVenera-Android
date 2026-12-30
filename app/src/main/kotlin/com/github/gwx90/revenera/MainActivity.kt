@@ -2,12 +2,14 @@ package com.github.gwx90.revenera
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color.TRANSPARENT
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -120,7 +122,8 @@ class MainActivity : ComponentActivity() {
         privacy = PrivacyController(this, appSettingsStore.settings)
         appIconController.attach(this)
         val pending = pendingRoutes(savedInstanceState)
-        enableEdgeToEdge()
+        val transparentBars = SystemBarStyle.auto(TRANSPARENT, TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = transparentBars, navigationBarStyle = transparentBars)
         var committed = false
         window.decorView.holdSplashUntil { committed }
         setContent {
@@ -130,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 systemIsDark = isSystemInDarkTheme(),
             )
             SideEffect {
+                window.isNavigationBarContrastEnforced = false
                 val insetsController = WindowCompat.getInsetsController(window, window.decorView)
                 insetsController.isAppearanceLightStatusBars = !darkTheme
                 insetsController.isAppearanceLightNavigationBars = !darkTheme

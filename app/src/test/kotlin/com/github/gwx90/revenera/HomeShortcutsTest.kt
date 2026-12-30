@@ -5,17 +5,24 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,17 +31,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
 import androidx.lifecycle.lifecycleScope
 import com.github.gwx90.revenera.core.designsystem.ContinueReadingBook
+import com.github.gwx90.revenera.core.designsystem.HomeBrandHeader
 import com.github.gwx90.revenera.core.designsystem.HomeLogoMark
+import com.github.gwx90.revenera.core.designsystem.HomeSourceItem
+import com.github.gwx90.revenera.core.designsystem.HomeSourceMenu
+import com.github.gwx90.revenera.core.designsystem.LocalDockSearchShown
 import com.github.gwx90.revenera.core.designsystem.LibraryEntry
 import com.github.gwx90.revenera.core.designsystem.LibraryStrip
 import com.github.gwx90.revenera.core.designsystem.LocalHomeLogoBadge
@@ -275,6 +293,258 @@ class HomeShortcutsTest {
             assertTrue(source[SemanticsActions.OnLongClick].action!!.invoke())
             advance(80)
             assertEquals(listOf("long"), events)
+        }
+    }
+
+    @Test
+    fun brandKeepsTheBadgeUnlockAndOnlyOneSearchAndReservesTheEntireCapsule() {
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            val docked = mutableStateOf(false)
+            val secret = mutableStateOf(true)
+            val events = mutableListOf<String>()
+            host.get().setContent {
+                CompositionLocalProvider(
+                    LocalDockSearchShown provides docked.value,
+                    LocalHomeLogoBadge provides { Text("原徽标", Modifier.fillMaxSize()) },
+                ) {
+                    Column {
+                        HomeBrandHeader(
+                            false, { events += "toggle" }, {}, { events += "settings" }, { events += "search" },
+                            if (secret.value) ({ events += "egg" }) else null,
+                        ) {
+                            HomeSourceMenu(emptyList(), false, { events += "open" }, { _, _ -> }, {})
+                        }
+                        Text("推荐")
+                    }
+                }
+            }
+            pump(6)
+            val root = host.get().window.decorView.allViews.filterIsInstance<RootForTest>().single()
+            fun tap(name: String) = assertTrue(root.named(name).config[SemanticsActions.OnClick].action!!.invoke())
+            val density = host.get().resources.displayMetrics.density
+            val badge = root.semanticsOwner.getAllSemanticsNodes(false).single {
+                it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "原徽标"
+            }
+            assertEquals(56 * density, badge.boundsInRoot.width, 1f)
+            tap("搜索")
+            tap("设置")
+            tap("切换至夜间")
+            repeat(8) { tap("ReVenera") }
+            assertEquals(listOf("search", "settings", "toggle", "egg"), events)
+            val anchor = root.named("漫画源").boundsInRoot
+            assertEquals(52 * density, anchor.height, 1f)
+            assertEquals(root.named("推荐").boundsInRoot.top, anchor.bottom, 1f)
+            assertTrue(root.named("暂无已安装漫画源").config[SemanticsProperties.Text].none { '/' in it.text })
+            root.tapAt(Offset(anchor.center.x, anchor.bottom - 2f))
+            assertEquals("open", events.last())
+            secret.value = false
+            docked.value = true
+            pump(4)
+            assertFalse(SemanticsActions.OnClick in root.named("ReVenera").config)
+            assertFalse(root.semanticsOwner.getAllSemanticsNodes(true).any {
+                "搜索" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            })
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun bookFanTracksOneTouchAcrossPopupHandoffAndMidFlightReversals() {
+        ShadowChoreographer.setPaused(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            val changes = mutableListOf<Boolean>()
+            val expanded = mutableStateOf(false)
+            host.get().setContent {
+                // Isolate the front book from the background, glyph and touch ripple.
+                MaterialTheme(colorScheme = lightColorScheme(tertiary = Color.Red, onTertiary = Color.Red)) {
+                    HomeSourceMenu(emptyList(), expanded.value, {
+                        changes += it
+                        expanded.value = it
+                    }, { _, _ -> }, {})
+                }
+            }
+            pump(5)
+            val root = host.get().window.decorView.allViews.filterIsInstance<RootForTest>().single()
+            val anchor = root.named("漫画源").boundsInRoot
+            val density = host.get().resources.displayMetrics.density
+            val size = anchor.height.toInt()
+            val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val pixels = IntArray(size * size)
+            fun bookX(): Float {
+                Snapshot.sendApplyNotifications()
+                image.eraseColor(0)
+                val canvas = Canvas(image)
+                canvas.translate(-anchor.left, -anchor.top)
+                for (owner in listOfNotNull(root, root.popup())) {
+                    owner.measureAndLayoutForTest()
+                    (owner as View).draw(canvas)
+                }
+                image.getPixels(pixels, 0, size, 0, 0, size, size)
+                var sum = 0
+                var count = 0
+                for ((i, pixel) in pixels.withIndex()) {
+                    if (android.graphics.Color.red(pixel) - android.graphics.Color.green(pixel) > 128) {
+                        sum += i % size
+                        count++
+                    }
+                }
+                assertTrue("Book disappeared at handoff", count > 0)
+                return sum.toFloat() / count / density
+            }
+            fun tapAndTrack(owner: RootForTest, frames: Int, opening: Boolean): Float {
+                val before = bookX()
+                val positions = mutableListOf(before)
+                owner.tapAt(anchor.center) { positions += bookX() }
+                repeat(frames) {
+                    pump(1)
+                    positions += bookX()
+                }
+                // Allow subpixel rasterization noise, but never a jump to full spread or back.
+                assertEquals(before, positions[1], .15f)
+                for ((a, b) in positions.zipWithNext()) {
+                    val step = if (opening) b - a else a - b
+                    assertTrue("Unexpected book motion: $positions", step in -0.15f..0.65f)
+                }
+                return positions.last()
+            }
+            val closed = bookX()
+            val open = tapAndTrack(root, 30, opening = true)
+            // BookFan translates the front cover by 2.57 units on a 56-unit canvas.
+            assertEquals(2.57f * 40f / 56f, open - closed, .2f)
+            val panel = checkNotNull(root.popup())
+            val closing = tapAndTrack(panel, 7, opening = false)
+            assertTrue(closing > closed && closing < open)
+            val reopening = tapAndTrack(panel, 10, opening = true)
+            assertTrue(reopening > closing && reopening < open)
+            assertEquals(closed, tapAndTrack(panel, 22, opening = false), .15f)
+            assertTrue(root.popup() == null)
+            assertEquals(listOf(true, false, true, false), changes)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun anchoredMenuReversesWithoutMovingThePageAndDismissesBeforeBackOrManage() {
+        ShadowChoreographer.setPaused(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            val expanded = mutableStateOf(false)
+            val reduce = mutableStateOf(false)
+            val items = mutableStateOf(List(15) { HomeSourceItem("id$it", "源$it", false) })
+            val toggles = mutableListOf<String>()
+            var leaks = 0
+            var managed = 0
+            lateinit var inputMode: InputModeManager
+            host.get().setContent {
+                inputMode = LocalInputModeManager.current
+                CompositionLocalProvider(LocalReduceMotion provides reduce.value, LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Column(Modifier.padding(horizontal = 20.dp)) {
+                        Spacer(Modifier.height(60.dp))
+                        HomeSourceMenu(items.value, expanded.value, { expanded.value = it }, { key, value ->
+                            toggles += key
+                            items.value = items.value.map { if (it.key == key) it.copy(enabled = value) else it }
+                        }, { managed++ }, updates = 2)
+                        Text("底层", Modifier.fillMaxSize().clickable { leaks++ })
+                    }
+                }
+            }
+            pump(5)
+            val root = host.get().window.decorView.allViews.filterIsInstance<RootForTest>().single()
+            fun click(owner: RootForTest, name: String) {
+                assertTrue(owner.named(name).config[SemanticsActions.OnClick].action!!.invoke())
+            }
+            val below = root.named("底层").boundsInRoot
+            val anchor = root.named("漫画源").boundsInRoot
+            root.named("选择漫画源")
+            root.named("0/15")
+            root.named("2 个更新")
+            click(root, "漫画源")
+            pump(8)
+            val panel = checkNotNull(root.popup())
+            click(panel, "漫画源")
+            pump(3)
+            assertFalse(expanded.value)
+            click(panel, "漫画源")
+            pump(32)
+            assertTrue(panel === root.popup())
+            assertEquals(below, root.named("底层").boundsInRoot)
+            panel.measureAndLayoutForTest()
+            val title = panel.named("漫画源").boundsInRoot
+            val manage = panel.named("管理漫画源").boundsInRoot
+            assertEquals(anchor, title)
+            assertTrue(manage.bottom - title.top <= (root as View).height * .45f + 1)
+            assertTrue("Missing list between $title and $manage", manage.top > title.bottom)
+            // Hit the checkbox end of the row in RTL. Only the row handles the gesture.
+            val first = panel.named("源0").boundsInRoot
+            panel.tapAt(Offset(first.left + 26f * root.resources.displayMetrics.density, first.center.y))
+            pump(4)
+            click(panel, "源1")
+            pump(4)
+            assertEquals(listOf("id0", "id1"), toggles)
+            assertEquals(ToggleableState.On, panel.named("源0").config[SemanticsProperties.ToggleableState])
+            panel.named("2/15")
+            assertTrue(expanded.value)
+            val list = panel.semanticsOwner.getAllSemanticsNodes(true).single {
+                SemanticsActions.ScrollToIndex in it.config
+            }
+            assertTrue(list.config[SemanticsActions.ScrollToIndex].action!!.invoke(14))
+            pump(8)
+            panel.measureAndLayoutForTest()
+            assertFalse(panel.named("源14").boundsInRoot.isEmpty)
+            assertEquals(title, panel.named("漫画源").boundsInRoot)
+            assertEquals(manage, panel.named("管理漫画源").boundsInRoot)
+            panel.tapAt(Offset(title.center.x, manage.bottom + 16f))
+            pump(22)
+            assertFalse(expanded.value)
+            assertTrue(root.popup() == null)
+            assertEquals(0, leaks)
+            reduce.value = true
+            click(root, "漫画源")
+            pump(5)
+            assertTrue(inputMode.requestInputMode(InputMode.Keyboard))
+            val win = (checkNotNull(root.popup()) as View).rootView
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                win.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_BACK))
+            }
+            pump(5)
+            assertFalse(expanded.value)
+            assertFalse(host.get().isFinishing)
+            assertTrue(root.popup() == null)
+            assertTrue(root.named("漫画源").config[SemanticsProperties.Focused])
+            items.value = emptyList()
+            click(root, "漫画源")
+            pump(5)
+            click(checkNotNull(root.popup()), "管理漫画源")
+            pump(5)
+            assertEquals(1, managed)
+            assertFalse(expanded.value)
+            assertTrue(root.popup() == null)
+        }
+    }
+
+    private fun RootForTest.popup() = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+        .filterIsInstance<RootForTest>().singleOrNull { it !== this }
+
+    private fun pump(frames: Int) = repeat(frames) {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+    }
+
+    private fun RootForTest.named(label: String) = semanticsOwner.getAllSemanticsNodes(true).firstOrNull {
+        label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() ||
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == label }
+    } ?: error("Missing $label")
+
+    private fun RootForTest.tapAt(point: Offset, onFrame: () -> Unit = {}) {
+        val down = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(down, down, action, point.x, point.y, 0)
+            assertTrue((this as View).dispatchTouchEvent(event))
+            event.recycle()
+            onFrame()
+        }
+        repeat(2) {
+            pump(1)
+            onFrame()
         }
     }
 

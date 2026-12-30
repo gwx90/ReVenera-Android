@@ -1,5 +1,43 @@
 package com.github.gwx90.revenera.core.model
 
+data class FollowCapabilities(
+    val builtIns: Set<String>,
+    val dynamicSourcesV1: Boolean,
+    val sourceRegistrationV1: Boolean = false,
+)
+
+/** Only normalized ids leave the device. Keep credentials out of toString. */
+class FollowSubscription(val ids: List<String>, val token: String = "")
+
+enum class FollowTestResult { SENT, UNAVAILABLE, RATE_LIMITED, UPSTREAM_FAILED }
+
+data class FollowScript(val key: String, val version: String, val scriptDigest: String)
+
+data class DynamicEntry(
+    val script: FollowScript,
+    val ids: List<String>,
+    val token: String? = null,
+    val cookie: String? = null,
+) {
+    override fun toString() = "DynamicEntry(key=${script.key}, count=${ids.size})"
+}
+
+data class DynamicResult(
+    val revision: Long,
+    val accepted: Set<String>,
+    val changes: Map<String, Map<String, Long>>,
+    val issues: Map<String, String>,
+)
+
+/** Source lifecycle events after a successful install, removal or sign-in. */
+interface FollowSourceRegistration {
+    suspend fun onSourceInstalled(sourceKey: String, isFreshInstall: Boolean = true) = Unit
+    suspend fun onSourceRemoved(sourceKey: String) = Unit
+    suspend fun onSourceAuthenticated(sourceKey: String) = Unit
+
+    object None : FollowSourceRegistration
+}
+
 /**
  * Follow-up notification adapters, mirrors `FollowSource` (5 sources).
  * The regexes are copied verbatim from the reference implementation.

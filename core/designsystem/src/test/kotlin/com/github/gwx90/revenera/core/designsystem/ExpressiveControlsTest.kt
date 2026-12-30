@@ -20,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExpressiveControlsTest {
@@ -27,20 +28,64 @@ class ExpressiveControlsTest {
     private val night = darkColorScheme(primary = Color.Cyan, surface = Color.Black)
 
     @Test
-    fun dockSharesTheAvailableWidthAndOnlySpendsRemainingPixelsOnGaps() {
+    fun dockReservesAnAlignedSearchAndKeepsTapTargetsAtFractionalDensities() {
         with(Density(1f)) {
-            assertEquals(DockWidths(12.dp, 4.dp, 56.dp, 55.dp, 32.dp), dockWidths(360, 4, true))
-            assertEquals(DockWidths(12.dp, 4.dp, 56.dp, 68.dp, 32.dp), dockWidths(412, 4, true))
-            assertEquals(DockWidths(12.dp, 4.dp, 0.dp, 71.dp, 32.dp), dockWidths(360, 4, false))
+            assertEquals(DockWidths(12.dp, 64.dp, 56.dp, 32.dp), dockWidths(360, 4, true))
+            assertEquals(DockWidths(12.dp, 64.dp, 69.dp, 32.dp), dockWidths(412, 4, true))
+            assertEquals(DockWidths(12.dp, 0.dp, 74.dp, 32.dp), dockWidths(360, 4, false))
         }
         with(Density(2.625f)) {
             val sizes = dockWidths(840, 5, true)
             assertEquals(0.dp, sizes.margin)
             assertEquals(0.dp, sizes.expansion)
-            assertEquals(126, sizes.search.roundToPx())
-            assertEquals(10, sizes.gap.roundToPx())
-            assertEquals(631, (sizes.button * 5).roundToPx())
+            assertEquals(167, sizes.search.roundToPx())
+            assertEquals(630, (sizes.button * 5).roundToPx())
         }
+    }
+
+    @Test
+    fun largeDockLabelsBorrowMarginBeforeShrinkingTapTargets() {
+        with(Density(1f, 2f)) {
+            // With full margins the four-tab dock would have only 24..38dp for the label.
+            for (width in 320..334) {
+                val sizes = dockWidths(width, 4, true)
+                assertTrue(sizes.button >= 48.dp)
+                assertEquals(40.dp, sizes.expansion)
+                assertEquals(64.dp, sizes.search)
+                assertEquals(((width - 312) / 2).dp, sizes.margin)
+                assertEquals(width.dp, sizes.margin * 2 + sizes.button * 4 + sizes.expansion + sizes.search + 16.dp)
+            }
+            assertEquals(DockWidths(12.dp, 64.dp, 54.dp, 40.dp), dockWidths(360, 4, true))
+            assertEquals(DockWidths(0.dp, 64.dp, 48.dp, 0.dp), dockWidths(320, 5, true))
+        }
+    }
+
+    @Test
+    fun sourceFanSharesTheSameOpeningAndClosingFrameAcrossAnchorAndPopup() {
+        var menu = 0f
+        val progress = { menu }
+        val anchor = { sourceFanSpread(false, progress) }
+        val popup = { sourceFanSpread(false, progress) }
+        for (fraction in listOf(0f, .25f, .7f, 1f, .8f, .4f, 0f)) {
+            menu = fraction
+            assertEquals(fraction, anchor(), 0f)
+            assertEquals(anchor(), popup(), 0f)
+        }
+    }
+
+    @Test
+    fun sourceFanFollowsLiveMenuProgressThroughReversalsWithoutRetainingThePeak() {
+        var menu = 0f
+        val draw = { sourceFanSpread(false) { menu } }
+        for (fraction in listOf(0f, .6f, .3f, .7f, 1f, .5f, .8f, 0f)) {
+            menu = fraction
+            assertEquals(fraction, draw(), 0f)
+        }
+    }
+
+    @Test
+    fun reducedMotionKeepsSourceFanStillWithoutReadingProgress() {
+        assertEquals(0f, sourceFanSpread(true) { error("Reduced motion read progress") }, 0f)
     }
 
     @Test

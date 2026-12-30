@@ -1,14 +1,16 @@
 package com.github.gwx90.revenera.feature.library.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -32,6 +35,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -43,10 +48,90 @@ import com.github.gwx90.revenera.core.designsystem.MotionPace
 import com.github.gwx90.revenera.core.designsystem.effectsSpec
 import com.github.gwx90.revenera.core.designsystem.spatialSpec
 import kotlin.math.abs
+import kotlin.math.tanh
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val RemovalThreshold = 0.4f
+private const val ReattachThreshold = 0.36f
+
+internal val LocalSwipeNeighbors = staticCompositionLocalOf<SwipeNeighborState?> { null }
+
+@Composable
+fun ProvideSwipeNeighbors(grid: LazyGridState, enabled: Boolean = true, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val cap = with(LocalDensity.current) { 18.dp.toPx() }
+    val spring = spatialSpec<Float>(MotionPace.FAST)
+    val neighbors = if (enabled && !LocalReduceMotion.current) {
+        remember(grid, cap, spring) { SwipeNeighborState(grid, scope, cap, spring) }
+    } else null
+    CompositionLocalProvider(LocalSwipeNeighbors provides neighbors, content = content)
+}
+
+/** One owner per grid. Indices are only compared within the same current layout snapshot. */
+internal class SwipeNeighborState(
+    private val grid: LazyGridState,
+    private val scope: CoroutineScope,
+    private val cap: Float,
+    private val spring: FiniteAnimationSpec<Float>,
+) {
+    private var owner by mutableStateOf<String?>(null)
+    private var pull by mutableFloatStateOf(0f)
+    private var rebound: Job? = null
+
+    fun translationFor(key: String): Float {
+        val active = owner ?: return 0f
+        if (active == key) return 0f
+        val layout = grid.layoutInfo
+        if (layout.maxSpan != 1) return 0f
+        val items = layout.visibleItemsInfo
+        val from = items.firstOrNull { it.key == active } ?: return 0f
+        val to = items.firstOrNull { it.key == key } ?: return 0f
+        return if (abs(from.index - to.index) == 1) pull else 0f
+    }
+
+    fun drag(key: String, dx: Float) {
+        if (grid.layoutInfo.maxSpan != 1) return
+        rebound?.cancel()
+        rebound = null
+        owner = key
+        pull = cap * tanh(dx * 0.18f / cap)
+    }
+
+    // Only follow motion accepted by M3. A nested image strip owns its own scroll.
+    suspend fun track(key: String, state: SwipeToDismissBoxState, width: Int, rtl: Boolean) {
+        var detached = false
+        snapshotFlow { if (state.dismissDirection == Settled) 0f else state.requireOffset() }
+            .collect { dx ->
+                when {
+                    dx == 0f || abs(dx) >= width * RemovalThreshold -> {
+                        release(key)
+                        detached = dx != 0f
+                    }
+                    !detached || abs(dx) < width * ReattachThreshold -> {
+                        detached = false
+                        drag(key, if (rtl) -dx else dx)
+                    }
+                }
+            }
+    }
+
+    fun release(key: String) {
+        if (key != owner || rebound?.isActive == true) return
+        rebound = scope.launch {
+            animate(pull, 0f, animationSpec = spring) { value, _ -> pull = value }
+            if (owner == key) owner = null
+        }
+    }
+
+    fun clear(key: String) {
+        if (key != owner) return
+        rebound?.cancel()
+        owner = null
+        pull = 0f
+    }
+}
 
 @Composable
 fun SwipeRemoval(
@@ -55,6 +140,7 @@ fun SwipeRemoval(
     enabled: Boolean = true,
     shape: Shape = MaterialTheme.shapes.medium,
     confirming: Boolean = false,
+    itemKey: String? = null,
     content: @Composable () -> Unit,
 ) {
     if (!enabled) {
@@ -69,6 +155,12 @@ fun SwipeRemoval(
     val reduced by rememberUpdatedState(LocalReduceMotion.current)
     val scope = rememberCoroutineScope()
     var width by remember { mutableIntStateOf(0) }
+    val neighbors = LocalSwipeNeighbors.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val linked = if (neighbors != null && itemKey != null) {
+        DisposableEffect(neighbors, itemKey) { onDispose { neighbors.clear(itemKey) } }
+        Modifier.graphicsLayer { translationX = neighbors.translationFor(itemKey) }
+    } else Modifier
     val crossed by remember {
         derivedStateOf {
             width > 0 && state.dismissDirection != Settled && abs(state.requireOffset()) >= width * RemovalThreshold
@@ -103,14 +195,14 @@ fun SwipeRemoval(
     SwipeToDismissBox(
         state = state,
         onDismiss = onDismiss,
-        modifier = modifier.clipToBounds().onSizeChanged { width = it.width }.semantics {
+        modifier = modifier.then(linked).clipToBounds().onSizeChanged { width = it.width }.semantics {
             customActions = listOf(CustomAccessibilityAction("删除") {
                 released = false
                 haptics.select()
                 remove()
                 true
             })
-        }.pointerInput(state) {
+        }.pointerInput(state, neighbors, itemKey, rtl) {
             // Observe only. M3 owns drag, scroll arbitration, RTL and fling. Compose synthesizes
             // a consumed up on cancellation; Foundation can still settle it at the far anchor.
             var settle: Job? = null
@@ -122,10 +214,18 @@ fun SwipeRemoval(
                 tickPending = !crossed
                 velocity.resetTracking()
                 velocity.addPointerInputChange(down)
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    event.changes.singleOrNull()?.let { velocity.addPointerInputChange(it) }
-                } while (event.changes.any { it.pressed })
+                val tracking = if (neighbors != null && itemKey != null) {
+                    scope.launch { neighbors.track(itemKey, state, width, rtl) }
+                } else null
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.singleOrNull()?.let { velocity.addPointerInputChange(it) }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    tracking?.cancel()
+                    if (itemKey != null) neighbors?.release(itemKey)
+                }
                 val direction = state.dismissDirection
                 if (direction == Settled) return@awaitEachGesture
                 // A tap on a returning row must not commit its previous, cancelled drag.
@@ -167,7 +267,7 @@ private fun RemovalBackground(state: SwipeToDismissBoxState, shape: Shape, cross
             val dx = state.requireOffset() * if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
             if (dx > 0) clipRect(right = dx) { this@drawWithContent.drawContent() }
             if (dx < 0) clipRect(left = size.width + dx) { this@drawWithContent.drawContent() }
-        }.background(color),
+        }.drawBehind { drawRect(color) },
         contentAlignment = if (direction == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
     ) {
         Icon(

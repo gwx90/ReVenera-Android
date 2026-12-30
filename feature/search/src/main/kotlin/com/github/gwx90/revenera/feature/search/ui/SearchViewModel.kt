@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
@@ -31,12 +32,17 @@ import com.github.gwx90.revenera.feature.details.data.searchOptionGroups
 import com.github.gwx90.revenera.feature.details.data.searchPage
 import com.github.gwx90.revenera.feature.details.data.searchUsesLoadNext
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -95,6 +101,7 @@ class SearchViewModel @Inject constructor(
     private val settings: AppSettingsStore,
     private val tags: EhTagAssetLoader,
     private val cloudflare: CloudflareChallengeHandler,
+    implicit: ImplicitDataStore,
 ) : ViewModel() {
     private data class SearchSnapshot(
         val sourceKey: String,
@@ -112,6 +119,13 @@ class SearchViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
+    private val disabledSources = implicit.disabledComicSources.catch { failure ->
+        if (failure !is IOException) throw failure
+        currentCoroutineContext().ensureActive()
+        _state.update { it.copy(error = "无法读取漫画源设置") }
+        // A failed read must not turn an aggregate request into a request to every source.
+        emit(manager.all().mapTo(mutableSetOf()) { it.key })
+    }
 
     private var languageFilter: LanguageFilter = LanguageFilter.NONE
     private var requestJob: Job? = null
@@ -121,6 +135,14 @@ class SearchViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             settings.searchHistory.collect { history -> _state.update { it.copy(history = history) } }
+        }
+        viewModelScope.launch {
+            disabledSources.collect { disabled ->
+                ensureActive()
+                _state.update { state ->
+                    state.copy(sections = state.sections.filterNot { it.source.key in disabled })
+                }
+            }
         }
     }
 
@@ -198,25 +220,29 @@ class SearchViewModel @Inject constructor(
         _state.update { it.copy(query = query, direct = emptyList(), suggestions = emptyList()) }
         if (query.isBlank()) return
         val key = state.value.sourceKey
-        val sources = manager.all()
-        val allowTags = sources.any { source ->
-            source.searchFeature("enableTagsSuggestions") == true &&
-                (source.key == key || key == AGGREGATED && aggregateSources.any { it.key == source.key })
-        }
         suggestionJob = viewModelScope.launch {
-            val direct = withContext(Dispatchers.Default) {
-                delay(150)
-                sources.directComics(query.trim())
+            withContext(Dispatchers.Default) { delay(150) }
+            disabledSources.collectLatest { disabled ->
+                // A specifically chosen source keeps its own link and tag capabilities.
+                val sources = manager.all().filter { it.key == key || it.key !in disabled }
+                _state.update { it.copy(direct = emptyList(), suggestions = emptyList()) }
+                val direct = withContext(Dispatchers.Default) { sources.directComics(query.trim()) }
+                currentCoroutineContext().ensureActive()
+                if (direct.isNotEmpty()) {
+                    _state.update { it.copy(direct = direct) }
+                    return@collectLatest
+                }
+                val token = query.substringAfterLast(' ')
+                val allowTags = sources.any { source ->
+                    source.searchFeature("enableTagsSuggestions") == true &&
+                        (source.key == key || key == AGGREGATED && aggregateSources.any { it.key == source.key })
+                }
+                if (token.isBlank() || !allowTags) return@collectLatest
+                val index = tags.peek(variant) ?: tags.prewarm(this, variant).await().getOrNull() ?: return@collectLatest
+                val rows = withContext(Dispatchers.Default) { index.tagMatches(token) }
+                currentCoroutineContext().ensureActive()
+                _state.update { it.copy(suggestions = rows) }
             }
-            if (direct.isNotEmpty()) {
-                _state.update { it.copy(direct = direct) }
-                return@launch
-            }
-            val token = query.substringAfterLast(' ')
-            if (!allowTags || token.isBlank()) return@launch
-            val index = tags.peek(variant) ?: tags.prewarm(this, variant).await().getOrNull() ?: return@launch
-            val rows = withContext(Dispatchers.Default) { index.tagMatches(token) }
-            _state.update { it.copy(suggestions = rows) }
         }
     }
 
@@ -261,10 +287,14 @@ class SearchViewModel @Inject constructor(
         val committed = SearchSnapshot(state.sourceKey, keyword, state.selection)
         snapshot = committed
         if (state.sourceKey != AGGREGATED) return requestPage(committed, page = 1, cursor = null)
-        val sections = aggregateSources.map { SearchSection(it) }
         val request = requestNumber
-        _state.update { it.copy(submitted = true, sections = sections) }
+        _state.update { it.copy(submitted = false, loading = true, sections = emptyList(), error = null) }
         requestJob = viewModelScope.launch {
+            val disabled = disabledSources.first()
+            ensureActive()
+            if (request != requestNumber) return@launch
+            val sections = aggregateSources.filterNot { it.key in disabled }.map { SearchSection(it) }
+            _state.update { it.copy(submitted = true, loading = false, sections = sections) }
             supervisorScope {
                 sections.forEach { row -> launch { preview(row, query, request) } }
             }
@@ -275,7 +305,9 @@ class SearchViewModel @Inject constructor(
         val query = snapshot?.takeIf { it.sourceKey == AGGREGATED }?.keyword ?: return
         if (row.error == null || state.value.sections.none { it == row }) return
         val request = requestNumber
-        retries[row.source.key] = viewModelScope.launch { preview(row, query, request) }
+        val key = row.source.key
+        if (retries[key]?.isActive == true) return
+        retries[key] = viewModelScope.launch { preview(row, query, request) }
     }
 
     fun expand(sourceKey: String) {
@@ -293,20 +325,38 @@ class SearchViewModel @Inject constructor(
                 state.copy(sections = state.sections.map { if (it.source.key == key) next else it })
             }
         }
-        if (row.error != null) publish(SearchSection(row.source))
+        suspend fun available(): Boolean {
+            val disabled = disabledSources.first()
+            currentCoroutineContext().ensureActive()
+            if (request != requestNumber) return false
+            if (key !in disabled) return state.value.sections.any { it.source.key == key }
+            _state.update { it.copy(sections = it.sections.filterNot { item -> item.source.key == key }) }
+            return false
+        }
         try {
-            row.challenge?.let { if (cloudflare.solve(it) == null) return publish(row) }
+            if (row.error != null) {
+                if (!available()) return
+                publish(SearchSection(row.source))
+            }
+            row.challenge?.let {
+                val solved = cloudflare.solve(it)
+                currentCoroutineContext().ensureActive()
+                if (solved == null) return publish(row)
+            }
             val result = permits.withPermit {
+                if (!available()) return
                 val source = manager.find(key) ?: error("源不存在")
                 val options = ComicMapping.defaultSelection(source.searchOptionGroups())
                 val keyword = applyLanguageFilterKeyword(key, query, languageFilter)
                 if (source.searchUsesLoadNext()) source.searchNextPage(keyword, options, null)
                 else source.searchPage(keyword, options, 1)
             }
+            currentCoroutineContext().ensureActive()
             publish(SearchSection(row.source, result.comics.take(20), loading = false))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            currentCoroutineContext().ensureActive()
             publish(row.source.failedSection(failure))
         }
     }

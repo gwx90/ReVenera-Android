@@ -4,11 +4,11 @@ import android.content.Context
 import android.net.Uri
 import com.github.gwx90.revenera.core.model.FollowMode
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSubscription
 import com.github.gwx90.revenera.core.network.push.PushInvitation
 import com.github.gwx90.revenera.core.network.push.PushRelay
 import com.github.gwx90.revenera.core.network.push.PushState
 import com.github.gwx90.revenera.core.network.push.PushStore
-import com.github.gwx90.revenera.core.network.push.PushSubscription
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.installations.FirebaseInstallations
@@ -100,7 +100,7 @@ internal class PushChannel @Inject constructor(
     private fun defaultApp() = FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
 
     // Complete local restoration before Android dispatches a cold-start data message.
-    // Only sync() may register with FCM or obtain an installation ID.
+    // Only subscription sync may register with FCM or obtain an installation ID.
     fun start(lock: Mutex) = runBlocking {
         lock.withLock {
             handlePush {
@@ -119,8 +119,12 @@ internal class PushChannel @Inject constructor(
         return FirebaseApp.initializeApp(context, options)
     }
 
-    suspend fun sync(state: PushState, sources: Map<FollowSource, PushSubscription>, unifiedPush: Boolean): JsonObject {
+    suspend fun sync(state: PushState, sources: Map<FollowSource, FollowSubscription>, unifiedPush: Boolean): JsonObject {
         require(!unifiedPush)
+        return requireNotNull(state.relay).sync(sources, register(state))
+    }
+
+    suspend fun register(state: PushState): String {
         val relay = requireNotNull(state.relay)
         val client = requireNotNull(state.client)
         val app = initialize(client, relay)
@@ -131,7 +135,7 @@ internal class PushChannel @Inject constructor(
         if (client["fid"] != JsonPrimitive(fid)) {
             checkNotNull(store.updateClient(state, JsonObject(client + ("fid" to JsonPrimitive(fid)))))
         }
-        return relay.sync(sources, fid)
+        return fid
     }
 
     fun forgetLocal() {

@@ -50,7 +50,7 @@ internal class ReaderPageActions @Inject constructor(
             require(comic.comicId == item.comicId && comic.sourceKey == item.sourceKey)
             // Removal compares the full stored snapshot, including the old signed URL.
             val saved = dao.observeItems(item.comicId, item.sourceKey).first().firstOrNull {
-                it.eid == item.eid && it.ep == item.ep && it.page == item.page
+                it.page == item.page && it.eid == item.eid && (item.eid.isNotBlank() || it.ep == item.ep)
             }
             if (saved == null || item.key in removal.hidden.value) {
                 favorites.add(comic, item, firstPageKey)

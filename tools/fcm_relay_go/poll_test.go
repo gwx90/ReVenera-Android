@@ -343,3 +343,13 @@ func TestCLIWorkerLock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBuiltInRateLimitOnReplacement(t *testing.T) {
+	s := &state{}
+	s.sync(fid, map[string]subscription{"jm": {[]string{"1"}, ""}}, 1)
+	s.jobs(1)[0].record(s, 1, 0, 429, "", "")
+	s.sync(fid, map[string]subscription{"jm": {[]string{"2"}, ""}}, 2)
+	if len(s.jobs(interval)) != 0 || len(s.jobs(interval+1)) != 1 {
+		t.Fatal("replacement bypassed cooldown")
+	}
+}

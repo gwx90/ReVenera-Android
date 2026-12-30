@@ -40,18 +40,24 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.CornerRounding
 import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.rectangle
 
-private val squareToCircle by lazy { Morph(MaterialShapes.Square, MaterialShapes.Circle) }
+private val searchShape by lazy {
+    RoundedPolygon.rectangle(width = 1f, height = 1f, rounding = CornerRounding(22f / 64f)).normalized()
+}
+private val squareToCircle by lazy { Morph(searchShape, MaterialShapes.Circle) }
 
 @Composable
 internal fun FlowerSearchButton(onSearch: (Rect) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val shape = MaterialShapes.Square.toShape()
+    val shape = searchShape.toShape()
     val haptics = LocalReVeneraHaptics.current
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier.size(56.dp).onGloballyPositioned { bounds = it.boundsInRoot() }
+        Modifier.size(64.dp).onGloballyPositioned { bounds = it.boundsInRoot() }
             .pressFeedback(0.94f).clip(shape)
             .background(scheme.primary)
             .clickable(interactionSource = null, indication = ripple(color = scheme.onPrimary), role = Role.Button) { haptics.tap(); onSearch(bounds) },

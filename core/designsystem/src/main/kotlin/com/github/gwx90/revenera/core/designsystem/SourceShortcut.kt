@@ -110,7 +110,7 @@ fun SourceShortcut(
 }
 
 @Composable
-private fun BookFan(press: () -> Float) {
+internal fun BookFan(press: () -> Float) {
     val colors = MaterialTheme.colorScheme
     val bolt = remember {
         Path().apply {

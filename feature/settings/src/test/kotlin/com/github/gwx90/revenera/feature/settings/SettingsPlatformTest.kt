@@ -57,6 +57,7 @@ import java.time.Duration
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -178,29 +179,61 @@ class SettingsPlatformTest {
         assertEquals("经典 V", vm.icons.first().single { it.selected }.name)
     }
 
+    private fun fieldNodes() = WindowInspector.getGlobalWindowViews().flatMap { window ->
+        window.allViews.filterIsInstance<RootForTest>().flatMap { root ->
+            root.measureAndLayoutForTest()
+            root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+        }
+    }
+    private fun settle() = repeat(4) {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+    }
+
+    private fun clickField(label: String) {
+        val button = fieldNodes().single { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == label }
+        assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+        settle()
+    }
+
+    @Test fun exploreSelectionKeepsDefaultsUntilEdited() {
+        val defaults = JsonArray(emptyList())
+        val cleared = Json.parseToJsonElement("""["#none"]""")
+        val custom = Json.parseToJsonElement("""["missing#0","feed#2"]""")
+        assertEquals(defaults, saveSelection("explore_pages", defaults))
+        assertEquals(cleared, saveSelection("explore_pages", cleared))
+        assertEquals(custom, saveSelection("explore_pages", custom))
+        assertEquals(cleared, saveSelection("explore_pages", defaults, "首页"))
+    }
+
+    @Test fun dailySelectionKeepsMissingSourceUntilExplicitReset() {
+        val original = Json.parseToJsonElement("""{"enabled":false,"sources":["missing"],"tags":["tag"]}""")
+        assertEquals(original, saveSelection("dailyRecommendations", original))
+        assertEquals(Json.parseToJsonElement("""{"enabled":false,"sources":[],"tags":["tag"]}"""),
+            saveSelection("dailyRecommendations", original, "使用全部漫画源"))
+    }
+
+    private fun saveSelection(key: String, value: JsonElement, action: String? = null): JsonElement {
+        ShadowChoreographer.setPaused(true)
+        var saved: JsonElement? = null
+        val options = SourceOptions(mapOf("feed" to "漫画社"), mapOf("feed#1" to "首页", "feed#2" to "排行"))
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent { FieldDialog(key, value, options, vm, {}) { saved = it } }
+            settle()
+            action?.let(::clickField)
+            clickField("保存")
+        }
+        settle()
+        return checkNotNull(saved)
+    }
+
     @Test fun settingsFieldsMaskSecretsValidateOnSaveAndKeepLineBreaks() {
         ShadowChoreographer.setPaused(true)
         var key by mutableStateOf("proxy")
         var saved: JsonElement? = null
-        val main = shadowOf(Looper.getMainLooper())
-        fun nodes() = WindowInspector.getGlobalWindowViews().flatMap { window ->
-            window.allViews.filterIsInstance<RootForTest>().flatMap { root ->
-                root.measureAndLayoutForTest()
-                root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
-            }
-        }
-        fun settle() = repeat(4) {
-            Snapshot.sendApplyNotifications()
-            main.idleFor(Duration.ofMillis(32))
-        }
-        fun fields() = nodes().map { it.config }.filter { SemanticsActions.SetText in it }
+        fun fields() = fieldNodes().map { it.config }.filter { SemanticsActions.SetText in it }
         fun edit(value: String) {
             assertTrue(fields().single()[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
-            settle()
-        }
-        fun save() {
-            val button = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == "保存" }
-            assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
             settle()
         }
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
@@ -214,18 +247,18 @@ class SettingsPlatformTest {
             settle()
             assertTrue(SemanticsProperties.Password in fields().single())
             edit("missing-port")
-            save()
+            clickField("保存")
             assertNull(saved)
             assertTrue(SemanticsProperties.Error in fields().single())
             edit("direct")
             assertFalse(SemanticsProperties.Error in fields().single())
-            save()
+            clickField("保存")
             assertEquals(JsonPrimitive("direct"), saved)
             key = "blockedWords"
             settle()
             assertFalse(SemanticsProperties.Password in fields().single())
             edit("甲\n乙\n甲")
-            save()
+            clickField("保存")
             assertEquals(JsonArray(listOf(JsonPrimitive("甲"), JsonPrimitive("乙"))), saved)
             key = "webdav"
             settle()
@@ -429,6 +462,7 @@ class SettingsPlatformTest {
         var route by mutableStateOf<String?>(null)
         val opened = mutableListOf<String>()
         var pops = 0
+        var customizations = 0
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
             lateinit var view: View
             host.get().setContent {
@@ -437,7 +471,8 @@ class SettingsPlatformTest {
                     CompositionLocalProvider(LocalDensity provides Density(1f)) {
                         Box(Modifier.requiredSize(width, 1000.dp)) {
                             SettingsContent(vm, { pops++; route = null }, {}, {}, route,
-                                onOpenSection = { opened += it; route = it })
+                                onOpenSection = { opened += it; route = it },
+                                onCustomizeHome = { customizations++ })
                         }
                     }
                 }
@@ -464,11 +499,14 @@ class SettingsPlatformTest {
             click("外观")
             assertEquals(listOf("appearance"), opened)
             assertEquals(listOf("settings.appearance.badge"), badges())
+            assertCustomizeHomeAction(nodes(true)) { customizations }
             width = 720.dp
             nodes()
             assertEquals(1, pops)
             assertEquals(8, badges().size)
             assertEquals("appearance", vm.selectedSectionId.value)
+            assertCustomizeHomeAction(nodes(true)) { customizations }
+            assertEquals(2, customizations)
             click("网络")
             nodes()
             assertEquals("network", vm.selectedSectionId.value)

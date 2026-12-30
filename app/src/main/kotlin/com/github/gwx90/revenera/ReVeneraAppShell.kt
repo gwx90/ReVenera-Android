@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
@@ -57,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,7 +102,11 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.github.gwx90.revenera.core.datastore.AppearanceSettings
 import com.github.gwx90.revenera.core.designsystem.FloatingNavigation
 import com.github.gwx90.revenera.core.designsystem.FlowerSearchTransition
+import com.github.gwx90.revenera.core.designsystem.HomeEditActions
+import com.github.gwx90.revenera.core.designsystem.HomeEditBar
+import com.github.gwx90.revenera.core.designsystem.HomeEditBridge
 import com.github.gwx90.revenera.core.designsystem.LocalAnimatedVisibilityScope
+import com.github.gwx90.revenera.core.designsystem.LocalHomeEditBridge
 import com.github.gwx90.revenera.core.designsystem.LocalDockSearchShown
 import com.github.gwx90.revenera.core.designsystem.LocalFloatingDockInset
 import com.github.gwx90.revenera.core.designsystem.LocalPredictiveBack
@@ -150,6 +156,20 @@ private fun NavigationEventDispatcher?.backEdge(): Int? {
 
 private fun edgeDirection(edge: Int) = if (edge == BackEventCompat.EDGE_RIGHT) -1 else 1
 
+private const val CUSTOMIZE_HOME = "customizeHome"
+private const val CUSTOMIZE_HOME_SEQUENCE = "customizeHomeSequence"
+
+internal fun NavHostController.customizeHome(from: NavBackStackEntry) {
+    // An outgoing settings pane may still dispatch a tap. Only its live entry can pop the stack.
+    if (currentBackStackEntry !== from || !popBackStack<MainTabRoute>(inclusive = false)) return
+    val root = currentBackStackEntry?.takeIf { it.destination.hasRoute<MainTabRoute>() } ?: return
+    val handle = root.savedStateHandle
+    // Keep the sequence across recreation, independent of the one-shot value cleared by consume.
+    val id = (handle.get<Long>(CUSTOMIZE_HOME_SEQUENCE) ?: 0L) + 1L
+    handle[CUSTOMIZE_HOME_SEQUENCE] = id
+    handle[CUSTOMIZE_HOME] = id
+}
+
 @Composable
 internal fun MainTabs(
     nav: NavHostController,
@@ -163,14 +183,43 @@ internal fun MainTabs(
     // On resize, never pass the rail-only item to the compact bar, even for a single frame.
     var base by rememberSaveable { mutableIntStateOf(clampInitialPage(entry.toRoute<MainTabRoute>().index)) }
     var following by rememberSaveable { mutableStateOf(false) }
-    val selected = if (following && !compact) MainTab.FOLLOW else MainTab.fromIndex(base)
+    val current by nav.currentBackStackEntryAsState()
+    val handle = remember(entry) { entry.savedStateHandle }
+    val request by remember(handle) { handle.getStateFlow<Long?>(CUSTOMIZE_HOME, null) }.collectAsState()
+    val requested = current == entry && request != null
+    val selected = when {
+        requested -> MainTab.HOME
+        following && !compact -> MainTab.FOLLOW
+        else -> MainTab.fromIndex(base)
+    }
+    if (requested) SideEffect {
+        following = false
+        base = MainTab.HOME.index
+    }
+    // A leaving AnimatedContent can still publish or dispose. Give each visit its own slot.
+    val homeActive = current == entry && selected == MainTab.HOME
+    val actions = remember(entry, homeActive) { mutableStateOf<HomeEditActions?>(null) }
+    val edit = actions.value
+    val bridge = if (!homeActive) null else remember(actions, request) {
+        HomeEditBridge(
+            requestId = request,
+            consume = { id ->
+                if (handle.get<Long>(CUSTOMIZE_HOME) == id) handle[CUSTOMIZE_HOME] = null
+            },
+            publish = { actions.value = it },
+        )
+    }
+    BackHandler(enabled = edit != null) {
+        if (edit != null && !edit.saving) edit.onCancel()
+    }
     if (compact && following) SideEffect { following = false }
     val select: (MainTab) -> Unit = { tab ->
-        following = tab == MainTab.FOLLOW
-        if (!following) base = tab.index
+        if (actions.value == null) {
+            following = tab == MainTab.FOLLOW
+            if (!following) base = tab.index
+        }
     }
     val leaveFollow = { following = false }
-    val current by nav.currentBackStackEntryAsState()
     BackHandler(enabled = selected == MainTab.FOLLOW && current == entry, onBack = leaveFollow)
 
     val routeScope = LocalAnimatedVisibilityScope.current
@@ -181,7 +230,7 @@ internal fun MainTabs(
         (bottom + 64.dp.roundToPx() + 2 * 4.dp.roundToPx()).toDp()
     } else 0.dp
     Row(Modifier.fillMaxSize()) {
-        if (!compact) {
+        if (!compact && edit == null) {
             WideNavigation(
                 windowClass = size,
                 selectedTab = selected,
@@ -198,7 +247,9 @@ internal fun MainTabs(
             containerColor = if (selected.usesLowSurface) MaterialTheme.colorScheme.surfaceContainerLow
                 else MaterialTheme.colorScheme.surface,
             bottomBar = {
-                if (compact && !floating) {
+                if (!docked && edit != null) {
+                    HomeEditBar(edit)
+                } else if (compact && !floating) {
                     CompactNavigationBar(selected, false, showFloatingSearch, select, nav::openFlowerSearch)
                 }
             },
@@ -243,6 +294,7 @@ internal fun MainTabs(
                         // Covers participate in route transitions, not the nested tab slide.
                         CompositionLocalProvider(
                             LocalAnimatedVisibilityScope provides if (tab == selected) routeScope else null,
+                            LocalHomeEditBridge provides if (tab == MainTab.HOME) bridge else null,
                             LocalDockSearchShown provides (docked && showFloatingSearch),
                             LocalFloatingDockInset provides dockInset,
                         ) {
@@ -250,7 +302,9 @@ internal fun MainTabs(
                         }
                     }
                 }
-                if (docked) {
+                if (docked && edit != null) {
+                    HomeEditBar(edit)
+                } else if (docked) {
                     CompactNavigationBar(selected, true, showFloatingSearch, select, nav::openFlowerSearch)
                 }
             }
@@ -537,10 +591,11 @@ private fun AppNavHost(
                 share = { mime, write -> ReaderShareProvider.share(activity, mime, write) },
             )
         }
-        coverRoute<SettingsRoute> {
+        coverRoute<SettingsRoute> { entry ->
             SettingsScreen(
                 onBack = onBack, onOpenSources = openSources, onOpenDebug = openDebug,
                 onOpenSection = { id -> nav.navigate(SettingsSectionRoute(id)) { launchSingleTop = true } },
+                onCustomizeHome = { nav.customizeHome(entry) },
             )
         }
         coverRoute<SettingsSectionRoute> { entry ->
@@ -562,6 +617,7 @@ private fun AppNavHost(
                 SettingsSectionScreen(
                     sectionId = entry.toRoute<SettingsSectionRoute>().sectionId,
                     settingsOwner = owner, onBack = onBack, onOpenSources = openSources, onOpenDebug = openDebug,
+                    onCustomizeHome = { nav.customizeHome(entry) },
                 )
             }
         }
@@ -629,6 +685,15 @@ internal fun CompactNavigationBar(
             selected = selectedTab,
             onSelect = onTabSelected,
             label = MainTab::title,
+            shape = { tab ->
+                when (tab) {
+                    MainTab.HOME -> MaterialShapes.Cookie12Sided
+                    MainTab.FAVORITES -> MaterialShapes.Square
+                    MainTab.EXPLORE -> MaterialShapes.Sunny
+                    MainTab.CATEGORIES -> MaterialShapes.Clover4Leaf
+                    MainTab.FOLLOW -> error("Follow is only available on the rail")
+                }
+            },
             onSearch = if (showFloatingSearch) onSearch else null,
         ) { tab, selected -> Icon(tab.icon(selected), null) }
     }

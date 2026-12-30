@@ -167,6 +167,7 @@ fun ComicCollectionItem(
     onSelect: () -> Unit, onDelete: () -> Unit,
     modifier: Modifier = Modifier, sorting: Boolean = false,
     onRefresh: (() -> Unit)? = null, refreshEnabled: Boolean = true,
+    itemKey: String = sharedKey,
 ) {
     val shape = if (brief) MaterialTheme.shapes.medium else ListItemDefaults.segmentedShapes(index, count).shape
     val interactive = !selecting && !sorting
@@ -203,7 +204,7 @@ fun ComicCollectionItem(
         )
         return
     }
-    SwipeRemoval(onRemove = onDelete, enabled = interactive, shape = shape, modifier = modifier) {
+    SwipeRemoval(onRemove = onDelete, enabled = interactive, shape = shape, modifier = modifier, itemKey = itemKey) {
         Row(
             Modifier.fillMaxWidth().then(decoration).clip(shape)
                 .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer)

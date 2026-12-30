@@ -13,6 +13,7 @@ import com.github.gwx90.revenera.core.model.FollowBook
 import com.github.gwx90.revenera.core.model.FollowMode
 import com.github.gwx90.revenera.core.model.FollowPreferences
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowTestResult
 import com.github.gwx90.revenera.feature.library.ui.RemovalController
 import com.github.gwx90.revenera.feature.library.ui.UndoAnchor
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -41,6 +42,7 @@ internal class FollowViewModel @Inject constructor(
 ) : ViewModel() {
     private val started = SharingStarted.WhileSubscribed(5_000)
     val config = updates.configuration.stateIn(viewModelScope, started, FollowConfig())
+    val sourceNames = updates.sourceNames.stateIn(viewModelScope, started, emptyMap())
     val connection = gateway.connection.stateIn(viewModelScope, started, FollowConnection())
     val folders = favorites.observeFolders().map { folders -> folders.map { it.folderName } }
         .stateIn(viewModelScope, started, emptyList())
@@ -48,7 +50,7 @@ internal class FollowViewModel @Inject constructor(
     var isRefreshing by mutableStateOf(false)
         private set
     val report = combine(config, updates.report) { current, last ->
-        last?.takeIf { it.first == current }?.second
+        last?.takeIf { it.first.inputs() == current.inputs() || it.first.inputs() == current.remoteInputs() }?.second
     }.stateIn(viewModelScope, started, null)
     val message = MutableStateFlow<String?>(null)
     val pairing = MutableStateFlow(false)
@@ -83,15 +85,30 @@ internal class FollowViewModel @Inject constructor(
         limit.value = 100
     }
 
-    fun policy(change: (FollowPreferences) -> FollowPreferences) = save { implicit.updateFollow(change) }
+    fun policy(change: (FollowPreferences) -> FollowPreferences) = save { updates.updatePolicy(change) }
 
-    fun authorize(installation: String, source: FollowSource, enabled: Boolean) = save {
-        implicit.setFollowSource(installation, source, enabled)
+    // Switching to local mode may race a queued opt-out. Only granting access requires remote mode.
+    private fun changeGrant(installation: String, enabled: Boolean, change: suspend () -> Unit) = save {
+        updates.withPair(installation) { if (!enabled || it.remote) change() }
     }
 
-    fun allowCopySession(installation: String, enabled: Boolean) = save {
-        implicit.setPrivateFollowCopySession(installation, enabled)
+    fun enableLocalSource(key: String, enabled: Boolean) = save {
+        implicit.setLocalFollowSourceEnabled(key, enabled)
     }
+
+    fun authorize(installation: String, source: FollowSource, enabled: Boolean) =
+        changeGrant(installation, enabled) { implicit.setFollowSource(installation, source, enabled) }
+
+    suspend fun discover(installation: String) = updates.discover(installation)
+
+    fun dynamicSource(installation: String, key: String, enabled: Boolean) =
+        changeGrant(installation, enabled) { implicit.setDynamicFollowSource(installation, key, enabled) }
+
+    fun credential(installation: String, key: String, enabled: Boolean) =
+        changeGrant(installation, enabled) { implicit.setFollowCredential(installation, key, enabled) }
+
+    fun allowCopySession(installation: String, enabled: Boolean) =
+        changeGrant(installation, enabled) { implicit.setPrivateFollowCopySession(installation, enabled) }
 
     fun pair(invite: FollowPairing) = changePairing {
         updates.pair(invite, pendingDocument.value)

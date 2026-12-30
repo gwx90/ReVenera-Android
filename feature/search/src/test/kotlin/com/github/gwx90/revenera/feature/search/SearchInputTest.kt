@@ -67,7 +67,7 @@ class SearchInputTest {
                 """.trimIndent(), "demo.js")
             }
             val model = SearchViewModel(env.manager, env.settings, EhTagAssetLoader(context),
-                CloudflareChallengeHandler { error("unexpected network request") })
+                CloudflareChallengeHandler { error("unexpected network request") }, env.implicit)
             try {
                 Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
                     host.get().setContent {

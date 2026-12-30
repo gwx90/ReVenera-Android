@@ -6,10 +6,12 @@ import java.io.File
 import java.io.IOException
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
@@ -161,6 +163,47 @@ class PushStoreTest {
         val next = requireNotNull(store.updateClient(store.snapshot(), buildJsonObject { put("instance", "id") }))
         assertEquals(key, next.relay?.vapid)
         assertEquals(key, PushStore(context).snapshot().relay?.vapid)
+    }
+
+    @Test fun partialPairingCannotBeReadAsClearedOrOverwritten() = runBlocking {
+        val state = paired()
+        val damaged = """{"generation":1,"installation":"${relay.installation}"}"""
+        file.writeText(damaged)
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.snapshot() } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.replace(state, null) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.updateClient(state, null) } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { store.accept(state, signed(1)) } }
+        assertEquals(damaged, file.readText())
+    }
+
+    @Test fun failedObservationIsDistinctFromAnUnpairedSnapshot() = runBlocking {
+        assertNull(store.states.first().getOrThrow().relay)
+        val state = paired()
+        val valid = file.readText()
+        for (bad in listOf("{", "{}", " ".repeat(16385), valid.replace("\"events\"", "\"missing\""),
+            valid.replace("\"events\"", "\"unifiedPush\":false,\"events\""))) {
+            file.writeText(bad)
+            assertTrue(store.states.first().isFailure)
+            assertEquals(bad, file.readText())
+        }
+        file.writeText(valid)
+        assertEquals(relay.installation, store.states.first().getOrThrow().relay?.installation)
+        assertTrue(store.replace(state, null))
+        assertNull(store.states.first().getOrThrow().relay)
+    }
+
+    @Test fun cancelledObservationDoesNotEmitAReadFailure() = runBlocking {
+        file.writeText("{")
+        launch {
+            cancel()
+            try {
+                store.states.first()
+                error("Cancelled read emitted a state")
+            } catch (_: CancellationException) {
+                // Cancellation must propagate even when the snapshot is unreadable.
+            }
+        }.join()
+        assertEquals("{", file.readText())
     }
 
     @Test fun oversizedStateCannotBeMistakenForAnEmptyInstallation() {

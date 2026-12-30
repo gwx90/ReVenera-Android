@@ -1,12 +1,18 @@
 package com.github.gwx90.revenera.feature.sources.ui
 
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.datastore.OFFICIAL_CATALOG_URL
+import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.SourceCatalogEntry
 import com.github.gwx90.revenera.feature.sources.data.BuiltInCatalog
 import com.github.gwx90.revenera.feature.sources.data.SourceCatalogRepository
+import com.github.gwx90.revenera.feature.sources.data.SourceChange
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.InputStream
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +24,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+private const val MAX_SCRIPT_BYTES = 4 * 1024 * 1024
+
+internal fun readSourceScript(input: InputStream?): String {
+    val bytes = checkNotNull(input) { "无法打开源脚本" }.use { it.readNBytes(MAX_SCRIPT_BYTES + 1) }
+    require(bytes.size <= MAX_SCRIPT_BYTES) { "请选择不超过 4 MiB 的源脚本" }
+    return bytes.decodeToString(throwOnInvalidSequence = true).also {
+        require(it.isNotBlank()) { "源脚本为空" }
+    }
+}
+
+internal fun SourceChange<ComicSource>.installMessage() =
+    "已安装 " + value.translate(value.name) + warning?.let { "，$it" }.orEmpty()
+
+internal fun SourceChange<Boolean>.removalMessage() =
+    if (value) "已删除" + warning?.let { "，$it" }.orEmpty() else "源不存在"
 
 data class InstalledSource(
     val key: String,
@@ -118,17 +140,29 @@ class SourcesViewModel @Inject constructor(
     fun addByUrl(url: String) = act {
         val source = repository.installFromAddress(url)
         refreshList()
-        notify("已安装 " + source.translate(source.name))
+        notify(source.installMessage())
     }
 
-    fun importScript(fileName: String, text: String) = act {
+    internal fun importScript(resolver: ContentResolver, uri: Uri) = act {
+        val (fileName, text) = withContext(Dispatchers.IO) {
+            val script = readSourceScript(resolver.openInputStream(uri))
+            val name = try {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            (name ?: "source.js") to script
+        }
         val source = repository.installScript(fileName, text)
         refreshList()
-        notify("已安装 " + source.translate(source.name))
+        notify(source.installMessage())
     }
 
     fun deleteSource(key: String) = act {
-        if (repository.remove(key)) notify("已删除") else notify("源不存在")
+        notify(repository.remove(key).removalMessage())
         refreshList()
     }
 

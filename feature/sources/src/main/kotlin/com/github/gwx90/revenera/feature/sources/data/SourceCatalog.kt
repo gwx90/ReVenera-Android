@@ -2,19 +2,27 @@ package com.github.gwx90.revenera.feature.sources.data
 
 import android.content.Context
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.datastore.OFFICIAL_CATALOG_URL
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.jsengine.ComicSourceParser
 import com.github.gwx90.revenera.core.jsengine.SourceCatalogEntry
+import com.github.gwx90.revenera.core.model.FollowSourceRegistration
 import com.github.gwx90.revenera.core.network.ReVeneraHttpClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.URI
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** The two catalogs bundled with the APK. Both stay offline until a source is installed. */
 enum class BuiltInCatalog(
@@ -75,13 +83,31 @@ fun List<SourceCatalogEntry>.filterBy(query: String, names: Map<String, String> 
 /** The remembered catalog address plus the custom one the user typed, when it is active. */
 data class CatalogSelection(val address: String, val customAddress: String)
 
+/** The file change is final even if a later preference write needs attention. */
+data class SourceChange<T>(val value: T, val warning: String? = null)
+
+internal suspend fun reportFollowEvent(event: suspend () -> Unit): Boolean = try {
+    event()
+    true
+} catch (error: CancellationException) {
+    throw error
+} catch (_: Exception) {
+    currentCoroutineContext().ensureActive()
+    false
+}
+
 @Singleton
 class SourceCatalogRepository @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val manager: ComicSourceManager,
     private val http: ReVeneraHttpClient,
     private val settings: AppSettingsStore,
+    private val implicit: ImplicitDataStore,
+    private val registration: FollowSourceRegistration = FollowSourceRegistration.None,
 ) {
+    // Keep installs and removals ordered through both cleanup and follow registration.
+    private val installations = Mutex()
+
     val selection: Flow<CatalogSelection> = settings.settings.map {
         CatalogSelection(it.comicSourceListUrl, it.customComicSourceListUrl)
     }
@@ -137,10 +163,19 @@ class SourceCatalogRepository @Inject constructor(
     suspend fun install(
         entry: SourceCatalogEntry,
         fetch: suspend (String) -> String = ::getText,
-    ): ComicSource = manager.install(scriptText(entry.url, fetch), entry.fileName, entry)
+    ): SourceChange<ComicSource> = installScript(entry.fileName, scriptText(entry.url, fetch), entry)
 
-    suspend fun installScript(fileName: String, text: String): ComicSource =
-        manager.install(text, fileName)
+    suspend fun installScript(fileName: String, text: String): SourceChange<ComicSource> = installScript(fileName, text, null)
+
+    private suspend fun installScript(fileName: String, text: String, entry: SourceCatalogEntry?): SourceChange<ComicSource> =
+        installations.withLock {
+            val beforeKeys = manager.initialize().mapTo(mutableSetOf()) { it.key }
+            currentCoroutineContext().ensureActive()
+            val source = manager.install(text, fileName, entry)
+            val fresh = source.key !in beforeKeys
+            val warning = finishChange(source.key, reset = fresh) { registration.onSourceInstalled(source.key, fresh) }
+            SourceChange(source, warning)
+        }
 
     suspend fun update(
         source: ComicSource,
@@ -148,7 +183,27 @@ class SourceCatalogRepository @Inject constructor(
         fetch: suspend (String) -> String = ::getText,
     ): ComicSource = manager.replace(source, scriptText(entry.url, fetch), entry)
 
-    suspend fun remove(key: String): Boolean = manager.remove(key)
+    suspend fun remove(key: String): SourceChange<Boolean> = installations.withLock {
+        currentCoroutineContext().ensureActive()
+        if (!manager.remove(key)) return@withLock SourceChange(false)
+        SourceChange(true, finishChange(key, reset = true) { registration.onSourceRemoved(key) })
+    }
+
+    private suspend fun finishChange(key: String, reset: Boolean, event: suspend () -> Unit): String? {
+        val warning = withContext(NonCancellable) {
+            // A fresh install repairs a disabled key left by a crash after deletion. Keep updates untouched.
+            val cleared = !reset || reportFollowEvent { implicit.setComicSourceEnabled(key, true) }
+            val synced = reportFollowEvent(event)
+            when {
+                !synced && !cleared -> "停用状态和追更未同步，请检查设置"
+                !synced -> "追更未同步，请在追更设置中重试"
+                !cleared -> "停用状态未重置，请检查漫画源设置"
+                else -> null
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        return warning
+    }
 
     /** Newer catalog entries for installed sources, newest version per key. */
     fun availableUpdates(entries: List<SourceCatalogEntry>): Map<String, SourceCatalogEntry> =
@@ -190,7 +245,7 @@ class SourceCatalogRepository @Inject constructor(
     suspend fun installFromAddress(
         url: String,
         fetch: suspend (String) -> String = ::getText,
-    ): ComicSource {
+    ): SourceChange<ComicSource> {
         val trimmed = url.trim()
         require(trimmed.isNotEmpty()) { "请输入源地址" }
         return installScript(scriptFileName(trimmed), scriptText(trimmed, fetch))

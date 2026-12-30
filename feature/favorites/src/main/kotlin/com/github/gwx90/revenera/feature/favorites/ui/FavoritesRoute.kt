@@ -54,6 +54,7 @@ import com.github.gwx90.revenera.feature.library.ui.ComicCollectionItem
 import com.github.gwx90.revenera.feature.library.ui.ComicDisplayToggle
 import com.github.gwx90.revenera.feature.library.ui.ComicSelectionAction
 import com.github.gwx90.revenera.feature.library.ui.ComicSelectionBar
+import com.github.gwx90.revenera.feature.library.ui.ProvideSwipeNeighbors
 import com.github.gwx90.revenera.feature.library.ui.RemovalFab
 import com.github.gwx90.revenera.feature.library.ui.rememberRemovalTimeout
 import com.github.gwx90.revenera.feature.library.ui.rememberUndoAnchor
@@ -415,37 +416,40 @@ private fun FavoriteGrid(
                 offset += delta
             }
         }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(if (brief) ComicGridSpec.brief(maxWidth, state.tileScale).columns else 1),
-            state = grid,
-            contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 12.dp + LocalFloatingDockInset.current + reserve),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (brief) 12.dp else 2.dp),
-            modifier = Modifier.fillMaxSize().then(drag),
-        ) {
-            itemsIndexed(books, key = { _, comic -> comic.itemKey }) { index, comic ->
-                val selected = comic.itemKey in selection.keys
-                val moving = index == dragging
-                val sharedKey = remember(state.showingAll, comic.folderName, comic.sourceKey, comic.comicId) {
-                    val section = if (state.showingAll) "favorites.all" else "favorites.folder"
-                    sharedCoverKey("$section:${comic.folderName}", comic.sourceKey, comic.comicId)
-                }
-                ComicCollectionItem(
-                    index, books.size, brief, comic.coverPath, comic.sourceKey, comic.comicId, sharedKey,
-                    comic.name, comic.author, comic.folderName,
-                    selected = selected, selecting = selection.keys.isNotEmpty(), sorting = sorting,
-                    onClick = { onTap(comic, sharedKey) }, onLongClick = { onLongPress(comic) },
-                    onDetails = { onDetails(comic, sharedKey) },
-                    onSelect = { onLongPress(comic) }, onDelete = { onRemove(comic) },
-                    modifier = Modifier.animateItem(
-                        fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
+        ProvideSwipeNeighbors(grid, enabled = !brief) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (brief) ComicGridSpec.brief(maxWidth, state.tileScale).columns else 1),
+                state = grid,
+                contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 12.dp + LocalFloatingDockInset.current + reserve),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (brief) 12.dp else 2.dp),
+                modifier = Modifier.fillMaxSize().then(drag),
+            ) {
+                itemsIndexed(books, key = { _, comic -> comic.itemKey }) { index, comic ->
+                    val selected = comic.itemKey in selection.keys
+                    val moving = index == dragging
+                    val sharedKey = remember(state.showingAll, comic.folderName, comic.sourceKey, comic.comicId) {
+                        val section = if (state.showingAll) "favorites.all" else "favorites.folder"
+                        sharedCoverKey("$section:${comic.folderName}", comic.sourceKey, comic.comicId)
+                    }
+                    ComicCollectionItem(
+                        index, books.size, brief, comic.coverPath, comic.sourceKey, comic.comicId, sharedKey,
+                        comic.name, comic.author, comic.folderName,
+                        itemKey = comic.itemKey,
+                        selected = selected, selecting = selection.keys.isNotEmpty(), sorting = sorting,
+                        onClick = { onTap(comic, sharedKey) }, onLongClick = { onLongPress(comic) },
+                        onDetails = { onDetails(comic, sharedKey) },
+                        onSelect = { onLongPress(comic) }, onDelete = { onRemove(comic) },
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
+                        )
+                            .zIndex(if (moving) 1f else 0f)
+                            .graphicsLayer {
+                                translationX = if (moving) offset.x else 0f
+                                translationY = if (moving) offset.y else 0f
+                            },
                     )
-                        .zIndex(if (moving) 1f else 0f)
-                        .graphicsLayer {
-                            translationX = if (moving) offset.x else 0f
-                            translationY = if (moving) offset.y else 0f
-                        },
-                )
+                }
             }
         }
     }

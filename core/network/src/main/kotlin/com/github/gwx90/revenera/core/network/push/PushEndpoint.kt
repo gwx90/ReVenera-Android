@@ -41,9 +41,9 @@ private fun httpsUrl(value: String, originOnly: Boolean = false): HttpUrl {
     return url
 }
 
-/** Check URL and key syntax before committing a pending rotation. */
+/** Reject unusable endpoints before overwriting a working registration. */
 fun validatePushEndpoint(url: String, p256dh: String?, auth: String?) {
-    httpsUrl(url)
+    checkPushEndpoint(url)
     require((p256dh == null) == (auth == null))
     if (p256dh != null && auth != null) require(p256dh.length in 1..128 && auth.length in 1..64)
 }

@@ -2,6 +2,11 @@
 
 package com.github.gwx90.revenera.feature.explore.ui
 
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,10 +16,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -45,16 +52,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.gwx90.revenera.core.designsystem.LocalDockSearchShown
@@ -63,9 +78,11 @@ import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.LocalSourceNames
 import com.github.gwx90.revenera.core.designsystem.OpenComic
 import com.github.gwx90.revenera.core.designsystem.ReVeneraEmptyState
+import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraListItem
 import com.github.gwx90.revenera.core.designsystem.ReVeneraLoadingIndicator
 import com.github.gwx90.revenera.core.designsystem.ReVeneraTopBar
+import com.github.gwx90.revenera.core.designsystem.pixelSpatialSpec
 import com.github.gwx90.revenera.core.designsystem.sourceDisplayName
 import com.github.gwx90.revenera.core.designsystem.spatialSpec
 import com.github.gwx90.revenera.core.jsengine.ComicSource
@@ -296,7 +313,7 @@ private fun com.github.gwx90.revenera.feature.details.data.ExploreBlock.toSectio
 }
 
 @Composable
-private fun ExploreTabDialog(
+internal fun ExploreTabDialog(
     currentTabs: List<ExploreTab>,
     available: List<ExploreTab>,
     source: (String) -> ComicSource?,
@@ -305,52 +322,178 @@ private fun ExploreTabDialog(
 ) {
     val haptics = LocalReVeneraHaptics.current
     val language = Locale.current.toLanguageTag()
-    var draft by remember(currentTabs, available) { mutableStateOf(exploreTabDraft(currentTabs, available)) }
+    val list = rememberLazyListState()
+    val editor = remember(list, currentTabs, available, haptics) {
+        TabEditor(list, exploreTabDraft(currentTabs, available), haptics)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("管理标签页") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (draft.order.isEmpty()) Text("没有可用的发现页")
-                draft.order.forEachIndexed { index, tab ->
-                    key(tab.id) {
-                        val checked = tab.id in draft.checked
-                        val title = source(tab.sourceKey)?.translate(tab.entry.title, language) ?: tab.entry.title
-                        ReVeneraListItem(
-                            index = index,
-                            count = draft.order.size,
-                            selected = checked,
-                            onClick = { draft = draft.toggle(tab.id) },
-                            leading = { Checkbox(checked = checked, onCheckedChange = null) },
-                            supporting = { Text(sourceLabel(tab.sourceKey, tab.sourceName)) },
-                            trailing = {
-                                Row {
-                                    for (step in listOf(-1, 1)) {
-                                        IconButton(
-                                            shapes = IconButtonDefaults.shapes(),
-                                            enabled = index + step in draft.order.indices,
-                                            onClick = { haptics.tap(); draft = draft.move(tab.id, step) },
-                                        ) {
-                                            if (step < 0) Icon(Icons.Filled.KeyboardArrowUp, "上移$title")
-                                            else Icon(Icons.Filled.KeyboardArrowDown, "下移$title")
-                                        }
+            val draft = editor.draft
+            val placement = pixelSpatialSpec(IntOffset.VisibilityThreshold)
+            val edge = with(LocalDensity.current) { 48.dp.toPx() }
+            LaunchedEffect(editor, editor.draggedId, edge) {
+                if (editor.draggedId != null) editor.autoScroll(edge)
+            }
+            LazyColumn(
+                state = list,
+                modifier = Modifier.pointerInput(editor) {
+                    // Keep one gesture owner while the rows swap places and scroll out of view.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                        if (!editor.start(press.position.y)) return@awaitEachGesture
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                    .firstOrNull { it.id == press.id } ?: break
+                                // Consume the up even for a stationary hold, before row/arrow clicks.
+                                change.consume()
+                                if (!change.pressed) break
+                                editor.dragTo(change.position.y)
+                            }
+                        } finally {
+                            editor.stop()
+                        }
+                    }
+                },
+            ) {
+                if (draft.order.isEmpty()) item { Text("没有可用的发现页") }
+                itemsIndexed(draft.order, key = { _, tab -> tab.id }) { index, tab ->
+                    val motion = if (editor.draggedId == tab.id) {
+                        Modifier.zIndex(1f).graphicsLayer { translationY = editor.translation() }
+                    } else Modifier.animateItem(null, placement, null)
+                    val checked = tab.id in draft.checked
+                    val title = source(tab.sourceKey)?.translate(tab.entry.title, language) ?: tab.entry.title
+                    ReVeneraListItem(
+                        index = index,
+                        count = draft.order.size,
+                        modifier = motion,
+                        selected = checked,
+                        onClick = { editor.toggle(tab.id) },
+                        leading = { Checkbox(checked = checked, onCheckedChange = null) },
+                        supporting = { Text(sourceLabel(tab.sourceKey, tab.sourceName)) },
+                        trailing = {
+                            Row {
+                                for (step in listOf(-1, 1)) {
+                                    IconButton(
+                                        shapes = IconButtonDefaults.shapes(),
+                                        enabled = index + step in draft.order.indices,
+                                        onClick = { editor.onArrow(tab.id, step) },
+                                    ) {
+                                        if (step < 0) Icon(Icons.Filled.KeyboardArrowUp, "上移$title")
+                                        else Icon(Icons.Filled.KeyboardArrowDown, "下移$title")
                                     }
                                 }
-                            },
-                        ) { Text(title, style = MaterialTheme.typography.bodyLargeEmphasized) }
-                    }
+                            }
+                        },
+                    ) { Text(title, style = MaterialTheme.typography.bodyLargeEmphasized) }
                 }
             }
         },
         confirmButton = {
             Button(
                 shapes = ButtonDefaults.shapes(),
-                enabled = draft.order.isNotEmpty(),
-                onClick = { haptics.tap(); onConfirm(draft.visible()) },
+                enabled = editor.draft.order.isNotEmpty(),
+                onClick = { haptics.tap(); onConfirm(editor.draft.visible()) },
             ) { Text("保存") }
         },
         dismissButton = {
             TextButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); onDismiss() }) { Text("取消") }
         },
     )
+}
+
+/** Track the pointer in list coordinates and read its per-frame offset only in the graphics layer. */
+private class TabEditor(
+    private val list: LazyListState,
+    initial: ExploreTabDraft,
+    private val haptics: ReVeneraHaptics,
+) {
+    var draft by mutableStateOf(initial)
+        private set
+    var draggedId by mutableStateOf<String?>(null)
+        private set
+    private var pointerY by mutableFloatStateOf(0f)
+    private var grip = 0f
+
+    fun toggle(id: String) {
+        if (draggedId == null) draft = draft.toggle(id)
+    }
+
+    fun onArrow(id: String, step: Int) {
+        if (draggedId != null) return
+        haptics.tap()
+        move(id, step)
+    }
+
+    private fun move(id: String, step: Int) {
+        val next = draft.move(id, step)
+        val first = list.firstVisibleItemIndex
+        if (draft.order.getOrNull(first)?.id != next.order.getOrNull(first)?.id) {
+            // Anchor the viewport instead of following the old first key through the swap.
+            list.requestScrollToItem(first, list.firstVisibleItemScrollOffset)
+        }
+        draft = next
+    }
+
+    fun start(y: Float): Boolean {
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { y >= it.offset && y < it.offset + it.size }
+            ?: return false
+        draggedId = item.key as? String ?: return false
+        pointerY = y
+        grip = y - item.offset
+        haptics.longPress()
+        return true
+    }
+
+    fun stop() {
+        draggedId = null
+    }
+
+    fun translation(): Float {
+        val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == draggedId } ?: return 0f
+        return pointerY - grip - item.offset
+    }
+
+    fun dragTo(y: Float) {
+        val id = draggedId ?: return
+        pointerY = y
+        val visible = list.layoutInfo.visibleItemsInfo
+        val item = visible.firstOrNull { it.key == id } ?: return
+        // A second event can arrive before the list has measured the previous swap.
+        if (draft.order.getOrNull(item.index)?.id != id) return
+        val top = y - grip
+        val step = if (top > item.offset) 1 else -1
+        val target = visible.firstOrNull { it.index == item.index + step } ?: return
+        if (draft.order.getOrNull(target.index)?.id != target.key) return
+        val midpoint = target.offset + target.size / 2f
+        val crossed = if (step > 0) top + item.size > midpoint else top < midpoint
+        if (!crossed) return
+        move(id, step)
+        haptics.select()
+    }
+
+    suspend fun autoScroll(edge: Float) {
+        var last = withFrameNanos { it }
+        while (draggedId != null) {
+            val now = withFrameNanos { it }
+            val info = list.layoutInfo
+            val band = minOf(edge, info.viewportSize.height / 4f)
+            val distance = when {
+                pointerY < info.viewportStartOffset + band && list.canScrollBackward ->
+                    pointerY - info.viewportStartOffset - band
+                pointerY > info.viewportEndOffset - band && list.canScrollForward ->
+                    pointerY - info.viewportEndOffset + band
+                else -> 0f
+            }
+            if (distance != 0f) {
+                val seconds = (now - last).coerceAtMost(50_000_000L) / 1e9f
+                list.scrollBy(distance.coerceIn(-band, band) * 12f * seconds)
+            }
+            last = now
+            dragTo(pointerY)
+        }
+    }
 }

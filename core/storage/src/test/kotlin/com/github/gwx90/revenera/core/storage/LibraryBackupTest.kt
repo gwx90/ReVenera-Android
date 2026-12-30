@@ -9,6 +9,7 @@ import com.github.gwx90.revenera.core.database.di.DatabaseModule
 import com.github.gwx90.revenera.core.database.entity.CookieEntity
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.datastore.*
+import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipEntry
@@ -135,7 +136,9 @@ class LibraryBackupTest {
     }
 
     @Test fun nativeRoundTripKeepsCrossSourceIdentityAndProtectsLocalProperties() = runBlocking {
-        db.historyDao().upsertAll(listOf(item, item.copy(sourceKey = "hitomi", eid = "x")))
+        val marks = setOf("1", checkNotNull(ReadEpisodesCodec.idKey(item.eid)))
+        val mixed = item.copy(readEpisodes = ReadEpisodesCodec.encode(marks))
+        db.historyDao().upsertAll(listOf(mixed, item.copy(sourceKey = "hitomi", eid = "x")))
         db.cookieDao().upsert(CookieEntity("session", "abc", "test.example"))
         settings.update { it.copy(webdav = listOf("https://test", "user", "private"), deviceId = "old",
             proxy = "private", authorizationRequired = true, language = "zh-CN", blockedWords = listOf("过滤"),
@@ -159,7 +162,7 @@ class LibraryBackupTest {
         settings.update { it.copy(language = "en-US", deviceId = "new", blockedWords = emptyList(), proxy = "direct") }
         settings.clearSearchHistory()
         restore()
-        assertEquals(item, db.historyDao().find("same", "jm"))
+        assertEquals(mixed, db.historyDao().find("same", "jm"))
         assertEquals("x", db.historyDao().find("same", "hitomi")?.eid)
         assertEquals("abc", db.cookieDao().all().single().value)
         assertEquals("12", source.resolve("demo.data").backupObject()["k"].toString())

@@ -48,6 +48,7 @@ import com.github.gwx90.revenera.core.designsystem.spatialSpec
 import com.github.gwx90.revenera.core.model.FollowBook
 import com.github.gwx90.revenera.core.model.FollowMode
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.SourceKeys
 import com.github.gwx90.revenera.feature.library.ui.ComicTile
 import com.github.gwx90.revenera.feature.library.ui.RemovalFab
 import com.github.gwx90.revenera.feature.library.ui.SwipeRemoval
@@ -229,10 +230,14 @@ private const val NOTIFICATIONS_DENIED = "通知权限未授予，仍可在追�
 internal fun FollowOptions(vm: FollowViewModel, config: FollowConfig, close: () -> Unit) {
     val haptics = LocalReVeneraHaptics.current
     val prefs = config.policy
+    val names by vm.sourceNames.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val serverMode = vm.gateway.serverMode
-    // Disconnect returns the policy to local, but keeps the invitation form open for switching servers.
     var panel by rememberSaveable { mutableStateOf(prefs.mode) }
+    // Restore a late-loading server mode, but keep the invitation form open after disconnect.
+    LaunchedEffect(prefs.mode) {
+        if (prefs.mode != FollowMode.LOCAL) panel = prefs.mode
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) vm.message.compareAndSet(NOTIFICATIONS_DENIED, null) else vm.message.value = NOTIFICATIONS_DENIED
     }
@@ -272,9 +277,22 @@ internal fun FollowOptions(vm: FollowViewModel, config: FollowConfig, close: () 
                 }
             } else {
                 if (prefs.mode == FollowMode.LOCAL) Text("当前使用本机检查，配对后切换到新服务器。")
-                ServerOptions(vm, config) { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                ServerOptions(vm, config, names) { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
             }
-            if (panel == FollowMode.LOCAL && prefs.localEnabled || panel == FollowMode.SELF_HOSTED) {
+            for ((sourceKey, name) in names) {
+                if (sourceKey == SourceKeys.LOCAL || panel != FollowMode.LOCAL &&
+                    (FollowSource.fromKey(sourceKey) != null || config.hasRemoteSwitch(sourceKey))
+                ) continue
+                key(sourceKey) {
+                    val label = if (panel == FollowMode.PRIVATE_FCM) name else "$name · 仅本机检查"
+                    Option(label, sourceKey in config.localKeys) {
+                        vm.enableLocalSource(sourceKey, it)
+                    }
+                }
+            }
+            if (panel == FollowMode.LOCAL && prefs.localEnabled || panel == FollowMode.SELF_HOSTED ||
+                panel == FollowMode.PRIVATE_FCM && config.hasEnabledLocalFallback
+            ) {
                 var choosing by remember { mutableStateOf(false) }
                 Box {
                     TextButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); choosing = true }) {
@@ -309,12 +327,20 @@ private fun Option(label: String, checked: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun ServerOptions(vm: FollowViewModel, config: FollowConfig, requestPermission: () -> Unit) {
+private fun ServerOptions(
+    vm: FollowViewModel,
+    config: FollowConfig,
+    names: Map<String, String>,
+    requestPermission: () -> Unit,
+) {
     val haptics = LocalReVeneraHaptics.current
     val paired = config.installation
     val busy by vm.pairing.collectAsStateWithLifecycle()
     val fcm = vm.gateway.serverMode == FollowMode.PRIVATE_FCM
     if (paired == null) {
+        for ((sourceKey, name) in names) {
+            if (FollowSource.fromKey(sourceKey) != null) Text(if (fcm) name else "$name · 远端推送 · 待配对")
+        }
         var invite by vm.pendingInvite
         var document by vm.pendingDocument
         val scan = rememberLauncherForActivityResult(vm.gateway.scanner) { raw ->
@@ -357,8 +383,9 @@ private fun ServerOptions(vm: FollowViewModel, config: FollowConfig, requestPerm
         return
     }
 
-    val report by vm.report.collectAsStateWithLifecycle()
+    val report = if (fcm) null else vm.report.collectAsStateWithLifecycle().value
     val connection by vm.connection.collectAsStateWithLifecycle()
+    LaunchedEffect(paired) { vm.discover(paired) }
     val connected = config.unifiedPushConnected(connection)
     if (!fcm) {
         Option("UnifiedPush", config.policy.unifiedPush) { on -> vm.policy { it.copy(unifiedPush = on) } }
@@ -368,13 +395,59 @@ private fun ServerOptions(vm: FollowViewModel, config: FollowConfig, requestPerm
     key(paired, ready) {
         TestNotificationButton(vm, paired, enabled = ready && !busy)
     }
-    Text("仅向已配对服务器发送授权源的漫画编号，去重后最多 500 本。哔卡还会发送登录令牌。")
+    if (!fcm) Text("仅向已配对服务器同步授权源的漫画编号与脚本版本、摘要。登录凭据须按源单独授权。")
     for (source in FollowSource.entries) {
         val granted = source in config.permissions
-        val status = if (granted) report?.sources?.get(source) ?: "已授权" else "未授权"
-        Option("${source.zh} · $status", granted) { vm.authorize(paired, source, it) }
-        if (source == FollowSource.COPY && granted) {
-            Option("另行允许发送拷贝漫画登录令牌", config.copySession) { vm.allowCopySession(paired, it) }
+        val name = names[source.key]
+        if (name == null && !granted) continue
+        val label = when {
+            fcm -> name ?: source.zh
+            name == null -> "${source.zh} · 远端推送 · 未安装·已授权"
+            !granted -> "$name · 远端推送 · 未授权"
+            source == FollowSource.PICACG && source.key !in config.credentials -> "$name · 需单独授权登录凭据 · 仅本机检查"
+            source !in config.remoteBuiltIns -> "$name · 服务器不支持 · 仅本机检查"
+            else -> "$name · 远端推送 · ${report?.sources?.get(source) ?: "已授权"}"
+        }
+        key(paired, source.key) {
+            Option(label, granted) { vm.authorize(paired, source, it) }
+            val showCredentials = !fcm && name != null && granted
+            if (showCredentials && source == FollowSource.PICACG) {
+                Option("另行允许发送哔卡登录令牌", source.key in config.credentials) {
+                    vm.credential(paired, source.key, it)
+                }
+            }
+            if (showCredentials && source == FollowSource.COPY) {
+                Option("另行允许发送拷贝漫画登录令牌", config.copySession) { vm.allowCopySession(paired, it) }
+            }
+        }
+    }
+    for (sourceKey in names.keys + config.dynamic) {
+        if (sourceKey == SourceKeys.LOCAL || FollowSource.fromKey(sourceKey) != null ||
+            sourceKey in names && !config.hasRemoteSwitch(sourceKey)
+        ) continue
+        val name = names[sourceKey]
+        val granted = sourceKey in config.dynamic
+        val issue = config.issue(sourceKey)
+        val status = when {
+            fcm -> null
+            name == null -> "未安装·已授权"
+            !granted && sourceKey in config.disabledDynamic -> "远端推送已关闭"
+            !granted -> "仅本机检查 · 可开启远端推送"
+            config.accepted(sourceKey) -> "远端推送"
+            issue == "source_untrusted" -> "服务端未信任，已回落本机（source_untrusted）"
+            issue == "login" && sourceKey !in config.credentials -> "需单独授权登录凭据 · 仅本机检查"
+            issue != null -> "仅本机检查（$issue）"
+            config.routes.capabilities?.dynamicSourcesV1 == false -> "仅本机检查 · 服务器不支持"
+            else -> "等待服务器确认 · 仅本机检查"
+        }
+        key(paired, sourceKey) {
+            val label = name ?: sourceKey
+            Option(if (status == null) label else "$label · $status", granted) { vm.dynamicSource(paired, sourceKey, it) }
+            if (!fcm && name != null && granted) {
+                Option("另行允许发送${name}登录凭据（令牌及 Cookie）", sourceKey in config.credentials) {
+                    vm.credential(paired, sourceKey, it)
+                }
+            }
         }
     }
     val unconfirmed by vm.unconfirmedUnpair.collectAsStateWithLifecycle()
@@ -434,3 +507,7 @@ private fun TestNotificationButton(vm: FollowViewModel, paired: String, enabled:
     ) { Text(if (vm.sendingTest) "正在发送…" else "发送测试通知") }
     (hint ?: vm.testMessage)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 }
+
+private fun FollowConfig.hasRemoteSwitch(key: String) = installation != null &&
+    (routes.capabilities?.dynamicSourcesV1 == true || key in disabledDynamic ||
+        key in dynamic && routes.capabilities?.dynamicSourcesV1 != false)

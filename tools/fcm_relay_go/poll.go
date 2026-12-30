@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	interval = 1800
-	retry    = 300
+	sourceUntrusted = -1 // Local policy rejection, distinct from a failed check (0).
+	interval        = 1800
+	retry           = 300
 )
 
 func (s *state) canPush() bool {
@@ -20,7 +21,7 @@ func (s *state) canPush() bool {
 
 func (s *state) dropEvents() {
 	clear(s.Outbox)
-	for _, src := range s.Sources {
+	for _, src := range s.allSources {
 		for _, b := range src.Books {
 			b.Pending = ""
 		}
@@ -55,7 +56,7 @@ type job struct {
 }
 
 func (j job) current(s *state, now int64) *book {
-	src := s.Sources[j.key]
+	src := s.sourceFor(j.key)
 	if src == nil || src.Expired {
 		return nil
 	}
@@ -69,7 +70,7 @@ func (j job) current(s *state, now int64) *book {
 // Keep a large source from taking every slot: sort by due time, then interleave.
 func (s *state) jobs(now int64) []job {
 	var jobs []job
-	for key, src := range s.Sources {
+	for key, src := range s.allSources {
 		for id, b := range src.Books {
 			j := job{key: key, id: id, serial: b.Job, due: b.Due}
 			if j.current(s, now) != nil {
@@ -92,20 +93,30 @@ func (s *state) jobs(now int64) []job {
 	return jobs[:min(20, len(jobs))]
 }
 
-func (j job) record(s *state, now, version int64, status int, batch string) bool {
+func (j job) record(s *state, now, version int64, status int, batch, marker string) bool {
 	b := j.current(s, now)
 	if b == nil {
 		return false
 	}
-	src := s.Sources[j.key]
+	src := s.sourceFor(j.key)
+	if status == sourceUntrusted {
+		delete(s.Dynamic, j.key)
+		if s.PendingTrust == nil {
+			s.PendingTrust = map[string]scriptRef{}
+		}
+		s.PendingTrust[j.key] = src.Script
+		s.pruneEvents()
+		return true
+	}
 	if status != 200 {
 		b.Failure = &status
 		b.Due = now + retry
 		if status == 429 {
+			src.RateLimitedUntil = now + interval
 			for _, other := range src.Books {
-				other.Due = max(other.Due, now+interval)
+				other.Due = max(other.Due, src.RateLimitedUntil)
 			}
-		} else if status == 401 && src.Token != "" {
+		} else if status == 401 && (src.Token != "" || src.Cookie != "") {
 			src.Expired = true
 			if s.canPush() {
 				s.Outbox[randomHex(16)] = event{Session: j.key}
@@ -113,7 +124,12 @@ func (j job) record(s *state, now, version int64, status int, batch string) bool
 		}
 		return true
 	}
-	if b.Checked != 0 && version > b.Version {
+	changed := version > b.Version
+	if marker != "" {
+		changed = b.Marker != marker
+		b.Marker = marker
+	}
+	if b.Checked != 0 && changed {
 		b.Changed = now
 		// A failed distributor must not block the poll fallback. Keep one
 		// outstanding event per book until it is acknowledged or revoked.
@@ -147,12 +163,19 @@ func (r *relay) poll(ctx context.Context, spacing time.Duration) error {
 		if j.current(s, time.Now().Unix()) == nil {
 			continue
 		}
-		version, status := r.fetch(ctx, j.key, j.id, s.Sources[j.key].Token)
+		var version int64
+		var marker string
+		var status int
+		if src := s.Sources[j.key]; src != nil {
+			version, status = r.fetch(ctx, j.key, j.id, src.Token)
+		} else {
+			marker, status = r.checkDynamic(ctx, j)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		err = r.db.update(func(s *state) bool {
-			return j.record(s, time.Now().Unix(), version, status, batch)
+			return j.record(s, time.Now().Unix(), version, status, batch, marker)
 		})
 		if err != nil {
 			return err
@@ -202,7 +225,7 @@ func (r *relay) deliver(ctx context.Context) error {
 			}
 			delete(cur.Outbox, id)
 			cur.Sent = time.Now().Unix()
-			for _, src := range cur.Sources {
+			for _, src := range cur.allSources {
 				for _, b := range src.Books {
 					if b.Pending == id {
 						b.Pending = ""

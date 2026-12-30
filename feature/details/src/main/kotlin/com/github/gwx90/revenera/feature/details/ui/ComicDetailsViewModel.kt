@@ -52,15 +52,16 @@ internal fun ReadingPoint.atThumbnail(index: Int) = copy(page = index + 1)
 /** Source order can change after a visit, including the order of chapter groups. */
 private fun HistoryRecord.pointIn(directory: ComicChapters?): ReadingPoint {
     val saved = ReadingPoint(ep, page, chapterGroup)
-    val id = eid ?: return saved
+    val id = eid?.takeIf { it.isNotBlank() } ?: return saved
     when (directory) {
         is ComicChapters.Flat -> {
             val index = directory.chapters.keys.indexOf(id)
             if (index >= 0) return ReadingPoint(index + 1, page)
         }
-        is ComicChapters.Grouped -> directory.groups.values.forEachIndexed { group, entries ->
-            val index = entries.keys.indexOf(id)
-            if (index >= 0) return ReadingPoint(index + 1, page, group + 1)
+        is ComicChapters.Grouped -> {
+            val matches = directory.groups.values.withIndex().filter { id in it.value }
+            val match = matches.singleOrNull() ?: matches.find { it.index + 1 == chapterGroup } ?: return saved
+            return ReadingPoint(match.value.keys.indexOf(id) + 1, page, match.index + 1)
         }
         null -> Unit
     }
@@ -128,7 +129,7 @@ data class ComicDetailsUiState(
         val point = readingPoint
         val target = if (thumbnailIndex == null) point else point.atThumbnail(thumbnailIndex)
         // A removed chapter must reach the reader as missing, never as its replacement.
-        val id = history?.eid
+        val id = history?.eid?.takeIf { it.isNotBlank() }
         if (id != null) open(book, target, id) else book.openReaderAt(target, open)
     }
 

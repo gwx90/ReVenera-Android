@@ -15,9 +15,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +48,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
@@ -70,35 +78,40 @@ import com.github.gwx90.revenera.feature.sources.domain.textOf
 
 @Composable
 internal fun SourceDetailActions(busy: Boolean, edit: () -> Unit, delete: () -> Unit) {
-    val haptics = LocalReVeneraHaptics.current
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        FilledTonalButton(
-            shapes = ButtonDefaults.shapes(),
-            onClick = { haptics.tap(); edit() },
-            enabled = !busy,
-        ) {
-            Icon(Icons.Filled.Create, contentDescription = null)
-            Spacer(Modifier.width(6.dp))
-            Text("编辑脚本")
-        }
-        FilledTonalButton(
-            shapes = ButtonDefaults.shapes(),
-            colors = ButtonDefaults.filledTonalButtonColors(
+        SourceActionButton("编辑脚本", Icons.Filled.Create, busy, onClick = edit)
+        SourceActionButton("删除", Icons.Filled.Delete, busy, destructive = true, onClick = delete)
+    }
+}
+
+@Composable
+private fun SourceActionButton(
+    label: String,
+    icon: ImageVector,
+    busy: Boolean,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val haptics = LocalReVeneraHaptics.current
+    FilledTonalButton(
+        shapes = ButtonDefaults.shapes(),
+        colors = if (destructive) {
+            ButtonDefaults.filledTonalButtonColors(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
-            onClick = { haptics.tap(); delete() },
-            enabled = !busy,
-        ) {
-            Icon(Icons.Filled.Delete, contentDescription = null)
-            Spacer(Modifier.width(6.dp))
-            Text("删除")
-        }
+            )
+        } else ButtonDefaults.filledTonalButtonColors(),
+        onClick = { haptics.tap(); onClick() },
+        enabled = !busy,
+    ) {
+        Icon(icon, contentDescription = null)
+        Spacer(Modifier.width(6.dp))
+        Text(label)
     }
 }
 
@@ -120,7 +133,7 @@ fun SourceDetailRoute(
             viewModel.consumeMessage()
         }
     }
-    LaunchedEffect(state.deleted) { if (state.deleted) onBack() }
+    LaunchedEffect(state.deleted, state.message) { if (state.deleted && state.message == null) onBack() }
 
     var selectSpec by remember { mutableStateOf<SelectSetting?>(null) }
     var inputSpec by remember { mutableStateOf<InputSetting?>(null) }
@@ -403,8 +416,35 @@ private fun SettingRow(
     }
 }
 
+private val BrowserIcon by lazy {
+    ImageVector.Builder("Browser", 24.dp, 24.dp, 24f, 24f).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(4f, 3f)
+            horizontalLineTo(20f)
+            quadTo(22f, 3f, 22f, 5f)
+            verticalLineTo(19f)
+            quadTo(22f, 21f, 20f, 21f)
+            horizontalLineTo(4f)
+            quadTo(2f, 21f, 2f, 19f)
+            verticalLineTo(5f)
+            quadTo(2f, 3f, 4f, 3f)
+            close()
+            moveTo(4f, 9f)
+            verticalLineTo(19f)
+            horizontalLineTo(20f)
+            verticalLineTo(9f)
+            close()
+            moveTo(8f, 5f)
+            verticalLineTo(7f)
+            horizontalLineTo(20f)
+            verticalLineTo(5f)
+            close()
+        }
+    }.build()
+}
+
 @Composable
-private fun AccountSection(
+internal fun AccountSection(
     account: SourceAccountConfig,
     loggedIn: Boolean,
     busy: Boolean,
@@ -425,8 +465,8 @@ private fun AccountSection(
             SourceSectionTitle(if (loggedIn) "已登录" else "登录")
             if (loggedIn) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); onReLogin() }, enabled = !busy) { Text("重新登录") }
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); onLogout() }, enabled = !busy) { Text("退出登录") }
+                    SourceActionButton("重新登录", Icons.Filled.Refresh, busy, onClick = onReLogin)
+                    SourceActionButton("退出登录", Icons.AutoMirrored.Filled.ExitToApp, busy, destructive = true, onClick = onLogout)
                 }
             } else {
                 var accountName by remember(sourceKey) { mutableStateOf("") }
@@ -465,25 +505,17 @@ private fun AccountSection(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (account.hasPasswordLogin) {
-                        FilledTonalButton(
-                            shapes = ButtonDefaults.shapes(),
-                            onClick = { haptics.tap(); onLogin(accountName, password) },
-                            enabled = !busy,
-                        ) { Text("登录") }
+                        SourceActionButton("登录", Icons.Filled.AccountCircle, busy) { onLogin(accountName, password) }
                     }
                     if (account.hasCookieLogin) {
-                        FilledTonalButton(
-                            shapes = ButtonDefaults.shapes(),
-                            onClick = { haptics.tap(); onLoginWithCookies(account.cookieFields.map { cookies[it].orEmpty() }) },
-                            enabled = !busy,
-                        ) { Text("用 Cookie 登录") }
+                        SourceActionButton("用 Cookie 登录", Icons.Filled.Lock, busy) {
+                            onLoginWithCookies(account.cookieFields.map { cookies[it].orEmpty() })
+                        }
                     }
                 }
                 val loginWebsite = account.loginWebsite
                 if (account.hasWebViewLogin && loginWebsite != null) {
-                    OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); onWebViewLogin(loginWebsite) }, enabled = !busy) {
-                        Text("浏览器登录")
-                    }
+                    SourceActionButton("浏览器登录", BrowserIcon, busy) { onWebViewLogin(loginWebsite) }
                 }
                 val registerWebsite = account.registerWebsite
                 if (registerWebsite != null) {

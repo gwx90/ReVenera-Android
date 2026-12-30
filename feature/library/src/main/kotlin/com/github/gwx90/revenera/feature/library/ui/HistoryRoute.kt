@@ -128,37 +128,40 @@ fun HistoryRoute(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(if (brief) ComicGridSpec.brief(maxWidth, state.tileScale).columns else 1),
-                        state = grid,
-                        contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, if (selecting) 92.dp else 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (brief) 12.dp else 2.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        itemsIndexed(state.records, key = { _, row -> row.key }) { index, record ->
-                            val sharedKey = remember(record.sourceKey, record.comicId) {
-                                sharedCoverKey("history", record.sourceKey, record.comicId)
+                    ProvideSwipeNeighbors(grid, enabled = !brief) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(if (brief) ComicGridSpec.brief(maxWidth, state.tileScale).columns else 1),
+                            state = grid,
+                            contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, if (selecting) 92.dp else 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (brief) 12.dp else 2.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            itemsIndexed(state.records, key = { _, row -> row.key }) { index, record ->
+                                val sharedKey = remember(record.sourceKey, record.comicId) {
+                                    sharedCoverKey("history", record.sourceKey, record.comicId)
+                                }
+                                val details = { onOpenComic(record.sourceKey, record.comicId, record.title, record.cover, sharedKey) }
+                                val toggle = { viewModel.toggle(record) }
+                                ComicCollectionItem(
+                                    index, state.records.size, brief, record.cover, record.sourceKey, record.comicId, sharedKey,
+                                    record.title, record.subtitle, historyProgressLabel(record),
+                                    itemKey = record.key,
+                                    selected = record.key in state.selected, selecting = selecting,
+                                    onClick = {
+                                        if (selecting) toggle()
+                                        else onResumeComic(record.sourceKey, record.comicId, record.ep, record.page, record.chapterGroup)
+                                    },
+                                    onLongClick = if (selecting || brief) toggle else details,
+                                    onSelect = toggle, onDetails = details,
+                                    onDelete = { viewModel.delete(listOf(record), timeout, anchor = anchor) },
+                                    onRefresh = if (record.isLocal) null else ({ viewModel.refresh(record) }),
+                                    refreshEnabled = state.refreshing == null,
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
+                                    ),
+                                )
                             }
-                            val details = { onOpenComic(record.sourceKey, record.comicId, record.title, record.cover, sharedKey) }
-                            val toggle = { viewModel.toggle(record) }
-                            ComicCollectionItem(
-                                index, state.records.size, brief, record.cover, record.sourceKey, record.comicId, sharedKey,
-                                record.title, record.subtitle, historyProgressLabel(record),
-                                selected = record.key in state.selected, selecting = selecting,
-                                onClick = {
-                                    if (selecting) toggle()
-                                    else onResumeComic(record.sourceKey, record.comicId, record.ep, record.page, record.chapterGroup)
-                                },
-                                onLongClick = if (selecting || brief) toggle else details,
-                                onSelect = toggle, onDetails = details,
-                                onDelete = { viewModel.delete(listOf(record), timeout, anchor = anchor) },
-                                onRefresh = if (record.isLocal) null else ({ viewModel.refresh(record) }),
-                                refreshEnabled = state.refreshing == null,
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
-                                ),
-                            )
                         }
                     }
                 }

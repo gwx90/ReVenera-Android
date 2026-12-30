@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"regexp"
 	"unicode/utf8"
 )
@@ -114,7 +115,7 @@ func parseSync(o object, legacy bool) (string, map[string]subscription, bool) {
 			return false
 		}
 		total += len(ids)
-		if len(ids) > 0 {
+		if !legacy || len(ids) > 0 {
 			entries[key] = subscription{ids, tok}
 		}
 		return total <= 500
@@ -143,6 +144,7 @@ func (s *state) sync(id string, entries map[string]subscription, now int64) {
 		if old == nil {
 			old = &source{}
 		}
+		src.RateLimitedUntil = old.RateLimitedUntil
 		changed := old.Token != src.Token
 		src.Expired = old.Expired && !changed
 		for _, id := range entry.ids {
@@ -156,16 +158,21 @@ func (s *state) sync(id string, entries map[string]subscription, now int64) {
 				if b.Failure != nil {
 					b.Due, b.Failure = 0, nil
 				}
+				b.Due = max(b.Due, src.RateLimitedUntil)
 			}
 			src.Books[id] = b
 		}
 	}
 	s.Sources = next
 	s.Registration, s.Synced = id, now
+	s.pruneEvents()
+}
+
+func (s *state) pruneEvents() {
 	counts := s.counts()
 	for id, e := range s.Outbox {
 		if e.Session != "" {
-			if src := next[e.Session]; src != nil && src.Expired {
+			if src := s.sourceFor(e.Session); src != nil && src.Expired {
 				continue
 			}
 		} else if counts[id] > 0 {
@@ -177,7 +184,7 @@ func (s *state) sync(id string, entries map[string]subscription, now int64) {
 
 func (s *state) counts() map[string]int {
 	counts := map[string]int{}
-	for _, src := range s.Sources {
+	for _, src := range s.allSources {
 		for _, b := range src.Books {
 			if b.Pending != "" {
 				counts[b.Pending]++
@@ -201,7 +208,14 @@ func (s *state) report(status bool) result {
 	var due *int64
 	expired := false
 	sources, issues, changes := result{}, result{}, result{}
-	for key, src := range s.Sources {
+	reported := maps.All(s.Sources)
+	if status {
+		reported = s.allSources
+		for key := range s.PendingTrust {
+			sources[key] = result{"active": 0, "issue": "source_untrusted"}
+		}
+	}
+	for key, src := range reported {
 		n := 0
 		marks := map[string]int64{}
 		if src.Expired {

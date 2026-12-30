@@ -55,6 +55,19 @@ class ModelTest {
     }
 
     @Test
+    fun opaqueIdsSurvivePackedHistoryAlongsideLegacyPositions() {
+        val ids = listOf("1", "1-2", "a,b", "a", "b", " eid:2:, 第三章 ")
+        val marks = ids.map { checkNotNull(ReadEpisodesCodec.idKey(it)) }.toSet() + "1-2"
+        assertEquals(ids.size + 1, marks.size)
+        val row = HistoryRecord("book", "", "", 1, readEpisodes = ReadEpisodesCodec.decode(ReadEpisodesCodec.encode(marks)))
+        assertEquals(marks, row.readEpisodes)
+        ids.forEach { assertTrue(row.isRead(it, 3, null, false)) }
+        assertTrue(row.isRead(null, 2, 1, false))
+        assertFalse(row.isRead("missing", 1, null, false))
+        assertNull(ReadEpisodesCodec.idKey(""))
+    }
+
+    @Test
     fun readEpisodesUseNumericOrder() {
         val encoded = ReadEpisodesCodec.encode(setOf("10", "2", "1-3", "1-2"))
         assertEquals("1-2,1-3,2,10", encoded)

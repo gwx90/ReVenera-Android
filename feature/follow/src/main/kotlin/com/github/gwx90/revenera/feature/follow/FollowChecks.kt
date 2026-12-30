@@ -46,23 +46,47 @@ internal fun validToken(source: FollowSource, value: String?): String? {
 }
 
 /** A single upstream id can designate several local spellings (e.g. JM123 and 123). */
-internal class FollowRoster(private val permissions: Set<FollowSource>) {
+internal class FollowRoster(
+    private val permissions: Set<FollowSource>,
+    private val dynamicKeys: Set<String> = emptySet(),
+) {
+    val dynamic = mutableMapOf<String, MutableMap<String, FollowBook>>()
+    val invalid = mutableSetOf<String>()
+    private var dynamicCount = 0
+    var dynamicOverflow = false
+        private set
+    var builtInsOverflow = false
+        private set
     val books = mutableMapOf<FollowSource, MutableMap<String, MutableList<FollowBook>>>()
     var count = 0
         private set
 
-    fun append(page: List<FollowBook>): Boolean {
+    fun append(page: List<FollowBook>) {
         for (book in page) {
+            if (book.sourceKey in dynamicKeys) {
+                if (dynamicOverflow) continue
+                val ids = dynamic.getOrPut(book.sourceKey) { mutableMapOf() }
+                if (!dynamicId.matches(book.comicId)) invalid += book.sourceKey
+                else if (book.comicId !in ids && dynamicCount == 500) dynamicOverflow = true
+                else if (ids.put(book.comicId, book) == null) dynamicCount++
+                continue
+            }
+            if (builtInsOverflow) continue
             val source = FollowSource.fromKey(book.sourceKey) ?: continue
             if (source !in permissions) continue
             val id = source.normalize(book.comicId) ?: continue
             val entries = books.getOrPut(source) { mutableMapOf() }
-            if (id !in entries && count == 500) return false
+            if (id !in entries && count == 500) {
+                builtInsOverflow = true
+                continue
+            }
             entries.getOrPut(id) {
                 count++
                 mutableListOf()
             }.add(book)
         }
-        return true
     }
 }
+
+private val dynamicId = Regex("[A-Za-z0-9_~-][A-Za-z0-9_.~-]{0,149}")
+internal val dynamicVersion = Regex("[A-Za-z0-9_.-]{1,64}")

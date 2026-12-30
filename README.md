@@ -6,23 +6,30 @@
 <p align="center">面向 Android 13–17 的原生漫画阅读器，采用 Kotlin、Jetpack Compose 与 Material 3 Expressive，承接 <a href="https://github.com/gwx90/ReVenera">ReVenera</a> 并在 Android 端独立演进。</p>
 
 <p align="center">
-  <a href="https://github.com/gwx90/ReVenera-Android/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/Release-v0.1.0-6546B7" alt="Release v0.1.0"></a>
+  <a href="https://github.com/gwx90/ReVenera-Android/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/Release-v0.2.0-6546B7" alt="Release v0.2.0"></a>
   <img src="https://img.shields.io/badge/Android-13%2B-24684F" alt="Android 13+">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-565267" alt="GPL-3.0"></a>
 </p>
 <p align="center">
   <a href="https://github.com/gwx90/ReVenera-Android/releases/latest"><strong>下载最新版</strong></a> ·
   <a href="#选择版本">选择版本</a> ·
-  <a href="#从旧版迁移">从旧版迁移</a> ·
+  <a href="#自定义首页">自定义首页</a> ·
+  <a href="#升级与迁移">升级与迁移</a> ·
   <a href="./tools/fcm_relay_go/README.md">自建追更</a>
 </p>
 
 <p align="center">
-  <a href="./docs/images/home.png"><img src="./docs/images/home.png" width="30%" alt="首页的每日推荐、继续阅读与悬浮底栏"></a>&nbsp;
-  <a href="./docs/images/details.png"><img src="./docs/images/details.png" width="30%" alt="深色模式下的作品简介、评分、标签和章节"></a>&nbsp;
-  <a href="./docs/images/appearance.png"><img src="./docs/images/appearance.png" width="30%" alt="外观设置中的图标、主题色、悬浮底栏和触感反馈"></a>
+  <a href="./docs/images/home.png"><img src="./docs/images/home.png" width="30%" alt="新版首页的漫画源菜单、每日推荐、快捷入口和继续阅读"></a>&nbsp;
+  <a href="./docs/images/home-edit.png"><img src="./docs/images/home-edit.png" width="30%" alt="深色模式下编辑首页，隐藏每日推荐并将快捷入口移到顶部"></a>&nbsp;
+  <a href="./docs/images/appearance.png"><img src="./docs/images/appearance.png" width="30%" alt="从外观设置进入自定义首页，切换图标、主题色和悬浮底栏"></a>
 </p>
 <p align="center"><sub>点击查看大图。示例书目、封面和阅读记录均为演示制作，应用不附带这些内容。</sub></p>
+
+## 自定义首页
+
+想打开应用就接着读？长按首页空白处，或进入「设置 → 外观 → 自定义首页」。按住模块左侧的拖动手柄，把「继续阅读」移到最上方，再点「完成」。
+
+点模块右侧的「×」可隐藏「每日推荐」等模块。需要时从底栏「添加模块」找回，也可以一键「恢复默认」。展开顶部的「漫画源」菜单，就能选择参与推荐的源，或进入「管理漫画源」安装新源。
 
 ## 选择版本
 
@@ -30,17 +37,19 @@
 
 | 版本 | 包名 | 追更方式 |
 | --- | --- | --- |
-| **FOSS** | `com.github.gwx90.revenera.foss` | 不含 GMS 或 Firebase。可连接自建服务器，按需启用 UnifiedPush，支持 Sunup、ntfy 等分发器。 |
-| **FCM** | `com.github.gwx90.revenera.fcm` | 使用自己的 Firebase 项目和私人 FCM 中继。未配对时不初始化 Firebase。 |
+| [**FOSS**](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-foss.apk) | `com.github.gwx90.revenera.foss` | 不含 GMS 或 Firebase。可连接自建服务器，按需启用 UnifiedPush，支持 Sunup、ntfy 等分发器。 |
+| [**FCM**](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-fcm.apk) | `com.github.gwx90.revenera.fcm` | 使用自己的 Firebase 项目和私人 FCM 中继。未配对时不初始化 Firebase。 |
 
 安装后，从首页「本地 → 导入」打开漫画归档，或进入「漫画源」从目录选择来源。请只安装可信脚本。
 
-## 从旧版迁移
+## 升级与迁移
 
-**先备份，再卸载。** 原生版使用独立的正式签名，无法覆盖安装同包名的 Flutter 版。
+**从 Android 原生版 v0.1.0 升级**　下载与已安装版本相同的 APK（FOSS 或 FCM），直接覆盖安装即可，无需卸载。
+
+**从 Flutter 版迁移**　原生版使用独立签名，无法覆盖安装同包名的 Flutter 版。请先备份。
 
 1. 在旧版导出 `.venera` 备份，确认文件已保存到应用目录之外。另行保存需要保留的本地漫画和下载文件。
-2. 如果新旧包名相同，确认备份可用后再卸载旧版。安装 [v0.1.0](https://github.com/gwx90/ReVenera-Android/releases/tag/v0.1.0) 中所选版本的 APK。
+2. 如果新旧包名相同，确认备份可用后再卸载旧版。安装[所选版本](#选择版本)的 APK。
 3. 打开「设置 → 应用 → 导入备份」，选择 `.venera` 文件。也可在这里导入 PicaComic 的 `.picadata` 备份。导入后核对收藏、历史和设置。
 
 迁移为单向导入，会覆盖新版中备份所含的对应数据，并载入源脚本。备份可能含有 Cookie 和登录信息，请妥善保管，只导入可信文件。
@@ -48,7 +57,7 @@
 ## 阅读与管理
 
 - **界面**　可切换动态取色、深浅主题和悬浮底栏，按需开启硬件触感反馈。
-- **阅读**　双画布支持连续滚动与分页阅读。在兼容设备上支持 Display P3 广色域，并适配 LTPO 可变刷新率。
+- **阅读**　从[作品详情](./docs/images/details.png)选择章节，支持连续滚动与分页阅读。在兼容设备上支持 Display P3 广色域，并适配 LTPO 可变刷新率。
 - **本地漫画**　可导入 CBZ、ZIP、7z 和 CB7，导出为 CBZ、EPUB 或 PDF。使用 Android 原生 ImageDecoder 解码图片，支持 AVIF 和动图。
 - **来源与检索**　通过 QuickJS-NG 运行漫画源脚本，结合全文索引与 OpenCC 繁简归一检索本地书目。
 - **下载**　用 MediaStore 保存图片。Android 14 及以上使用用户发起的数据传输任务（UIDT）批量下载，Android 13 使用前台服务。
@@ -57,6 +66,8 @@
 ## 自建追更
 
 本机定时检查默认关闭，无需部署服务器即可启用。希望由服务器代为检查时，可按 [Go 追更中继部署指南](./tools/fcm_relay_go/README.md) 配置并配对。中继只检查作品更新，不下载漫画图片。
+
+**FOSS 和 FCM 共用漫画源同步逻辑。** 配对支持自动登记的中继后，手机安装漫画源时会自动登记，删除时同步撤销。只同步已安装的源。即使还没有收藏作品也会登记，此时不会上传登录凭据或创建检查任务。服务器尚未信任的脚本只登记标识、版本和摘要，作品仍由手机检查。
 
 使用 UnifiedPush 时，请先安装分发器。部分国产系统会冻结后台应用，如推送延迟，请允许分发器自启动和后台运行，并将其移出冻结列表。
 

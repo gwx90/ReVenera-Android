@@ -25,18 +25,24 @@ private const val CANDIDATE_LIMIT = 24
 // Resolve login and source versions once, before deciding whether to touch the cache.
 internal data class DailyFeed(val sources: List<ComicSource>, val prefs: AppSettings, val cacheKey: String)
 
-internal suspend fun dailyFeed(installed: List<ComicSource>, prefs: AppSettings, day: LocalDate): DailyFeed {
+internal suspend fun dailyFeed(
+    installed: List<ComicSource>, prefs: AppSettings, day: LocalDate, disabled: Set<String> = emptySet(),
+): DailyFeed {
     val selection = prefs.dailyRecommendations
-    val sources = installed.filter { selection.enabled && (selection.sources.isEmpty() || it.key in selection.sources) }
+    val sources = installed.filter {
+        selection.enabled && it.key !in disabled && (selection.sources.isEmpty() || it.key in selection.sources)
+    }
     val signature = JSONArray().put(day.toString()).put(JSONArray(selection.sources)).put(JSONArray(selection.tags))
         .put(effectiveLanguage(prefs.language)).put(prefs.autoAddLanguageFilter.key)
         .put(JSONArray(prefs.explorePages)).put(prefs.searchSources?.let { JSONArray(it) })
     for (source in sources) {
+        currentCoroutineContext().ensureActive()
         val loggedIn = try {
             source.isLogged()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
             // An unavailable login getter must not invalidate other sources or reuse a signed-in cache.
             JSONObject.NULL
         }
@@ -64,8 +70,9 @@ class DailyRecommendations @Inject constructor(
             val (sources, prefs, key) = feed
             val selection = prefs.dailyRecommendations
             if (!selection.enabled || sources.isEmpty()) return@withLock emptyList()
+            val allowed = sources.mapTo(mutableSetOf()) { it.key }
             if (previous.isEmpty()) {
-                val hits = read(key).filter { eligible(it, prefs.blockedWords) }
+                val hits = read(key).filter { it.sourceKey in allowed && eligible(it, prefs.blockedWords) }
                 if (hits.isNotEmpty()) return@withLock hits
                 // Let the dashboard use local history before the first network request.
                 onCacheMiss()
@@ -105,11 +112,13 @@ class DailyRecommendations @Inject constructor(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
+                            ensureActive()
                             emptyList()
                         }
                     }
                 }.awaitAll()
                 for (item in pages.flatten().shuffled()) {
+                    if (item.sourceKey !in allowed) continue
                     candidates.putIfAbsent(item.sourceKey to item.id, item)
                     if (candidates.size == CANDIDATE_LIMIT) break
                 }
@@ -118,7 +127,7 @@ class DailyRecommendations @Inject constructor(
             val seen = previous.map { it.sourceKey to it.id }.toSet()
             val chosen = candidates.values.sortedBy { (it.sourceKey to it.id) in seen }
                 .filter { eligible(it, prefs.blockedWords) }.take(DISPLAY_COUNT)
-                .ifEmpty { previous.filter { eligible(it, prefs.blockedWords) } }
+                .ifEmpty { previous.filter { it.sourceKey in allowed && eligible(it, prefs.blockedWords) } }
             ensureActive()
             if (chosen.isNotEmpty()) write(key, chosen) { ensureActive() }
             chosen

@@ -11,11 +11,13 @@ import (
 )
 
 type relay struct {
-	db    *store
-	web   webPush
-	fcm   *fcmSender
-	fetch func(context.Context, string, string, string) (int64, int)
-	wake  chan struct{}
+	trustedDir, socket string
+	active             activeCheck
+	db                 *store
+	web                webPush
+	fcm                *fcmSender
+	fetch              func(context.Context, string, string, string) (int64, int)
+	wake               chan struct{}
 }
 
 func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -61,6 +63,26 @@ func (r *relay) handle(req *http.Request) (int, result) {
 	var response result
 	var apply func(*state) bool
 	switch path {
+	case "/v2/capabilities":
+		if len(body) != 0 {
+			return 400, nil
+		}
+		return 200, result{
+			"builtIns":             []string{"picacg", "copy_manga", "baihehui", "jm", "ehentai"},
+			"sourceRegistrationV1": true,
+			"dynamicSourcesV1":     r.trustedDir != "",
+		}
+	case "/v2/dynamic-sync":
+		d, ok := parseDynamic(body)
+		if !ok {
+			return 400, nil
+		}
+		update := r.dynamicSync(d)
+		apply = func(s *state) bool {
+			var write bool
+			status, response, write = update(s)
+			return write
+		}
 	case "/v2/pair":
 		if len(body) != 1 || body["code"] == nil {
 			return 400, nil
@@ -201,11 +223,14 @@ func (r *relay) handle(req *http.Request) (int, result) {
 	if err != nil {
 		return 500, nil
 	}
+	if status == 200 && (path == "/v2/dynamic-sync" || path == "/v1/unsubscribe") {
+		r.stopRevoked()
+	}
 	if status == 202 {
 		if r.send(req.Context(), current, "follow_v1", randomHex(16), 0) != nil {
 			return 502, nil
 		}
-	} else if status == 200 && (path == "/v1/sync" || path == "/v2/sync") {
+	} else if status == 200 && (path == "/v1/sync" || path == "/v2/sync" || path == "/v2/dynamic-sync") {
 		select {
 		case r.wake <- struct{}{}:
 		default:

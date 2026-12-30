@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +68,8 @@ internal fun DailySection(
     change: () -> Unit,
     select: (DailySelection) -> Unit,
     onSettled: (Int, Pair<String, String>) -> Unit,
+    modifier: Modifier = Modifier,
+    editing: Boolean = false,
     open: (Comic, String) -> Unit,
 ) {
     val installed = LocalSourceNames.current
@@ -78,13 +81,20 @@ internal fun DailySection(
         }
     }
     var filters by remember { mutableStateOf(false) }
-    DailyCarousel(
-        books = state.daily, sources = names, batch = state.dailyBatch,
-        tagLabel = { key, tag -> labels?.poster(tag, key, state.translator) ?: tag },
-        selected = state.selectedDailyKey, enabled = state.dailySelection.enabled, loading = state.dailyLoading,
-        change = change, filter = { filters = true }, onSettled = onSettled, open = open,
-    )
-    if (filters) DailyFilters(state, names, { filters = false }) {
+    Column(
+        modifier.fillMaxWidth().clip(PosterShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .testTag("daily.card"),
+    ) {
+        DailyHeader(state.dailySelection.enabled, state.dailyLoading, change) { filters = true }
+        if (state.dailySelection.enabled) DailyCarousel(
+            books = state.daily, sources = names, batch = state.dailyBatch,
+            tagLabel = { key, tag -> labels?.poster(tag, key, state.translator) ?: tag },
+            selected = state.selectedDailyKey, loading = state.dailyLoading,
+            editing = editing,
+            onSettled = onSettled, open = open,
+        )
+    }
+    if (filters && !editing) DailyFilters(state, names, { filters = false }) {
         filters = false
         select(it)
     }
@@ -94,9 +104,20 @@ internal fun DailySection(
 private fun DailyCarousel(
     books: List<Comic>, sources: Map<String, String>, batch: Int, selected: Pair<String, String>?,
     tagLabel: (String, String) -> String,
-    enabled: Boolean, loading: Boolean, change: () -> Unit, filter: () -> Unit,
+    loading: Boolean, editing: Boolean,
     onSettled: (Int, Pair<String, String>) -> Unit, open: (Comic, String) -> Unit,
 ) {
+    // Reserve the same space on a cache miss. Longer text may grow beyond the minimum.
+    val height = 28.dp + maxOf(128.dp, with(LocalDensity.current) { 14.sp.toDp() * 8 })
+    if (books.isEmpty()) {
+        Box(Modifier.fillMaxWidth().heightIn(min = height).padding(14.dp), contentAlignment = Alignment.Center) {
+            if (loading) ReVeneraLoadingIndicator(
+                Modifier.semantics { contentDescription = "正在加载每日推荐" },
+                contained = true,
+            ) else Text("暂无推荐，试试调整筛选条件", style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
     val haptics = LocalReVeneraHaptics.current
     val ids = remember(books) { books.map { it.sourceKey to it.id } }
     val count = books.size
@@ -110,8 +131,11 @@ private fun DailyCarousel(
     val settled by rememberUpdatedState(onSettled)
     val currentKey by rememberUpdatedState(selected)
     val feedback by rememberUpdatedState(haptics)
-    LaunchedEffect(pager) {
-        if (count == 0) return@LaunchedEffect
+    LaunchedEffect(pager, editing) {
+        if (editing) {
+            pager.scrollToPage(pager.currentPage)
+            return@LaunchedEffect
+        }
         var last = ids[index(pager.currentPage)]
         snapshotFlow { if (pager.isScrollInProgress) null else pager.currentPage }.collect { slot ->
             if (slot == null) return@collect
@@ -127,44 +151,26 @@ private fun DailyCarousel(
             if (key != currentKey) settled(batch, key)
         }
     }
-    // Reserve the same space for a cache miss and the loaded card, also at large font scales.
-    val height = 28.dp + maxOf(128.dp, with(LocalDensity.current) { 14.sp.toDp() * 8 })
-    Column(Modifier.fillMaxWidth()) {
-        DailyHeader(
-            index = index(pager.currentPage), count = count, enabled = enabled, loading = loading,
-            change = { haptics.tap(); change() }, filter = { haptics.tap(); filter() },
-        )
-        if (!enabled) return@Column
-        if (books.isEmpty()) {
-            Box(
-                Modifier.fillMaxWidth().height(height).background(MaterialTheme.colorScheme.surfaceContainerHigh, PosterShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (loading) ReVeneraLoadingIndicator(
-                    Modifier.semantics { contentDescription = "正在加载每日推荐" },
-                    contained = true,
-                ) else Text("暂无推荐，试试调整筛选条件", style = MaterialTheme.typography.bodyMedium)
-            }
-            return@Column
-        }
-        key(pager) {
-            HorizontalPager(
-                state = pager,
-                userScrollEnabled = count > 1,
-                pageSpacing = 12.dp,
-                flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spatialSpec()),
-            ) { slot ->
-                val i = index(slot)
-                val book = books[i]
-                val active = slot == pager.currentPage
-                val coverKey = if (active) sharedCoverKey("home.daily", book.sourceKey, book.id) else ""
-                FeaturedBook(book, sourceDisplayName(book.sourceKey, sources), coverKey, height, i, count,
-                    tagLabel = { tagLabel(book.sourceKey, it) }) {
-                    if (active && !pager.isScrollInProgress) {
-                        haptics.tap()
-                        if (ids[i] != currentKey) settled(batch, ids[i])
-                        open(book, coverKey)
-                    }
+    key(pager) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.semantics {
+                if (count > 1) stateDescription = "第 ${index(pager.currentPage) + 1} 本，共 $count 本"
+            },
+            userScrollEnabled = !editing && count > 1,
+            pageSpacing = 12.dp,
+            flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = spatialSpec()),
+        ) { slot ->
+            val i = index(slot)
+            val book = books[i]
+            val active = slot == pager.currentPage
+            val coverKey = if (active) sharedCoverKey("home.daily", book.sourceKey, book.id) else ""
+            FeaturedBook(book, sourceDisplayName(book.sourceKey, sources), coverKey, height, i, count,
+                tagLabel = { tagLabel(book.sourceKey, it) }) {
+                if (active && !pager.isScrollInProgress) {
+                    haptics.tap()
+                    if (ids[i] != currentKey) settled(batch, ids[i])
+                    open(book, coverKey)
                 }
             }
         }
@@ -173,21 +179,21 @@ private fun DailyCarousel(
 
 @Composable
 private fun DailyHeader(
-    index: Int, count: Int, enabled: Boolean, loading: Boolean, change: () -> Unit, filter: () -> Unit,
+    enabled: Boolean, loading: Boolean, change: () -> Unit, filter: () -> Unit,
 ) {
+    val haptics = LocalReVeneraHaptics.current
     val primary = MaterialTheme.colorScheme.primary
-    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp).heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Spacer(Modifier.padding(end = 8.dp).size(20.dp)
             .background(primary, MaterialShapes.Sunny.toShape()))
-        Text("每日推荐", Modifier.weight(1f), style = MaterialTheme.typography.titleMediumEmphasized,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (count > 1) Text(
-            "${index + 1}/$count", style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(stringResource(R.string.home_daily), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (enabled) IconButton(
             shapes = IconButtonDefaults.shapes(),
-            onClick = change, enabled = !loading,
+            onClick = { haptics.tap(); change() }, enabled = !loading,
             modifier = Modifier.semantics { contentDescription = "换一批" },
         ) {
             Crossfade(loading, animationSpec = effectsSpec(MotionPace.FAST), label = "换批") { busy ->
@@ -195,7 +201,7 @@ private fun DailyHeader(
                 else Icon(Icons.Filled.Refresh, null, Modifier.size(21.dp))
             }
         }
-        IconButton(shapes = IconButtonDefaults.shapes(), onClick = filter) {
+        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { haptics.tap(); filter() }) {
             Icon(painterResource(R.drawable.ic_filter_list), "筛选", Modifier.size(21.dp).semantics {
                 if (!enabled) stateDescription = "推荐已关闭"
             })
@@ -219,7 +225,7 @@ private fun FeaturedBook(
         target, if (target == 0f) snap() else effectsSpec(), label = "精选信息",
     )
     Row(
-        Modifier.fillMaxWidth().height(height).clip(PosterShape).background(colors.surfaceContainerHigh)
+        Modifier.fillMaxWidth().heightIn(min = height)
             .clickable(role = Role.Button, onClickLabel = "打开详情", onClick = onClick)
             .semantics {
                 contentDescription = book.title
@@ -241,15 +247,14 @@ private fun FeaturedBook(
             }
         }
         Column(
-            Modifier.weight(1f).fillMaxHeight().clearAndSetSemantics {}.graphicsLayer {
+            Modifier.weight(1f).heightIn(min = height - 28.dp).clearAndSetSemantics {}.graphicsLayer {
                 // Matching may begin after composition, before the first return frame.
                 alpha = if (inFlight()) 0f else fade?.value ?: 1f
             },
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             val typography = MaterialTheme.typography
-            Text("今日精选", style = typography.labelMediumEmphasized, color = colors.primary)
-            Text(book.title, style = typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(book.title, style = typography.titleLargeEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(byline, style = typography.labelMedium, color = colors.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (book.tags.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -287,19 +292,22 @@ private fun DailyFilters(
     state: HomeUiState, names: Map<String, String>, dismiss: () -> Unit, select: (DailySelection) -> Unit,
 ) {
     val haptics = LocalReVeneraHaptics.current
-    var draft by remember(state.dailySelection, state.dailySources.keys) { mutableStateOf(state.dailySelection) }
+    var draft by remember(state.dailySelection) { mutableStateOf(state.dailySelection) }
     var custom by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = dismiss) {
         Column(Modifier.padding(horizontal = 20.dp).imePadding().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("每日推荐", style = MaterialTheme.typography.titleLargeEmphasized)
+            Text(stringResource(R.string.home_daily), style = MaterialTheme.typography.titleLargeEmphasized)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("启用推荐", Modifier.weight(1f))
                 ReVeneraSwitch(checked = draft.enabled, onCheckedChange = {
                     draft = draft.copy(enabled = it)
                 })
             }
-            Text("漫画源 · 不选即全部")
+            TextButton(shapes = ButtonDefaults.shapes(), enabled = draft.sources.isNotEmpty(), onClick = {
+                haptics.tap()
+                draft = draft.copy(sources = emptyList())
+            }) { Text("使用全部漫画源") }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.dailySources.keys.forEach { key ->
                     ReVeneraFilterToggle(

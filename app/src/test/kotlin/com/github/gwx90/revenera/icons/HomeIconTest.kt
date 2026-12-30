@@ -3,6 +3,7 @@ package com.github.gwx90.revenera.icons
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Looper
 import android.os.VibratorManager
@@ -14,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.core.view.WindowCompat
 import androidx.core.view.allViews
 import androidx.lifecycle.lifecycleScope
 import com.github.gwx90.revenera.BrowseNavHostTest.NavigationApplicationShadow
@@ -23,6 +25,7 @@ import com.github.gwx90.revenera.ReVeneraApplication
 import com.github.gwx90.revenera.core.database.di.DatabaseModule
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
+import com.github.gwx90.revenera.core.model.ThemeMode
 import java.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -207,6 +210,25 @@ class HomeIconTest {
         home.node("新名称")
         names.value = emptyMap()
         home.node("demo")
+    }
+
+    @Test
+    @Suppress("DEPRECATION") // API 34 still exposes the actual system bar colors.
+    fun themeChangesRestoreTransparentNavigationAndReadableBarIcons() {
+        val window = activity.window
+        val bars = WindowCompat.getInsetsController(window, home)
+        assertFalse(window.isNavigationBarContrastEnforced)
+        for (mode in listOf(ThemeMode.DARK, ThemeMode.LIGHT)) {
+            window.isNavigationBarContrastEnforced = true
+            val update = activity.lifecycleScope.launch { activity.appSettingsStore.setThemeMode(mode) }
+            await("系统栏切换到 $mode") {
+                update.takeIf { it.isCompleted && !it.isCancelled && !window.isNavigationBarContrastEnforced }
+            }
+            assertEquals(Color.TRANSPARENT, window.statusBarColor)
+            assertEquals(Color.TRANSPARENT, window.navigationBarColor)
+            assertEquals(mode == ThemeMode.LIGHT, bars.isAppearanceLightStatusBars)
+            assertEquals(mode == ThemeMode.LIGHT, bars.isAppearanceLightNavigationBars)
+        }
     }
 
     private fun checkFeedback(enabled: Boolean, button: SemanticsNode) {

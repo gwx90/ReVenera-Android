@@ -2,20 +2,25 @@ package com.github.gwx90.revenera.push
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.activity.result.contract.ActivityResultContract
+import com.github.gwx90.revenera.core.model.DynamicEntry
+import com.github.gwx90.revenera.core.model.DynamicResult
+import com.github.gwx90.revenera.core.model.FollowCapabilities
+import com.github.gwx90.revenera.core.model.FollowMode
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSourceRegistration
+import com.github.gwx90.revenera.core.model.FollowSubscription
+import com.github.gwx90.revenera.core.model.FollowTestResult
 import com.github.gwx90.revenera.core.network.push.PushInvitation
 import com.github.gwx90.revenera.core.network.push.PushState
 import com.github.gwx90.revenera.core.network.push.PushStore
-import com.github.gwx90.revenera.core.network.push.PushSubscription
-import com.github.gwx90.revenera.core.network.push.PushTestResult
 import com.github.gwx90.revenera.feature.follow.FollowConnection
 import com.github.gwx90.revenera.feature.follow.FollowNotifier
 import com.github.gwx90.revenera.feature.follow.FollowPairing
 import com.github.gwx90.revenera.feature.follow.FollowPushGateway
-import com.github.gwx90.revenera.feature.follow.FollowSubscription
+import com.github.gwx90.revenera.feature.follow.FollowSourceRegistrar
 import com.github.gwx90.revenera.feature.follow.FollowSyncResult
-import com.github.gwx90.revenera.feature.follow.FollowTestResult
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -44,6 +49,7 @@ internal fun interface PushStartup {
 internal interface FollowBindings {
     @Binds fun startup(impl: FollowGateway): PushStartup
     @Binds fun gateway(impl: FollowGateway): FollowPushGateway
+    @Binds fun sourceRegistration(impl: FollowSourceRegistrar): FollowSourceRegistration
     @Binds fun notifier(impl: FollowNotifications): FollowNotifier
 }
 
@@ -64,16 +70,27 @@ internal object InviteScanner : ActivityResultContract<Unit, String?>() {
 }
 
 @Singleton
-internal class FollowGateway @Inject constructor(
+internal class FollowGateway(
     private val store: PushStore,
     private val channel: PushChannel,
+    private val register: suspend (PushState) -> String,
 ) : FollowPushGateway, PushStartup {
+    @Inject constructor(store: PushStore, channel: PushChannel) : this(store, channel, channel::register)
+
     private val lock = Mutex()
     override val scanner = InviteScanner
     override val serverMode = channel.mode
-    override val connection = store.states.map { state ->
+    // Only observers may degrade to no usable identity. Pairing and device operations read strictly.
+    override val connection = store.states.map { result ->
+        val state = result.getOrElse {
+            // Never log the exception message or snapshot contents.
+            Log.w("FollowGateway", "Push snapshot unavailable (${it.javaClass.simpleName})")
+            return@map FollowConnection()
+        }
         FollowConnection(state.relay?.installation, state.client?.get("active") == JsonPrimitive(true))
     }.distinctUntilChanged()
+
+    override suspend fun pairedInstallation() = store.snapshot().relay?.installation
 
     override fun start() = channel.start(lock)
 
@@ -101,13 +118,26 @@ internal class FollowGateway @Inject constructor(
         } else {
             state.client?.containsKey("fid") == true
         }
-        if (!ready) return@withLock FollowTestResult.UNAVAILABLE
-        when (relay.sendTest()) {
-            PushTestResult.SENT -> FollowTestResult.SENT
-            PushTestResult.UNAVAILABLE -> FollowTestResult.UNAVAILABLE
-            PushTestResult.RATE_LIMITED -> FollowTestResult.RATE_LIMITED
-            PushTestResult.UPSTREAM_FAILED -> FollowTestResult.UPSTREAM_FAILED
+        if (ready) relay.sendTest() else FollowTestResult.UNAVAILABLE
+    }
+
+    override suspend fun capabilities(installation: String): FollowCapabilities = lock.withLock {
+        requireNotNull(paired(installation).relay).capabilities()
+    }
+
+    override suspend fun syncDynamic(
+        installation: String,
+        revision: Long,
+        entries: List<DynamicEntry>,
+    ): DynamicResult = lock.withLock {
+        val state = paired(installation)
+        val relay = requireNotNull(state.relay)
+        val fid = state.client?.get("fid")?.jsonPrimitive?.content
+        // Acquiring an FID must never publish an empty built-in roster, nor should cleanup acquire one.
+        if (serverMode == FollowMode.PRIVATE_FCM && fid == null && entries.isEmpty()) {
+            return@withLock DynamicResult(revision, emptySet(), emptyMap(), emptyMap())
         }
+        relay.syncDynamic(fid ?: register(state), revision, entries)
     }
 
     override suspend fun sync(
@@ -116,9 +146,7 @@ internal class FollowGateway @Inject constructor(
         unifiedPush: Boolean,
     ): FollowSyncResult = lock.withLock {
         val state = paired(installation)
-        val subscriptions = sources.mapValues { (_, source) -> PushSubscription(source.ids, source.token) }
-        val reply = channel.sync(state, subscriptions, unifiedPush)
-        decodeSync(reply, subscriptions)
+        decodeSync(channel.sync(state, sources, unifiedPush), sources)
     }
 
     override suspend fun forgetLocal(installation: String) = lock.withLock {
@@ -135,7 +163,7 @@ internal class FollowGateway @Inject constructor(
     }
 }
 
-internal fun decodeSync(reply: JsonObject, sent: Map<FollowSource, PushSubscription>): FollowSyncResult {
+internal fun decodeSync(reply: JsonObject, sent: Map<FollowSource, FollowSubscription>): FollowSyncResult {
     val changes = reply["changes"]?.jsonObject.orEmpty()
     val sources = reply["sources"]?.jsonObject.orEmpty()
     val issues = reply["issues"]

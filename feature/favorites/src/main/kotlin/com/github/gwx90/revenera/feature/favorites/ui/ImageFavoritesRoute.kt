@@ -53,6 +53,7 @@ import com.github.gwx90.revenera.core.designsystem.sourceDisplayName
 import com.github.gwx90.revenera.core.designsystem.spatialSpec
 import com.github.gwx90.revenera.core.model.ImageFavoriteItem
 import com.github.gwx90.revenera.feature.details.data.tagVariantFor
+import com.github.gwx90.revenera.feature.library.ui.ProvideSwipeNeighbors
 import com.github.gwx90.revenera.feature.library.ui.RemovalFab
 import com.github.gwx90.revenera.feature.library.ui.SwipeRemoval
 import com.github.gwx90.revenera.feature.library.ui.rememberRemovalTimeout
@@ -133,63 +134,66 @@ internal fun ImageFavoritesRoute(onBack: () -> Unit, onRead: (ImageFavoriteItem)
                 groups.isEmpty() -> ReVeneraEmptyState(
                     title = "没有符合条件的图片", modifier = Modifier.fillMaxSize(),
                 )
-                else -> LazyVerticalGrid(
-                    state = grid,
-                    columns = GridCells.Fixed(1), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(groups, key = { it.key }) { group ->
-                        val cardShape = RoundedCornerShape(ReVeneraRadii.Card)
-                        SwipeRemoval(
-                            onRemove = {
-                                val position = anchor?.takeIf { it.firstKey == group.key }?.forPage(group.pages.first().key)
-                                vm.remove(group.pages, timeout, position)
-                            },
-                            shape = cardShape,
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
-                            ),
-                            enabled = selected.isEmpty(),
-                        ) {
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
+                else -> ProvideSwipeNeighbors(grid) {
+                    LazyVerticalGrid(
+                        state = grid,
+                        columns = GridCells.Fixed(1), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        items(groups, key = { it.key }) { group ->
+                            val cardShape = RoundedCornerShape(ReVeneraRadii.Card)
+                            SwipeRemoval(
+                                itemKey = group.key,
+                                onRemove = {
+                                    val position = anchor?.takeIf { it.firstKey == group.key }?.forPage(group.pages.first().key)
+                                    vm.remove(group.pages, timeout, position)
+                                },
                                 shape = cardShape,
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
+                                ),
+                                enabled = selected.isEmpty(),
                             ) {
-                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(group.comic.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.titleMediumEmphasized)
-                                        Text(listOf(group.comic.author, sourceDisplayName(group.comic.sourceKey, names)).filter { it.isNotBlank() }
-                                            .joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    Text("${group.pages.size}/${group.total.takeIf { it > 0 } ?: "?"}")
-                                }
-                                LazyRow(
-                                    contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = cardShape,
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                                 ) {
-                                    items(group.pages, key = { it.key }) { item ->
-                                        val key = item.key
-                                        val checked = key in selected
-                                        Column(
-                                            Modifier.animateItem(
-                                                fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
-                                            ).width(108.dp)
-                                                .imageFavoriteGestures(
-                                                    selecting = selected.isNotEmpty(),
-                                                    onPreview = { viewer = key },
-                                                    onToggle = { selected = if (checked) selected - key else selected + key },
-                                                ),
-                                        ) {
-                                            val shape = MaterialTheme.shapes.large
-                                            val border = if (checked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape)
-                                                else Modifier
-                                            ImageFavoritePicture(item, vm.media, Modifier.size(108.dp, 148.dp).clip(shape).then(border))
-                                            Text(
-                                                "${if (checked) "✓ " else ""}${item.positionLabel}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
+                                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(group.comic.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.titleMediumEmphasized)
+                                            Text(listOf(group.comic.author, sourceDisplayName(group.comic.sourceKey, names)).filter { it.isNotBlank() }
+                                                .joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Text("${group.pages.size}/${group.total.takeIf { it > 0 } ?: "?"}")
+                                    }
+                                    LazyRow(
+                                        contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        items(group.pages, key = { it.key }) { item ->
+                                            val key = item.key
+                                            val checked = key in selected
+                                            Column(
+                                                Modifier.animateItem(
+                                                    fadeInSpec = effectsSpec(), placementSpec = spatialSpec(), fadeOutSpec = effectsSpec(),
+                                                ).width(108.dp)
+                                                    .imageFavoriteGestures(
+                                                        selecting = selected.isNotEmpty(),
+                                                        onPreview = { viewer = key },
+                                                        onToggle = { selected = if (checked) selected - key else selected + key },
+                                                    ),
+                                            ) {
+                                                val shape = MaterialTheme.shapes.large
+                                                val border = if (checked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape)
+                                                    else Modifier
+                                                ImageFavoritePicture(item, vm.media, Modifier.size(108.dp, 148.dp).clip(shape).then(border))
+                                                Text(
+                                                    "${if (checked) "✓ " else ""}${item.positionLabel}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -1,21 +1,44 @@
 services:
   follow:
+    image: ${COMPOSE_PROJECT_NAME}-relay:local
     build: .
+    depends_on: [sandbox]
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     environment:
+      RELAY_SANDBOX_SOCKET: /ipc/worker.sock
+      RELAY_TRUSTED_DIR: "${RELAY_TRUSTED_DIR:-}"
       RELAY_PLAIN_HOST: "${RELAY_PLAIN_HOST:-}"
     ports:
       - "${FOLLOW_PORT:-8787}:8787/tcp"
     volumes:
       - follow-data:/data
+      - sandbox-ipc:/ipc:ro
     healthcheck:
       test: ["CMD", "/relay", "health"]
       interval: 30s
       timeout: 4s
       start_period: 10s
+  sandbox:
+    image: ${COMPOSE_PROJECT_NAME}-relay:local
+    pull_policy: never
+    command: ["--sandbox-server"]
+    user: "65532:65532"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 48
+    restart: unless-stopped
+    environment:
+      RELAY_SANDBOX_SOCKET: /ipc/worker.sock
+    volumes:
+      - sandbox-ipc:/ipc
 volumes:
+  sandbox-ipc:
   follow-data:

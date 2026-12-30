@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
@@ -172,6 +173,12 @@ class DailySectionTest {
         it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == value }
     }
 
+    private fun assertPage(page: Int, count: Int) {
+        val pager = nodes().single { SemanticsProperties.HorizontalScrollAxisRange in it.config }
+        assertEquals("第 ${page} 本，共 ${count} 本", pager.config[SemanticsProperties.StateDescription])
+        assertFalse(hasText("$page/$count"))
+    }
+
     @Test fun slowDetailsMatchesThePosterBeforeTheSourceRepliesAndKeepsTheCoverNode() {
         val app = ApplicationProvider.getApplicationContext<HomeCoverApp>()
         HomeTestEnvironment(app).use { env ->
@@ -216,7 +223,7 @@ class DailySectionTest {
                     }
                 }) {
                     swipe("乙")
-                    assertTrue(hasText("2/3"))
+                    assertPage(2, 3)
                     app.requests.clear()
                     click("甲")
                     frames(96)
@@ -239,7 +246,7 @@ class DailySectionTest {
                     target.value = ""
                     frames(96)
                     assertTrue("missing reverse transition", shared.isTransitionActive)
-                    assertTrue(hasText("2/3"))
+                    assertPage(2, 3)
                     assertEquals("打开详情", button("甲").config[SemanticsActions.OnClick].label)
                     frames(400)
                     assertFalse(shared.isTransitionActive)
@@ -250,7 +257,7 @@ class DailySectionTest {
         }
     }
 
-    // The eyebrow and action are magenta. Neither the neutral surface nor the red artwork is.
+    // The action is magenta. Neither the neutral surface nor the red artwork is.
     private fun captionStrength(bitmap: Bitmap): Int {
         val card = button("甲").boundsInRoot
         var strength = 0
@@ -418,7 +425,7 @@ class DailySectionTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun editorialCardHasASharpPortraitAndNoArrows() = render {
         assertTrue(named("上一张").isEmpty() && named("下一张").isEmpty())
-        assertTrue(hasText("1/3"))
+        assertPage(1, 3)
         val item = button("甲").boundsInRoot
         val art = cover()
         assertTrue(item.width > item.height)
@@ -426,7 +433,10 @@ class DailySectionTest {
         assertEquals(92f, art.width, 1f)
         assertEquals(.75f, art.width / art.height, .006f)
         assertTrue(art.right < item.center.x)
-        for (label in listOf("今日精选", "查看详情", "甲", "作者  ·  漫画社", "冒险")) {
+        assertFalse(root.semanticsOwner.getAllSemanticsNodes(false).any {
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == "今日精选" }
+        })
+        for (label in listOf("查看详情", "甲", "作者  ·  漫画社", "冒险")) {
             val text = root.semanticsOwner.getAllSemanticsNodes(false).single { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
             }
@@ -434,11 +444,57 @@ class DailySectionTest {
         }
     }
 
-    @Test fun dailyHeadingStartsAfterTheSunAndOneGap() = render {
+    @Test fun titleAndControlsShareTheCardAboveThePager() = render {
         val heading = nodes().single {
             it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "每日推荐"
         }
-        assertEquals(28f, heading.boundsInRoot.left, 1f)
+        val card = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "daily.card" }.boundsInRoot
+        val book = button("甲").boundsInRoot
+        assertEquals(cover().left + 20f + 8f, heading.boundsInRoot.left, 1f)
+        for (control in listOf(heading, button("换一批"), button("筛选"))) {
+            val bounds = control.boundsInRoot
+            assertTrue(bounds.top >= card.top && bounds.bottom <= book.top)
+            assertTrue(bounds.left >= card.left && bounds.right <= card.right)
+        }
+        assertEquals(book.bottom, card.bottom, 1f)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun emptyLoadingAndLoadedCardsReserveTheSameSpace() = render {
+        fun cardHeight() = nodes().single {
+            it.config.getOrNull(SemanticsProperties.TestTag) == "daily.card"
+        }.size.height
+        val height = cardHeight()
+        state.value = state.value.copy(daily = emptyList(), dailyLoading = true)
+        frames()
+        assertEquals(height, cardHeight())
+        assertEquals(1, named("正在加载每日推荐").size)
+        state.value = state.value.copy(dailyLoading = false)
+        frames()
+        assertEquals(height, cardHeight())
+        assertTrue(hasText("暂无推荐，试试调整筛选条件"))
+        assertTrue(SemanticsActions.OnClick in button("换一批").config)
+        assertTrue(SemanticsActions.OnClick in button("筛选").config)
+    }
+
+    @Test fun filtersKeepMissingSourceUntilExplicitReset() = render {
+        val original = DailySelection(sources = listOf("missing"), tags = listOf("travel"))
+        state.value = state.value.copy(dailySelection = original, daily = emptyList())
+        frames()
+        click("筛选")
+        frames(192)
+        val dialog = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+            .filterIsInstance<RootForTest>().single { it !== root }
+        fun option(label: String) = dialog.semanticsOwner.getAllSemanticsNodes(true).single {
+            it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == label }
+        }
+        assertTrue(option("使用全部漫画源").config[SemanticsActions.OnClick].action!!.invoke())
+        frames()
+        state.value = state.value.copy(dailySources = emptyMap())
+        frames()
+        assertNull(selection)
+        assertTrue(option("应用").config[SemanticsActions.OnClick].action!!.invoke())
+        assertEquals(original.copy(sources = emptyList()), selection)
     }
 
     @Test fun translatedPosterAndFilterKeepTheOriginalTagAndBook() = render(content = {
@@ -553,13 +609,13 @@ class DailySectionTest {
             assertTrue(old.center.x < main.center.x && next.center.x > main.center.x)
             assertEquals(a.sourceKey to a.id, state.value.selectedDailyKey)
         }
-        assertTrue(hasText("2/3"))
+        assertPage(2, 3)
         assertTrue(opened.isEmpty())
         click("换一批")
         val fresh = Comic("4", "丁", "feed")
         state.value = state.value.copy(dailyBatch = 1, daily = listOf(fresh, b), selectedDailyKey = fresh.sourceKey to fresh.id)
         frames()
-        assertTrue(hasText("1/2"))
+        assertPage(1, 2)
         touch(button("丁").boundsInRoot.center)
         assertEquals(listOf(fresh), opened)
     }
@@ -577,8 +633,29 @@ class DailySectionTest {
         assertTrue(button("甲").size.height > 156)
         assertEquals(92f, cover().width, 1f)
         assertTrue(named("上一张").isEmpty() && named("下一张").isEmpty())
-        assertTrue(hasText("1/10") && hasText("每日推荐"))
+        assertPage(1, 10)
+        assertTrue(hasText("每日推荐"))
         assertTrue(button("换一批").boundsInRoot.right <= button("筛选").boundsInRoot.left)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun longTitleUsesTwoLinesAndKeepsAnAccessibleFullTitle() = render(scale = 2f) {
+        val title = "长篇连载的漫画书名".repeat(6)
+        state.value = state.value.copy(daily = listOf(a.copy(title = title)))
+        frames()
+        val text = root.semanticsOwner.getAllSemanticsNodes(false).single {
+            it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == title
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        assertTrue(text.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+        assertEquals(2, layouts.single().lineCount)
+        assertTrue(layouts.single().isLineEllipsized(1))
+        val action = root.semanticsOwner.getAllSemanticsNodes(false).single {
+            it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "查看详情"
+        }
+        assertTrue(text.boundsInRoot.bottom <= action.boundsInRoot.top)
+        assertEquals(action.size.height.toFloat(), action.boundsInRoot.height, 1f)
+        assertEquals("打开详情", button(title).config[SemanticsActions.OnClick].label)
     }
 
     @Test fun swipeOpensTheSameBookAndSurvivesReordering() = render {
@@ -587,27 +664,27 @@ class DailySectionTest {
         swipe("甲")
         assertEquals(b.sourceKey to b.id, state.value.selectedDailyKey)
         assertTrue(opened.isEmpty())
-        assertTrue(hasText("2/3"))
+        assertPage(2, 3)
         assertEquals(full, button("乙").boundsInRoot.width, 1f)
         assertEquals("打开详情", button("乙").config[SemanticsActions.OnClick].label)
         state.value = state.value.copy(daily = listOf(c, a, b))
         frames()
-        assertTrue(hasText("3/3"))
+        assertPage(3, 3)
         click("乙")
         assertEquals(listOf(b), opened)
         state.value = state.value.copy(daily = listOf(c, a))
         frames()
-        assertTrue(hasText("1/2"))
+        assertPage(1, 2)
         click("丙")
         assertEquals(listOf(b, c), opened)
     }
 
     @Test fun wrapsInBothDirectionsAndRebasesAfterCompleteTurns() = render(reduceMotion = true) {
         swipe("甲", forward = false)
-        assertTrue(hasText("3/3"))
+        assertPage(3, 3)
         repeat(23) {
             swipe(listOf("丙", "甲", "乙")[it % 3])
-            assertTrue("step $it", hasText("${it % 3 + 1}/3"))
+            assertPage(it % 3 + 1, 3)
         }
         click("乙")
         assertEquals(listOf(b), opened)

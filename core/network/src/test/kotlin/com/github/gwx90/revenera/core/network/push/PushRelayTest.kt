@@ -1,6 +1,12 @@
 package com.github.gwx90.revenera.core.network.push
 
+import com.github.gwx90.revenera.core.model.DynamicEntry
+import com.github.gwx90.revenera.core.model.DynamicResult
+import com.github.gwx90.revenera.core.model.FollowCapabilities
+import com.github.gwx90.revenera.core.model.FollowScript
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSubscription
+import com.github.gwx90.revenera.core.model.FollowTestResult
 import java.io.File
 import java.io.IOException
 import java.net.InetAddress
@@ -65,6 +71,82 @@ class PushRelayTest {
         return relay
     }
 
+    @Test fun negotiateDynamicSourcesOnlyWhenAdvertised() {
+        val relay = pair()
+        val legacy = FollowCapabilities(FollowSource.entries.map { it.key }.toSet(), false)
+        for (status in listOf(404, 405, 501, 200)) {
+            server.enqueue(MockResponse.Builder().code(status).body("""{"dynamicSourcesV1":true}""").build())
+            assertEquals(legacy, runBlocking { relay.capabilities() })
+            val request = receive()
+            assertEquals("/v2/capabilities", request.target)
+            assertEquals("Bearer $secret", request.headers["Authorization"])
+            assertEquals("{}", request.body!!.utf8())
+        }
+        server.enqueue(MockResponse.Builder().body("""{"builtIns":["jm"],"dynamicSourcesV1":true}""").build())
+        assertEquals(FollowCapabilities(setOf("jm"), true), runBlocking { relay.capabilities() })
+        server.enqueue(MockResponse.Builder().code(403).build())
+        assertThrows(RelayHttpException::class.java) { runBlocking { relay.capabilities() } }
+    }
+
+    @Test fun privateFcmRegistersEmptySourcesWithoutCredentials() = verifyEmptySources(fcm = true)
+    @Test fun selfHostedRegistersEmptySourcesWithoutCredentials() = verifyEmptySources(fcm = false)
+
+    private fun verifyEmptySources(fcm: Boolean) {
+        val relay = pair(fcm)
+        val registration = if (fcm) "d".repeat(22) else relay.installation
+        val digest = "a".repeat(64)
+        val source = DynamicEntry(FollowScript("sample_07", "1.1.9", digest), emptyList())
+        val caps = """{"builtIns":["jm"],"dynamicSourcesV1":true,"sourceRegistrationV1":true}"""
+        server.enqueue(MockResponse.Builder().body(caps).build())
+        assertTrue(runBlocking { relay.capabilities() }.sourceRegistrationV1)
+        receive()
+        val reply = """{"revision":1,"accepted":["sample_07"],"issues":{},"changes":{}}"""
+        server.enqueue(MockResponse.Builder().body(reply).build())
+        assertEquals(setOf("sample_07"), runBlocking { relay.syncDynamic(registration, 1, listOf(source)) }.accepted)
+        assertEquals(parseObject("""{"registration":"$registration","revision":1,"entries":[
+            {"key":"sample_07","version":"1.1.9","sha256":"$digest","ids":[]}]}"""), parseObject(receive().body!!.utf8()))
+        for (bad in listOf(source.copy(token = "private"), source.copy(cookie = "sid=x"))) {
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { relay.syncDynamic(registration, 2, listOf(bad)) } }
+        }
+        assertEquals(3, server.requestCount)
+        server.enqueue(MockResponse.Builder().body("{}").build())
+        runBlocking { relay.sync(mapOf(FollowSource.JM to FollowSubscription(emptyList())), registration) }
+        assertEquals(parseObject("""{"registration":"$registration","sources":{"jm":{"ids":[],"token":""}}}"""),
+            parseObject(receive().body!!.utf8()))
+    }
+
+    @Test fun dynamicSnapshotUsesFidAndOnlyExplicitCredentials() {
+        val relay = pair(fcm = true)
+        val fid = "d".repeat(22)
+        val digest = "a".repeat(64)
+        val book = DynamicEntry(FollowScript("baozi", "1.1.6", digest), listOf("xyz"))
+        val other = book.copy(script = book.script.copy(key = "custom"), token = "private", cookie = "sid=x")
+        val reply = """{"revision":2,"accepted":["baozi"],"issues":{"custom":"source_untrusted"},"changes":{"baozi":{"xyz":100}}}"""
+        server.enqueue(MockResponse.Builder().body(reply).build())
+        val result = runBlocking { relay.syncDynamic(fid, 2, listOf(book, other)) }
+        assertEquals(DynamicResult(2, setOf("baozi"), mapOf("baozi" to mapOf("xyz" to 100L)),
+            mapOf("custom" to "source_untrusted")), result)
+        val sent = receive()
+        assertEquals("/v2/dynamic-sync", sent.target)
+        assertEquals("Bearer $secret", sent.headers["Authorization"])
+        assertEquals(parseObject("""{"registration":"$fid","revision":2,"entries":[
+            {"key":"baozi","version":"1.1.6","sha256":"$digest","ids":["xyz"]},
+            {"key":"custom","version":"1.1.6","sha256":"$digest","ids":["xyz"],"token":"private","cookie":"sid=x"}]}"""),
+            parseObject(sent.body!!.utf8()))
+        assertFalse(other.toString().contains("private"))
+        for (invalid in listOf(listOf(book, book), listOf(book.copy(ids = listOf("../"))),
+            listOf(book.copy(cookie = "x\r\n")), listOf(book.copy(script = book.script.copy(scriptDigest = "a"))))) {
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { relay.syncDynamic(fid, 2, invalid) } }
+        }
+        assertEquals(2, server.requestCount)
+        for (bad in listOf(reply.replace(":2,", ":1,"), reply.replace("xyz", "unknown"))) {
+            server.enqueue(MockResponse.Builder().body(bad).build())
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { relay.syncDynamic(fid, 2, listOf(book, other)) } }
+        }
+        server.enqueue(MockResponse.Builder().code(409).build())
+        assertThrows(RelayHttpException::class.java) { runBlocking { relay.syncDynamic(fid, 1, emptyList()) } }
+    }
+
     @Test fun invalidInvitationsNeverReachTheServer() {
         val invalid = listOf(
             invite("http://host:443"), invite("https://host"), invite("https://host:65536"),
@@ -106,8 +188,8 @@ class PushRelayTest {
         assertTrue(relay.installation.matches(Regex("[A-Za-z0-9_-]{22}")))
         server.enqueue(MockResponse.Builder().body("""{"active":true}""").build())
         val sources = mapOf(
-            FollowSource.JM to PushSubscription(listOf("12")),
-            FollowSource.EHENTAI to PushSubscription(listOf("19/abcde12345")),
+            FollowSource.JM to FollowSubscription(listOf("12")),
+            FollowSource.EHENTAI to FollowSubscription(listOf("19/abcde12345")),
         )
         assertEquals("true", runBlocking { relay.sync(sources) }.getValue("active").toString())
         val request = receive()
@@ -138,13 +220,13 @@ class PushRelayTest {
     @Test fun testNotificationUsesAuthenticatedPostAndExactStatus() {
         val relay = pair()
         for ((code, body, expected) in listOf(
-            Triple(202, "{}", PushTestResult.SENT),
-            Triple(409, """{"reason":"rate_limited"}""", PushTestResult.RATE_LIMITED),
-            Triple(409, """{"reason":"unavailable"}""", PushTestResult.UNAVAILABLE),
-            Triple(409, "{}", PushTestResult.UNAVAILABLE),
-            Triple(409, "", PushTestResult.UNAVAILABLE),
-            Triple(409, " ".repeat(1025) + """{"reason":"rate_limited"}""", PushTestResult.UNAVAILABLE),
-            Triple(502, "upstream", PushTestResult.UPSTREAM_FAILED),
+            Triple(202, "{}", FollowTestResult.SENT),
+            Triple(409, """{"reason":"rate_limited"}""", FollowTestResult.RATE_LIMITED),
+            Triple(409, """{"reason":"unavailable"}""", FollowTestResult.UNAVAILABLE),
+            Triple(409, "{}", FollowTestResult.UNAVAILABLE),
+            Triple(409, "", FollowTestResult.UNAVAILABLE),
+            Triple(409, " ".repeat(1025) + """{"reason":"rate_limited"}""", FollowTestResult.UNAVAILABLE),
+            Triple(502, "upstream", FollowTestResult.UPSTREAM_FAILED),
         )) {
             server.enqueue(MockResponse.Builder().code(code).body(body).build())
             assertEquals(expected, runBlocking { relay.sendTest() })
@@ -182,15 +264,15 @@ class PushRelayTest {
     @Test fun syncBoundsAllFiveSourcesBeforeSending() {
         val relay = pair()
         val ids = (1..500).map { it.toString() }
-        val full = mapOf(FollowSource.JM to PushSubscription(ids))
+        val full = mapOf(FollowSource.JM to FollowSubscription(ids))
         val picacg = listOf("a".repeat(24))
         for (bad in listOf(
-            full + (FollowSource.COPY to PushSubscription(listOf("another"))),
-            mapOf(FollowSource.JM to PushSubscription(listOf("JM10"))),
-            mapOf(FollowSource.YAMIBO to PushSubscription(listOf("10"), "unexpected")),
-            mapOf(FollowSource.PICACG to PushSubscription(picacg)),
-            mapOf(FollowSource.COPY to PushSubscription(listOf("x"), "X".repeat(4097))),
-            mapOf(FollowSource.COPY to PushSubscription(emptyList(), "no-sources")),
+            full + (FollowSource.COPY to FollowSubscription(listOf("another"))),
+            mapOf(FollowSource.JM to FollowSubscription(listOf("JM10"))),
+            mapOf(FollowSource.YAMIBO to FollowSubscription(listOf("10"), "unexpected")),
+            mapOf(FollowSource.PICACG to FollowSubscription(picacg)),
+            mapOf(FollowSource.COPY to FollowSubscription(listOf("x"), "X".repeat(4097))),
+            mapOf(FollowSource.COPY to FollowSubscription(emptyList(), "no-sources")),
         )) {
             assertThrows(IllegalArgumentException::class.java) { runBlocking { relay.sync(bad) } }
         }

@@ -11,6 +11,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -19,11 +20,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
@@ -62,7 +65,10 @@ class PushStore @Inject constructor(@ApplicationContext context: Context) {
     private val file = AtomicFile(File(context.noBackupFilesDir, "revenera_push.json"))
 
     private val revision = MutableStateFlow(0L)
-    val states = revision.map { snapshot() }
+    private var unreadable = false
+
+    /** A failed read is distinct from a successfully read, unpaired installation. */
+    val states = revision.map { withSnapshot { it } }
 
     suspend fun snapshot(): PushState = locked { it }
 
@@ -94,8 +100,25 @@ class PushStore @Inject constructor(@ApplicationContext context: Context) {
         event
     }
 
-    private suspend fun <T> locked(action: suspend (PushState) -> T): T = withContext(Dispatchers.IO) {
-        mutex.withLock { action(read()) }
+    private suspend fun <T> locked(action: suspend (PushState) -> T): T =
+        withSnapshot { action(it.getOrThrow()) }
+
+    private suspend fun <T> withSnapshot(action: suspend (Result<PushState>) -> T): T = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val result = try {
+                Result.success(read())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            // Wake existing collectors on loss or recovery, even when a strict read discovered it.
+            if (unreadable != result.isFailure) {
+                unreadable = result.isFailure
+                revision.value++
+            }
+            action(result)
+        }
     }
 
     private fun read(): PushState {
@@ -110,14 +133,18 @@ class PushStore @Inject constructor(@ApplicationContext context: Context) {
         }
         val json = parseObject(bytes.decodeToString())
         val generation = json.getValue("generation").jsonPrimitive.long
-        if ("endpoint" !in json) return PushState(generation)
+        if ("endpoint" !in json) {
+            require(json.size == 1)
+            return PushState(generation)
+        }
         val relay = PushRelay(
             json.string("endpoint"), json.string("pin"), json.string("secret"), json.string("installation"),
             if ("project" in json) json.string("project") else null,
             if ("vapid" in json) json.string("vapid") else null,
         )
         val events = json.getValue("events").jsonArray.takeLast(64).map { it.jsonPrimitive.content }
-        return PushState(generation, relay, events, json[relay.clientKey] as? JsonObject)
+        val client = json[relay.clientKey]?.takeUnless { it == JsonNull }?.jsonObject
+        return PushState(generation, relay, events, client)
     }
 
     private val PushRelay.clientKey: String get() = if (project == null) "unifiedPush" else "androidClient"

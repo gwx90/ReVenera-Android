@@ -15,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.model.LanguageFilter
 import com.github.gwx90.revenera.feature.search.ui.SearchViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -67,7 +68,7 @@ class SearchViewModelTest {
         SearchViewModel(environment.manager, environment.settings, tags, CloudflareChallengeHandler {
             verified = it
             CloudflareChallengeResult()
-        }).also { created += it }
+        }, environment.implicit).also { created += it }
 
     private suspend fun awaitKeyword(expected: String, timeoutMs: Long = 4_000) {
         withTimeout(timeoutMs) {
@@ -281,6 +282,95 @@ class SearchViewModelTest {
             }
         }
         assertTrue(viewModel.state.value.history.isEmpty())
+    }
+
+    @Test fun aggregateReadsDisabledKeysAtSubmitAndRetryButSingleSourceStillWorks() = runBlocking {
+        environment.manager.install("""
+            class Fail extends ComicSource {
+                key='failed'; name='Failed'; version='1.0.0';
+                search={load(q) {
+                    globalThis.failedCalls = (globalThis.failedCalls || 0) + 1;
+                    throw new Error('CloudflareException: https://example.org/verify');
+                }};
+            }
+        """.trimIndent(), "failed.js")
+        environment.settings.update { it.copy(searchSources = listOf("failed", "paged", "nhentai")) }
+        val vm = newViewModel()
+        vm.start(AGGREGATED, "")
+        awaitUntil { vm.state.value.sourceKey == AGGREGATED }
+        environment.implicit.setComicSourceEnabled("nhentai", false)
+        vm.useHistory("first")
+        awaitUntil { vm.state.value.sections.any { it.error != null } && vm.state.value.sections.none { it.loading } }
+        assertEquals(listOf("failed", "paged"), vm.state.value.sections.map { it.source.key })
+        val failed = vm.state.value.sections.first()
+        environment.implicit.setComicSourceEnabled("failed", false)
+        vm.retry(failed)
+        awaitUntil { vm.state.value.sections.map { it.source.key } == listOf("paged") }
+        assertNull(verified)
+        assertEquals(1, (environment.manager.evaluateDebugJs("failedCalls") as Number).toInt())
+        environment.implicit.setComicSourceEnabled("paged", false)
+        vm.useHistory("none")
+        awaitUntil { vm.state.value.submitted && vm.state.value.sections.isEmpty() }
+        vm.selectSource("paged")
+        vm.useHistory("explicit")
+        awaitUntil { vm.state.value.results.singleOrNull()?.title == "explicit-1" }
+        assertTrue(vm.state.value.sources.any { it.key == "nhentai" })
+    }
+
+    @Test fun disablingWhileRetryWaitsForVerificationPreventsTheSecondRequest() = runBlocking {
+        environment.manager.install("""
+            class Challenged extends ComicSource {
+                key='check'; name='Check'; version='1.0.0';
+                search={load() {
+                    globalThis.checkCalls = (globalThis.checkCalls || 0) + 1;
+                    throw new Error('CloudflareException: https://example.org/verify');
+                }};
+            }
+        """.trimIndent(), "check.js")
+        environment.settings.update { it.copy(searchSources = listOf("check")) }
+        val verifying = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val vm = SearchViewModel(environment.manager, environment.settings, tags, CloudflareChallengeHandler {
+            verifying.complete(Unit)
+            release.await()
+            CloudflareChallengeResult()
+        }, environment.implicit).also { created += it }
+        vm.start(AGGREGATED, "retry")
+        awaitUntil { vm.state.value.sections.singleOrNull()?.challenge != null }
+        vm.retry(vm.state.value.sections.single())
+        withTimeout(4_000) { verifying.await() }
+        environment.implicit.setComicSourceEnabled("check", false)
+        release.complete(Unit)
+        awaitUntil { vm.state.value.sections.isEmpty() }
+        assertEquals(1, (environment.manager.evaluateDebugJs("checkCalls") as Number).toInt())
+    }
+
+    @Test fun disabledMatchersAreExcludedFromCrossSourceLinksAndTagSuggestions() = runBlocking {
+        environment.manager.install(PAGED_SCRIPT.replace("paged", "tags")
+            .replace("search = {", "comic = {idMatch:'^book[0-9]+$'}; search = {enableTagsSuggestions:true,"),
+            "tags.js")
+        val vm = newViewModel()
+        vm.start(AGGREGATED, "")
+        awaitUntil { vm.state.value.sourceKey == AGGREGATED }
+        vm.setQuery("book1")
+        awaitUntil { vm.state.value.direct.singleOrNull()?.id == "book1" }
+        environment.implicit.setComicSourceEnabled("tags", false)
+        vm.setQuery("book2")
+        delay(350)
+        assertTrue(vm.state.value.direct.isEmpty())
+        vm.setQuery("female:big")
+        delay(350)
+        assertTrue(vm.state.value.suggestions.isEmpty())
+        assertNull(tags.peek(TagVariant.SIMPLIFIED))
+        vm.selectSource("tags")
+        awaitUntil(10000) { vm.state.value.suggestions.isNotEmpty() }
+        vm.selectSource("paged")
+        vm.setQuery("book3")
+        delay(350)
+        assertTrue(vm.state.value.direct.isEmpty())
+        environment.implicit.setComicSourceEnabled("tags", true)
+        vm.setQuery("book4")
+        awaitUntil { vm.state.value.direct.singleOrNull()?.id == "book4" }
     }
 
     @Test fun linksAndIdsAreResolvedOnlyByMatchingSources() = runBlocking {

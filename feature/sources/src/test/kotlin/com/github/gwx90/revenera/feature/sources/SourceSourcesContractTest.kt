@@ -1,11 +1,13 @@
 package com.github.gwx90.revenera.feature.sources
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.JavaScriptRuntimeException
 import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
 import com.github.gwx90.revenera.core.jsengine.JsValues
+import com.github.gwx90.revenera.core.model.FollowSourceRegistration
 import com.github.gwx90.revenera.feature.sources.domain.CallbackSetting
 import com.github.gwx90.revenera.feature.sources.domain.InputSetting
 import com.github.gwx90.revenera.feature.sources.domain.SelectSetting
@@ -20,16 +22,26 @@ import com.github.gwx90.revenera.feature.sources.domain.reLoginOutcome
 import com.github.gwx90.revenera.feature.sources.domain.settingsSpecs
 import com.github.gwx90.revenera.feature.sources.domain.storedSettings
 import com.github.gwx90.revenera.feature.sources.domain.textOf
+import com.github.gwx90.revenera.feature.sources.ui.SourceDetailViewModel
+import java.io.IOException
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -194,6 +206,68 @@ class SourceSourcesContractTest {
         )
         assertEquals(mapOf("token" to "abc"), source.invoke("local"))
         assertTrue(source.isLogged())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun detailOnlyRefreshesFollowRegistrationOnSuccessfulSignIns() = runBlocking {
+        val source = install()
+        val authenticated = mutableListOf<String>()
+        var failure: Exception? = null
+        val registration = object : FollowSourceRegistration {
+            override suspend fun onSourceAuthenticated(sourceKey: String) {
+                authenticated += sourceKey
+                failure?.let { throw it }
+            }
+        }
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val model = SourceDetailViewModel(environment.manager, environment.cookieJar, environment.repository, registration)
+        try {
+            suspend fun runAction(expectedCount: Int, action: SourceDetailViewModel.() -> Unit) {
+                model.consumeMessage()
+                model.action()
+                withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
+                assertFalse(model.state.value.busy)
+                assertEquals(List(expectedCount) { source.key }, authenticated)
+            }
+
+            runAction(0) { open(source.key) }
+            runAction(0) { reLogin() }
+            assertEquals("没有保存的账号", model.state.value.message)
+            runAction(0) { login("reader", "wrong") }
+            assertEquals("Bad credentials", model.state.value.message)
+            runAction(1) { login("reader", "pass") }
+            assertTrue(model.state.value.loggedIn)
+            runAction(2) { reLogin() }
+            assertEquals("重新登录成功", model.state.value.message)
+
+            // A previous session may still be logged in even when this attempt fails.
+            source.saveData("account", listOf("reader", "wrong"))
+            runAction(2) { reLogin() }
+            assertEquals("Bad credentials", model.state.value.message)
+            runAction(2) { loginWithCookies(listOf("wrong", "uid-1")) }
+            assertEquals("Cookie 无效", model.state.value.message)
+            runAction(3) { loginWithCookies(listOf("sid-1", "uid-1")) }
+            runAction(3) { logout() }
+            assertFalse(model.state.value.loggedIn)
+            val url = "https://example.org/home"
+            source.invoke("setWebviewResult", listOf(false))
+            runAction(3) { completeWebViewLogin(url, "sid=sid-1", CAPTURE) }
+            assertEquals("登录失败", model.state.value.message)
+            source.invoke("setWebviewResult", listOf(true))
+            runAction(4) { completeWebViewLogin(url, "sid=sid-1", CAPTURE) }
+            assertTrue(model.state.value.loggedIn)
+
+            failure = IOException("registration unavailable")
+            runAction(5) { login("reader", "pass") }
+            assertEquals("登录成功，追更未同步，请在追更设置中重试", model.state.value.message)
+            failure = CancellationException("registration cancelled")
+            runAction(6) { reLogin() }
+            assertNull(model.state.value.message)
+        } finally {
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

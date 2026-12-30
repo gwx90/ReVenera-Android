@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -110,7 +112,7 @@ fun HomeLogoMark(modifier: Modifier = Modifier, onEasterEggUnlocked: (() -> Unit
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(40.dp).graphicsLayer {
+            Modifier.fillMaxSize().padding(4.dp).graphicsLayer {
                 scaleX = 1f - 0.16f * press.floatValue
                 scaleY = scaleX
                 shape = LogoShape

@@ -141,7 +141,7 @@ class ReaderViewModel @Inject internal constructor(
             val favorite = favoriteEid?.takeUnless { restoring }?.let { ImageFavoriteItem(id, key, it, ep, "", page, "") }
             val saved = previous?.takeIf { favorite == null && snapshot == null && selectedEid == null }
             // Only the shelf can substitute another download for a missing chapter.
-            val requestedEid = selectedEid ?: saved?.eid?.takeUnless { resume && row != null }
+            val requestedEid = selectedEid ?: saved?.eid?.takeUnless { it.isBlank() || (resume && row != null) }
             val details = snapshot ?: if (row == null ||
                 (requestedEid != null && !row.hasDownload(requestedEid)) ||
                 (favorite != null && favorite.positionIn(row.chapters) == null)
@@ -156,7 +156,7 @@ class ReaderViewModel @Inject internal constructor(
             val book = ReaderStateMachine(chapters)
             val target = when {
                 requestedEid != null -> {
-                    val selected = book.chapters.firstOrNull { it.id.orEmpty() == requestedEid }
+                    val selected = book.byId(requestedEid, if (selectedEid != null) group else saved?.chapterGroup)
                     Target(checkNotNull(selected) { "找不到选中的章节" }, saved?.page ?: page)
                 }
                 favorite != null -> {
@@ -174,7 +174,7 @@ class ReaderViewModel @Inject internal constructor(
                 cover = details?.cover ?: row?.cover.orEmpty(),
                 subtitle = details?.uploader ?: details?.subtitle ?: row?.subtitle.orEmpty(),
                 updatedAtEpochMs = System.currentTimeMillis(),
-                readEpisodes = previous?.readEpisodes.orEmpty(),
+                readEpisodes = previous?.readMarks(book.repeatedIds).orEmpty(),
             )
             val author = details?.tags?.firstNotNullOfOrNull { (namespace, tags) ->
                 when (namespace.lowercase()) {
@@ -267,7 +267,7 @@ class ReaderViewModel @Inject internal constructor(
             val record = previous.copy(
                 eid = chapter.id, ep = position.ep, chapterGroup = position.group,
                 page = target.pageIn(pages.count), maxPage = pages.count,
-                readEpisodes = if (restoring) previous.readEpisodes else previous.readEpisodes + position.readKey,
+                readEpisodes = if (restoring) previous.readEpisodes else position.markRead(previous.readEpisodes),
                 updatedAtEpochMs = System.currentTimeMillis(),
             )
             val thread = chapter.id?.let { eid ->

@@ -11,8 +11,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
@@ -24,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.lifecycleScope
@@ -31,6 +36,7 @@ import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraRadii
 import com.github.gwx90.revenera.core.designsystem.ReVeneraTheme
+import com.github.gwx90.revenera.feature.library.ui.ProvideSwipeNeighbors
 import com.github.gwx90.revenera.feature.library.ui.SwipeRemoval
 import java.time.Duration
 import kotlinx.coroutines.launch
@@ -61,9 +67,19 @@ class ImageFavoriteHapticsTest {
             lateinit var view: View
             host.get().setContent {
                 view = LocalView.current
-                SwipeRemoval({ removals++ }, shape = RoundedCornerShape(ReVeneraRadii.Card)) {
-                    LazyRow(Modifier.fillMaxSize(), state = row) {
-                        items(3) { Box(Modifier.fillParentMaxSize().imageFavoriteGestures(false, {}, {})) }
+                val grid = rememberLazyGridState()
+                val height = with(LocalDensity.current) {
+                    host.get().resources.displayMetrics.heightPixels.toDp()
+                }
+                ProvideSwipeNeighbors(grid) {
+                    LazyVerticalGrid(GridCells.Fixed(1), state = grid) {
+                        item(key = "group") {
+                            SwipeRemoval({ removals++ }, shape = RoundedCornerShape(ReVeneraRadii.Card), itemKey = "group") {
+                                LazyRow(Modifier.height(height), state = row) {
+                                    items(3) { Box(Modifier.fillParentMaxSize().imageFavoriteGestures(false, {}, {})) }
+                                }
+                            }
+                        }
                     }
                 }
             }

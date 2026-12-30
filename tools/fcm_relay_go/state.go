@@ -47,6 +47,7 @@ func mac(key, data []byte) []byte {
 func digest(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
 type book struct {
+	Marker  string `json:",omitempty"`
 	Job     uint64
 	Version int64
 	Due     int64
@@ -56,15 +57,22 @@ type book struct {
 	Pending string
 }
 type source struct {
-	Token   string
-	Expired bool
-	Books   map[string]*book
+	RateLimitedUntil int64     `json:",omitempty"`
+	Script           scriptRef `json:",omitzero"`
+	Cookie           string    `json:",omitempty"`
+	Token            string
+	Expired          bool
+	Books            map[string]*book
 }
 type event struct {
 	Session string // Source for login alerts. Update counts come from surviving books.
 	Retry   int64
 }
 type state struct {
+	Dynamic               map[string]*source   `json:",omitempty"`
+	PendingTrust          map[string]scriptRef `json:",omitempty"`
+	DynamicRevision       int64                `json:",omitempty"`
+	DynamicHash           string               `json:",omitempty"`
 	Project, Secret       string
 	VAPID                 string `json:",omitempty"`
 	InviteHash            string
@@ -78,6 +86,9 @@ type state struct {
 }
 
 func (s *state) clearDevice() {
+	s.Dynamic = nil
+	s.PendingTrust = nil
+	s.DynamicHash = "" // Keep the revision as a tombstone until the secret rotates.
 	s.Registration = ""
 	s.Endpoint = endpoint{}
 	s.Synced, s.Sent, s.Preview = 0, 0, 0
@@ -87,6 +98,7 @@ func (s *state) clearDevice() {
 func (s *state) unpair() {
 	s.clearDevice()
 	s.InviteHash, s.Expires = "", 0
+	s.DynamicRevision = 0
 	s.Secret = randomHex(32)
 }
 

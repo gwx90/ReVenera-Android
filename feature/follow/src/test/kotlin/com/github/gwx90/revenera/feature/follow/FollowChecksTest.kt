@@ -5,6 +5,7 @@ import com.github.gwx90.revenera.core.model.FollowBook
 import com.github.gwx90.revenera.core.model.FollowInvite
 import com.github.gwx90.revenera.core.model.FollowPair
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSubscription
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -18,13 +19,29 @@ class FollowChecksTest {
     @Test
     fun limitAppliesAcrossSourcesAfterNormalizationAndPermissionChecks() {
         val roster = FollowRoster(setOf(FollowSource.JM, FollowSource.COPY))
-        assertTrue(roster.append(listOf(book("JM12"), book("bad"), book("555", "baihehui"))))
-        for (page in (1..499).map { book(it.toString()) }.chunked(100)) assertTrue(roster.append(page))
-        assertTrue(roster.append(listOf(book("12", "copy_manga"))))
+        roster.append(listOf(book("JM12"), book("bad"), book("555", "baihehui")))
+        for (page in (1..499).map { book(it.toString()) }.chunked(100)) roster.append(page)
+        roster.append(listOf(book("12", "copy_manga")))
+        assertFalse(roster.builtInsOverflow)
         assertEquals(500, roster.count)
         assertEquals(2, roster.books.getValue(FollowSource.JM).getValue("12").size)
-        assertFalse(roster.append(listOf(book("501", "copy_manga"))))
+        roster.append(listOf(book("501", "copy_manga")))
+        assertTrue(roster.builtInsOverflow)
         assertEquals(500, roster.count)
+    }
+
+    @Test
+    fun eachOverflowKeepsScanningTheOtherRosterIncludingLaterPages() {
+        for (first in listOf("jm", "extra")) {
+            val roster = FollowRoster(setOf(FollowSource.JM), setOf("extra"))
+            val other = if (first == "jm") "extra" else "jm"
+            roster.append((1..501).map { book(it.toString(), first) } + book("1", other))
+            roster.append(listOf(book("2", other)))
+            assertEquals(first == "jm", roster.builtInsOverflow)
+            assertEquals(first == "extra", roster.dynamicOverflow)
+            assertEquals(if (first == "jm") 500 else 2, roster.count)
+            assertEquals(if (first == "extra") 500 else 2, roster.dynamic.getValue("extra").size)
+        }
     }
 
     @Test

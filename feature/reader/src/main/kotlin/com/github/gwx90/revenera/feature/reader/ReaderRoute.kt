@@ -543,7 +543,7 @@ private fun ChapterList(s: Reading, close: () -> Unit, select: (Chapter) -> Unit
                         Text(chapter.groupName, Modifier.padding(12.dp), style = MaterialTheme.typography.titleMediumEmphasized)
                     }
                     val current = chapter == s.chapter
-                    val read = chapter.readKey in s.history.readEpisodes
+                    val read = chapter.isRead(s.history)
                     val colors = MaterialTheme.colorScheme
                     Surface(
                         onClick = {

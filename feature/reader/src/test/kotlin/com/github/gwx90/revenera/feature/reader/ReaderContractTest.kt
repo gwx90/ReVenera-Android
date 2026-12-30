@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -117,6 +116,7 @@ import com.github.gwx90.revenera.core.jsengine.QuickJsWorkerPool
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.QuickCollectImageMode
 import com.github.gwx90.revenera.core.model.ReaderMode
 import com.github.gwx90.revenera.core.network.CloudflareChallengeCoordinator
@@ -239,6 +239,8 @@ class BlockedRegionInit {
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReaderContractTest {
+    private fun marks(vararg ids: String) = ids.map { checkNotNull(ReadEpisodesCodec.idKey(it)) }.toSet()
+
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val main = UnconfinedTestDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -471,6 +473,32 @@ class ReaderContractTest {
     }
 
     @Test
+    fun changingChapterPreservesOnlyTheKnownLegacyIdAcrossInsertions() = runBlocking {
+        val details = install("{a:'A', x:'X', b:'B', c:'C'}").loadDetails("id")
+        history.recordVisit(HistoryRecord("id", "Book", "", 1, "reader_test", ep = 2,
+            eid = "b", readEpisodes = setOf("2")))
+        vm.start("reader_test", "id", 4, 1, null, detailEid = "c", initialDetails = details)
+        val state = awaitChapter()
+        val saved = history.find("id", "reader_test")!!
+        assertEquals(listOf("b", "c"), state.book.chapters.filter { it.isRead(saved) }.map { it.id })
+        val latest = ComicChapters.Flat(linkedMapOf("a" to "A", "x" to "X", "y" to "Y", "b" to "B", "c" to "C"))
+        assertEquals(listOf("b", "c"), chapterItems(latest, null).filter { it.isRead(saved) }.map { it.id })
+    }
+
+    @Test
+    fun repeatedIdsMarkOnlyTheSelectedGroup() = runBlocking {
+        val details = install("{A:{b:'First'}, B:{b:'Second'}}").loadDetails("id")
+        vm.start("reader_test", "id", 1, 1, 2, detailEid = "b", initialDetails = details)
+        val state = awaitChapter()
+        val saved = history.find("id", "reader_test")!!
+        assertEquals(2, saved.chapterGroup)
+        assertEquals(listOf(2), state.book.chapters.filter { it.isRead(saved) }.map { it.group })
+        val chapters = checkNotNull(details.chapters)
+        assertFalse(chapterItems(chapters, 0).single().isRead(saved))
+        assertTrue(chapterItems(chapters, 1).single().isRead(saved))
+    }
+
+    @Test
     fun reorderedOnlineSelectionUsesDownloadedBytesButOnlinePosition() = runBlocking {
         downloadB()
         val details = ComicDetails("id", "reader_test", "Book", "",
@@ -486,7 +514,7 @@ class ReaderContractTest {
         val resumed = awaitChapter()
         assertEquals("b", resumed.chapter.id)
         assertNull(resumed.history.chapterGroup)
-        assertEquals(setOf("3"), resumed.history.readEpisodes)
+        assertEquals(marks("b"), resumed.history.readEpisodes)
     }
 
     @Test
@@ -506,7 +534,7 @@ class ReaderContractTest {
             assertEquals("c", row.eid)
             assertEquals(3, row.ep)
             assertEquals(1, row.page)
-            assertEquals(setOf("3"), row.readEpisodes)
+            assertEquals(marks("c"), row.readEpisodes)
         }
     }
 
@@ -545,7 +573,7 @@ class ReaderContractTest {
         assertEquals("b", row.eid)
         assertEquals(3, row.ep)
         assertEquals(2, row.page)
-        assertEquals(setOf("3"), row.readEpisodes)
+        assertEquals(marks("b"), row.readEpisodes)
     }
 
     @Test
@@ -558,7 +586,7 @@ class ReaderContractTest {
         val row = history.find("id", "reader_test")!!
         assertEquals(3, row.ep)
         assertEquals(2, row.page)
-        assertEquals(setOf("3"), row.readEpisodes)
+        assertEquals(marks("b"), row.readEpisodes)
     }
 
     @Test
@@ -588,7 +616,7 @@ class ReaderContractTest {
         vm.seek(2)
         val saved = awaitProgress(2, 2)
         assertEquals("b", saved.eid)
-        assertEquals(setOf("1", "2"), saved.readEpisodes)
+        assertEquals(marks("a", "b"), saved.readEpisodes)
 
         store.clear()
         openA()
@@ -639,7 +667,7 @@ class ReaderContractTest {
         history.recordMetadataVisit("id", "reader_test", "Book", "", "", 1, 1)
         vm.start("reader_test", "id", 1, 1, null, resume = true)
         assertEquals("b", awaitChapter().chapter.id)
-        assertEquals(setOf("2-1"), awaitProgress(1, 1).readEpisodes)
+        assertEquals(marks("b"), awaitProgress(1, 1).readEpisodes)
     }
 
     @Test
@@ -762,7 +790,7 @@ class ReaderContractTest {
 
         val favorite = favorites.observeItems(folder).first().single()
         val saved = checkNotNull(history.find(favorite.comicId, favorite.sourceKey))
-        assertEquals(setOf("2-1"), saved.readEpisodes)
+        assertEquals(marks("b"), saved.readEpisodes)
         assertTrue(selected.isRead(saved))
         assertTrue(selected.isCurrent(saved))
         assertFalse(chapterItems(chapters, groupIndex = 0).first().isRead(saved))
@@ -795,13 +823,13 @@ class ReaderContractTest {
         assertEquals("Book", record.title)
         assertEquals(2, record.chapterGroup)
         assertEquals(3, record.maxPage)
-        assertEquals(setOf("2-1"), record.readEpisodes)
+        assertEquals(marks("b"), record.readEpisodes)
         press(KeyEvent.KEYCODE_VOLUME_DOWN)
         press(KeyEvent.KEYCODE_VOLUME_DOWN)
         assertEquals("c", awaitChapter().chapter.id)
         vm.visible(first, 3)
         assertEquals(1, awaitChapter().page)
-        assertEquals(setOf("2-1", "2-2"), awaitProgress(2, 1).readEpisodes)
+        assertEquals(marks("b", "c"), awaitProgress(2, 1).readEpisodes)
         press(KeyEvent.KEYCODE_VOLUME_UP)
         assertEquals(3, awaitChapter().page)
         awaitProgress(1, 3)
@@ -1272,14 +1300,13 @@ class ReaderContractTest {
     }
 
     @Test
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-    fun predictiveSearchClosesToMaterialSquareAndCancellationRestoresThePage() {
+    fun predictiveSearchClosesToDockButtonAndCancellationRestoresThePage() {
         val back = mutableStateOf(0f)
-        val origin = androidx.compose.ui.geometry.Rect(32f, 48f, 88f, 104f)
+        val origin = androidx.compose.ui.geometry.Rect(28f, 44f, 92f, 108f)
         withUi(content = {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 Box(Modifier.fillMaxSize().background(Color.White)) {
-                    Box(Modifier.offset(132.dp, 48.dp).size(56.dp).background(Color.Black, MaterialShapes.Square.toShape()))
+                    Box(Modifier.offset(128.dp, 44.dp).size(64.dp).background(Color.Black, RoundedCornerShape(22.dp)))
                     FlowerSearchTransition(origin, { back.value }, Modifier.fillMaxSize()) {
                         Box(Modifier.fillMaxSize().background(Color.Red))
                     }
@@ -1298,9 +1325,9 @@ class ReaderContractTest {
             assertEquals(Color.Red.toArgb(), bitmap.getPixel(350, 780))
             back.value = 1f
             draw()
-            // Compare the anchor silhouette to M3's rounded square, excluding the central search icon.
+            // Compare the anchor silhouette to the dock's rounded square, excluding the central search icon.
             var mismatched = 0
-            for (y in 48 until 104) for (x in 32 until 88) {
+            for (y in 44 until 108) for (x in 28 until 92) {
                 if (x in 47..73 && y in 63..89) continue
                 val anchor = bitmap.getPixel(x, y) != Color.White.toArgb()
                 val square = bitmap.getPixel(x + 100, y) != Color.White.toArgb()
@@ -1377,13 +1404,22 @@ class ReaderContractTest {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    private fun dockShape(tab: String) = when (tab) {
+        "首页" -> MaterialShapes.Cookie12Sided
+        "收藏" -> MaterialShapes.Square
+        "发现" -> MaterialShapes.Sunny
+        "分类" -> MaterialShapes.Clover4Leaf
+        else -> MaterialShapes.Circle // Extra target in the five-tab width test.
+    }
+
     @Test
-    fun dockEndsFollowTheInsetCircleEvenOnNarrowTabs() {
+    fun dockEndsFollowTheOuterCircleEvenOnNarrowTabs() {
         val names = listOf("首页", "收藏", "发现", "分类", "追更")
         val referenceArcs = mutableMapOf<Pair<Int, Boolean>, List<Int>>()
-        for ((width, count) in listOf(320 to 5, 412 to 4, 360 to 4)) {
+        for ((width, count) in listOf(320 to 5, 320 to 4, 412 to 4, 360 to 4)) {
             val density = if (count == 5) 2.625f else 2f
-            val palette = if (width == 320) darkColorScheme() else lightColorScheme()
+            val palette = if (count == 5) darkColorScheme() else lightColorScheme()
             val pixels = (width * density).toInt()
             val tabs = names.take(count)
             val direction = mutableStateOf(LayoutDirection.Ltr)
@@ -1394,7 +1430,7 @@ class ReaderContractTest {
                 ) {
                     MaterialTheme(colorScheme = palette) {
                         Box(Modifier.fillMaxSize().background(palette.surfaceContainerLow)) {
-                            FloatingNavigation(tabs, tabs[1], {}, { it }, onSearch = {}) { _, _ -> }
+                            FloatingNavigation(tabs, tabs[1], {}, { it }, shape = ::dockShape, onSearch = {}) { _, _ -> }
                         }
                     }
                 }
@@ -1408,35 +1444,42 @@ class ReaderContractTest {
                     val search = root.control("搜索")!!.boundsInRoot
                     assertEquals(layout == LayoutDirection.Ltr, search.left > cells.last().right)
                     assertTrue("$width $cells $search", (cells + search).all { it.width >= 48 * density && it.height >= 48 * density })
-                    val margin = if (count == 5) 0f else 12 * density
+                    val margin = when { count == 5 -> 0; width == 320 -> 4; else -> 12 } * density
                     val pad = with(Density(density)) { 4.dp.roundToPx() }
                     assertEquals(margin, minOf(cells.first().left - pad, search.left), 1f)
                     assertEquals(pixels - margin, maxOf(cells.last().right + pad, search.right), 1f)
-                    val expected = when (width) { 320 -> 48; 360 -> 55; else -> 68 }
+                    val expected = when (width) { 320 -> 48; 360 -> 54; else -> 67 }
                     assertEquals(expected * density, cells.first().width, 1f)
                     val bitmap = Bitmap.createBitmap(pixels, 800, Bitmap.Config.ARGB_8888)
                     (root as View).draw(android.graphics.Canvas(bitmap))
                     fun sample(x: Float, y: Float) = bitmap.getPixel(x.toInt(), y.toInt())
                     val y = cells.first().center.y
                     assertEquals(palette.surfaceContainerHigh.toArgb(), sample(cells.first().left - pad / 2f, y))
-                    assertEquals(palette.surfaceContainerLowest.toArgb(), sample(cells.first().center.x, y))
+                    assertEquals(palette.surfaceContainerHigh.toArgb(), sample(cells.first().center.x, y))
                     val selected = root.control(tabs[1])!!.boundsInRoot
-                    assertEquals(palette.secondaryContainer.toArgb(), sample(selected.center.x, selected.top + 6 * density))
+                    if (count == 4) {
+                        val layouts = mutableListOf<TextLayoutResult>()
+                        root.label(tabs[1])!!.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts)
+                        assertFalse("$width $layout", layouts.single().hasVisualOverflow)
+                    }
+                    val half = cells.first().width / 2
+                    val iconX = if (layout == LayoutDirection.Ltr) selected.left + half else selected.right - half
+                    assertEquals(palette.tertiary.toArgb(), sample(iconX, selected.top + 6 * density))
                     assertEquals(palette.surfaceContainerLow.toArgb(), sample(pixels / 2f, 750f))
-                    // Integrate the missing corner area. A 48dp button clipped independently has r=24dp.
+                    // Measure the single outer capsule, including its 4dp padding.
                     for (left in listOf(true, false)) {
                         val cell = if (left) cells.first() else cells.last()
-                        val radius = cell.height.toInt() / 2
+                        val radius = cell.height.toInt() / 2 + pad
                         val fill = bitmap.getPixel(cell.center.x.toInt(), cell.center.y.toInt())
                         val arc = List(radius) { y ->
                             (0 until radius).count { x ->
-                                val px = if (left) cell.left.toInt() + x else cell.right.toInt() - 1 - x
-                                bitmap.getPixel(px, cell.top.toInt() + y) != fill
+                                val px = if (left) cell.left.toInt() - pad + x else cell.right.toInt() + pad - 1 - x
+                                bitmap.getPixel(px, cell.top.toInt() - pad + y) != fill
                             }
                         }
                         val ideal = radius * radius * (1 - Math.PI / 4)
                         assertEquals("$width $layout left=$left", ideal, arc.sum().toDouble(), radius * 1.5)
-                        // At equal density the 55dp end must match its 68dp counterpart scanline by scanline.
+                        // At equal density the 48dp, 54dp and 67dp ends must match scanline by scanline.
                         val reference = referenceArcs.getOrPut(radius to left) { arc }
                         assertEquals("$width $layout left=$left", reference, arc)
                     }
@@ -1453,7 +1496,7 @@ class ReaderContractTest {
         withUi(content = {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 FloatingNavigation(tabs, selected.value, { changes += it; selected.value = it }, { it },
-                    onSearch = { error("Tab selected search") }) { _, _ -> }
+                    shape = ::dockShape, onSearch = { error("Tab selected search") }) { _, _ -> }
             }
         }) { activity, frame, _ ->
             frame { true }
@@ -1461,8 +1504,8 @@ class ReaderContractTest {
             frame { root.control("分类") != null }
             val cells = tabs.map { root.control(it)!!.boundsInRoot }
             assertEquals(16f, cells.first().left, 0f)
-            assertEquals(87f, cells.first().width, 0f)
-            assertTrue(cells.drop(1).all { it.width == 55f })
+            assertEquals(94f, cells.first().width, 0f)
+            assertTrue(cells.drop(1).all { it.width == 54f })
             assertTrue(cells.all { it.width >= 48 && it.height >= 48 })
             val search = root.control("搜索")!!.boundsInRoot
             assertTrue(search.left - cells.last().right >= 8 && search.width >= 48)
@@ -1491,16 +1534,17 @@ class ReaderContractTest {
         val tabs = listOf("首页", "收藏", "发现", "分类", "追更")
         withUi(content = {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
-                FloatingNavigation(tabs, tabs.last(), {}, { it }, Modifier.width(320.dp), {}) { _, _ -> }
+                FloatingNavigation(tabs, tabs.last(), {}, { it }, shape = ::dockShape,
+                    modifier = Modifier.width(320.dp), onSearch = {}) { _, _ -> }
             }
         }) { activity, frame, _ ->
             frame { true }
             val root = activity.window.decorView.allViews.filterIsInstance<RootForTest>().single()
             val cells = (tabs + "搜索").map { root.control(it)!!.boundsInRoot }
             assertTrue(cells.all { it.width >= 48 && it.height >= 48 && it.right <= 320 })
-            assertTrue(cells.dropLast(1).zipWithNext().all { (left, right) -> right.left - left.right == 4f })
+            assertTrue(cells.dropLast(1).zipWithNext().all { (left, right) -> right.left == left.right })
             assertEquals(12f, cells.last().left - cells[tabs.lastIndex].right, 0f) // Tray padding + gap
-            assertEquals(48f, cells.last().width, 0f)
+            assertEquals(64f, cells.last().width, 0f)
             assertTrue(root.control("追更")!!.config[SemanticsProperties.Selected])
             assertTrue(tabs.none { root.label(it) != null })
         }

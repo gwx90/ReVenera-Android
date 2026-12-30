@@ -59,6 +59,27 @@ class ImageFavoriteDaoTest {
         isAutoFavorite = page == 2,
     )
 
+    @Test fun reorderedDuplicatesCountOnceAndRemovalKeepsOtherChaptersAndBooks() = runBlocking {
+        val dao = db.imageFavoriteDao()
+        val original = item(2, "b", 2)
+        val moved = original.copy(ep = 3, imageKey = "renewed")
+        val others = listOf(
+            original.copy(eid = "a"), original.copy(eid = ""), moved.copy(eid = ""),
+            original.copy(comicId = "456"), original.copy(sourceKey = "other"),
+        )
+        dao.upsertComic(comic().toEntity())
+        dao.upsertComic(comic().copy(comicId = "456").toEntity())
+        dao.upsertComic(comic("other").toEntity())
+        dao.upsertItems((others + original + moved).map { it.toEntity() })
+        assertEquals(6, dao.observeCount().first())
+        assertEquals(4, dao.observeItemCount("123", "picacg").first())
+        dao.removePages(listOf(original.toEntity()))
+        assertEquals(others.toSet(), dao.allItems().map { it.toModel() }.toSet())
+        val legacy = original.copy(eid = "")
+        dao.removePages(listOf(legacy.toEntity()))
+        assertEquals(others.toSet() - legacy, dao.allItems().map { it.toModel() }.toSet())
+    }
+
     @Test
     fun countTracksPicturesIncludingAutoCoversAndCascadeDeletes() = runBlocking {
         val dao = db.imageFavoriteDao()

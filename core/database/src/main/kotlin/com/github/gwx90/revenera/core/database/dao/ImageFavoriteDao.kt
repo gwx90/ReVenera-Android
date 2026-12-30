@@ -12,6 +12,9 @@ import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.database.mapper.toModel
 import kotlinx.coroutines.flow.Flow
 
+// Older backups can contain several flat positions for one chapter after a reorder.
+private const val PAGE_GROUP = " GROUP BY comic_id, source_key, eid, CASE WHEN TRIM(eid) = '' THEN ep END, page"
+
 @Dao
 interface ImageFavoriteDao {
 
@@ -30,11 +33,12 @@ interface ImageFavoriteDao {
     @Query("SELECT * FROM image_favorite_items ORDER BY comic_id ASC, ep ASC, page ASC")
     suspend fun allItems(): List<ImageFavoriteItemEntity>
 
-    @Query("SELECT COUNT(*) FROM image_favorite_items")
+    @Query("SELECT COUNT(*) FROM (SELECT 1 FROM image_favorite_items" + PAGE_GROUP + ")")
     fun observeCount(): Flow<Int>
 
     @Query(
-        "SELECT COUNT(*) FROM image_favorite_items WHERE comic_id = :comicId AND source_key = :sourceKey",
+        "SELECT COUNT(*) FROM (SELECT 1 FROM image_favorite_items WHERE comic_id = :comicId " +
+            "AND source_key = :sourceKey" + PAGE_GROUP + ")",
     )
     fun observeItemCount(comicId: String, sourceKey: String): Flow<Int>
 
@@ -60,6 +64,12 @@ interface ImageFavoriteDao {
     @Query("SELECT * FROM image_favorite_items ORDER BY ep, eid, page")
     fun observeAllItems(): Flow<List<ImageFavoriteItemEntity>>
 
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM image_favorite_items WHERE comic_id = :id AND source_key = :source " +
+            "AND eid = :eid AND page = 1)",
+    )
+    suspend fun hasCover(id: String, source: String, eid: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertCover(item: ImageFavoriteItemEntity): Long
 
@@ -81,7 +91,10 @@ interface ImageFavoriteDao {
             ).toEntity()
         }
         upsertComic(merged)
-        val addedCover = cover != null && insertCover(cover) != -1L
+        val addedCover = cover != null &&
+            (cover.eid.isBlank() || !hasCover(cover.comicId, cover.sourceKey, cover.eid)) &&
+            insertCover(cover) != -1L
+        if (item.eid.isNotBlank()) deleteItem(item.comicId, item.sourceKey, item.eid, item.page)
         upsertItem(item)
         return addedCover
     }
@@ -94,7 +107,7 @@ interface ImageFavoriteDao {
     suspend fun deleteSnapshot(
         id: String, source: String, eid: String, ep: Int, page: Int,
         image: String, name: String, total: Int, auto: Boolean,
-    )
+    ): Int
 
     @Query(
         "DELETE FROM image_favorite_comics WHERE comic_id = :id AND source_key = :source AND NOT EXISTS " +
@@ -105,7 +118,9 @@ interface ImageFavoriteDao {
     @Transaction
     suspend fun removePages(items: List<ImageFavoriteItemEntity>) {
         for (item in items) with(item) {
-            deleteSnapshot(comicId, sourceKey, eid, ep, page, imageKey, epName, epMaxPage, isAutoFavorite)
+            val deleted = deleteSnapshot(comicId, sourceKey, eid, ep, page, imageKey, epName, epMaxPage, isAutoFavorite)
+            // Only clear old positions if the staged snapshot still matches.
+            if (deleted > 0 && eid.isNotBlank()) deleteItem(comicId, sourceKey, eid, page)
         }
         items.map { it.comicId to it.sourceKey }.distinct().forEach { (id, source) ->
             pruneEmptyComic(id, source)

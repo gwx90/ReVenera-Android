@@ -8,12 +8,26 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+data class InstalledScript(val version: String, val scriptDigest: String)
+
+enum class InstalledScriptsStatus { UNINITIALIZED, INCOMPLETE, COMPLETE }
+
+/** Only complete snapshots can authorize removal of missing subscriptions. */
+data class InstalledScriptsSnapshot(
+    val status: InstalledScriptsStatus = InstalledScriptsStatus.UNINITIALIZED,
+    val scripts: Map<String, InstalledScript> = emptyMap(),
+) {
+    val isComplete: Boolean get() = status == InstalledScriptsStatus.COMPLETE
+}
 
 /** Owns installed source files and keeps their QuickJS-NG instances discoverable. */
 @Singleton
@@ -27,13 +41,24 @@ class ComicSourceManager @Inject constructor(
     private val names = MutableStateFlow<Map<String, String>>(emptyMap())
     val sourceNames: StateFlow<Map<String, String>> = names.asStateFlow()
 
+    private var scriptStatus = InstalledScriptsStatus.UNINITIALIZED
+    private val scripts = MutableStateFlow(InstalledScriptsSnapshot())
+    val installedScripts: StateFlow<InstalledScriptsSnapshot> = scripts.asStateFlow()
+
     // Publish once per mutation, including partial reloads interrupted by cancellation.
     private suspend inline fun <T> updateSources(block: () -> T): T = mutex.withLock {
         val before = sources
+        val statusBefore = scriptStatus
         try {
             block()
         } finally {
-            if (sources !== before) names.value = Collections.unmodifiableMap(sources.mapValues { it.value.name })
+            if (sources !== before || statusBefore != scriptStatus) {
+                val snapshot = sources.mapValues { (_, source) ->
+                    InstalledScript(source.version, source.scriptDigest)
+                }
+                scripts.value = InstalledScriptsSnapshot(scriptStatus, Collections.unmodifiableMap(snapshot))
+                names.value = Collections.unmodifiableMap(sources.mapValues { it.value.name })
+            }
         }
     }
 
@@ -68,6 +93,9 @@ class ComicSourceManager @Inject constructor(
     suspend fun reload(): List<ComicSource> = updateSources { reloadLocked() }
 
     private suspend fun reloadLocked(): List<ComicSource> {
+        // Fail closed if enumeration, parsing or cancellation interrupts the scan.
+        scriptStatus = InstalledScriptsStatus.INCOMPLETE
+        var hadErrors = false
         loadBuiltInCatalogsLocked()
         val files = checkNotNull(parser.sourceDirectory().listFiles()) { "无法读取漫画源目录" }
             .filter { it.isFile && parser.isSourceFile(it) }
@@ -81,6 +109,7 @@ class ComicSourceManager @Inject constructor(
             val text = try {
                 file.readText()
             } catch (_: java.io.IOException) {
+                hadErrors = true
                 continue
             }
             try {
@@ -89,12 +118,15 @@ class ComicSourceManager @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
+                hadErrors = true
                 // A broken script must not prevent the remaining sources from loading.
                 if (old != null && text != old.sourceText && file.isFile && file.readText() == text) {
                     parser.writeAtomically(file, old.sourceText)
                 }
             }
         }
+        currentCoroutineContext().ensureActive()
+        if (!hadErrors) scriptStatus = InstalledScriptsStatus.COMPLETE
         initialized = true
         return all()
     }

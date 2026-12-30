@@ -3,7 +3,9 @@ package com.github.gwx90.revenera.feature.reader
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LocalComic
+import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.ReaderMode
+import com.github.gwx90.revenera.core.model.repeatedChapterIds
 
 internal val ReaderMode.vertical: Boolean
     get() = this == ReaderMode.GALLERY_TOP_TO_BOTTOM || this == ReaderMode.CONTINUOUS_TOP_TO_BOTTOM
@@ -31,8 +33,16 @@ internal data class Chapter(
     val ep: Int,
     val group: Int? = null,
     val groupName: String? = null,
+    val repeated: Boolean = false,
 ) {
-    val readKey = if (group == null) "$ep" else "$group-$ep"
+    val readKey = ReadEpisodesCodec.position(ep, group)
+
+    fun isRead(history: HistoryRecord) = history.isRead(id, ep, group, repeated)
+
+    fun markRead(marks: Set<String>): Set<String> {
+        val key = ReadEpisodesCodec.idKey(id, group.takeIf { repeated }) ?: return marks + readKey
+        return marks - readKey + key
+    }
 }
 
 // A single-volume download has no eid. Never use chapter 1 of an old grouped book in its place.
@@ -41,6 +51,7 @@ internal fun LocalComic.hasDownload(eid: String?): Boolean =
 
 /** Positions in a group and history are one-based. The source receives its own opaque id. */
 internal class ReaderStateMachine(chapters: ComicChapters?) {
+    val repeatedIds = chapters.repeatedChapterIds()
     val chapters = buildList {
         when (chapters) {
             is ComicChapters.Flat -> chapters.chapters.entries.forEachIndexed { i, (id, name) ->
@@ -48,13 +59,16 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
             }
             is ComicChapters.Grouped -> chapters.groups.entries.forEachIndexed { g, (label, items) ->
                 items.entries.forEachIndexed { i, (id, name) ->
-                    add(Chapter(id, name.ifBlank { id }, i + 1, g + 1, label))
+                    add(Chapter(id, name.ifBlank { id }, i + 1, g + 1, label, id in repeatedIds))
                 }
             }
             null -> Unit
         }
         if (isEmpty()) add(Chapter(null, "全一话", 1))
     }
+
+    fun byId(id: String, group: Int?): Chapter? =
+        chapters.firstOrNull { it.id.orEmpty() == id && (!it.repeated || it.group == group) }
 
     fun resolve(ep: Int, group: Int?): Chapter {
         val index = ep.coerceAtLeast(1) - 1
@@ -68,8 +82,9 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
     /** A missing shelf chapter must not donate its page number to a different download. */
     fun shelfTarget(saved: HistoryRecord?, local: LocalComic): Target {
         if (saved != null) {
+            val id = saved.eid
             val chapter = when {
-                saved.eid != null -> chapters.firstOrNull { it.id == saved.eid }
+                !id.isNullOrBlank() -> byId(id, saved.chapterGroup)
                 saved.chapterGroup == null -> chapters.getOrNull(saved.ep - 1)
                 else -> chapters.firstOrNull { it.group == saved.chapterGroup && it.ep == saved.ep }
             }

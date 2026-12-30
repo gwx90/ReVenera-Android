@@ -4,12 +4,12 @@ import android.content.Context
 import android.net.Uri
 import com.github.gwx90.revenera.core.model.FollowMode
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSubscription
 import com.github.gwx90.revenera.core.network.push.EndpointSupport
 import com.github.gwx90.revenera.core.network.push.PushInvitation
 import com.github.gwx90.revenera.core.network.push.PushRelay
 import com.github.gwx90.revenera.core.network.push.PushState
 import com.github.gwx90.revenera.core.network.push.PushStore
-import com.github.gwx90.revenera.core.network.push.PushSubscription
 import com.github.gwx90.revenera.core.network.push.validatePushEndpoint
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -22,9 +22,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -53,7 +55,9 @@ internal class PushChannel @Inject constructor(
         return relay to null
     }
 
-    suspend fun sync(state: PushState, sources: Map<FollowSource, PushSubscription>, unifiedPush: Boolean): JsonObject {
+    suspend fun register(state: PushState): String = requireNotNull(state.relay).installation
+
+    suspend fun sync(state: PushState, sources: Map<FollowSource, FollowSubscription>, unifiedPush: Boolean): JsonObject {
         val reply = requireNotNull(state.relay).sync(sources)
         lock.withLock {
             val current = store.snapshot()
@@ -104,16 +108,20 @@ internal class PushChannel @Inject constructor(
         registeredInstance = instance
     }
 
+    // A failed rotation may have reached the relay. DELETE only affects its exact current URL.
+    private fun JsonObject.endpoints() = get("previous")?.jsonArray.orEmpty() + listOfNotNull(get("endpoint"))
+
     private suspend fun disable(state: PushState) {
         val client = state.client ?: return
-        client["endpoint"]?.let { requireNotNull(state.relay).updateEndpoint(it.jsonPrimitive.content, remove = true) }
+        for (url in client.endpoints()) requireNotNull(state.relay).updateEndpoint(url.jsonPrimitive.content, remove = true)
         checkNotNull(store.updateClient(state, null))
         UnifiedPush.unregister(context, client.getValue("instance").jsonPrimitive.content)
     }
 
     suspend fun endpoint(instance: String, endpoint: PushEndpoint?) = lock.withLock {
         val state = store.snapshot()
-        if (state.client?.get("instance") != JsonPrimitive(instance)) return@withLock
+        val client = state.client ?: return@withLock
+        if (client["instance"] != JsonPrimitive(instance)) return@withLock
         if (endpoint == null) {
             disable(state)
             return@withLock
@@ -122,12 +130,14 @@ internal class PushChannel @Inject constructor(
         val pending = buildJsonObject {
             put("instance", instance)
             put("endpoint", endpoint.url)
+            val previous = client.endpoints() - JsonPrimitive(endpoint.url)
+            if (previous.isNotEmpty()) put("previous", JsonArray(previous))
             endpoint.pubKeySet?.let {
                 put("p256dh", it.pubKey)
                 put("auth", it.auth)
             }
         }
-        if (state.client == pending + ("active" to JsonPrimitive(true))) return@withLock
+        if (client == pending + ("active" to JsonPrimitive(true))) return@withLock
         // Persist the rotation before DNS or HTTP. A disconnect or cancellation leaves it pending.
         val committed = store.updateClient(state, pending) ?: return@withLock
         publish(committed)
@@ -141,7 +151,7 @@ internal class PushChannel @Inject constructor(
             auth = pending["auth"]?.jsonPrimitive?.content,
         )
         val client = buildJsonObject {
-            if (support == EndpointSupport.SUPPORTED) pending.forEach { (key, value) -> put(key, value) }
+            if (support == EndpointSupport.SUPPORTED) (pending - "previous").forEach { (key, value) -> put(key, value) }
             else put("instance", pending.getValue("instance"))
             put("active", support == EndpointSupport.SUPPORTED)
         }

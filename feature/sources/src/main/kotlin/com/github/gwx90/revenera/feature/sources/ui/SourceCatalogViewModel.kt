@@ -78,7 +78,7 @@ class SourceCatalogViewModel @Inject constructor(
             try {
                 val source = repository.install(entry)
                 publish(_state.value.entries)
-                notify("已安装 " + source.translate(source.name))
+                notify(source.installMessage())
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

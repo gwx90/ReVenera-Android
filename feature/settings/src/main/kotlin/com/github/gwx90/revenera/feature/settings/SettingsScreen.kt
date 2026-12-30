@@ -55,8 +55,12 @@ fun SettingsScreen(
     onOpenSources: () -> Unit,
     onOpenDebug: () -> Unit,
     onOpenSection: ((String) -> Unit)? = null,
+    onCustomizeHome: () -> Unit = {},
 ) {
-    SettingsContent(hiltViewModel(), onBack, onOpenSources, onOpenDebug, onOpenSection = onOpenSection)
+    SettingsContent(
+        hiltViewModel(), onBack, onOpenSources, onOpenDebug,
+        onOpenSection = onOpenSection, onCustomizeHome = onCustomizeHome,
+    )
 }
 
 @Composable
@@ -66,8 +70,12 @@ fun SettingsSectionScreen(
     onBack: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenDebug: () -> Unit,
+    onCustomizeHome: () -> Unit = {},
 ) {
-    SettingsContent(hiltViewModel(settingsOwner), onBack, onOpenSources, onOpenDebug, sectionId)
+    SettingsContent(
+        hiltViewModel(settingsOwner), onBack, onOpenSources, onOpenDebug, sectionId,
+        onCustomizeHome = onCustomizeHome,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,6 +87,7 @@ internal fun SettingsContent(
     onOpenDebug: () -> Unit,
     sectionId: String? = null,
     onOpenSection: ((String) -> Unit)? = null,
+    onCustomizeHome: () -> Unit = {},
 ) {
     val haptics = LocalReVeneraHaptics.current
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -165,7 +174,7 @@ internal fun SettingsContent(
                     if (detail != null) key(detail.id) {
                         if (settings == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             ReVeneraLoadingIndicator()
-                        } else DetailPanel(detail, checkNotNull(settings), vm, onOpenSources, onOpenDebug)
+                        } else DetailPanel(detail, checkNotNull(settings), vm, onOpenSources, onOpenDebug, onCustomizeHome)
                     }
                 }
             }
@@ -244,7 +253,7 @@ internal fun ToggleRow(
 @Composable
 private fun DetailPanel(
     section: Section, state: AppSettings, vm: SettingsViewModel,
-    openSources: () -> Unit, openDebug: () -> Unit,
+    openSources: () -> Unit, openDebug: () -> Unit, onCustomizeHome: () -> Unit,
 ) {
     val sourceOptions by vm.choices.collectAsStateWithLifecycle()
     val values = remember(state) { state.values() }
@@ -284,7 +293,10 @@ private fun DetailPanel(
                         OptionRow("许可证", "GNU General Public License v3", 1, 2)
                     }
                     Section.DEBUG -> DebugOptions(vm, openSources, openDebug)
-                    Section.APPEARANCE -> IconPicker(vm)
+                    Section.APPEARANCE -> {
+                        OptionRow("自定义首页", "调整首页模块顺序与显示", action = onCustomizeHome)
+                        IconPicker(vm)
+                    }
                     else -> Unit
                 }
             }
@@ -409,6 +421,7 @@ internal fun IconPicker(vm: SettingsViewModel) {
     val icons by vm.icons.collectAsStateWithLifecycle(emptyList())
     if (icons.isEmpty()) return
     val scope = rememberCoroutineScope()
+    Spacer(Modifier.height(12.dp))
     ReVeneraListItem(0, 1) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("应用图标", style = MaterialTheme.typography.titleSmallEmphasized)

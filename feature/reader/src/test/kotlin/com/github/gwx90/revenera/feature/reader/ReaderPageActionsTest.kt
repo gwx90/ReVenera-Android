@@ -38,6 +38,18 @@ class ReaderPageActionsTest {
 
     @After fun close() = db.close()
 
+    @Test fun reorderedChapterTogglesTheStoredPageAndReaddsOnlyOnce() = runBlocking {
+        val moved = item.copy(ep = 3, imageKey = "renewed")
+        assertTrue(actions.toggle(comic, item, "cover"))
+        assertFalse(actions.toggle(comic, moved, null))
+        assertEquals(setOf(item.key), actions.removal.hidden.value)
+        assertTrue(actions.toggle(comic, moved, null))
+        assertTrue(actions.removal.hidden.value.isEmpty())
+        assertEquals(2, dao.allItems().size)
+        assertEquals("renewed", dao.allItems().single { it.page == 2 }.imageKey)
+        assertEquals("cover", dao.allItems().single { it.page == 1 }.imageKey)
+    }
+
     @Test fun toggleUsesStoredIdentityAndReaddingCancelsPendingRemoval() = runBlocking {
         assertSame(store.removal, actions.removal)
         assertTrue(actions.toggle(comic, item, "cover"))

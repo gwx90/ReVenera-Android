@@ -148,8 +148,10 @@ class ExploreViewModelTest {
     fun clearedTabsSurviveRecreationAndCanBeAddedAgain() {
         val vm = newViewModel()
         awaitUntil { vm.state.value.tabs.firstOrNull()?.loaded == true }
-        vm.saveTabs(emptyList())
+        val draft = exploreTabDraft(vm.state.value.tabs.map { it.tab }, vm.availableTabs())
+        vm.saveTabs(draft.checked.fold(draft) { state, id -> state.toggle(id) }.visible())
         awaitUntil { vm.state.value.tabs.isEmpty() }
+        assertEquals(listOf("#none"), runBlocking { environment.settings.current().explorePages })
         val restored = newViewModel()
         awaitUntil { !restored.state.value.loading }
         assertTrue(restored.state.value.tabs.isEmpty())

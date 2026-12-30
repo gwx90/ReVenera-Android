@@ -10,15 +10,30 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.github.gwx90.revenera.BuildConfig
 import com.github.gwx90.revenera.MainActivity
+import com.github.gwx90.revenera.core.database.di.DatabaseModule
+import com.github.gwx90.revenera.core.database.repository.LocalFavoritesRepository
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
+import com.github.gwx90.revenera.core.model.DynamicEntry
+import com.github.gwx90.revenera.core.model.DynamicResult
+import com.github.gwx90.revenera.core.model.FollowCapabilities
 import com.github.gwx90.revenera.core.model.FollowMode
+import com.github.gwx90.revenera.core.model.FollowScript
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSubscription
+import com.github.gwx90.revenera.core.model.FollowTestResult
 import com.github.gwx90.revenera.core.network.push.PushStore
-import com.github.gwx90.revenera.core.network.push.PushSubscription
+import com.github.gwx90.revenera.core.network.push.RelayHttpException
+import com.github.gwx90.revenera.feature.follow.FollowConnection
 import com.github.gwx90.revenera.feature.follow.FollowNotifier
-import com.github.gwx90.revenera.feature.follow.FollowTestResult
+import com.github.gwx90.revenera.feature.follow.FollowPushGateway
+import com.github.gwx90.revenera.feature.follow.FollowScheduler
+import com.github.gwx90.revenera.feature.follow.FollowSourceRegistrar
+import com.github.gwx90.revenera.feature.follow.FollowUpdatesRepository
+import com.sun.net.httpserver.HttpsServer
 import java.io.File
+import java.net.InetSocketAddress
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -26,8 +41,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -51,6 +72,71 @@ class FollowGatewayTest {
     private val gateway = FollowGateway(store, PushChannel(app, store))
     private val foss = BuildConfig.REVENERA_EDITION == "foss"
 
+    @Test fun corruptStartupDoesNotAuthorizeOrForgetAndObservationRecovers() = runBlocking {
+        val file = File(app.noBackupFilesDir, "revenera_push.json")
+        val id = "a".repeat(22)
+        file.writeText("{")
+        gateway.start()
+        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
+        val db = DatabaseModule.provideDatabase(app)
+        val favorites = LocalFavoritesRepository(db.favoriteDao())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        fun preferences(name: String) = PreferenceDataStoreFactory.create(scope = scope) {
+            File(app.filesDir, "$name.preferences_pb")
+        }
+        val connections = Channel<FollowConnection>(Channel.UNLIMITED)
+        val observedGateway = object : FollowPushGateway by gateway {
+            override val connection = gateway.connection.onEach { connections.send(it) }
+        }
+        val implicit = ImplicitDataStore(preferences("implicit"))
+        val repository = FollowUpdatesRepository(
+            favorites, AppSettingsStore(preferences("settings")), implicit,
+            { error("No source required") }, observedGateway, FollowNotifier {}, Dispatchers.IO,
+        )
+        val scheduler = FollowScheduler(app, repository, favorites, Dispatchers.IO)
+        // The production monitor has application lifetime. Join it before closing the test database.
+        val monitor = FollowScheduler::class.java.getDeclaredField("monitor").apply { isAccessible = true }
+            .get(scheduler) as kotlinx.coroutines.Job
+        monitor.invokeOnCompletion { connections.close(it) }
+        try {
+            scheduler.start()
+            // Periodic and subscription scheduling each collect the connection independently.
+            repeat(2) { assertEquals(FollowConnection(), withTimeout(5000) { connections.receive() }) }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { gateway.forgetLocal(id) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { gateway.unsubscribe(id, forget = true) } }
+            val invite = gateway.parseInvite(
+                """{"v":1,"endpoint":"https://127.0.0.1:443","pin":"${"a".repeat(64)}","code":"${"b".repeat(64)}"}""",
+            )
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { invite.confirm(null) } }
+            assertEquals("{", file.readText())
+
+            val config = if (foss) """"unifiedPush":{"active":true}""" else """"project":"private-app","androidClient":{}"""
+            file.writeText(
+                """{"generation":1,"installation":"$id","endpoint":"https://127.0.0.1:443",
+                    "pin":"${"0".repeat(64)}","secret":"${"ab".repeat(32)}","events":[],$config}""",
+            )
+            assertEquals(id, store.snapshot().relay?.installation)
+            repeat(2) { assertEquals(FollowConnection(id, foss), withTimeout(5000) { connections.receive() }) }
+            assertTrue(monitor.isActive)
+
+            // A later read failure must invalidate the observed identity without reusing it for grants.
+            implicit.resetFollowPairing(id, gateway.serverMode)
+            implicit.setFollowSource(id, FollowSource.JM, true)
+            file.writeText("{")
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { store.snapshot() } }
+            repeat(2) { assertEquals(FollowConnection(), withTimeout(5000) { connections.receive() }) }
+            val registrar = FollowSourceRegistrar(app, repository, implicit)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { registrar.onSourceInstalled(FollowSource.COPY.key) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { registrar.onSourceRemoved(FollowSource.JM.key) } }
+            assertEquals(setOf(FollowSource.JM.key), implicit.current().enabledFollowSources(id))
+            assertEquals("{", file.readText())
+        } finally {
+            monitor.cancelAndJoin()
+            scope.coroutineContext.job.cancelAndJoin()
+            db.close()
+        }
+    }
+
     @Test fun notificationRequiresPermissionAndOpensOnlyFollow() {
         val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
         val notifier = FollowNotifications(app)
@@ -70,7 +156,7 @@ class FollowGatewayTest {
         assertNull(intent.extras)
         assertNull(intent.data)
         notifier.notifyTest()
-        notifier.notifySessionExpired(emptySet())
+        notifier.notifySessionExpired()
         assertEquals(3, notifications.size())
         assertTrue(notifications.allNotifications.all { it.contentIntent == notice.contentIntent })
         notifier.notifyUpdates(0)
@@ -96,7 +182,7 @@ class FollowGatewayTest {
         val reply = clientJson.parseToJsonElement(
             """{"changes":{"jm":{"42":1734000000,"24":100},"baihehui":{"1":123}},"issues":{"copy_manga":"login"}}""",
         ).jsonObject
-        val sent = mapOf(FollowSource.JM to PushSubscription(listOf("42")), FollowSource.COPY to PushSubscription(listOf("a")))
+        val sent = mapOf(FollowSource.JM to FollowSubscription(listOf("42")), FollowSource.COPY to FollowSubscription(listOf("a")))
         val result = decodeSync(reply, sent)
         assertEquals(sent.keys, result.changes.keys)
         assertEquals(mapOf("42" to 1734000000L), result.changes.getValue(FollowSource.JM))
@@ -105,7 +191,7 @@ class FollowGatewayTest {
     }
 
     @Test fun fcmExpirationIsScopedToSubmittedSourcesAndRecovers() {
-        val sent = mapOf(FollowSource.PICACG to PushSubscription(listOf("id")), FollowSource.JM to PushSubscription(listOf("1")))
+        val sent = mapOf(FollowSource.PICACG to FollowSubscription(listOf("id")), FollowSource.JM to FollowSubscription(listOf("1")))
         fun result(raw: String) = decodeSync(clientJson.parseToJsonElement(raw).jsonObject, sent)
         val sources = """{"picacg":{"expired":true},"copy_manga":{"expired":true}}"""
         val fcm = result("""{"sources":$sources}""")
@@ -118,7 +204,114 @@ class FollowGatewayTest {
         assertEquals(setOf(FollowSource.JM), result("""{"issues":["jm","ehentai"]}""").failedSources)
     }
 
-    @Test fun verifiedPushIsEnqueuedAndNotifiedOnlyOnceForTheCurrentGrant() = runBlocking {
+    @Test fun dynamicSnapshotsUseThePairedChannelAndOnlyExplicitCredentials() =
+        verifyDynamicSnapshots(registered = true)
+
+    @Test fun dynamicOnlyCleanupDoesNotRegisterButFirstSubscriptionDoesOnFcm() =
+        verifyDynamicSnapshots(registered = false)
+
+    private fun verifyDynamicSnapshots(registered: Boolean) = runBlocking {
+        val id = "i".repeat(22)
+        val fid = "f".repeat(22)
+        val registration = if (foss) id else fid
+        val config = when {
+            foss -> if (registered) """"unifiedPush":{}""" else """"unifiedPush":null"""
+            registered -> """"project":"private-app","androidClient":{"fid":"$fid"}"""
+            else -> """"project":"private-app","androidClient":{}"""
+        }
+        var registrations = 0
+        val gateway = if (registered || foss) this@FollowGatewayTest.gateway else FollowGateway(store, PushChannel(app, store)) { state ->
+            registrations++
+            checkNotNull(store.updateClient(state, buildJsonObject { put("fid", fid) }))
+            fid
+        }
+        val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val bodies = ConcurrentLinkedQueue<String>()
+        try {
+            val pin = server.configureTls()
+            server.createContext("/") { request ->
+                if (request.requestMethod != "POST" ||
+                    request.requestHeaders.getFirst("Authorization") != "Bearer ${"ab".repeat(32)}"
+                ) {
+                    request.sendResponseHeaders(403, -1)
+                    request.close()
+                    return@createContext
+                }
+                bodies.add(request.requestBody.use { it.readNBytes(4096).decodeToString() })
+                val reply = when (request.requestURI.path) {
+                    "/v2/capabilities" -> """{"builtIns":["jm"],"dynamicSourcesV1":true,"sourceRegistrationV1":true}"""
+                    "/v2/dynamic-sync" -> if (bodies.size == 2) {
+                        """{"revision":7,"accepted":["komiic"],"changes":{"komiic":{"42":1734000000}},
+                            "issues":{"extra":"source_untrusted"}}"""
+                    } else """{"revision":8,"accepted":[],"changes":{},"issues":{}}"""
+                    "/v2/sync" -> {
+                        request.sendResponseHeaders(503, -1)
+                        request.close()
+                        return@createContext
+                    }
+                    else -> error("Unexpected route")
+                }.encodeToByteArray()
+                request.sendResponseHeaders(200, reply.size.toLong())
+                request.responseBody.use { it.write(reply) }
+            }
+            server.start()
+            File(app.noBackupFilesDir, "revenera_push.json").writeText(
+                """{"generation":1,"endpoint":"https://127.0.0.1:${server.address.port}","pin":"$pin",
+                    "secret":"${"ab".repeat(32)}","events":[],"installation":"$id",$config}""",
+            )
+            assertThrows(IllegalStateException::class.java) { runBlocking { gateway.capabilities("stale") } }
+            assertThrows(IllegalStateException::class.java) { runBlocking { gateway.syncDynamic("stale", 7, emptyList()) } }
+            if (!foss && !registered) {
+                assertEquals(
+                    DynamicResult(6, emptySet(), emptyMap(), emptyMap()),
+                    gateway.syncDynamic(id, 6, emptyList()),
+                )
+                assertEquals(0, registrations)
+                assertNull(store.snapshot().client?.get("fid"))
+                assertTrue(bodies.isEmpty())
+            }
+            assertEquals(FollowCapabilities(setOf("jm"), true, sourceRegistrationV1 = true), gateway.capabilities(id))
+            val digest = "c".repeat(64)
+            val entries = listOf(
+                DynamicEntry(FollowScript("komiic", "1.0", digest), listOf("42"), "token", "sid=test"),
+                DynamicEntry(FollowScript("extra", "2", digest), emptyList()),
+            )
+            assertEquals(
+                DynamicResult(7, setOf("komiic"), mapOf("komiic" to mapOf("42" to 1734000000L)),
+                    mapOf("extra" to "source_untrusted")),
+                gateway.syncDynamic(id, 7, entries),
+            )
+            assertEquals(
+                DynamicResult(8, emptySet(), emptyMap(), emptyMap()),
+                gateway.syncDynamic(id, 8, emptyList()),
+            )
+            assertEquals(if (foss || registered) 0 else 1, registrations)
+            if (!foss) assertEquals(JsonPrimitive(fid), store.snapshot().client?.get("fid"))
+            // Dynamic cleanup succeeded. Failure to clear built-ins must leave the pairing retryable.
+            val failure = assertThrows(RelayHttpException::class.java) {
+                runBlocking { gateway.unsubscribe(id, forget = true) }
+            }
+            assertEquals(503, failure.status)
+            assertEquals(id, gateway.connection.first().installation)
+            val expected = listOf(
+                "{}",
+                """{"registration":"$registration","revision":7,"entries":[
+                    {"key":"komiic","version":"1.0","sha256":"$digest","ids":["42"],"token":"token","cookie":"sid=test"},
+                    {"key":"extra","version":"2","sha256":"$digest","ids":[]}]}""",
+                """{"registration":"$registration","revision":8,"entries":[]}""",
+                """{"registration":"$registration","sources":{}}""",
+            )
+            assertEquals(expected.map(clientJson::parseToJsonElement), bodies.map(clientJson::parseToJsonElement))
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test fun builtInPushOnlyQueuesVerifiedUpdatesOnce() = verifyPush(dynamicOnly = false)
+
+    @Test fun dynamicOnlyPushOnlyQueuesVerifiedUpdatesOnce() = verifyPush(dynamicOnly = true)
+
+    private fun verifyPush(dynamicOnly: Boolean) = runBlocking {
         val work = try {
             WorkManager.getInstance(app)
         } catch (_: IllegalStateException) {
@@ -138,8 +331,7 @@ class FollowGatewayTest {
             val delivery = PushDelivery(app, store, implicit, settings, object : FollowNotifier {
                 override fun notifyUpdates(count: Int) { notifications.add(count) }
                 override fun notifyTest() { previews++ }
-                override fun notifySessionExpired(sources: Set<FollowSource>) {
-                    assertTrue(sources.isEmpty())
+                override fun notifySessionExpired() {
                     expired++
                 }
             })
@@ -167,7 +359,7 @@ class FollowGatewayTest {
                 return mapOf("kind" to kind, "count" to "0", "eventId" to eventId, "signature" to sig)
             }
             val instance = if (foss) "device" else null
-            fun queue() = work.getWorkInfosForUniqueWork("follow.push").get(5, TimeUnit.SECONDS)
+            fun queue(name: String = "follow.push") = work.getWorkInfosForUniqueWork(name).get(5, TimeUnit.SECONDS)
             settings.update { it.copy(followUpdatesFolder = "F") }
             implicit.updateFollow { it.copy(mode = gateway.serverMode, unifiedPush = foss) }
             delivery.receive(event, instance)
@@ -186,7 +378,14 @@ class FollowGatewayTest {
             assertEquals(foss, gateway.connection.first().unifiedPushActive)
             implicit.setFollowSource(id, FollowSource.JM, false)
             delivery.receive(event, instance)
-            implicit.setFollowSource(id, FollowSource.JM, true)
+            if (dynamicOnly) {
+                implicit.setDynamicFollowSource("other", "komiic", true)
+                delivery.receive(event, instance)
+                assertTrue(queue().isEmpty())
+                implicit.setDynamicFollowSource(id, "komiic", true)
+            } else {
+                implicit.setFollowSource(id, FollowSource.JM, true)
+            }
             delivery.receive(event, "stale")
             delivery.receive(event + ("count" to "4"), instance)
             assertTrue(queue().isEmpty())
@@ -202,13 +401,23 @@ class FollowGatewayTest {
             val request = queue().single()
             delivery.receive(event, instance)
             assertEquals(request.id, queue().single().id)
-            repeat(2) { delivery.receive(zero("session_v1", 3), instance) }
-            assertEquals(1, expired)
+            // A delayed session event cannot identify the revoked source.
+            implicit.setDynamicFollowSource(id, "old", true)
+            val delayed = zero("session_v1", 3)
+            if (dynamicOnly) implicit.setDynamicFollowSource(id, "old", false)
+            else implicit.removeFollowSource(id, "old")
+            repeat(2) { delivery.receive(delayed, instance) }
+            assertEquals(0, expired)
             assertEquals(1, previews)
-            assertTrue(queue().any { it.id != request.id })
-            assertEquals(listOf(3), notifications)
+            assertFalse(queue("follow.session").single().state.isFinished)
+            assertFalse(queue().single().state.isFinished)
+            assertTrue(notifications.isEmpty())
         } finally {
             scope.cancel()
+            // Robolectric keeps the WorkManager singleton across both grant scenarios.
+            work.cancelUniqueWork("follow.push").result.get(5, TimeUnit.SECONDS)
+            work.cancelUniqueWork("follow.session").result.get(5, TimeUnit.SECONDS)
+            work.pruneWork().result.get(5, TimeUnit.SECONDS)
         }
     }
 }

@@ -1,6 +1,8 @@
 services:
   follow:
     environment:
+      # FCM secrets stay on the broker. The worker shares only the Unix socket.
+      RELAY_SANDBOX_SOCKET: /ipc/worker.sock
       RELAY_FCM_DIR: /run/fcm
     volumes:
       - fcm-data:/data

@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import com.github.gwx90.revenera.BuildConfig
 import com.github.gwx90.revenera.MainActivity
-import com.github.gwx90.revenera.core.model.FollowSource
 import com.github.gwx90.revenera.feature.follow.FollowNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -26,8 +25,8 @@ internal class FollowNotifications @Inject constructor(
 
     override fun notifyTest() = show(2, "测试成功 · 追更推送", "已收到测试通知，点击查看追更设置")
 
-    override fun notifySessionExpired(sources: Set<FollowSource>) =
-        show(3, "漫画源登录已过期", "请打开追更设置，查看需要重新登录的漫画源")
+    override fun notifySessionExpired() =
+        show(3, "漫画源登录已过期", "请到漫画源页面重新登录")
 
     private fun show(id: Int, title: String, text: String) {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return

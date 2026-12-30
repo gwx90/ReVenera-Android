@@ -5,7 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.jsengine.JsValues
+import com.github.gwx90.revenera.core.model.FollowSourceRegistration
 import com.github.gwx90.revenera.core.network.RoomCookieJar
+import com.github.gwx90.revenera.feature.sources.data.SourceCatalogRepository
+import com.github.gwx90.revenera.feature.sources.data.reportFollowEvent
 import com.github.gwx90.revenera.feature.sources.domain.CallbackSetting
 import com.github.gwx90.revenera.feature.sources.domain.SourceAccountConfig
 import com.github.gwx90.revenera.feature.sources.domain.SourceSettingSpec
@@ -21,6 +24,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +57,8 @@ data class SourceDetailUiState(
 class SourceDetailViewModel @Inject constructor(
     private val manager: ComicSourceManager,
     private val cookieJar: RoomCookieJar,
+    private val repository: SourceCatalogRepository,
+    private val registration: FollowSourceRegistration = FollowSourceRegistration.None,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SourceDetailUiState())
     val state: StateFlow<SourceDetailUiState> = _state.asStateFlow()
@@ -95,14 +102,13 @@ class SourceDetailViewModel @Inject constructor(
         if (account.isBlank() || password.isBlank()) error("账号和密码不能为空")
         val source = requireSource()
         val outcome = source.loginOutcome(account.trim(), password)
-        notify(outcome.message?.let { source.translate(it) } ?: "登录成功")
-        loadAccount()
+        source.finishLogin(outcome.success, outcome.message?.let { source.translate(it) } ?: "登录成功")
     }
 
     fun loginWithCookies(cookies: List<String>) = act {
-        val valid = requireSource().validateCookies(cookies.map(String::trim))
-        notify(if (valid) "登录成功" else "Cookie 无效")
-        loadAccount()
+        val source = requireSource()
+        val valid = source.validateCookies(cookies.map(String::trim))
+        source.finishLogin(valid, if (valid) "登录成功" else "Cookie 无效")
     }
 
     /** Asks the source whether the page the WebView shows is already logged in. */
@@ -120,14 +126,19 @@ class SourceDetailViewModel @Inject constructor(
     fun completeWebViewLogin(url: String, cookieHeader: String?, captureJson: String?) = act {
         val source = requireSource()
         val outcome = source.completeWebViewLogin(cookieJar, url, cookieHeader, captureJson)
-        notify(outcome.message?.let { source.translate(it) } ?: "登录成功")
-        loadAccount()
+        source.finishLogin(outcome.success, outcome.message?.let { source.translate(it) } ?: "登录成功")
     }
 
     fun reLogin() = act {
         val source = requireSource()
         val outcome = source.reLoginOutcome()
-        notify(outcome.message?.let { source.translate(it) } ?: "重新登录成功")
+        source.finishLogin(outcome.success, outcome.message?.let { source.translate(it) } ?: "重新登录成功")
+    }
+
+    private suspend fun ComicSource.finishLogin(success: Boolean, message: String) {
+        val synced = !success || reportFollowEvent { registration.onSourceAuthenticated(key) }
+        currentCoroutineContext().ensureActive()
+        notify(if (synced) message else "$message，追更未同步，请在追更设置中重试")
         loadAccount()
     }
 
@@ -169,8 +180,10 @@ class SourceDetailViewModel @Inject constructor(
     }
 
     fun delete() = act {
-        manager.remove(_state.value.key)
-        _state.update { it.copy(deleted = true) }
+        val result = repository.remove(_state.value.key)
+        check(result.value) { "源不存在" }
+        currentCoroutineContext().ensureActive()
+        _state.update { it.copy(deleted = true, message = result.removalMessage().takeIf { result.warning != null }) }
     }
 
     fun consumeMessage() = _state.update { it.copy(message = null) }

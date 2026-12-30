@@ -20,13 +20,16 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -34,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import com.github.gwx90.revenera.core.designsystem.*
 import com.github.gwx90.revenera.feature.details.ui.ComicCover
 import java.time.Duration
+import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -357,6 +362,129 @@ class LibraryMotionTest {
             } finally {
                 if ("row" in controller.hidden.value) controller.undo()
             }
+        }
+        main.idleFor(Duration.ofMillis(64))
+    }
+
+    @Test fun onlyDirectSingleColumnNeighborsFollowTheFingerAndReleaseOnCancelOrThreshold() {
+        ShadowChoreographer.setPaused(true)
+        var rtl by mutableStateOf(false)
+        var reduced by mutableStateOf(false)
+        var columns by mutableStateOf(1)
+        var middleEnabled by mutableStateOf(true)
+        val positions = mutableMapOf<Int, LayoutCoordinates>()
+        val compositions = IntArray(5)
+        var neighbors: SwipeNeighborState? = null
+        fun x(index: Int) = positions.getValue(index).positionInRoot().x
+        fun assertRest() = (0..4).forEach { assertEquals("row $it", 0f, x(it), 1f) }
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                view = LocalView.current
+                val grid = rememberLazyGridState()
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    LocalReduceMotion provides reduced,
+                    LocalDensity provides Density(1f),
+                ) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val rowHeight = maxHeight / 5
+                        ProvideSwipeNeighbors(grid) {
+                            neighbors = LocalSwipeNeighbors.current
+                            LazyVerticalGrid(GridCells.Fixed(columns), state = grid) {
+                                items(5, key = { "row$it" }) { index ->
+                                    SwipeRemoval(
+                                        onRemove = { fail("Cancelled swipe removed row $index") },
+                                        modifier = Modifier.height(rowHeight),
+                                        enabled = index != 2 || middleEnabled,
+                                        itemKey = "row$index",
+                                    ) {
+                                        SideEffect { compositions[index]++ }
+                                        Box(Modifier.fillMaxSize().onGloballyPositioned { positions[index] = it })
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            main.idleFor(Duration.ofMillis(96))
+            frames(3)
+            for (direction in listOf(1f, -1f)) {
+                rtl = direction < 0
+                frames(3)
+                val before = compositions.copyOf()
+                drag(.32f * direction, MotionEvent.ACTION_CANCEL) {
+                    assertEquals(0f, x(0), 1f)
+                    assertEquals(0f, x(4), 1f)
+                    assertEquals(view.width * .32f * direction, x(2), 1f)
+                    assertTrue(x(1) * direction > 1f && abs(x(1)) <= 18f)
+                    assertEquals(x(1), x(3), 1f)
+                    assertEquals(before[1], compositions[1])
+                    assertEquals(before[3], compositions[3])
+                }
+                frames(40)
+                assertRest()
+                drag(.55f * direction, MotionEvent.ACTION_CANCEL) {
+                    frames(35)
+                    assertTrue(abs(x(2)) >= view.width * .4f)
+                    assertEquals(0f, x(1), 1f)
+                    assertEquals(0f, x(3), 1f)
+                }
+                frames(40)
+                assertRest()
+            }
+            rtl = false
+            frames(3)
+            // Crossing back just under 40% must not immediately reattach the neighbors.
+            val down = SystemClock.uptimeMillis()
+            val start = view.width * .1f
+            val slop = ViewConfiguration.get(view.context).scaledTouchSlop
+            fun move(fraction: Float) = sendTouch(down, MotionEvent.ACTION_MOVE, start + slop + view.width * fraction)
+            sendTouch(down, MotionEvent.ACTION_DOWN, start)
+            move(.22f)
+            move(.45f)
+            frames(40)
+            move(.38f)
+            frames(3)
+            assertEquals(0f, x(1), 1f)
+            move(.32f)
+            frames(3)
+            assertTrue(x(1) > 1f)
+            sendTouch(down, MotionEvent.ACTION_CANCEL, start)
+            frames(40)
+            assertRest()
+            val state = requireNotNull(neighbors)
+            state.drag("row1", 1000f)
+            frames(2)
+            assertEquals(18f, x(0), .1f)
+            middleEnabled = false
+            frames(3)
+            assertEquals("Disposing a non-owner", 18f, x(0), .1f)
+            middleEnabled = true
+            frames(3)
+            state.drag("row2", 70f)
+            frames(2)
+            assertTrue(x(1) > 0f)
+            middleEnabled = false
+            frames(3)
+            assertRest()
+            middleEnabled = true
+            reduced = true
+            frames(3)
+            assertNull(neighbors)
+            drag(.31f, MotionEvent.ACTION_CANCEL) {
+                assertEquals(0f, x(1), 1f)
+                assertEquals(0f, x(3), 1f)
+            }
+            frames(40)
+            assertRest()
+            reduced = false
+            columns = 2
+            frames(5)
+            val initial = List(5, ::x)
+            requireNotNull(neighbors).drag("row2", 80f)
+            frames(3)
+            assertEquals(initial, List(5, ::x))
         }
         main.idleFor(Duration.ofMillis(64))
     }

@@ -10,6 +10,7 @@ import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.RootForTest
@@ -26,6 +27,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics
+import com.github.gwx90.revenera.feature.sources.domain.SourceAccountConfig
+import com.github.gwx90.revenera.feature.sources.ui.AccountSection
 import com.github.gwx90.revenera.feature.sources.ui.DebugEvaluatorRoute
 import com.github.gwx90.revenera.feature.sources.ui.DebugEvaluatorViewModel
 import com.github.gwx90.revenera.feature.sources.ui.SourceCatalogRoute
@@ -38,6 +41,7 @@ import com.github.gwx90.revenera.feature.sources.ui.SourcesViewModel
 import java.io.IOException
 import java.time.Duration
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -113,7 +117,7 @@ class CatalogInputTest {
                     }
                 """.trimIndent(), "demo.js")
             }
-            val model = SourceDetailViewModel(env.manager, env.cookieJar)
+            val model = SourceDetailViewModel(env.manager, env.cookieJar, env.repository)
             try {
                 Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
                     host.get().setContent { SourceDetailRoute("demo", {}, model) }
@@ -136,12 +140,68 @@ class CatalogInputTest {
                             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "删除源" }
                         })
                     assertTrue(env.manager.find("demo") != null)
+                    runBlocking { env.implicit.setComicSourceEnabled("demo", false) }
+                    model.delete()
+                    await { model.state.value.deleted }
+                    assertTrue(env.manager.find("demo") == null)
+                    assertTrue(runBlocking { env.implicit.disabledComicSources.first().isEmpty() })
                 }
             } finally {
                 model.viewModelScope.cancel()
                 frames()
             }
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h900dp-mdpi")
+    fun accountButtonsRemainReachableAndRespectBusyAcrossLoginStates() {
+        ShadowChoreographer.setPaused(true)
+        val loggedIn = mutableStateOf(false)
+        val busy = mutableStateOf(false)
+        val calls = mutableListOf<String>()
+        val website = "https://example.org/login"
+        val account = SourceAccountConfig(true, true, true, listOf("session"), website, null)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                AccountSection(
+                    account, loggedIn.value, busy.value, "demo",
+                    onLogin = { name, password -> calls += "$name/$password" },
+                    onLoginWithCookies = { calls += it.single() },
+                    onReLogin = { calls += "refresh" },
+                    onLogout = { calls += "logout" },
+                    onWebViewLogin = { calls += it },
+                )
+            }
+            frames()
+            val root = host.get().window.decorView.allViews.filterIsInstance<RootForTest>().single()
+            val fields = root.semanticsOwner.getAllSemanticsNodes(true).filter { SemanticsActions.SetText in it.config }
+            assertEquals(3, fields.size)
+            fields.zip(listOf("demo", "password", "cookie")).forEach { (field, value) ->
+                assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
+            }
+            fun checkButtons(vararg labels: String) {
+                for (blocked in listOf(true, false)) {
+                    busy.value = blocked
+                    frames()
+                    for (label in labels) {
+                        val button = root.semanticsOwner.getAllSemanticsNodes(true).single { node ->
+                            SemanticsActions.OnClick in node.config &&
+                                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                        }
+                        assertFalse(label, button.boundsInRoot.isEmpty)
+                        assertEquals(label, blocked, SemanticsProperties.Disabled in button.config)
+                        if (!blocked) assertTrue(label, button.config[SemanticsActions.OnClick].action!!.invoke())
+                    }
+                }
+            }
+            checkButtons("登录", "用 Cookie 登录", "浏览器登录")
+            loggedIn.value = true
+            checkButtons("重新登录", "退出登录")
+            assertEquals(listOf("demo/password", "cookie", website, "refresh", "logout"), calls)
+        }
+        // Dispatch the disposed window's pending frame before Robolectric replaces its looper.
+        frames()
     }
 
     @Test fun evaluatorHeadingsAlignWithScriptInput() {

@@ -4,9 +4,9 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.IntentFilter
 import com.github.gwx90.revenera.core.model.FollowSource
+import com.github.gwx90.revenera.core.model.FollowSubscription
+import com.github.gwx90.revenera.core.model.FollowTestResult
 import com.github.gwx90.revenera.core.network.push.PushStore
-import com.github.gwx90.revenera.feature.follow.FollowSubscription
-import com.github.gwx90.revenera.feature.follow.FollowTestResult
 import com.sun.net.httpserver.HttpsServer
 import java.io.File
 import java.io.IOException
@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,7 +57,10 @@ class DistributorServiceTest {
         UnifiedPush.saveDistributor(app, receiver.packageName)
     }
 
-    @Test fun offlineRotationClearsActiveAndRetriesWithoutLosingPolledChanges() = runBlocking {
+    @Test fun offlineRotationClearsActiveAndRetriesWithoutLosingPolledChanges() = rotate(disable = false)
+    @Test fun disablingDuringPendingRotationRevokesBothPossibleEndpoints() = rotate(disable = true)
+
+    private fun rotate(disable: Boolean) = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         val store = PushStore(app)
         val channel = PushChannel(app, store)
@@ -65,6 +69,7 @@ class DistributorServiceTest {
         val url = "https://1.1.1.1/rotated"
         val server = HttpsServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val endpoints = ConcurrentLinkedQueue<String>()
+        val removed = ConcurrentLinkedQueue<String>()
         val attempts = AtomicInteger()
         try {
             val pin = server.configureTls()
@@ -75,10 +80,13 @@ class DistributorServiceTest {
                     "/v2/sync" -> """{"changes":{"jm":{"42":1734000000}}}"""
                     "/v1/test" -> { status = 202; "{}" }
                     "/v2/push-endpoint" -> {
-                        endpoints.add(clientJson.parseToJsonElement(raw).jsonObject.getValue("endpoint").toString())
-                        when (attempts.incrementAndGet()) {
-                            1 -> { request.close(); return@createContext }
-                            2 -> status = 503
+                        val address = clientJson.parseToJsonElement(raw).jsonObject.getValue("endpoint").jsonPrimitive.content
+                        if (request.requestMethod == "DELETE") removed.add(address) else {
+                            endpoints.add(address)
+                            when (attempts.incrementAndGet()) {
+                                1 -> { request.close(); return@createContext }
+                                2 -> status = 503
+                            }
                         }
                         "{}"
                     }
@@ -99,6 +107,10 @@ class DistributorServiceTest {
             val endpoint = PushEndpoint(url, null, false)
             channel.endpoint("stale", endpoint)
             assertEquals(0, attempts.get())
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { channel.endpoint("saved", PushEndpoint("https://127.0.0.1/invalid", null, false)) }
+            }
+            assertTrue(gateway.connection.first().unifiedPushActive)
             assertThrows(IOException::class.java) { runBlocking { channel.endpoint("saved", endpoint) } }
             assertFalse(gateway.connection.first().unifiedPushActive)
             assertEquals(FollowTestResult.UNAVAILABLE, gateway.sendTest(id))
@@ -106,13 +118,21 @@ class DistributorServiceTest {
             assertEquals(JsonPrimitive(url), pending["endpoint"])
             assertFalse("active" in pending)
             val sent = mapOf(FollowSource.JM to FollowSubscription(listOf("42"), ""))
+            if (disable) {
+                gateway.sync(id, sent, false)
+                assertEquals(setOf(url, "https://1.1.1.1/previous"), removed.toSet())
+                assertEquals(null, store.snapshot().client)
+                return@runBlocking
+            }
             for (success in listOf(false, true)) {
                 val changes = gateway.sync(id, sent, true).changes
                 assertEquals(1734000000L, changes[FollowSource.JM]?.get("42"))
                 assertEquals(success, gateway.connection.first().unifiedPushActive)
             }
-            assertEquals(List(3) { JsonPrimitive(url).toString() }, endpoints.toList())
+            assertEquals(List(3) { url }, endpoints.toList())
             assertEquals(FollowTestResult.SENT, gateway.sendTest(id))
+            gateway.sync(id, sent, false)
+            assertEquals(listOf(url), removed.toList())
         } finally {
             server.stop(0)
         }

@@ -1,4 +1,8 @@
 *
 !go.mod
+!go.sum
+!vendor/
+!vendor/**
+!checker.js
 !*.go
 *_test.go

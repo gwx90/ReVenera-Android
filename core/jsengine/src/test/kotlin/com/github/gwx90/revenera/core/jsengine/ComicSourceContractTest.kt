@@ -109,6 +109,87 @@ class ComicSourceContractTest {
     """.trimIndent()
 
     @Test
+    fun coldStartDoesNotAuthorizeAnEmptySnapshotUntilTheScanCompletes() = runBlocking {
+        assertEquals(InstalledScriptsStatus.UNINITIALIZED, manager.installedScripts.value.status)
+        assertFalse(manager.installedScripts.value.isComplete)
+        assertTrue(manager.installedScripts.value.scripts.isEmpty())
+        assertTrue(manager.initialize().isEmpty())
+        assertEquals(InstalledScriptsSnapshot(InstalledScriptsStatus.COMPLETE), manager.installedScripts.value)
+    }
+
+    @Test
+    fun directoryFailurePublishesIncompleteEvenWithoutAnyMountedSources() = runBlocking {
+        val blocker = parser.sourceDirectory()
+        assertTrue(blocker.delete()) // Only the empty directory in this Robolectric sandbox.
+        assertTrue(blocker.createNewFile())
+        val failure = try {
+            manager.initialize()
+            null
+        } catch (error: IllegalStateException) {
+            error
+        }
+        assertTrue(failure != null)
+        assertEquals(InstalledScriptsSnapshot(InstalledScriptsStatus.INCOMPLETE), manager.installedScripts.value)
+        assertTrue(blocker.delete())
+        manager.reload()
+        assertTrue(manager.installedScripts.value.isComplete)
+    }
+
+    @Test
+    fun cancelledScanKeepsPartialScriptsIncomplete() = runBlocking {
+        val directory = parser.sourceDirectory()
+        directory.resolve("a.js").writeText(script)
+        val blocked = directory.resolve("b.js")
+        blocked.writeText(script.replace("'contract'", "'pending'").replace(
+            "await Promise.resolve();",
+            "await new Promise(resolve => globalThis.resumeScan = resolve);",
+        ))
+        val scan = launch { manager.initialize() }
+        withTimeout(5_000) {
+            while (runtime.eval("typeof resumeScan") != "function") yield()
+        }
+        scan.cancelAndJoin()
+        assertTrue(scan.isCancelled)
+        val partial = manager.installedScripts.value
+        assertEquals(InstalledScriptsStatus.INCOMPLETE, partial.status)
+        assertFalse(partial.isComplete)
+        assertEquals(setOf("contract"), partial.scripts.keys)
+        runtime.eval("resumeScan()")
+        assertTrue(blocked.delete())
+        manager.reload()
+        assertTrue(manager.installedScripts.value.isComplete)
+    }
+
+    @Test
+    fun removingTheLastSourceAfterACompleteScanPublishesCompleteEmpty() = runBlocking {
+        manager.initialize()
+        val source = manager.install(script, "contract")
+        assertTrue(manager.installedScripts.value.isComplete)
+        assertTrue(manager.remove(source.key))
+        assertEquals(InstalledScriptsSnapshot(InstalledScriptsStatus.COMPLETE), manager.installedScripts.value)
+    }
+
+    @Test
+    fun sameNameAndVersionReplacementPublishesNewDigest() = runBlocking {
+        val first = manager.install(script, "contract")
+        val before = manager.installedScripts.value.scripts
+        val next = manager.replace(first, script + "\n// local edit")
+        assertEquals(first.version, next.version)
+        assertEquals(first.name, next.name)
+        assertFalse(first.scriptDigest == next.scriptDigest)
+        assertEquals(InstalledScript(first.version, first.scriptDigest), before[first.key])
+        val expected = InstalledScriptsSnapshot(
+            InstalledScriptsStatus.COMPLETE,
+            mapOf(next.key to InstalledScript(next.version, next.scriptDigest)),
+        )
+        assertEquals(expected, manager.installedScripts.value)
+        manager.reload()
+        assertEquals(expected, manager.installedScripts.value)
+        assertTrue(manager.remove(first.key))
+        assertTrue(manager.installedScripts.value.scripts.isEmpty())
+    }
+
+    @Test
     fun sourceTranslationsAndNamesAreDisplayOnlyAndFollowMounts() = runBlocking {
         val translated = script.replace("en: {home: 'Home'}", """
             zh_CN: {home: '首页', common: ''}, zh_TW: {home: '首頁'}, zh: {common: '通用'}
@@ -280,6 +361,7 @@ class ComicSourceContractTest {
         }
         original.filePath.writeText(broken)
         assertTrue(manager.reload().single() === original)
+        assertEquals(InstalledScriptsStatus.INCOMPLETE, manager.installedScripts.value.status)
         assertEquals(script, original.filePath.readText())
         val next = manager.replace(original, updated)
         assertEquals("red", next.invoke("initial"))
@@ -328,13 +410,22 @@ class ComicSourceContractTest {
         directory.resolve("ignored.txt").writeText(script)
         val loaded = manager.initialize().single()
         assertEquals("copy_manga", loaded.key)
+        assertEquals(InstalledScriptsStatus.INCOMPLETE, manager.installedScripts.value.status)
+        assertEquals(setOf(loaded.key), manager.installedScripts.value.scripts.keys)
         assertTrue(manager.initialize().single() === loaded)
         assertEquals("1.6.1", manager.availableUpdates()[loaded.key]?.version)
         val update = manager.availableUpdates().getValue(loaded.key)
         assertTrue(runCatching { manager.replace(loaded, loaded.filePath.readText(), update) }.isFailure)
         manager.replace(loaded, loaded.filePath.readText().replace("1.0.0", update.version), update)
         assertTrue(manager.availableUpdates().isEmpty())
+        assertFalse(manager.installedScripts.value.isComplete)
         assertTrue(manager.remove(loaded.key))
+        assertEquals(InstalledScriptsSnapshot(InstalledScriptsStatus.INCOMPLETE), manager.installedScripts.value)
+        manager.install(script, "contract")
+        assertFalse(manager.installedScripts.value.isComplete)
+        assertTrue(directory.resolve("broken.js").delete())
+        manager.reload()
+        assertTrue(manager.installedScripts.value.isComplete)
         assertTrue(directory.resolve("ignored.txt").isFile)
     }
 }

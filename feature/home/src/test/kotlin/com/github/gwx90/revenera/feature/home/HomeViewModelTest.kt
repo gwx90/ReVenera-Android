@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.feature.home
 
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
@@ -8,13 +9,17 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
+import androidx.activity.findViewTreeOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
@@ -22,7 +27,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.lifecycleScope
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.common.text.EhTagAssetLoader
 import com.github.gwx90.revenera.core.common.text.TagVariant
@@ -30,6 +40,10 @@ import com.github.gwx90.revenera.core.database.entity.ImageFavoriteComicEntity
 import com.github.gwx90.revenera.core.database.entity.ImageFavoriteItemEntity
 import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
 import com.github.gwx90.revenera.core.database.repository.HistoryRepository
+import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
+import com.github.gwx90.revenera.core.designsystem.HomeEditActions
+import com.github.gwx90.revenera.core.designsystem.HomeEditBridge
+import com.github.gwx90.revenera.core.designsystem.LocalHomeEditBridge
 import com.github.gwx90.revenera.core.designsystem.LocalDockSearchShown
 import com.github.gwx90.revenera.core.designsystem.LocalFloatingDockInset
 import com.github.gwx90.revenera.core.designsystem.LocalHomeLogoBadge
@@ -43,9 +57,15 @@ import com.github.gwx90.revenera.core.jsengine.SourceCatalogEntry
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.DailySelection
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.HomeLayoutConfig
 import com.github.gwx90.revenera.core.model.ThemeMode
 import com.github.gwx90.revenera.feature.home.ui.DailyRecommendations
+import com.github.gwx90.revenera.feature.home.ui.EditPhase
+import com.github.gwx90.revenera.feature.home.ui.HomeSourceSelection
 import com.github.gwx90.revenera.feature.home.ui.HomeRoute
+import com.github.gwx90.revenera.feature.home.ui.HomeModule
+import com.github.gwx90.revenera.feature.home.ui.HomeModuleBindings
+import com.github.gwx90.revenera.feature.home.ui.HomeModuleRegistry
 import com.github.gwx90.revenera.feature.home.ui.HomeViewModel
 import com.github.gwx90.revenera.feature.home.ui.dailyFeed
 import java.io.IOException
@@ -59,8 +79,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -300,7 +322,7 @@ class HomeViewModelTest {
         assertEquals("新", viewModel.state.value.daily.single().title)
     }
 
-    @Test fun removingTheOnlySelectedFeedRestoresAllAndUsesTheSameCacheKey() = runBlocking {
+    @Test fun missingOnlySelectedFeedDoesNotBroadenTheRequestOrOverwritePreferences() = runBlocking {
         val manager = environment.manager
         manager.install("class Old extends ComicSource { key='old'; name='Old'; version='1.0.0'; }", "old.js")
         manager.install("""
@@ -318,31 +340,298 @@ class HomeViewModelTest {
         viewModel.checkDaily()
         awaitUntil { viewModel.state.value.run { dailySources.keys == setOf("other") && !dailyLoading } }
         val state = viewModel.state.value
-        assertEquals(DailySelection.DEFAULT, state.dailySelection)
+        assertEquals(DailySelection(sources = listOf("old")), state.dailySelection)
         val prefs = environment.settings.current()
         assertEquals(state.dailySelection, prefs.dailyRecommendations)
-        assertEquals("other", state.daily.single().sourceKey)
+        assertTrue(state.daily.isEmpty())
         assertEquals(state.daily, daily.load(dailyFeed(manager.all(), prefs, LocalDate.now())))
-        assertEquals(1, (manager.evaluateDebugJs("calls") as Number).toInt())
+        assertEquals("undefined", manager.evaluateDebugJs("typeof globalThis.calls"))
+
+        viewModel.selectDaily(state.dailySelection.copy(sources = emptyList()))
+        awaitUntil { viewModel.state.value.daily.singleOrNull()?.id == "remaining" }
+        assertEquals(DailySelection.DEFAULT, environment.settings.current().dailyRecommendations)
     }
 
-    @Test fun onlyUninstalledKeysAreRemovedEvenWhenDailyPicksAreDisabled() = runBlocking {
+    @Test fun partialSourceListsNeverPruneEitherPreferenceEvenWithRecommendationsOff() = runBlocking {
         val original = DailySelection(enabled = false, sources = listOf("gone", "kept"), tags = listOf("风景"))
         environment.settings.update { it.copy(dailyRecommendations = original) }
+        environment.implicit.setComicSourceEnabled("gone", false)
         val manager = environment.manager
-        manager.install("class Kept extends ComicSource { key='kept'; name='Kept'; version='1.0.0'; }", "kept.js")
+        val kept = manager.install("class Kept extends ComicSource { key='kept'; name='Kept'; version='1.0.0'; }", "kept.js")
+        kept.filePath.resolveSibling("gone.js").writeText("class Broken extends ComicSource { key='gone';")
+        assertEquals(listOf("kept"), manager.reload().map { it.key })
         openHome()
         viewModel.checkDaily().join()
         assertTrue("kept" in viewModel.state.value.dailySources)
         assertTrue(viewModel.state.value.dailyCacheChecked)
         assertFalse(viewModel.state.value.dailyLoading)
-        val expected = original.copy(sources = listOf("kept"))
-        assertEquals(expected, viewModel.state.value.dailySelection)
-        assertEquals(expected, environment.settings.current().dailyRecommendations)
+        assertEquals(original, viewModel.state.value.dailySelection)
+        assertEquals(original, environment.settings.current().dailyRecommendations)
         manager.remove("kept")
         viewModel.checkDaily()
         awaitUntil { viewModel.state.value.dailySources.isEmpty() }
-        assertEquals(original.copy(sources = emptyList()), environment.settings.current().dailyRecommendations)
+        assertEquals(original, environment.settings.current().dailyRecommendations)
+        assertEquals(setOf("gone"), environment.implicit.disabledComicSources.first())
+    }
+
+    @Test fun recommendationsIntersectEnabledAndSelectedWithoutFallingBackToAll() = runBlocking {
+        installDailyFeed()
+        environment.manager.install("""
+            class Other extends ComicSource {
+                key='other'; name='Other'; version='1.0.0';
+                explore = [{title:'Today',type:'multiPageComicList',load() {
+                    globalThis.otherCalls = (globalThis.otherCalls || 0) + 1;
+                    return {comics:[{id:'b',title:'Other'}]};
+                }}];
+            }
+        """.trimIndent(), "other.js")
+        val store = environment.implicit
+        store.setComicSourceEnabled("other", false)
+        openHome()
+        viewModel.checkDaily().join()
+        assertEquals(setOf("feed"), viewModel.state.value.daily.map { it.sourceKey }.toSet())
+        assertEquals(2, viewModel.state.value.sourceCount)
+        val chosen = DailySelection(sources = listOf("other", "unloaded"))
+        environment.settings.update { it.copy(dailyRecommendations = chosen) }
+        viewModel.checkDaily().join()
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        assertEquals(chosen, environment.settings.current().dailyRecommendations)
+        environment.settings.update { it.copy(dailyRecommendations = DailySelection.DEFAULT) }
+        store.setComicSourceEnabled("feed", false)
+        viewModel.checkDaily(changeBatch = true).join()
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        assertFalse(viewModel.state.value.dailyLoading)
+        assertEquals("undefined", environment.manager.evaluateDebugJs("typeof globalThis.otherCalls"))
+        assertEquals(1, (environment.manager.evaluateDebugJs("calls") as Number).toInt())
+        store.setComicSourceEnabled("other", true)
+        viewModel.checkDaily().join()
+        assertEquals("other", viewModel.state.value.daily.single().sourceKey)
+    }
+
+    @Test fun sourceMenuSettlesWritesBeforeOneRefreshAndSkipsANetZeroChange() = runBlocking {
+        installDailyFeed()
+        val gate = CompletableDeferred<Unit>()
+        var writes = 0
+        var refreshes = 0
+        val store = interceptWrites { writes++; gate.await() }
+        openHome(store)
+        viewModel.checkDaily().join()
+        val menu = HomeSourceSelection(environment.manager, store, viewModel.viewModelScope) {
+            refreshes++
+            viewModel.checkDaily(settledDisabled = it)
+        }
+        menu.open()
+        menu.setEnabled("feed", false)
+        assertEquals(setOf("feed"), menu.state.value.disabled)
+        menu.setEnabled("feed", true)
+        menu.setEnabled("feed", false)
+        val close = requireNotNull(menu.close())
+        assertNull(menu.close())
+        assertEquals(1, writes)
+        assertEquals(0, refreshes)
+        assertTrue(menu.state.value.settling)
+        assertTrue(viewModel.state.value.daily.isNotEmpty())
+        gate.complete(Unit)
+        withTimeout(4_000) { close.join() }
+        assertEquals(3, writes)
+        assertEquals(1, refreshes)
+        assertEquals(setOf("feed"), store.disabledComicSources.first())
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        menu.open()
+        menu.setEnabled("feed", true)
+        menu.setEnabled("feed", false)
+        requireNotNull(menu.close()).join()
+        assertEquals(1, refreshes)
+        assertEquals(setOf("feed"), menu.state.value.disabled)
+    }
+
+    @Test fun immediatelyReopeningTheMenuCannotDropThePreviousCommittedRefresh() = runBlocking {
+        installDailyFeed()
+        openHome()
+        viewModel.checkDaily().join()
+        val menu = viewModel.sourceMenu
+        menu.open()
+        requireNotNull(menu.setEnabled("feed", false)).join()
+        val reopen = async(Dispatchers.Unconfined) {
+            menu.state.first { !it.open && !it.settling }
+            menu.open()
+        }
+        requireNotNull(menu.close()).join()
+        withTimeout(4_000) { reopen.await() }
+        assertTrue(menu.state.value.open)
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        requireNotNull(menu.close()).join()
+        assertTrue(viewModel.state.value.daily.isEmpty())
+    }
+
+    @Test fun cancelledDismissalCanBeRetriedAndResumeCannotRefreshDuringTheMenu() = runBlocking {
+        installDailyFeed()
+        val gate = CompletableDeferred<Unit>()
+        openHome(interceptWrites { gate.await() })
+        viewModel.checkDaily().join()
+        val menu = viewModel.sourceMenu
+        menu.open()
+        val write = requireNotNull(menu.setEnabled("feed", false))
+        requireNotNull(menu.close()).cancelAndJoin()
+        assertTrue(menu.state.value.open)
+        assertFalse(menu.state.value.settling)
+        gate.complete(Unit)
+        write.join()
+        viewModel.checkDaily().join()
+        assertTrue(viewModel.state.value.daily.isNotEmpty())
+        requireNotNull(menu.close()).join()
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        assertFalse(menu.active)
+    }
+
+    @Test fun failedToggleRollsBackOnlyItsOwnGenerationAndSurfacesTheFailure() = runBlocking {
+        installDailyFeed()
+        val gate = CompletableDeferred<Unit>()
+        var writes = 0
+        openHome(interceptWrites {
+            when (++writes) {
+                1 -> { gate.await(); throw IOException("first") }
+                4 -> throw IOException("latest")
+            }
+        })
+        viewModel.checkDaily().join()
+        val menu = viewModel.sourceMenu
+        menu.open()
+        menu.setEnabled("feed", false)
+        menu.setEnabled("feed", true)
+        val latest = requireNotNull(menu.setEnabled("feed", false))
+        gate.complete(Unit)
+        latest.join()
+        assertEquals(setOf("feed"), menu.state.value.disabled)
+        assertNull(menu.state.value.message)
+        requireNotNull(menu.setEnabled("feed", true)).join()
+        assertEquals(setOf("feed"), menu.state.value.disabled)
+        assertTrue(menu.state.value.message.orEmpty().contains("Feed"))
+        menu.dismissMessage()
+        requireNotNull(menu.close()).join()
+        assertNull(menu.state.value.message)
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        assertEquals(setOf("feed"), environment.implicit.disabledComicSources.first())
+    }
+
+    @Test fun delayedToggleCannotResurrectADisabledKeyAfterUninstallAndReinstall() = runBlocking {
+        installDailyFeed()
+        val gate = CompletableDeferred<Unit>()
+        openHome(interceptWrites { gate.await() })
+        viewModel.checkDaily().join()
+        val menu = viewModel.sourceMenu
+        menu.open()
+        menu.setEnabled("feed", false)
+        assertTrue(environment.manager.remove("feed"))
+        environment.implicit.setComicSourceEnabled("feed", true)
+        installDailyFeed()
+        assertNull(menu.setEnabled("feed", true))
+        gate.complete(Unit)
+        requireNotNull(menu.close()).join()
+        assertTrue(environment.implicit.disabledComicSources.first().isEmpty())
+        assertTrue(menu.state.value.disabled.isEmpty())
+    }
+
+    @Test fun layoutSavingFreezesDraftAndNavigationThenPersistsExplicitlyHiddenHome() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        openHome(interceptWrites { gate.await() })
+        val editor = viewModel.layout
+        awaitUntil { editor.state.value.saved != null }
+        editor.begin()
+        val ids = HomeLayoutConfig.DEFAULT_ORDER
+        editor.edit { it.move(ids.last(), ids.first()) }
+        editor.begin()
+        assertEquals(ids.last(), editor.state.value.draft!!.visibleIds.first())
+        editor.edit { draft -> ids.fold(draft) { d, id -> d.setHidden(id, true) } }
+        val before = editor.state.value.draft
+        val job = requireNotNull(editor.save())
+        assertTrue(editor.state.value.navigationBlocked)
+        assertNull(editor.save())
+        editor.discard()
+        editor.edit { it.restoreDefaults() }
+        assertSame(before, editor.state.value.draft)
+        assertEquals(HomeLayoutConfig.DEFAULT_B, environment.implicit.homeLayout.first())
+        gate.complete(Unit)
+        job.join()
+        assertEquals(EditPhase.VIEWING, editor.state.value.phase)
+        val saved = environment.implicit.homeLayout.first()
+        assertTrue(saved.isCustomized)
+        assertEquals(ids.toSet(), saved.hiddenIds)
+        editor.begin()
+        assertTrue(editor.state.value.draft!!.visibleIds.isEmpty())
+        editor.edit { it.restoreDefaults() }
+        editor.discard()
+        assertEquals(saved, environment.implicit.homeLayout.first())
+    }
+
+    @Test fun conflictingLayoutRequiresExplicitRebaseOrReloadBeforeRetry() = runBlocking {
+        openHome()
+        val editor = viewModel.layout
+        awaitUntil { editor.state.value.saved != null }
+        val base = HomeLayoutConfig.DEFAULT_B
+        val remote = base.copy(orderedIds = base.orderedIds.reversed(), isCustomized = true)
+        editor.begin()
+        editor.edit { it.setHidden(HomeLayoutConfig.MODULE_SHORTCUTS, true) }
+        val mine = requireNotNull(editor.state.value.draft)
+        environment.implicit.saveHomeLayout(base, remote)
+        requireNotNull(editor.save()).join()
+        assertEquals(EditPhase.CONFLICT, editor.state.value.phase)
+        assertEquals(mine, editor.state.value.draft)
+        assertNull(editor.save())
+        assertEquals(remote, environment.implicit.homeLayout.first())
+        editor.resolveConflict(keepDraft = true)
+        assertEquals(remote, editor.state.value.expected)
+        requireNotNull(editor.save()).join()
+        assertEquals(mine.toConfig(), environment.implicit.homeLayout.first())
+        editor.begin()
+        editor.edit { it.restoreDefaults() }
+        environment.implicit.saveHomeLayout(mine.toConfig(), remote)
+        requireNotNull(editor.save()).join()
+        editor.resolveConflict(keepDraft = false)
+        assertEquals(remote.orderedIds, editor.state.value.draft!!.visibleIds)
+        assertEquals(remote, editor.state.value.expected)
+    }
+
+    @Test fun opaqueFutureLayoutIsReadOnlyEvenWhenStoreDisplaysDefaultB() = runBlocking {
+        val key = stringPreferencesKey("homeLayout")
+        val raw = """{"schemaVersion":2,"modules":{"newFormat":[1,2,3]}}"""
+        environment.implicitData.edit { it[key] = raw }
+        openHome()
+        val editor = viewModel.layout
+        awaitUntil { editor.state.value.saved != null }
+        editor.begin()
+        editor.edit { it.setHidden(HomeLayoutConfig.MODULE_DAILY, true) }
+        requireNotNull(editor.save()).join()
+        assertEquals(EditPhase.READ_ONLY, editor.state.value.phase)
+        assertTrue(editor.state.value.message.orEmpty().contains("更高版本"))
+        assertEquals(setOf(HomeLayoutConfig.MODULE_DAILY), editor.state.value.draft!!.hidden)
+        assertNull(editor.save())
+        assertEquals(raw, environment.implicitData.data.first()[key])
+    }
+
+    @Test fun cancelledAndFailedSavesKeepTheDraftForRetry() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var attempt = 0
+        openHome(interceptWrites {
+            when (++attempt) {
+                1 -> gate.await()
+                2 -> throw IOException("disk full")
+            }
+        })
+        val editor = viewModel.layout
+        awaitUntil { editor.state.value.saved != null }
+        editor.begin()
+        editor.edit { it.setHidden(HomeLayoutConfig.MODULE_DAILY, true) }
+        val mine = requireNotNull(editor.state.value.draft)
+        requireNotNull(editor.save()).cancelAndJoin()
+        assertEquals(EditPhase.EDITING, editor.state.value.phase)
+        assertNull(editor.state.value.message)
+        requireNotNull(editor.save()).join()
+        assertTrue(editor.state.value.message.orEmpty().contains("重试"))
+        assertSame(mine, editor.state.value.draft)
+        assertEquals(HomeLayoutConfig.DEFAULT_B, environment.implicit.homeLayout.first())
+        requireNotNull(editor.save()).join()
+        assertEquals(mine.toConfig(), environment.implicit.homeLayout.first())
     }
 
     @Test fun recommendationsBoundParallelWorkAndIsolateFailedFeeds() = runBlocking {
@@ -398,10 +687,21 @@ class HomeViewModelTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
     }
 
-    private fun openHome() {
+    private fun interceptWrites(before: suspend () -> Unit): ImplicitDataStore {
+        val data = environment.implicitData
+        return ImplicitDataStore(object : DataStore<Preferences> by data {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                before()
+                return data.updateData(transform)
+            }
+        })
+    }
+
+    private fun openHome(store: ImplicitDataStore = environment.implicit, extra: HomeModule? = null) {
         viewModel = with(environment) {
             HomeViewModel(manager, history, favorites, settings, daily, local, images,
-                EhTagAssetLoader(ApplicationProvider.getApplicationContext<Context>()))
+                EhTagAssetLoader(ApplicationProvider.getApplicationContext<Context>()), store,
+                HomeModuleRegistry(with(HomeModuleBindings) { setOfNotNull(daily(), shortcuts(), continueReading(), extra) }))
         }
     }
 
@@ -413,6 +713,14 @@ class HomeViewModelTest {
 
     private val feedback = mutableListOf<String>()
     private val origins = mutableListOf<Offset>()
+    private lateinit var recreate: () -> RootForTest
+
+    class DashboardActivity : ComponentActivity() {
+        override fun onCreate(savedInstanceState: android.os.Bundle?) {
+            super.onCreate(savedInstanceState)
+            setContentView(android.widget.FrameLayout(this))
+        }
+    }
 
     private fun withDashboard(
         onLogoEasterEgg: (() -> Unit)? = null,
@@ -420,22 +728,26 @@ class HomeViewModelTest {
         visible: () -> Boolean = { true },
         dockSearch: () -> Boolean = { false },
         dockInset: () -> Dp = { 0.dp },
+        bridge: () -> HomeEditBridge? = { null },
+        extra: HomeModule? = null,
+        store: ImplicitDataStore = environment.implicit,
         awaitContent: Boolean = true,
         check: (RootForTest) -> Unit,
     ) {
         // Compose and the lifecycle collector share Robolectric's main looper in the UI tests.
         Dispatchers.resetMain()
         ShadowChoreographer.setPaused(true)
-        openHome()
+        if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
+        openHome(store, extra)
         val haptics = object : ReVeneraHaptics {
             override fun tap() { feedback += "tap" }
             override fun select() { feedback += "select" }
             override fun longPress() { feedback += "long" }
         }
-        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { controller ->
-            val activity = controller.get()
-            activity.setContent {
+        Robolectric.buildActivity(DashboardActivity::class.java).setup().use { controller ->
+            val content: @Composable () -> Unit = {
                 CompositionLocalProvider(
+                    LocalHomeEditBridge provides bridge(),
                     LocalFloatingDockInset provides dockInset(),
                     LocalDockSearchShown provides dockSearch(),
                     LocalHomeLogoBadge provides { Text("测试徽标") },
@@ -455,12 +767,32 @@ class HomeViewModelTest {
                     )
                 }
             }
-            fun composeRoot() = activity.window.decorView.allViews.filterIsInstance<RootForTest>().singleOrNull()
-            awaitUntil {
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
-                composeRoot() != null
+            fun attach(): RootForTest {
+                val activity = controller.get()
+                // Keep long-press timeouts and injected MotionEvents on Robolectric's clock.
+                val recomposer = Recomposer(activity.lifecycleScope.coroutineContext)
+                activity.lifecycleScope.launch(AndroidUiDispatcher.Main) { recomposer.runRecomposeAndApplyChanges() }
+                activity.setContent(recomposer, content)
+                fun composeRoot() = activity.window.decorView.allViews.filterIsInstance<RootForTest>().singleOrNull()
+                awaitUntil {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+                    composeRoot() != null
+                }
+                return requireNotNull(composeRoot())
             }
-            val root = checkNotNull(composeRoot())
+            recreate = {
+                val before = controller.get()
+                controller.configurationChange(Configuration(before.resources.configuration).apply {
+                    orientation = Configuration.ORIENTATION_LANDSCAPE
+                    val width = screenWidthDp
+                    screenWidthDp = screenHeightDp
+                    screenHeightDp = width
+                })
+                assertTrue(controller.get() !== before)
+                controller.visible()
+                attach()
+            }
+            val root = attach()
             awaitUntil {
                 root.frame()
                 root.shows("ReVenera") && (!awaitContent || (viewModel.state.value.ready && root.shows("历史")))
@@ -487,6 +819,393 @@ class HomeViewModelTest {
                 label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
         }
 
+    private fun RootForTest.click(label: String) {
+        assertTrue(label, node(label).config[SemanticsActions.OnClick].action!!.invoke())
+        frame(80)
+    }
+
+    private fun RootForTest.scrollToModule(index: Int) {
+        val list = semanticsOwner.getAllSemanticsNodes(true).single {
+            SemanticsProperties.VerticalScrollAxisRange in it.config
+        }
+        assertTrue(list.config[SemanticsActions.ScrollToIndex].action!!.invoke(index))
+        frame(160)
+    }
+
+    private fun RootForTest.popup(): RootForTest {
+        fun find() = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+            .filterIsInstance<RootForTest>().singleOrNull { it !== this }
+        awaitUntil { frame(64); find() != null }
+        return requireNotNull(find()).apply { frame(500) }
+    }
+
+    private class EditBar {
+        val request = mutableStateOf<Long?>(null)
+        val consumed = mutableListOf<Long>()
+        var actions: HomeEditActions? = null
+        fun bridge() = HomeEditBridge(request.value, { consumed += it; request.value = null }, { actions = it })
+    }
+
+    private fun failFirstLayoutRead(firstRead: CompletableDeferred<Unit>): ImplicitDataStore {
+        val backing = environment.implicitData
+        var reads = 0
+        return ImplicitDataStore(object : DataStore<Preferences> by backing {
+            override val data = flow {
+                if (++reads == 1) {
+                    firstRead.await()
+                    throw IOException("layout unavailable")
+                }
+                emitAll(backing.data)
+            }
+        })
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class)
+    fun routeFailedLayoutReadCanRetryWithoutEnteringEditMode() {
+        val store = failFirstLayoutRead(CompletableDeferred(Unit))
+        withDashboard(store = store, awaitContent = false) { root ->
+            awaitUntil { root.frame(); root.shows("无法读取首页布局") }
+            root.click("重试")
+            awaitUntil { root.frame(); root.shows("历史") }
+            assertNull(viewModel.layout.state.value.draft)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class)
+    fun routeFailedLayoutReadReleasesRequestAndNextRequestEditsOnce() {
+        val bar = EditBar().apply { request.value = 1L }
+        val firstRead = CompletableDeferred<Unit>()
+        val store = failFirstLayoutRead(firstRead)
+        withDashboard(bridge = bar::bridge, store = store, awaitContent = false) { root ->
+            root.frame(100)
+            assertTrue(bar.consumed.isEmpty())
+            firstRead.complete(Unit)
+            awaitUntil { root.frame(); root.shows("无法读取首页布局") }
+            root.frame(100)
+            assertEquals(listOf(1L), bar.consumed)
+            assertNull(bar.request.value)
+            assertNull(bar.actions)
+
+            bar.request.value = 2L
+            awaitUntil { root.frame(); bar.actions != null }
+            checkNotNull(bar.actions).onCancel()
+            root.frame(200)
+            assertNull(bar.actions)
+            assertNull(viewModel.layout.state.value.draft)
+            assertEquals(listOf(1L, 2L), bar.consumed)
+        }
+    }
+
+    private fun RootForTest.back() {
+        requireNotNull((this as View).findViewTreeOnBackPressedDispatcherOwner()).onBackPressedDispatcher.onBackPressed()
+        frame(80)
+    }
+
+    private fun RootForTest.moduleBounds(id: String) = semanticsOwner.getAllSemanticsNodes(false)
+        .single { it.config.getOrNull(SemanticsProperties.TestTag) == "home.module.$id" }.boundsInRoot
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h924dp-mdpi")
+    fun routeDistributesFourGapsAboveTheDockAndTopAlignsASingleModule() {
+        installDailyFeed()
+        runBlocking { environment.history.recordVisit(HistoryRecord("one", "续读", "", 1, "feed")) }
+        withDashboard(dockInset = { 72.dp }) { root ->
+            awaitUntil { root.frame(); root.shows("继续阅读") }
+            val (daily, strip, recent) = HomeLayoutConfig.DEFAULT_ORDER.map { root.moduleBounds(it) }
+            val capsule = root.node("漫画源").boundsInRoot
+            val gaps = listOf(daily.top - capsule.bottom, strip.top - daily.bottom,
+                recent.top - strip.bottom, (root as View).height - 72f - recent.bottom)
+            assertTrue("gaps $gaps", gaps.min() >= 12f && gaps.max() - gaps.min() <= 1f)
+            val base = HomeLayoutConfig.DEFAULT_B
+            val single = base.copy(hiddenIds = setOf(HomeLayoutConfig.MODULE_CONTINUE,
+                HomeLayoutConfig.MODULE_DAILY), isCustomized = true)
+            runBlocking { environment.implicit.saveHomeLayout(base, single) }
+            awaitUntil { root.frame(); !root.shows("每日推荐") && !root.shows("继续阅读") }
+            val top = root.moduleBounds(HomeLayoutConfig.MODULE_SHORTCUTS).top
+            assertEquals(12f, top - capsule.bottom, 1f)
+            root.click("漫画源")
+            val menu = root.popup()
+            assertTrue(menu.shows("Feed"))
+            assertEquals(top, root.moduleBounds(HomeLayoutConfig.MODULE_SHORTCUTS).top, .5f)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w400dp-h560dp-mdpi")
+    fun routeEdgeDragScrollsWithoutMovingTheHeaderOrSaving() {
+        installDailyFeed()
+        val bar = EditBar()
+        withDashboard(bridge = bar::bridge, dockInset = { 72.dp }) { root ->
+            val capsule = root.node("漫画源").boundsInRoot
+            bar.request.value = 91L
+            awaitUntil { root.frame(); root.shows("拖动每日推荐") }
+            root.frame(500)
+            val start = root.node("拖动每日推荐").boundsInRoot.center
+            val list = root.semanticsOwner.getAllSemanticsNodes(true).single {
+                SemanticsProperties.VerticalScrollAxisRange in it.config
+            }
+            val range = list.config[SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals(0f, range.value(), .5f)
+            val fullHeight = (root as View).height.toFloat()
+            assertEquals(fullHeight, list.boundsInRoot.bottom, 1f)
+            // This point is near the visible edge but outside a 64 dp band at the physical bottom.
+            root.press(start, Offset(start.x, fullHeight - 72f - 6f))
+            assertTrue("expected auto-scroll", range.value() > 0f)
+            assertEquals(capsule, root.node("漫画源").boundsInRoot)
+            assertTrue(viewModel.layout.state.value.draft!!.visibleIds.first() != HomeLayoutConfig.MODULE_DAILY)
+            assertEquals(HomeLayoutConfig.DEFAULT_B, runBlocking { environment.implicit.homeLayout.first() })
+        }
+        assertNull(bar.actions)
+    }
+
+    private fun RootForTest.press(start: Offset, end: Offset = start) {
+        val down = SystemClock.uptimeMillis()
+        fun event(action: Int, point: Offset) {
+            val pointer = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val coords = MotionEvent.PointerCoords().apply { x = point.x; y = point.y; pressure = 1f; size = 1f }
+            val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(pointer),
+                arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try {
+                val handled = (this as View).dispatchTouchEvent(e)
+                // Entering edit mode removes the blank-space detector before the up event.
+                if (action == MotionEvent.ACTION_DOWN) assertTrue(handled)
+            } finally {
+                e.recycle()
+            }
+        }
+        event(MotionEvent.ACTION_DOWN, start)
+        frame(640)
+        if (end != start) {
+            repeat(8) {
+                event(MotionEvent.ACTION_MOVE, start + (end - start) * ((it + 1) / 8f))
+                frame(32)
+            }
+            frame(360)
+        }
+        event(MotionEvent.ACTION_UP, end)
+        frame(96)
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h924dp-mdpi")
+    fun routeLongPressAndHandleDragOnlyChangeTheDraft() {
+        installDailyFeed()
+        val bar = EditBar()
+        val clicks = mutableListOf<String>()
+        withDashboard(bridge = bar::bridge, navigate = { clicks += it }) { root ->
+            awaitUntil { root.frame(); viewModel.state.value.daily.size == 3 }
+            val batch = viewModel.state.value.daily
+            val poster = viewModel.state.value.selectedDailyKey
+            val capsule = root.node("漫画源").boundsInRoot
+            root.press(Offset(capsule.center.x, capsule.bottom + 6f))
+            assertTrue("No long press at $capsule, feedback=$feedback", "long" in feedback)
+            awaitUntil { root.frame(); root.shows("拖动快捷入口") }
+            assertFalse(root.shows("筛选"))
+            assertFalse(root.shows("历史"))
+            val start = root.node("拖动快捷入口").boundsInRoot.center
+            val end = root.node("拖动每日推荐").boundsInRoot.center
+            root.press(start, end)
+            assertEquals(HomeLayoutConfig.MODULE_SHORTCUTS, viewModel.layout.state.value.draft!!.visibleIds.first())
+            assertSame(batch, viewModel.state.value.daily)
+            assertEquals(poster, viewModel.state.value.selectedDailyKey)
+            assertEquals(1, (runBlocking { environment.manager.evaluateDebugJs("calls") } as Number).toInt())
+            assertEquals(HomeLayoutConfig.DEFAULT_B, runBlocking { environment.implicit.homeLayout.first() })
+            assertTrue(clicks.isEmpty())
+            root.back()
+            assertTrue(root.shows("历史"))
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h924dp-mdpi")
+    fun routeMenuTogglesLeaveUnderlyingLayoutStillAndZeroSourcesKeepsHistoryAndLocal() {
+        installDailyFeed()
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }) { root ->
+            awaitUntil { root.frame(); root.shows("每日推荐") && viewModel.state.value.daily.isNotEmpty() }
+            val top = root.node("历史").positionInRoot.y
+            root.click("漫画源")
+            val menu = root.popup()
+            menu.click("Feed")
+            root.frame()
+            assertEquals(top, root.node("历史").positionInRoot.y, .5f)
+            assertTrue(root.shows("每日推荐"))
+            menu.click("漫画源")
+            awaitUntil { root.frame(80); root.shows("尚未启用漫画源") && root.shows("0/1") }
+            root.click("历史")
+            root.click("本地")
+            assertEquals(listOf("history", "shelf"), clicks)
+            root.click("选择漫画源")
+            assertTrue(viewModel.sourceMenu.state.value.open)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h924dp-mdpi")
+    fun routeFailedSourceToggleRollsBackAndNotifiesAfterClosing() {
+        installDailyFeed()
+        withDashboard(dockInset = { 96.dp }, store = interceptWrites { throw IOException("disk full") }) { root ->
+            root.click("漫画源")
+            val menu = root.popup()
+            menu.click("Feed")
+            menu.click("漫画源")
+            val message = "无法保存漫画源「Feed」的开关，请重试"
+            awaitUntil { root.frame(80); root.shows(message) && root.shows("1/1") }
+            root.frame(320)
+            val notice = root.node(message).boundsInRoot
+            assertFalse(notice.isEmpty)
+            assertTrue(notice.bottom <= (root as View).height - 96f)
+            assertTrue(runBlocking { environment.implicit.disabledComicSources.first() }.isEmpty())
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h924dp-mdpi")
+    fun routeConflictOffersBothRecoveryPathsWithoutOverwritingTheOtherLayout() {
+        val bar = EditBar()
+        withDashboard(bridge = bar::bridge) { root ->
+            val base = HomeLayoutConfig.DEFAULT_B
+            val remote = base.copy(orderedIds = base.orderedIds.reversed(), isCustomized = true)
+            bar.request.value = 28L
+            awaitUntil { root.frame(); root.shows("隐藏每日推荐") }
+            root.click("隐藏每日推荐")
+            val mine = viewModel.layout.state.value.draft
+            runBlocking { environment.implicit.saveHomeLayout(base, remote) }
+            requireNotNull(bar.actions).onDone()
+            val dialog = root.popup()
+            assertTrue(dialog.shows("重载"))
+            dialog.click("刷新基线")
+            root.frame(80)
+            assertSame(mine, viewModel.layout.state.value.draft)
+            assertEquals(remote, viewModel.layout.state.value.expected)
+            assertEquals(remote, runBlocking { environment.implicit.homeLayout.first() })
+            runBlocking { environment.implicit.saveHomeLayout(remote, base) }
+            requireNotNull(bar.actions).onDone()
+            root.popup().click("重载")
+            root.frame(80)
+            assertEquals(base.orderedIds, viewModel.layout.state.value.draft!!.visibleIds)
+            assertTrue(root.shows("拖动每日推荐"))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h960dp-mdpi")
+    fun routeExtensionAddsReordersHidesPersistsAndDisappearsWhenUnregistered() {
+        val extra = TestStatusModule()
+        val bar = EditBar()
+        val name = ApplicationProvider.getApplicationContext<Context>().getString(extra.descriptor.nameRes)
+        withDashboard(extra = extra, bridge = bar::bridge) { root ->
+            fun add() {
+                requireNotNull(bar.actions).onAdd()
+                root.popup().click(name)
+                root.frame(400)
+                assertFalse(requireNotNull(bar.actions).canAdd)
+                assertTrue(root.shows("隐藏$name"))
+            }
+            assertFalse(root.shows("已读 0 本"))
+            assertFalse(root.shows("继续阅读"))
+            bar.request.value = 1L
+            awaitUntil { root.frame(); root.shows("拖动继续阅读") }
+            assertFalse(root.shows("历史"))
+            assertEquals(listOf(1L), bar.consumed)
+            add()
+            root.click("隐藏$name")
+            assertFalse(root.shows("拖动$name"))
+            add()
+            val marker = requireNotNull(extra.instance)
+            fun shift(label: String) {
+                val actions = root.node("拖动$name").config[SemanticsActions.CustomActions]
+                assertTrue(actions.single { it.label == label }.action())
+                root.frame()
+                root.frame(650)
+                assertSame(marker, extra.instance)
+            }
+            repeat(3) { shift("上移") }
+            shift("下移")
+            shift("上移")
+            assertEquals(extra.descriptor.id, viewModel.layout.state.value.draft!!.visibleIds.first())
+            awaitUntil { root.frame(64); root.node("拖动$name").positionInRoot.y < root.node("拖动每日推荐").positionInRoot.y }
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); bar.actions == null && root.shows("已读 0 本") }
+        }
+        val saved = runBlocking { environment.implicit.homeLayout.first() }
+        assertEquals(listOf(extra.descriptor.id) + HomeLayoutConfig.DEFAULT_ORDER, saved.orderedIds)
+        withDashboard(extra = TestStatusModule()) { root ->
+            assertTrue(root.node("已读 0 本").positionInRoot.y < root.node("还没有漫画源").positionInRoot.y)
+        }
+        withDashboard { root ->
+            assertFalse(root.shows("已读 0 本"))
+            assertTrue(root.shows("还没有漫画源"))
+            assertTrue(root.shows("历史"))
+            assertEquals(saved, runBlocking { environment.implicit.homeLayout.first() })
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h924dp-mdpi")
+    fun routeRotationKeepsDraftAndBackDiscardsWithoutReplayingSettingsRequest() {
+        val bar = EditBar()
+        withDashboard(bridge = bar::bridge) { first ->
+            first.click("漫画源")
+            assertTrue(viewModel.sourceMenu.state.value.open)
+            bar.request.value = 55L
+            awaitUntil { first.frame(80); first.shows("隐藏每日推荐") }
+            assertFalse(viewModel.sourceMenu.state.value.open)
+            first.click("隐藏每日推荐")
+            val draft = requireNotNull(viewModel.layout.state.value.draft)
+            val second = recreate()
+            awaitUntil { second.frame(); second.shows("隐藏快捷入口") }
+            assertSame(draft, viewModel.layout.state.value.draft)
+            assertFalse(second.shows("隐藏每日推荐"))
+            assertEquals(listOf(55L), bar.consumed)
+            assertEquals(HomeLayoutConfig.DEFAULT_B, runBlocking { environment.implicit.homeLayout.first() })
+            second.back()
+            assertNull(bar.actions)
+            assertNull(viewModel.layout.state.value.draft)
+            assertTrue(second.shows("还没有漫画源"))
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h924dp-mdpi")
+    fun routeFailedSaveKeepsAllHiddenDraftAndEmptyHomeAllowsResetPreview() {
+        val bar = EditBar()
+        var attempts = 0
+        val gate = CompletableDeferred<Unit>()
+        val store = interceptWrites {
+            if (++attempts == 1) throw IOException("disk full")
+            gate.await()
+        }
+        withDashboard(bridge = bar::bridge, store = store) { root ->
+            bar.request.value = 8L
+            awaitUntil { root.frame(); root.shows("隐藏继续阅读") }
+            for (title in listOf("每日推荐", "快捷入口", "继续阅读")) root.click("隐藏$title")
+            val draft = requireNotNull(viewModel.layout.state.value.draft)
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); root.shows("保存首页布局失败，请重试") }
+            assertSame(draft, viewModel.layout.state.value.draft)
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); bar.actions?.saving == true }
+            root.back()
+            requireNotNull(bar.actions).onDone()
+            assertEquals(2, attempts)
+            assertSame(draft, viewModel.layout.state.value.draft)
+            gate.complete(Unit)
+            awaitUntil { root.frame(); root.shows("自定义首页") }
+            assertTrue(root.shows("漫画源"))
+            assertNull(bar.actions)
+            root.click("自定义首页")
+            requireNotNull(bar.actions).onReset()
+            root.frame(160)
+            assertTrue(root.shows("拖动继续阅读"))
+            root.back()
+            assertTrue(root.shows("自定义首页"))
+            assertEquals(draft.toConfig(), runBlocking { environment.implicit.homeLayout.first() })
+        }
+    }
+
     @Implements(HistoryRepository::class, isInAndroidSdk = false)
     class PendingHistory {
         companion object {
@@ -508,11 +1227,13 @@ class HomeViewModelTest {
             assertFalse(root.shows("还没有漫画源"))
             assertFalse(root.shows("历史"))
             PendingHistory.recent.complete(listOf(HistoryRecord("old", "上次阅读", "", 1, "demo")))
-            awaitUntil { root.frame(); root.shows("上次阅读") }
+            awaitUntil { root.frame(); root.shows("历史") }
             assertTrue(viewModel.state.value.ready)
             assertTrue(root.shows("还没有漫画源"))
             assertTrue(root.shows("历史"))
             assertFalse(root.shows("正在加载首页"))
+            root.scrollToModule(2)
+            assertTrue(root.shows("上次阅读"))
         }
     }
 
@@ -569,7 +1290,11 @@ class HomeViewModelTest {
             val original = endGap()
             dock.value = 96.dp
             repeat(4) { root.frame() }
+            val height = (root as View).height.toFloat()
+            assertTrue("content should extend behind the dock",
+                root.moduleBounds(HomeLayoutConfig.MODULE_CONTINUE).bottom > height - 96f)
             assertEquals(96f, endGap() - original, 1f)
+            assertEquals(96f + 12f, height - root.moduleBounds(HomeLayoutConfig.MODULE_CONTINUE).bottom, 1f)
         }
     }
 
@@ -632,11 +1357,16 @@ class HomeViewModelTest {
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "下载队列" } ||
                     "下载队列" in node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
             })
-            for (label in listOf("历史", "本地", "追更", "图收", "漫画源", "搜索", "设置")) {
-                assertTrue(label, root.node(label).config[SemanticsActions.OnClick].action?.invoke() == true)
-            }
+            for (label in listOf("历史", "本地", "追更", "图收", "漫画源")) root.click(label)
+            assertFalse("sources" in clicks)
+            val menu = root.popup()
+            assertEquals("已展开", menu.node("漫画源").config[SemanticsProperties.StateDescription])
+            menu.click("管理漫画源")
+            awaitUntil { root.frame(64); "sources" in clicks }
+            root.click("搜索")
+            root.click("设置")
             assertEquals(listOf("history", "shelf", "follow", "images", "sources", "search", "settings"), clicks)
-            assertEquals(List(7) { "tap" }, feedback)
+            assertEquals(List(8) { "tap" }, feedback)
         }
     }
 
@@ -678,6 +1408,7 @@ class HomeViewModelTest {
                 environment.local.delete("a", "demo")
             }
             expectCounts(1, 0, 0, 1)
+            root.scrollToModule(2)
             for (label in listOf("续读测试", "继续阅读")) {
                 assertTrue(root.node(label).config[SemanticsActions.OnClick].action?.invoke() == true)
             }
@@ -706,6 +1437,9 @@ class HomeViewModelTest {
             }
             records.forEachIndexed { index, record ->
                 runBlocking { environment.history.recordVisit(record) }
+                awaitUntil { root.frame(); viewModel.state.value.historyCount == index + 1 }
+                root.frame(80)
+                root.scrollToModule(2)
                 awaitUntil { root.frame(); root.shows(record.title) }
                 records.take(index + 1).forEach(::open)
             }
@@ -806,6 +1540,8 @@ class HomeViewModelTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80))
             root.measureAndLayoutForTest()
             val sources = root.node("漫画源")
+            assertTrue(sources.config[SemanticsProperties.Text].any { it.text == "1/1" })
+            assertEquals("已收起", sources.config[SemanticsProperties.StateDescription])
             assertTrue(sources.config[SemanticsProperties.Text].any { it.text == "1 个更新" })
             val book = root.node("推荐样书")
             assertTrue(sources.boundsInRoot.bottom <= root.node("每日推荐").boundsInRoot.top)
@@ -822,6 +1558,7 @@ class HomeViewModelTest {
                 viewModel.state.value.lastRead?.comicId == "1"
             }
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(64))
+            root.frame()
             assertTrue(root.node("续读样书").config[SemanticsActions.OnClick].action!!.invoke())
             assertTrue(root.node("推荐样书").config[SemanticsActions.OnClick].action!!.invoke())
             val resume = sharedCoverKey("home.resume", "copy_manga", "1")
@@ -850,7 +1587,7 @@ class HomeViewModelTest {
 
     @Test
     @Config(application = HomeCoverApp::class, qualifiers = "w900dp-h600dp-land-mdpi")
-    fun wideHomeKeepsTheHeroBesideTheLibrary() {
+    fun wideHomeKeepsASingleColumnInModuleOrder() {
         installDailyFeed()
         withDashboard { root ->
             val main = shadowOf(Looper.getMainLooper())
@@ -864,8 +1601,8 @@ class HomeViewModelTest {
             root.measureAndLayoutForTest()
             val hero = root.node(viewModel.state.value.daily.first().title)
             val history = root.node("历史").boundsInRoot
-            assertTrue("library must be alongside the hero",
-                history.left > hero.boundsInRoot.right && history.top < hero.boundsInRoot.bottom)
+            assertTrue("shortcuts must follow the hero",
+                history.left < hero.boundsInRoot.right && history.top > hero.boundsInRoot.bottom)
             val cover = root.semanticsOwner.getAllSemanticsNodes(false).single {
                 it.config.getOrNull(SemanticsProperties.TestTag) == "daily.cover"
             }
@@ -887,8 +1624,8 @@ class HomeViewModelTest {
         withDashboard(onLogoEasterEgg = { unlocks++ }) { root ->
             val logo = root.node("ReVenera") // The visible wordmark must not duplicate this announcement.
             val density = (root as View).resources.displayMetrics.density
-            assertEquals(48f, logo.size.width / density, .5f)
-            assertEquals(48f, logo.size.height / density, .5f)
+            assertEquals(64f, logo.size.width / density, .5f)
+            assertEquals(64f, logo.size.height / density, .5f)
             val tap = checkNotNull(logo.config[SemanticsActions.OnClick].action)
             tap()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1601))

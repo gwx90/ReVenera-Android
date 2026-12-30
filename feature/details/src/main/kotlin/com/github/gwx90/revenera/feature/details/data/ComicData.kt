@@ -5,6 +5,8 @@ import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LanguageFilter
+import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
+import com.github.gwx90.revenera.core.model.repeatedChapterIds
 
 /** Explore page shape declared by a source script. */
 enum class ExploreKind {
@@ -281,10 +283,12 @@ object ComicMapping {
 /**
  * One chapter as the reader addresses it. Flat chapters count from 1 over the
  * whole list; grouped chapters restart at 1 inside their 1-based group, and the
- * read marker combines both ("2-1"), exactly like ReaderStateMachine.
+ * legacy position combines both ("2-1").
  */
-data class ChapterItem(val ep: Int, val group: Int?, val id: String, val title: String) {
-    val readKey: String get() = if (group == null) "$ep" else "$group-$ep"
+data class ChapterItem(
+    val ep: Int, val group: Int?, val id: String, val title: String, val repeated: Boolean = false,
+) {
+    val readKey: String get() = ReadEpisodesCodec.position(ep, group)
 }
 
 /** Chapters of the selected group, numbered the way the reader and history store them. */
@@ -295,8 +299,9 @@ fun chapterItems(chapters: ComicChapters, groupIndex: Int?): List<ChapterItem> =
     is ComicChapters.Grouped -> {
         val group = (groupIndex ?: 0) + 1
         val name = chapters.groupNames.getOrNull(group - 1) ?: return emptyList()
+        val repeated = chapters.repeatedChapterIds()
         chapters.groups[name].orEmpty().entries.mapIndexed { index, (id, chapterName) ->
-            ChapterItem(index + 1, group, id, chapterName.ifBlank { id })
+            ChapterItem(index + 1, group, id, chapterName.ifBlank { id }, id in repeated)
         }
     }
 }
@@ -304,13 +309,13 @@ fun chapterItems(chapters: ComicChapters, groupIndex: Int?): List<ChapterItem> =
 /** Fall back to the group and position only when history has no chapter ID. */
 fun ChapterItem.isCurrent(record: HistoryRecord?): Boolean = when {
     record == null -> false
-    record.eid != null -> record.eid == id
+    !record.eid.isNullOrBlank() -> record.eid == id && (!repeated || group == record.chapterGroup)
     else -> record.ep == ep && record.chapterGroup == group
 }
 
 /** Marked read when this chapter's key is in the history read set. */
 fun ChapterItem.isRead(record: HistoryRecord?): Boolean =
-    record?.readEpisodes?.contains(readKey) == true
+    record?.isRead(id, ep, group, repeated) == true
 
 /** Grouped comics always re-enter at the first chapter of the first group. */
 fun startChapterGroup(chapters: ComicChapters?): Int? =

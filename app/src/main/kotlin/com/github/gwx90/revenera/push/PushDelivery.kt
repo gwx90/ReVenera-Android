@@ -27,9 +27,9 @@ internal class PushDelivery @Inject constructor(
         // A preview needs a live channel but does not read subscriptions or schedule a sync.
         val preview = data["kind"] == "follow_v1" && data["count"] == "0"
         if (!preview) {
-            if (policy.enabledFollowSources(relay.installation).isEmpty() ||
-                settings.current().followUpdatesFolder == null
-            ) return
+            val subscribed = policy.enabledFollowSources(relay.installation).isNotEmpty() ||
+                !policy.dynamicFollowSources[relay.installation].isNullOrEmpty()
+            if (!subscribed || settings.current().followUpdatesFolder == null) return
         }
         if (instance != null) {
             if (policy.follow.mode != FollowMode.SELF_HOSTED || !policy.follow.unifiedPush ||
@@ -44,9 +44,8 @@ internal class PushDelivery @Inject constructor(
             notifier.notifyTest()
             return
         }
-        FollowCheckWorker.onPush(context)
-        if (event.kind == "session_v1") notifier.notifySessionExpired(emptySet())
-        else notifier.notifyUpdates(event.count)
+        // session_v1 has no source key. Only a fresh check can confirm a current session.
+        FollowCheckWorker.onPush(context, session = event.kind == "session_v1")
     }
 }
 
