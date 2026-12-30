@@ -22,11 +22,19 @@ android {
         applicationId = "com.github.gwx90.revenera"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        ndk.abiFilters += setOf("arm64-v8a", "x86_64")
         versionCode = 2
         versionName = "0.2.0"
         buildConfigField("boolean", "REVENERA_DRAGON_ICON", withDragonIcon.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
     }
 
     flavorDimensions += "edition"

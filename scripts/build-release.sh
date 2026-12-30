@@ -19,7 +19,7 @@ for mode in default no-dragon; do
     for flavor in foss fcm; do
         dir="$stage/$mode/$flavor"
         mkdir -p "$dir"
-        cp "app/build/outputs/apk/$flavor/release/app-$flavor-release$suffix.apk" "$dir/"
+        cp "app/build/outputs/apk/$flavor/release/app-$flavor-"{arm64-v8a,x86_64}"-release$suffix.apk" "$dir/"
         cp "app/build/outputs/mapping/${flavor}Release/mapping.txt" "$dir/"
     done
     "${gradle[@]}" -q :app:dependencies --configuration fossReleaseRuntimeClasspath > "$stage/$mode/foss/runtime.txt"
@@ -32,10 +32,10 @@ for mode in default no-dragon; do
         dir="$out/$mode/$flavor"
         mkdir -p "$dir"
         cp "$stage/$mode/$flavor/"* "$dir/"
-        other=
-        if [[ -z $suffix ]]; then other=-unsigned; fi
-        old="$dir/app-$flavor-release$other.apk"
-        if [[ -f $old ]]; then unlink "$old"; fi
+        # Drop stale universal or differently signed APKs from previous runs.
+        for old in "$dir/app-$flavor"{,-arm64-v8a,-x86_64}-release{,-unsigned}.apk; do
+            if [[ -f $old && ! -f "$stage/$mode/$flavor/${old##*/}" ]]; then unlink "$old"; fi
+        done
     done
 done
 mv "$stage/SHA256SUMS" "$out/"

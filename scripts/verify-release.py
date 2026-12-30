@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
+from itertools import product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,17 +72,17 @@ def check_elf(data, name):
     require(loads, f'no PT_LOAD in {name}')
 
 
-def native_libs(apk, z, flavor):
+def native_libs(apk, z, flavor, abi):
     run(TOOLS / 'zipalign', '-c', '-P', '16', '4', apk)
     libs = {n for n in z.namelist() if n.endswith('.so')}
-    require({n.split('/')[1] for n in libs if n.startswith('lib/')} == ABIS.keys(), 'ABI set')
-    for abi in ABIS:
-        for lib in ('librevenera_qjs.so', 'librevenera_7z.so'):
-            require(f'lib/{abi}/{lib}' in libs, f'{abi} {lib}')
+    require({n.split('/')[1] for n in libs if n.startswith('lib/')} == {abi}, f'{apk.name} ABI')
+    for lib in ('librevenera_qjs.so', 'librevenera_7z.so'):
+        require(f'lib/{abi}/{lib}' in libs, f'{abi} {lib}')
+    require(any(n.startswith(f'lib/{abi}/libcronet.') for n in libs), f'{abi} Cronet')
     # Inspect the pre-strip linker outputs separately from what actually shipped.
     tree = ROOT / 'app/build/intermediates/merged_native_libs' / f'{flavor}Release'
     merged = next(tree.glob('*/out'))
-    inputs = {p.relative_to(merged).as_posix() for abi in ABIS for p in (merged / 'lib' / abi).glob('*.so')}
+    inputs = {p.relative_to(merged).as_posix() for p in (merged / 'lib' / abi).glob('*.so')}
     require(libs == inputs, 'merged libraries')
     for name in libs:
         require(z.getinfo(name).compress_type == zipfile.ZIP_STORED, f'compressed {name}')
@@ -270,9 +271,9 @@ def verify(out):
     for mode in ('default', 'no-dragon'):
         graph = out / mode / 'foss/runtime.txt'
         icons = check_graph(graph.read_text())
-        for flavor in ('foss', 'fcm'):
+        for flavor, abi in product(('foss', 'fcm'), ABIS):
             folder = out / mode / flavor
-            apk, = folder.glob('*.apk')
+            apk, = folder.glob(f'app-{flavor}-{abi}-release*.apk')
             mapping = folder / 'mapping.txt'
             for file in (apk, mapping, graph):
                 expected[file.relative_to(out).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
@@ -289,13 +290,15 @@ def verify(out):
                 else:
                     signature = run(TOOLS / 'apksigner', 'verify', '--print-certs', apk)
                     signing.add(re.search(r'certificate SHA-256 digest: (\w+)', signature)[1])
-                total += native_libs(apk, z, flavor)
+                total += native_libs(apk, z, flavor, abi)
                 check_resources(apk, z, flavor, mode == 'default', artwork)
                 check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default')
     require(len(signing) == 1, 'inconsistent signing')
+    apks = {out / name for name in expected if name.endswith('.apk')}
+    require(set(out.glob('*/*/*.apk')) == apks, 'unexpected release APK')
     sums = (out / 'SHA256SUMS').read_text().splitlines()
     require(sorted(sums) == sorted(f'{v}  {p}' for p, v in expected.items()), 'invalid SHA256SUMS')
-    print(f'PASS: 4 APKs ({signing.pop()}), {total} packaged + {total} pre-strip ELF64, '
+    print(f'PASS: {len(apks)} APKs ({signing.pop()}), {total} packaged + {total} pre-strip ELF64, '
           'ZIP/ELF 16 KiB, FOSS DEX & graphs clean, stdlib 2.4.21, icons, network, profiles and SHA-256')
 
 
