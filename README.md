@@ -11,9 +11,10 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-565267" alt="GPL-3.0"></a>
 </p>
 <p align="center">
-  <a href="https://github.com/gwx90/ReVenera-Android/releases/latest"><strong>下载最新版</strong></a> ·
-  <a href="#选择版本">选择版本</a> ·
-  <a href="#自定义首页">自定义首页</a> ·
+  <a href="https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-foss.apk"><strong>下载 FOSS · ARM64</strong></a> ·
+  <a href="https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-fcm.apk"><strong>下载 FCM · ARM64</strong></a> ·
+  <a href="#选择版本">x86_64 与版本选择</a> ·
+  <a href="#与原版的区别">与原版的区别</a> ·
   <a href="#升级与迁移">升级与迁移</a> ·
   <a href="./tools/fcm_relay_go/README.md">自建追更</a>
 </p>
@@ -25,26 +26,46 @@
 </p>
 <p align="center"><sub>点击查看大图。示例书目、封面和阅读记录均为演示制作，应用不附带这些内容。</sub></p>
 
+## 选择版本
+
+**大多数手机选 ARM64，日常阅读推荐 FOSS。** 如果设备或模拟器的 CPU 架构是 `x86_64`，请下载右侧对应的安装包。两种架构的功能相同，每台设备只需安装一个 APK。
+
+| v0.2.0 | ARM64（arm64-v8a，默认） | x86_64 |
+| --- | --- | --- |
+| **FOSS** | [下载 · 17.15 MiB](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-foss.apk) | [下载 · 18.13 MiB](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-foss-x86_64.apk) |
+| **FCM** | [下载 · 17.51 MiB](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-fcm.apk) | [下载 · 18.49 MiB](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-fcm-x86_64.apk) |
+
+- **FOSS**（`com.github.gwx90.revenera.foss`）不含 GMS 或 Firebase。可连接自建服务器，按需启用 UnifiedPush，支持 Sunup、ntfy 等分发器。
+- **FCM**（`com.github.gwx90.revenera.fcm`）适合已有 Firebase 项目和私人 FCM 中继的用户。未配对时不初始化 Firebase。
+
+两版都支持离线阅读和本机定时追更。文件名未注明架构的 APK 为 ARM64 版。校验值见 [v0.2.0 发布页](https://github.com/gwx90/ReVenera-Android/releases/tag/v0.2.0)。
+
+安装后，从首页「本地 → 导入」打开漫画归档，或进入「漫画源」从目录选择来源。请只安装可信脚本。
+
 ## 自定义首页
 
 想打开应用就接着读？长按首页空白处，或进入「设置 → 外观 → 自定义首页」。按住模块左侧的拖动手柄，把「继续阅读」移到最上方，再点「完成」。
 
 点模块右侧的「×」可隐藏「每日推荐」等模块。需要时从底栏「添加模块」找回，也可以一键「恢复默认」。展开顶部的「漫画源」菜单，就能选择参与推荐的源，或进入「管理漫画源」安装新源。
 
-## 选择版本
+## 与原版的区别
 
-两版都支持离线阅读和本机定时检查更新。日常阅读可选 **FOSS**，需要接入自己的 Firebase 项目时选 **FCM**。
+以下对比 [Venera v1.6.3](https://github.com/venera-app/venera/releases/tag/v1.6.3) 和 ReVenera Android v0.2.0 的 Android 版。两者都支持漫画源脚本、离线阅读、图片收藏和 CBZ、EPUB、PDF 导出。
 
-| 版本 | 包名 | 追更方式 |
+| 项目 | Venera v1.6.3 | ReVenera Android v0.2.0 |
 | --- | --- | --- |
-| [**FOSS**](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-foss.apk) | `com.github.gwx90.revenera.foss` | 不含 GMS 或 Firebase。可连接自建服务器，按需启用 UnifiedPush，支持 Sunup、ntfy 等分发器。 |
-| [**FCM**](https://github.com/gwx90/ReVenera-Android/releases/download/v0.2.0/ReVenera-0.2.0-fcm.apk) | `com.github.gwx90.revenera.fcm` | 使用自己的 Firebase 项目和私人 FCM 中继。未配对时不初始化 Firebase。 |
-
-安装后，从首页「本地 → 导入」打开漫画归档，或进入「漫画源」从目录选择来源。请只安装可信脚本。
+| [首页](https://github.com/venera-app/venera/blob/v1.6.3/lib/pages/home_page.dart) | Flutter 界面，首页按固定顺序展示历史、本地漫画等内容 | 原生 Compose 界面，可重排或隐藏模块，为每日推荐选择漫画源 |
+| 追更 | 检查本地收藏夹的作品更新 | 支持本机定时检查，也可配对[自建中继](#自建追更)，自动同步漫画源的安装与删除 |
+| 收藏搜索 | 关键词匹配，支持繁简转换 | 用 SQLite 全文索引检索收藏，统一处理繁简字 |
+| 阅读显示 | 启动时请求高刷新率 | 在兼容设备上启用广色域，Android 15 及以上滑动时请求高刷新率，静止后恢复 |
+| 批量下载 | 应用内调度下载任务 | Android 14 及以上交给系统的用户发起数据传输任务，Android 13 使用前台服务 |
+| 网络 | Dio 与 rhttp | OkHttp 与内置 Cronet，网络配置允许时可使用 HTTP/3 |
+| 应用图标 | 固定图标 | 可选「合写」「经典 V」，默认构建还可解锁「白龙娘」 |
+| ARM64 安装包 | 17.03 MiB | FOSS 17.15 MiB，FCM 17.51 MiB |
 
 ## 升级与迁移
 
-**从 Android 原生版 v0.1.0 升级**　下载与已安装版本相同的 APK（FOSS 或 FCM），直接覆盖安装即可，无需卸载。
+**已安装 Android 原生版**　选择相同版本（FOSS 或 FCM）和适配设备的架构即可覆盖安装，无需卸载。已安装 v0.2.0 通用包的用户可以继续使用，拆分仅减少下载体积。
 
 **从 Flutter 版迁移**　原生版使用独立签名，无法覆盖安装同包名的 Flutter 版。请先备份。
 
@@ -79,7 +100,7 @@
 ./gradlew :app:assembleFossRelease :app:assembleFcmRelease
 ```
 
-产物位于 `app/build/outputs/apk/`，支持 `arm64-v8a` 和 `x86_64`。如只需「合写」和「经典 V」图标，在命令末尾加上 `-PreveneraDragonIcon=false`，即可排除白龙娘资源和解锁入口。
+产物位于 `app/build/outputs/apk/{foss,fcm}/release/`。每个版本分别生成 `arm64-v8a` 和 `x86_64` 两个独立 APK，无需安装额外组件。如只需「合写」和「经典 V」图标，在命令末尾加上 `-PreveneraDragonIcon=false`，即可排除白龙娘资源和解锁入口。
 
 默认生成未签名的 Release APK。如需签名，请在本地同时设置 `REVENERA_KEYSTORE`、`REVENERA_STORE_PASSWORD`、`REVENERA_KEY_ALIAS` 和 `REVENERA_KEY_PASSWORD`。请将签名文件保存在仓库外，勿提交凭据。
 
