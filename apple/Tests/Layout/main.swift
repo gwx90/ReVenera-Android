@@ -38,7 +38,8 @@ var lowest = Double.infinity
 for dark in [false, true] {
     let ink = ReadingInk(dark: dark)
     for rgb in [ink.accent, ink.supporting] {
-        for background in (dark ? [0x000000, 0x1C1C1E] : [0xFFFFFF, 0xF2F2F7]) {
+        // The grouped list in a dark sheet is one level lighter than the shelf.
+        for background in (dark ? [0x000000, 0x1C1C1E, 0x2C2C2E] : [0xFFFFFF, 0xF2F2F7]) {
             let a = luminance(rgb), b = luminance(background)
             lowest = min(lowest, (max(a, b) + 0.05) / (min(a, b) + 0.05))
         }

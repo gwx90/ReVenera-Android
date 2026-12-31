@@ -142,7 +142,8 @@ private struct SceneList: View {
                     HStack(spacing: Space.item) {
                         Text(scenario.label)
                             .font(ReadingFont.body)
-                            .foregroundStyle(.primary)
+                            // A list button's inherited tint has insufficient contrast on a dark sheet.
+                            .foregroundStyle(Color(uiColor: .label))
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         if scenario.id == selected {
@@ -155,6 +156,7 @@ private struct SceneList: View {
                     .frame(minHeight: Metric.target)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("scenario.\(scenario.id)")
                 .accessibilityAddTraits(scenario.id == selected ? .isSelected : [])
             }

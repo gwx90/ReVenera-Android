@@ -134,6 +134,11 @@ final class HomeUITests: XCTestCase {
         XCTAssertGreaterThan(resume.frame.height, 240)
         capture("Large type", app)
         tap("scene-picker", in: app)
+        let first = app.buttons["scenario.home"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertGreaterThanOrEqual(first.frame.height, minimumTarget)
+        capture("Scenes large type", app)
         tap("scenario.denied", in: app)
         XCTAssertTrue(app.staticTexts["status.local.read.denied"].waitForExistence(timeout: 5))
         XCTAssertFalse(resume.exists)
