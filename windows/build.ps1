@@ -22,7 +22,7 @@ python -B ../protocol/home/v1/acceptance.py --check out/Review/results.json
 function Publish-Reader([string]$Configuration) {
     $target = "out\$Configuration"
     dotnet publish App/ReVenera.csproj -c $Configuration -r $rid -p:Platform=$Platform --self-contained true -o $target
-    foreach ($file in "ReVenera.exe", "revenera_windows.dll", "coreclr.dll", "Microsoft.ui.xaml.dll") {
+    foreach ($file in "ReVenera.exe", "ReVenera.pri", "App.xbf", "revenera_windows.dll", "coreclr.dll", "Microsoft.ui.xaml.dll") {
         if (!(Test-Path "$target\$file")) { throw "Missing $file" }
     }
 }

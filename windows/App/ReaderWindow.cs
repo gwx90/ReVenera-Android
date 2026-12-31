@@ -51,8 +51,6 @@ internal sealed partial class ReaderWindow : Window
         Trace("Window constructed");
         this.library = library;
         Title = "ReVenera";
-        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
-            SystemBackdrop = new MicaBackdrop();
         Trace("Configure navigation");
         foreach (var (key, (title, icon)) in Destinations)
         {
@@ -102,6 +100,8 @@ internal sealed partial class ReaderWindow : Window
         nav.Content = surface;
         nav.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Content = nav;
+        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
+            SystemBackdrop = new MicaBackdrop();
         Shortcut(VirtualKey.O, VirtualKeyModifiers.Control, Pick);
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => search.Focus(FocusState.Keyboard));
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);

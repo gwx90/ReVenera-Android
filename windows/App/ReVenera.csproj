@@ -19,4 +19,13 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
   </ItemGroup>
+  <!-- Unpackaged WinUI's MRT build can omit the app-specific resource index from Publish. -->
+  <Target Name="PublishReaderResources" AfterTargets="Publish">
+    <ItemGroup>
+      <ReaderResource Include="$(ProjectPriFullPath)" Condition="Exists('$(ProjectPriFullPath)')" />
+      <ReaderResource Include="$(TargetDir)App.xbf" Condition="Exists('$(TargetDir)App.xbf')" />
+    </ItemGroup>
+    <Message Importance="High" Text="App resources @(ReaderResource)" />
+    <Copy SourceFiles="@(ReaderResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
