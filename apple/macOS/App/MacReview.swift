@@ -118,11 +118,15 @@ enum MacReview {
                 file.delegate?.menuNeedsUpdate?(file)
                 file.update()
                 for action in file.items where action.keyEquivalent.lowercased() == "o" {
-                    emit("STEP file command \(action.title) enabled \(action.isEnabled)")
+                    emit("STEP file command \(action.title) key \(action.keyEquivalent) mask \(action.keyEquivalentModifierMask.rawValue) enabled \(action.isEnabled)")
                 }
             }
         }
-        NSApp.sendEvent(event)
+        if code == 31 {
+            // Exercise AppKit key-equivalent dispatch, independent of the PDF canvas responder.
+            let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
+            emit("STEP file key equivalent \(handled)")
+        } else { NSApp.sendEvent(event) }
         try await settle()
     }
 

@@ -159,6 +159,7 @@ enum ReaderReview {
         try await MacReview.shortcut("o", code: 31, in: second)
         try await cancel(.pdf, in: other, other: reader)
         try require(!other.editor.busy && other.current == b, "Cancel preserves selection")
+        try await MacReview.settle()
         window.makeKeyAndOrderFront(nil)
         try await MacReview.settle()
         try await MacReview.shortcut("O", code: 31, in: window, modifiers: [.command, .shift])
