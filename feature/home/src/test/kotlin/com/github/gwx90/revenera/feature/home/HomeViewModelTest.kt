@@ -39,7 +39,6 @@ import com.github.gwx90.revenera.core.common.text.TagVariant
 import com.github.gwx90.revenera.core.database.entity.ImageFavoriteComicEntity
 import com.github.gwx90.revenera.core.database.entity.ImageFavoriteItemEntity
 import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
-import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.designsystem.HomeEditActions
 import com.github.gwx90.revenera.core.designsystem.HomeEditBridge
@@ -61,6 +60,7 @@ import com.github.gwx90.revenera.core.model.HomeLayoutConfig
 import com.github.gwx90.revenera.core.model.ThemeMode
 import com.github.gwx90.revenera.feature.home.ui.DailyRecommendations
 import com.github.gwx90.revenera.feature.home.ui.EditPhase
+import com.github.gwx90.revenera.feature.home.ui.HomeDataStreams
 import com.github.gwx90.revenera.feature.home.ui.HomeSourceSelection
 import com.github.gwx90.revenera.feature.home.ui.HomeRoute
 import com.github.gwx90.revenera.feature.home.ui.HomeModule
@@ -101,8 +101,6 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowChoreographer
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -697,9 +695,17 @@ class HomeViewModelTest {
         })
     }
 
-    private fun openHome(store: ImplicitDataStore = environment.implicit, extra: HomeModule? = null) {
+    private val streams by lazy {
+        with(environment) { HomeDataStreams(history, local, images, favorites, settings) }
+    }
+
+    private fun openHome(
+        store: ImplicitDataStore = environment.implicit,
+        extra: HomeModule? = null,
+        data: HomeDataStreams = streams,
+    ) {
         viewModel = with(environment) {
-            HomeViewModel(manager, history, favorites, settings, daily, local, images,
+            HomeViewModel(manager, data, settings, daily,
                 EhTagAssetLoader(ApplicationProvider.getApplicationContext<Context>()), store,
                 HomeModuleRegistry(with(HomeModuleBindings) { setOfNotNull(daily(), shortcuts(), continueReading(), extra) }))
         }
@@ -731,6 +737,7 @@ class HomeViewModelTest {
         bridge: () -> HomeEditBridge? = { null },
         extra: HomeModule? = null,
         store: ImplicitDataStore = environment.implicit,
+        data: HomeDataStreams = streams,
         awaitContent: Boolean = true,
         check: (RootForTest) -> Unit,
     ) {
@@ -738,7 +745,7 @@ class HomeViewModelTest {
         Dispatchers.resetMain()
         ShadowChoreographer.setPaused(true)
         if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
-        openHome(store, extra)
+        openHome(store, extra, data)
         val haptics = object : ReVeneraHaptics {
             override fun tap() { feedback += "tap" }
             override fun select() { feedback += "select" }
@@ -795,7 +802,7 @@ class HomeViewModelTest {
             val root = attach()
             awaitUntil {
                 root.frame()
-                root.shows("ReVenera") && (!awaitContent || (viewModel.state.value.ready && root.shows("历史")))
+                root.shows("ReVenera") && (!awaitContent || (viewModel.state.value.dailyCacheChecked && root.shows("历史")))
             }
             check(root)
         }
@@ -1206,34 +1213,44 @@ class HomeViewModelTest {
         }
     }
 
-    @Implements(HistoryRepository::class, isInAndroidSdk = false)
-    class PendingHistory {
-        companion object {
-            val recent = CompletableDeferred<List<HistoryRecord>>()
+    @Test
+    @Config(application = HomeCoverApp::class)
+    fun emptySourcesAndShortcutsDoNotWaitForTheFirstHistoryEmission() {
+        val recent = CompletableDeferred<List<HistoryRecord>>()
+        withDashboard(data = streams.copy(recent = flow { emit(recent.await()) }), awaitContent = false) { root ->
+            awaitUntil { root.frame(); root.shows("还没有漫画源") && root.shows("历史") }
+            assertFalse(recent.isCompleted)
+            assertFalse(root.shows("正在加载首页"))
+            recent.complete(listOf(HistoryRecord("old", "上次阅读", "", 1, "demo")))
+            awaitUntil { root.frame(); viewModel.state.value.lastRead != null }
+            root.frame()
+            root.scrollToModule(2)
+            assertTrue(root.shows("上次阅读"))
         }
-
-        @Implementation
-        fun observeRecent(limit: Int) = flow { emit(recent.await().take(limit)) }
     }
 
     @Test
-    @Config(application = HomeCoverApp::class, shadows = [PendingHistory::class])
-    fun emptySourcesWaitForTheFirstHistoryEmission() {
-        withDashboard(awaitContent = false) { root ->
-            val check = viewModel.checkDaily()
-            awaitUntil { root.frame(); check.isCompleted }
-            assertTrue(viewModel.state.value.loading)
-            assertTrue(root.shows("正在加载首页"))
-            assertFalse(root.shows("还没有漫画源"))
-            assertFalse(root.shows("历史"))
-            PendingHistory.recent.complete(listOf(HistoryRecord("old", "上次阅读", "", 1, "demo")))
-            awaitUntil { root.frame(); root.shows("历史") }
-            assertTrue(viewModel.state.value.ready)
-            assertTrue(root.shows("还没有漫画源"))
-            assertTrue(root.shows("历史"))
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h924dp-mdpi")
+    fun editingIsAvailableWhileBothHistoryAndRecommendationsArePending() {
+        pendingFeed()
+        val recent = CompletableDeferred<List<HistoryRecord>>()
+        val bar = EditBar()
+        withDashboard(
+            bridge = bar::bridge, data = streams.copy(recent = flow { emit(recent.await()) }), awaitContent = false,
+        ) { root ->
+            awaitUntil {
+                root.frame()
+                viewModel.state.value.dailyLoading &&
+                    runBlocking { environment.manager.evaluateDebugJs("typeof globalThis.resumeFeed") == "function" }
+            }
+            bar.request.value = 1L
+            awaitUntil { root.frame(); root.shows("拖动快捷入口") && bar.actions != null }
             assertFalse(root.shows("正在加载首页"))
-            root.scrollToModule(2)
-            assertTrue(root.shows("上次阅读"))
+            assertFalse(recent.isCompleted)
+            assertTrue(viewModel.state.value.dailyLoading)
+            requireNotNull(bar.actions).onCancel()
+            awaitUntil { root.frame(); root.shows("历史") && root.shows("正在加载每日推荐") }
+            runBlocking { environment.manager.evaluateDebugJs("resumeFeed(); true") }
         }
     }
 
@@ -1309,7 +1326,7 @@ class HomeViewModelTest {
         })
         openHome()
         viewModel.checkDaily().join()
-        awaitUntil { viewModel.state.value.ready }
+        awaitUntil { viewModel.state.value.dailyCacheChecked }
         assertEquals(listOf("Feed"), viewModel.state.value.sourceNames)
         assertFalse(viewModel.state.value.dailyLoading)
         catalog.set(manager, original)
@@ -1721,7 +1738,7 @@ class HomeViewModelTest {
     @Test
     fun themeTogglePersistsDayAndNight() = runBlocking {
         openHome()
-        awaitUntil { !viewModel.state.value.loading }
+        awaitUntil { viewModel.layout.state.value.saved != null }
         assertEquals(ThemeMode.SYSTEM, viewModel.state.value.themeMode)
 
         viewModel.toggleTheme()

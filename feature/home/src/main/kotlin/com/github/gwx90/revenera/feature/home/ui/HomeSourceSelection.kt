@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 
 internal data class HomeSourceState(
     val disabled: Set<String> = emptySet(),
+    val initialized: Boolean = false,
     val open: Boolean = false,
     val settling: Boolean = false,
     val message: String? = null,
@@ -46,7 +47,7 @@ internal class HomeSourceSelection(
     suspend fun readDisabled(): Set<String> {
         val disabled = store.disabledComicSources.first()
         currentCoroutineContext().ensureActive()
-        if (!active) current.update { it.copy(disabled = disabled) }
+        if (!active) current.update { it.copy(disabled = disabled, initialized = true) }
         return disabled
     }
 

@@ -52,7 +52,7 @@ internal object DailyModule : HomeModule {
     @Composable
     override fun Content(host: HomeModuleHost, modifier: Modifier) {
         val state = host.state
-        if (state.sourceCount == 0 || state.allSourcesDisabled) {
+        if (state.dailyCacheChecked && (state.sourceCount == 0 || state.allSourcesDisabled)) {
             val haptics = LocalReVeneraHaptics.current
             val installed = state.sourceCount > 0
             SourceGuideCard(modifier, installed) {
@@ -61,7 +61,7 @@ internal object DailyModule : HomeModule {
             }
         } else {
             DailySection(
-                state = state,
+                state = if (state.dailyCacheChecked) state else state.copy(dailyLoading = true),
                 change = { host.dispatch(HomeAction.Refresh) },
                 select = { host.dispatch(HomeAction.Filter(it)) },
                 onSettled = { batch, key -> host.dispatch(HomeAction.Settled(batch, key)) },

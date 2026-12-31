@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,7 +52,6 @@ data class HomeUiState(
     val translator: EhTagTranslator? = null,
     val sourcesReady: Boolean = false,
     val dailyCacheChecked: Boolean = false,
-    val loading: Boolean = true,
     val recent: List<HistoryRecord> = emptyList(),
     val historyCount: Int = 0,
     val localCount: Int = 0,
@@ -63,21 +63,37 @@ data class HomeUiState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
 ) {
     val lastRead: HistoryRecord? get() = recent.firstOrNull()
-    val ready: Boolean get() = !loading && sourcesReady && dailyCacheChecked
     val sourceNames: List<String> get() = installedSources.values.toList()
     val sourceCount: Int get() = installedSources.size
+}
+
+/** Cold database flows. Reading progress and shortcut counters can become available independently. */
+internal data class HomeDataStreams(
+    val recent: Flow<List<HistoryRecord>>,
+    val historyCount: Flow<Int>,
+    val localCount: Flow<Int>,
+    val imageCount: Flow<Int>,
+    val followUnread: Flow<Int>,
+) {
+    @Inject constructor(
+        history: HistoryRepository,
+        local: LocalComicDao,
+        images: ImageFavoriteDao,
+        favorites: LocalFavoritesRepository,
+        settings: AppSettingsStore,
+    ) : this(
+        history.observeRecent(3), history.observeCount(), local.observeCount(), images.observeCount(),
+        favorites.observeUnreadCount(settings.settings.map { it.followUpdatesFolder }),
+    )
 }
 
 /** Dashboard: continue reading, live counts and the theme switch. */
 @HiltViewModel
 class HomeViewModel @Inject internal constructor(
     private val manager: ComicSourceManager,
-    private val history: HistoryRepository,
-    private val favorites: LocalFavoritesRepository,
+    data: HomeDataStreams,
     private val settings: AppSettingsStore,
     private val recommendations: DailyRecommendations,
-    local: LocalComicDao,
-    images: ImageFavoriteDao,
     tagAssets: EhTagAssetLoader,
     implicit: ImplicitDataStore,
     internal val registry: HomeModuleRegistry,
@@ -96,7 +112,7 @@ class HomeViewModel @Inject internal constructor(
     init {
         // Never wait for the dictionary on the dashboard's cache or first-render path.
         viewModelScope.launch {
-            state.map { if (it.ready) it.dailyLabels?.preload else null }.distinctUntilChanged()
+            state.map { if (it.dailyCacheChecked) it.dailyLabels?.preload else null }.distinctUntilChanged()
                 .collectLatest { variant ->
                     val translator = variant?.let {
                         tagAssets.peek(it) ?: tagAssets.prewarm(this, it).await().getOrNull()
@@ -106,17 +122,14 @@ class HomeViewModel @Inject internal constructor(
         }
         viewModelScope.launch { checkLocal { syncSources() } }
         viewModelScope.launch {
-            combine(history.observeRecent(3), history.observeCount()) { recent, count ->
-                recent to count
-            }.collect { (recent, count) ->
-                _state.update { it.copy(loading = false, recent = recent, historyCount = count) }
-            }
+            data.recent.collect { recent -> _state.update { it.copy(recent = recent) } }
+        }
+        viewModelScope.launch {
+            data.historyCount.collect { count -> _state.update { it.copy(historyCount = count) } }
         }
         viewModelScope.launch {
             combine(
-                local.observeCount(),
-                images.observeCount(),
-                favorites.observeUnreadCount(settings.settings.map { it.followUpdatesFolder }),
+                data.localCount, data.imageCount, data.followUnread,
                 ::Triple,
             ).collect { (localCount, imageCount, unread) ->
                 _state.update {

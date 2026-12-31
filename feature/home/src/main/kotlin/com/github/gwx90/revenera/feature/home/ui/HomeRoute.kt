@@ -139,7 +139,7 @@ fun HomeRoute(
         }
     }
 
-    val ready = uiState.ready && preview != null
+    val ready = preview != null
     val opacity = animateFloatAsState(if (ready) 1f else 0f, effectsSpec(), label = "Home content")
     BoxWithConstraints(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow),
@@ -165,7 +165,7 @@ fun HomeRoute(
                     onToggle = { key, enabled -> menu.setEnabled(key, enabled) },
                     onManage = { if (!editing) onOpenSources() },
                     // Wait for the initial disabled-key snapshot before accepting changes.
-                    enabled = !editing && uiState.ready,
+                    enabled = !editing && uiState.sourcesReady && sources.initialized,
                     updates = uiState.sourceUpdates,
                 )
             }
