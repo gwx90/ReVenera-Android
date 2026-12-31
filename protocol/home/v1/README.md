@@ -2,7 +2,7 @@
 
 [清单示例](./examples/manifest.json)声明「本周热门」所需的宿主能力。[布局示例](./examples/layout.json)把同一个插件放到首页两次。第一份显示 A 源的列表，第二份保留 B 源的网格设置并处于隐藏状态。修改其中一份无需改动插件包。
 
-Android 的「设置 → 模块」可管理内置模块和本地签名包。[A2](../../../TODO.md#a--android-首个可安装模块) 已支持安装，外部包接入首页的工作见 A3 和 A4。
+Android 的「设置 → 模块」可管理内置模块和本地签名包。[A3](../../../TODO.md#a--android-首个可安装模块) 已支持安装后立即添加多份。外部模块当前只显示包信息，数据和原生组件见 A4。
 
 ## Android 签名安装包
 
@@ -17,6 +17,12 @@ Android 的「设置 → 模块」可管理内置模块和本地签名包。[A2]
 这三个样例使用同一把测试公钥。其 SHA-256 指纹为 `acf97fc8 1fa364a3 ffd5e988 cce9ced9 730ce874 24808910 41bccb96 7e2c9ffd`。应用不会自动信任它。
 
 同名更新只接受相同公钥和更高版本，保留停用状态。授权限于当前版本、默认实例和提供者，排行查询还绑定所选漫画源。停用或卸载会撤销授权。卸载会删除包内容，本机仍记录该 ID 的公钥指纹、最高版本和清单摘要。重装相同版本时清单须完全一致。每台设备可同时安装 32 个包，最多记录 128 个包 ID。
+
+### 在 Android 验证双实例
+
+1. 安装周榜后进入「自定义首页 → 添加模块」，选 `community.weekly`。再打开「添加模块」，选「再添加一份 community.weekly」。
+2. 拖动第二份，隐藏第一份，点「完成」。重进编辑器后从「添加模块」找回第一份，确认顺序不变。副本不继承默认实例的授权。
+3. 停用整包后两份都应消失。重新启用或保留位置卸载再重装后，两份应回到原位置，授权为空。勾选「同时清除首页位置」卸载后再重装，需要重新添加。
 
 ### 制作自己的包
 
@@ -88,7 +94,9 @@ python3 -B -m unittest discover -s protocol/home/v1
 
 `instances` 数组顺序就是首页顺序。每项保存 `sourceKey`、`filters`、`componentId`、`sort` 和 `hidden`。不需要指定漫画源时使用 `null`。筛选键对应字符串列表，排序保存字段和方向。允许空布局和全部隐藏。清单不能写入设备的实例设置。
 
-Android 的[本机布局](../../../core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutStore.kt)独立版本化。A1 的 `homeLayoutV2` 只记录自定义标记及按顺序排列的 `instanceId`、`moduleId`、`hidden`，每个模块有一个默认实例。宿主保留 `revenera.*` 命名空间，外部包不能使用。上述外部布局样例不能直接写入 Android 的本机记录。
+Android 的[本机布局](../../../core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutStore.kt)独立版本化。`homeLayoutV2` 记录自定义标记及按顺序排列的 `instanceId`、`moduleId`、`hidden`。默认实例沿用 A1 的稳定 ID，外部包的额外副本以 `local.copy_` 开头，包含显示序号和随机标识。移除后重新添加可以复用序号，实例 ID 会更新。拖动和隐藏不改变 ID。内置模块不能创建副本，外部包不能使用 `revenera.*`。上述外部布局样例不能直接写入 Android 的本机记录。
+
+含副本时，A1、A2 客户端会将该布局视为无法识别，回退显示内置布局并拒绝写入。返回 A3 后可继续使用原布局。
 
 ## 数据与展示
 
