@@ -106,7 +106,7 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 各端共用模块协议，界面和交互按平台设计。当前 Apple 原型用于核对离线样例的作品和阅读位置，尚未接入漫画正文、真实漫画源或外部模块安装。其他平台暂无发布日期。
 
 - [x] **C1**　[共享测试包 v1](./protocol/home/v1/README.md#跨端验收包)固定两个样例和 13 个场景。各端可以离线核对作品顺序、同 ID 不同源的详情跳转，以及第 12 话第 38 页的续读位置。
-- [ ] **C2**　iOS 和 iPadOS 已有 [SwiftUI 工程与测试](./apple/README.md)，用 Swift 绑定调用 Rust 布局。待完成模拟器和真机上的触控、动态字体、iPad 分屏与后台恢复验收。
+- [ ] **C2**　iOS 和 iPadOS 的 [SwiftUI 原型](./apple/README.md)已用 Xcode 构建，随包使用含 Swift 绑定的 Rust 布局框架。待完成模拟器和真机上的触控、动态字体、iPad 分屏与后台恢复验收。
 - [ ] **C3**　macOS 复用 Apple 端组件，支持多窗口、侧栏、菜单和键盘。
 - [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。
 - [ ] **C5**　Linux 按社区需求评估 GTK 4、Wayland 和 Flatpak。

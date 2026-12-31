@@ -109,7 +109,8 @@
 - [ ] **C2 iOS / iPadOS。** [SwiftUI 工程](./apple/README.md)随包内置两个样例，外部安装按 D3 独立验收。
   - [x] 在 Linux 上用 [Swift 宿主](./apple/Shared/HomeLibrary.swift)调用独立的 `ReVeneraCore` 模块。[离线重放](./apple/verify.sh)的 13 个场景、17 次查询和 68 个点击目标与 C1 一致。验证全部目标的位置恢复、窗口隔离及过期授权拒绝。
   - [x] [构建脚本](./ReVenera-Core/README.md#ios-xcframework)已交叉编译真机 arm64、模拟器 arm64 和 x86_64 三种 Rust 静态库。
-  - [ ] 在 Mac 打包含 Swift 绑定的 XCFramework，构建应用并在 iPhone 与 iPad 模拟器运行 [UI 测试](./apple/Tests/UI/HomeUITests.swift)。保留截图和结果包。
+  - [x] 在 macOS 上用 Xcode 16.4 打包含 Swift 绑定的 XCFramework，完成未签名 iOS 应用构建。Mac 和 Linux 的重放结果逐字节一致。[首次构建记录](https://github.com/gwx90/ReVenera-Android/actions/runs/52930156568/job/163870729012)在选择模拟器时中断，随后改为按当前 SDK 从 CoreSimulator 选择并启动设备。
+  - [ ] 在 iPhone 与 iPad 模拟器运行 [UI 测试](./apple/Tests/UI/HomeUITests.swift)，保留截图和结果包。
   - [ ] 按[设备验收表](./apple/README.md#设备验收)分开记录模拟器和真机的触控、动态字体、辅助功能、iPad 分屏及后台恢复。
 - [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
 - [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
