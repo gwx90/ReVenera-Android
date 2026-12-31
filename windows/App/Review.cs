@@ -183,6 +183,11 @@ internal sealed partial class ReaderWindow
         {
             state.Flags = original;
             Require(Contrast(set, state.Size, ref state, broadcast) != 0, "Restored contrast settings");
+            // Returning from SPI does not mean XAML has processed the theme change.
+            var restored = new Windows.UI.ViewManagement.AccessibilitySettings();
+            for (int i = 0; i < 30 && restored.HighContrast != ((original & on) != 0); i++) await Task.Delay(100);
+            Require(restored.HighContrast == ((original & on) != 0), "Theme restored before close");
+            await Task.Delay(1800);
         }
     }
 
@@ -255,7 +260,7 @@ internal sealed partial class ReaderWindow
             Close();
             Directory.Delete(Review.Temp, true);
             Review.Log("PASS Windows");
-            Application.Current.Exit();
+
         }
         catch (Exception e) { Review.Fail(e); }
     }

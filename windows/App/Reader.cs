@@ -46,10 +46,11 @@ internal sealed partial class ReaderWindow
         var index = library.State.Pages.GetValueOrDefault(book);
         var status = Text("正在打开…");
         var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
+        var canvas = new Grid { Children = { image } };
         var viewport = new ScrollViewer
         {
             HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
-            Content = image, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
+            Content = canvas, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         // ScrollViewer measures its child unconstrained. Fit a complete page at 1x
@@ -59,11 +60,16 @@ internal sealed partial class ReaderWindow
             var top = viewport.TransformToVisual(page).TransformPoint(default).Y;
             viewport.Height = Math.Max(208, scroll.ActualHeight - Math.Max(top, 96) - page.Padding.Bottom);
         }
-        viewport.SizeChanged += (_, e) =>
+        void Fit()
         {
-            image.Width = Math.Max(1, e.NewSize.Width);
-            image.Height = Math.Max(1, e.NewSize.Height);
-        };
+            canvas.Width = Math.Max(1, viewport.ActualWidth);
+            canvas.Height = Math.Max(1, viewport.ActualHeight);
+            if (image.Source is not BitmapImage bitmap || bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0) return;
+            double scale = Math.Min(canvas.Width / bitmap.PixelWidth, canvas.Height / bitmap.PixelHeight);
+            image.Width = bitmap.PixelWidth * scale;
+            image.Height = bitmap.PixelHeight * scale;
+        }
+        viewport.SizeChanged += (_, _) => Fit();
         void Changed(object sender, SizeChangedEventArgs e) => Resize();
         scroll.SizeChanged += Changed;
         viewport.Unloaded += (_, _) => scroll.SizeChanged -= Changed;
@@ -93,6 +99,7 @@ internal sealed partial class ReaderWindow
                 status.Text = $"{index + 1} / {result.Total}";
                 Identify(image, "page", $"第 {index + 1} 页，共 {result.Total} 页");
                 image.Source = result.Image;
+                Fit();
                 viewport.ChangeView(0, 0, 1, true);
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 previous.IsEnabled = index > 0;
