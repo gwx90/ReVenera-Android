@@ -111,6 +111,7 @@
   - [x] [构建脚本](./ReVenera-Core/README.md#ios-xcframework)已交叉编译真机 arm64、模拟器 arm64 和 x86_64 三种 Rust 静态库。
   - [x] [Xcode 16.4 构建及模拟器基线](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名 iOS 应用构建。Mac 和 Linux 的重放结果逐字节一致。iOS 18.5 的 iPhone 16 Pro 与 iPad Pro 11 英寸（M4）各通过 4 项界面测试，包括同 ID 分源、续读和后台返回、组件回退以及大字号下的授权拒绝。
   - [x] 统一[首页与场景面板](./apple/App/HomeView.swift)、[原生组件](./apple/App/HomePanel.swift)、[详情和续读位置](./apple/App/BookView.swift)的间距、字体和颜色。用[布局测试](./apple/Tests/Layout/main.swift)检查 280 到 1600 pt、两个字号区间、网格与固定实底对比度。
+  - [x] [Xcode 26.6 验收](https://github.com/gwx90/ReVenera-Android/actions/runs/52949777972)完成 XCFramework 和未签名应用构建。iPhone 17 Pro 与 iPad Pro 13 英寸（M5）在 26.5 模拟器上各通过 4 项测试。复查 22 张截图，确认场景按钮与滚动区域分开，深色场景列表正文对比度从 4.31∶1 提高到 13.94∶1。见[截图与复查记录](./docs/apple-design.md#从模拟器截图发现的问题)。
   - [ ] 按[设备验收表](./apple/README.md#设备验收)补齐真机触控、动态字体、VoiceOver、键盘、iPad 分屏、多窗口和后台恢复，保留手动验收证据。
 - [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
 - [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。

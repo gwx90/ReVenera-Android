@@ -105,8 +105,10 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 
 各端共用模块协议，界面和交互按平台设计。当前 Apple 原型用于核对离线样例的作品和阅读位置，尚未接入漫画正文、真实漫画源或外部模块安装。其他平台暂无发布日期。
 
+查看 iOS 和 iPadOS 26.5 的模拟器截图，包括 [iPhone 单栏首页](./docs/images/apple-iphone-home.png)、[深色场景选择](./docs/images/apple-iphone-scenes-dark.png)和 [iPad 双栏首页](./docs/images/apple-ipad-home-dark.png)。[界面检查记录](./docs/apple-design.md#从模拟器截图发现的问题)说明了标题遮挡和深色文字对比度的修正。
+
 - [x] **C1**　[共享测试包 v1](./protocol/home/v1/README.md#跨端验收包)固定两个样例和 13 个场景。各端可以离线核对作品顺序、同 ID 不同源的详情跳转，以及第 12 话第 38 页的续读位置。
-- [ ] **C2**　[SwiftUI 原型](./apple/README.md)通过 XCFramework 调用 Rust 布局。按 [Apple 端界面规范](./docs/apple-design.md)适配动态字体和宽窄窗口，iOS 26 和 iPadOS 26 上的场景切换采用原生 Liquid Glass。真机、iPad 分屏和辅助功能仍需人工验收。
+- [ ] **C2**　[SwiftUI 原型](./apple/README.md)通过 XCFramework 调用 Rust 布局。按 [Apple 端界面规范](./docs/apple-design.md)适配动态字体和宽窄窗口，iOS 26 和 iPadOS 26 上的场景切换采用原生 Liquid Glass。[模拟器 8 项界面测试通过](https://github.com/gwx90/ReVenera-Android/actions/runs/52949777972)，真机、iPad 分屏和辅助功能仍需人工验收。
 - [ ] **C3**　macOS 复用 Apple 端组件，支持多窗口、侧栏、菜单和键盘。
 - [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。
 - [ ] **C5**　Linux 按社区需求评估 GTK 4、Wayland 和 Flatpak。

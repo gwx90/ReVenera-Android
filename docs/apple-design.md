@@ -77,6 +77,31 @@
 | [空态与错误](../apple/App/HomePanel.swift) | 空历史、无榜单、缺源、未授权和未来版本分别说明。错误模块不保留旧作品或动作。 | 检查 `empty`、`denied` 和其他错误场景，核对未受影响的模块仍可打开。 |
 | [加载、资源失败与操作失败](../apple/App/ReVeneraApp.swift) | 加载使用系统进度指示，无法读取内置资源时显示原因和处理办法，操作失败使用系统警告。 | 审查加载、缺资源与失败路径。正式验收另在设备上检查朗读和焦点。 |
 
+## 从模拟器截图发现的问题
+
+第一版在 iOS 18.5 上验证了跳转和恢复。为核对 Liquid Glass，又用 Xcode 26.6 在 26.5 的模拟器上[重新测试](https://github.com/gwx90/ReVenera-Android/actions/runs/52944979421)。当时八项界面测试均通过，逐张检查截图仍发现两处问题。
+
+1. 在 iPhone 17 Pro 上，首屏第二份周榜的标题被场景按钮遮了一部分。只预留滚动到底时的安全区，仍会让中间的文字经过按钮下方。现在两个区域分别布局，单栏榜单也缩小了缩略图和上下留白。回归测试检查滚动范围与按钮的边界，以及末项是否能完整滚到按钮上方。
+2. 在 iPad Pro 13 英寸（M5）的深色面板上，场景文字继承了列表按钮的蓝色。换成系统正文色后，保留选中项右侧的强调色勾选。下表按原尺寸 sRGB 截图的字形实心区域与相邻行底色计算，避开抗锯齿边缘。结果只代表该行的静止状态。
+
+| iPad 场景选项 | 文字 | 行背景 | 对比度 |
+|---|---|---|---:|
+| 深色，修正前 | `#0091FF` | `#2C2C2E` | 4.31∶1 |
+| 深色，修正后 | `#FFFFFF` | `#2C2C2E` | 13.94∶1 |
+| 浅色，辅助功能大字号 | `#000000` | `#FFFFFF` | 21∶1 |
+
+### 修正后的界面
+
+<p align="center">
+  <a href="./images/apple-iphone-home.png"><img src="./images/apple-iphone-home.png" width="25%" alt="iPhone 浅色首页，第二份周榜的标题完整显示在场景按钮上方"></a>
+  <a href="./images/apple-iphone-scenes-dark.png"><img src="./images/apple-iphone-scenes-dark.png" width="25%" alt="深色场景面板，白色正文和独立的选中标记"></a>
+  <a href="./images/apple-ipad-home-dark.png"><img src="./images/apple-ipad-home-dark.png" width="41%" alt="iPad 深色首页，上方为续读卡，下方两份周榜并排显示"></a>
+</p>
+
+以上是[构建 `ba50b49`](https://github.com/gwx90/ReVenera-Android/actions/runs/52949777972)导出的模拟器原图，点击可放大。Xcode 26.6 构建的 iPhone 17 Pro 和 iPad Pro 13 英寸（M5）在 26.5 上各通过 4 项界面测试，两个平台共复查 22 张截图。用同一方法复测 iPhone 上的场景选项，浅色和深色结果与 iPad 一致。
+
+本轮覆盖了正常字号和辅助功能大字号、深色、空数据、授权拒绝、组件回退、两个源的同 ID 详情、续读位置和后台返回。实底、高对比度和减弱动态效果通过调试开关触发。加载、资源损坏和操作失败按代码路径复查。截图无法验证触觉、VoiceOver 的实际朗读和玻璃动态效果。
+
 ## 复查方法
 
 在仓库根目录运行 `apple/verify.sh`。[布局测试](../apple/Tests/Layout/main.swift)检查 280 至 1600 pt 的每个整数宽度和两类字号，验证分栏、网格下限和对比度。浅色参考底为 `#FFFFFF`、`#F2F2F7`，深色参考底为 `#000000`、`#1C1C1E`、`#2C2C2E`。五种实底与相应自定义文字色组合的最低对比度为 6.91∶1。该结果仅覆盖固定实底，玻璃背景、系统文字和插画需单独复查。
