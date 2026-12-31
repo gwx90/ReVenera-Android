@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -1133,6 +1134,55 @@ class BrowseNavHostTest {
         application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
     )
     fun customizeHomeFromAppearancePaneSwitchesTabs() = checkCustomizeHome(wide = true)
+
+    @Test
+    @Config(
+        sdk = [34], qualifiers = "w412dp-h900dp",
+        application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
+    )
+    fun manageHomeModulesFromSettings() = checkHomeModules(wide = false)
+
+    @Test
+    @Config(
+        sdk = [34], qualifiers = "w1024dp-h900dp",
+        application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
+    )
+    fun manageHomeModulesFromSettingsPane() = checkHomeModules(wide = true)
+
+    private fun checkHomeModules(wide: Boolean) = withHomeShell { nav ->
+        fun openModules() {
+            tapAndSettle(node("设置", rail = wide))
+            tapAndSettle(node("模块"))
+            if (wide) assertTrue(nav.currentBackStackEntry!!.destination.hasRoute<SettingsRoute>())
+            else assertEquals(SettingsSectionRoute("modules"), nav.currentBackStackEntry!!.toRoute<SettingsSectionRoute>())
+        }
+        fun toggle(label: String, enabled: Boolean) = awaitFrame(label) {
+            measureAndLayoutForTest()
+            semanticsOwner.getAllSemanticsNodes(true).singleOrNull {
+                it.hasLabel(label) && it.config.getOrNull(SemanticsProperties.ToggleableState) ==
+                    (if (enabled) ToggleableState.On else ToggleableState.Off) && SemanticsProperties.Disabled !in it.config
+            }
+        }
+        val labels = listOf("每日推荐", "快捷入口", "继续阅读")
+        openModules()
+        for (label in labels) {
+            tapAndSettle(toggle(label, true))
+            toggle(label, false)
+        }
+        nav.popBackStack<MainTabRoute>(inclusive = false)
+        frames(60)
+        assertFalse(semanticsOwner.getAllSemanticsNodes(true).any { it.hasLabel("本地") })
+        openModules()
+        labels.forEach { toggle(it, false) }
+        tapAndSettle(toggle("快捷入口", false))
+        toggle("快捷入口", true)
+        tapAndSettle(node("自定义首页"))
+        assertTrue(nav.currentBackStackEntry!!.destination.hasRoute<MainTabRoute>())
+        node("添加模块")
+        node("隐藏快捷入口")
+        tapAndSettle(node("完成"))
+        node("本地")
+    }
 
     private fun checkCustomizeHome(wide: Boolean) {
         val delivered = mutableListOf<Long>()

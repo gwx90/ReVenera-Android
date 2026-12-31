@@ -109,7 +109,7 @@ class SettingsPlatformTest {
     }
     private val vm = SettingsViewModel(app, store, implicit, db, Lazy { error("sources") }, Lazy { error("disk") },
         WebDavStartup(app, store, implicit, Lazy { db }, Lazy { error("sources") }, Lazy { error("dispatcher") }),
-        platform, ReaderConfigResolver(), SavedStateHandle())
+        platform, ReaderConfigResolver(), SavedStateHandle(), Lazy { error("home modules") })
 
     @After fun close() = runBlocking {
         vm.viewModelScope.cancel()
@@ -495,7 +495,7 @@ class SettingsPlatformTest {
                 assertTrue(item.config[SemanticsActions.OnClick].action!!.invoke())
             }
             main.idleFor(Duration.ofMillis(96))
-            assertEquals(8, badges().distinct().size)
+            assertEquals(9, badges().distinct().size)
             click("外观")
             assertEquals(listOf("appearance"), opened)
             assertEquals(listOf("settings.appearance.badge"), badges())
@@ -503,7 +503,7 @@ class SettingsPlatformTest {
             width = 720.dp
             nodes()
             assertEquals(1, pops)
-            assertEquals(8, badges().size)
+            assertEquals(9, badges().size)
             assertEquals("appearance", vm.selectedSectionId.value)
             assertCustomizeHomeAction(nodes(true)) { customizations }
             assertEquals(2, customizations)

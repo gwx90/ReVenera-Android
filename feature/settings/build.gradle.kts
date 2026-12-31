@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":core:jsengine"))
     implementation(project(":core:image"))
     implementation(project(":feature:details"))
+    implementation(project(":feature:home"))
     implementation(project(":core:storage"))
     implementation(project(":core:network"))
 

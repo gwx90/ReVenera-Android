@@ -31,6 +31,7 @@ internal enum class Section(val id: String, val title: String, val hint: String,
     APPEARANCE("appearance", "外观", "主题、动态取色与触感",
         "theme_mode" to "颜色模式", "color" to "主题色", "manualColor" to "手动主题色",
         "floatingBar" to "悬浮底栏", "floatingBarSearch" to "在悬浮栏显示搜索", "hapticFeedback" to "触感反馈"),
+    MODULES("modules", "模块", "启用首页模块与调整顺序"),
     FAVORITES("favorites", "本地收藏", "收藏夹、阅读顺序与追更",
         "localFavoritesFirst" to "优先本地收藏", "autoCloseFavoritePanel" to "收藏后自动关闭面板",
         "newFavoriteAddTo" to "新收藏位置", "moveFavoriteAfterRead" to "阅读后移动到",
@@ -55,7 +56,7 @@ internal enum class Section(val id: String, val title: String, val hint: String,
 }
 
 internal val sectionGroups = listOf(
-    listOf(Section.DISCOVER, Section.READER, Section.APPEARANCE, Section.FAVORITES),
+    listOf(Section.DISCOVER, Section.READER, Section.APPEARANCE, Section.MODULES, Section.FAVORITES),
     listOf(Section.APP, Section.NETWORK),
     listOf(Section.ABOUT, Section.DEBUG),
 )

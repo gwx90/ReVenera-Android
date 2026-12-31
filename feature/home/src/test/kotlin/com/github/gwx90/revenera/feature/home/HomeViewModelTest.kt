@@ -59,6 +59,7 @@ import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
 import com.github.gwx90.revenera.core.model.ThemeMode
 import com.github.gwx90.revenera.feature.home.ui.DailyRecommendations
+import com.github.gwx90.revenera.feature.home.ui.HomeModuleSettings
 import com.github.gwx90.revenera.feature.home.ui.EditPhase
 import com.github.gwx90.revenera.feature.home.ui.HomeDataStreams
 import com.github.gwx90.revenera.feature.home.ui.HomeSourceSelection
@@ -564,6 +565,45 @@ class HomeViewModelTest {
         editor.edit { it.restoreDefaults() }
         editor.discard()
         assertEquals(saved, environment.implicit.homeLayout.first())
+    }
+
+    @Test fun moduleSettingsKeepMissingSlotsAndShowRegisteredModulesEvenWithoutContent() = runBlocking {
+        val base = HomeLayoutConfig.DEFAULT_B
+        val extra = TestStatusModule()
+        val saved = base.copy(orderedIds = listOf("missing.slot") + base.orderedIds.reversed(),
+            hiddenIds = setOf("missing.slot", HomeLayoutConfig.MODULE_CONTINUE), isCustomized = true)
+        environment.implicit.saveHomeLayout(base, saved)
+        openHome(extra = extra)
+        val settings = HomeModuleSettings(viewModel.registry, environment.implicit)
+        val initial = settings.options.first()
+        assertEquals(base.orderedIds.reversed() + extra.descriptor.id, initial.map { it.id })
+        assertEquals(listOf(false, true, true, false), initial.map { it.enabled })
+        settings.setEnabled(HomeLayoutConfig.MODULE_CONTINUE, true)
+        settings.setEnabled(extra.descriptor.id, true)
+        val next = environment.implicit.homeLayout.first()
+        assertEquals(saved.orderedIds + extra.descriptor.id, next.orderedIds)
+        assertEquals(setOf("missing.slot"), next.hiddenIds)
+        awaitUntil { viewModel.layout.state.value.saved == next }
+        viewModel.layout.begin()
+        assertEquals(initial.map { it.id }, viewModel.layout.state.value.draft!!.visibleIds)
+    }
+
+    @Test fun moduleSettingsCannotOverwriteConcurrentEditsOrFutureLayouts() = runBlocking {
+        openHome()
+        val base = HomeLayoutConfig.DEFAULT_B
+        val remote = base.copy(orderedIds = base.orderedIds.reversed(), isCustomized = true)
+        val settings = HomeModuleSettings(viewModel.registry, interceptWrites {
+            environment.implicit.saveHomeLayout(base, remote)
+        })
+        val id = HomeLayoutConfig.MODULE_DAILY
+        assertTrue(runCatching { settings.setEnabled(id, false) }.exceptionOrNull() is IllegalStateException)
+        assertEquals(remote, environment.implicit.homeLayout.first())
+        val key = stringPreferencesKey("homeLayout")
+        val future = """{"schemaVersion":2,"modules":[]}"""
+        environment.implicitData.edit { it[key] = future }
+        val fresh = HomeModuleSettings(viewModel.registry, environment.implicit)
+        assertTrue(runCatching { fresh.setEnabled(id, false) }.exceptionOrNull() is IllegalStateException)
+        assertEquals(future, environment.implicitData.data.first()[key])
     }
 
     @Test fun conflictingLayoutRequiresExplicitRebaseOrReloadBeforeRetry() = runBlocking {

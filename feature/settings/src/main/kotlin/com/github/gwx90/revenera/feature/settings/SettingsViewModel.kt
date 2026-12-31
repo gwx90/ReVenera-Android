@@ -14,6 +14,7 @@ import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.ThemeColorKey
 import com.github.gwx90.revenera.core.storage.*
 import com.github.gwx90.revenera.feature.details.data.exploreEntries
+import com.github.gwx90.revenera.feature.home.ui.HomeModuleSettings
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -42,6 +43,7 @@ internal class SettingsViewModel @Inject constructor(
     val platform: SettingsPlatform,
     val reader: ReaderConfigResolver,
     savedState: SavedStateHandle,
+    private val homeModules: Lazy<HomeModuleSettings>,
 ) : ViewModel() {
     val selectedSectionId = savedState.getMutableStateFlow<String?>("settings.section", null)
     private val started = SharingStarted.WhileSubscribed(5000)
@@ -73,6 +75,24 @@ internal class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             val actual = context.actualLanguage()
             store.update { it.copy(language = actual, checkUpdateOnStart = !skipUpdates && it.checkUpdateOnStart) }
+        }
+    }
+
+    val moduleOptions by lazy {
+        homeModules.get().options.map { Result.success(it) }.catch { emit(Result.failure(it)) }
+    }
+
+    fun setModuleEnabled(id: String, enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                homeModules.get().setEnabled(id, enabled)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (rejected: IllegalStateException) {
+                message.value = rejected.message ?: "首页布局已更改，请重试"
+            } catch (_: Exception) {
+                message.value = "保存首页布局失败，请重试"
+            }
         }
     }
 

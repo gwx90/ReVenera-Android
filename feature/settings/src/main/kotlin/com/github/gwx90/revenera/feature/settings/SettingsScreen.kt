@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -209,6 +210,7 @@ private fun SectionBadge(section: Section, shared: Boolean) {
         Section.DISCOVER -> ThemeColorKey.BLUE to Icons.Default.Search
         Section.READER -> ThemeColorKey.GREEN to Icons.AutoMirrored.Filled.List
         Section.APPEARANCE -> ThemeColorKey.PURPLE to Icons.Default.Create
+        Section.MODULES -> ThemeColorKey.GREEN to Icons.Default.Home
         Section.FAVORITES -> ThemeColorKey.PINK to Icons.Default.Favorite
         Section.APP -> ThemeColorKey.ORANGE to Icons.Default.Settings
         Section.NETWORK -> ThemeColorKey.CYAN to Icons.Default.Share
@@ -287,6 +289,7 @@ private fun DetailPanel(
                         source = picked?.source ?: if (picked == null) null else ""
                     }
                     Section.DISCOVER -> OptionRow("管理漫画源", action = openSources)
+                    Section.MODULES -> ModuleOptions(vm, onCustomizeHome)
                     Section.APP -> BackupOptions(vm)
                     Section.ABOUT -> {
                         OptionRow("ReVenera", "${vm.platform.versionName} (${vm.platform.versionCode}) · ${if (vm.platform.edition == "foss") "FOSS 开源版" else "FCM 版"}", 0, 2)
@@ -414,6 +417,31 @@ private fun summary(key: String, value: JsonElement, sources: SourceOptions): St
         }
     }
     else -> value.jsonPrimitive.content.let { options[key]?.get(it) ?: sources.names[it] ?: it }
+}
+
+@Composable
+private fun ModuleOptions(vm: SettingsViewModel, onCustomizeHome: () -> Unit) {
+    var retry by remember { mutableIntStateOf(0) }
+    Text("在首页显示", Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp),
+        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmallEmphasized)
+    key(retry) {
+        val result by vm.moduleOptions.collectAsStateWithLifecycle(initialValue = null)
+        val options = result?.getOrNull()
+        when {
+            result == null -> ReVeneraWavyProgressIndicator(Modifier.fillMaxWidth())
+            options == null -> OptionRow("首页布局读取失败", "点按重试") { retry++ }
+            options.isEmpty() -> OptionRow("暂无可用模块")
+            else -> options.forEachIndexed { index, option ->
+                key(option.id) {
+                    ToggleRow(stringResource(option.nameRes), option.enabled, index = index, count = options.size) {
+                        vm.setModuleEnabled(option.id, it)
+                    }
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    OptionRow("自定义首页", "拖动排序或恢复默认布局", action = onCustomizeHome)
 }
 
 @Composable

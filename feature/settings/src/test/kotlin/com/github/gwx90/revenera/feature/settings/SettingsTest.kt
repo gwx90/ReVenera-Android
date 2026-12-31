@@ -50,7 +50,8 @@ class SettingsTest {
 
     @Test fun everySettingHasExactlyOneHomeAndTheEditorKeepsWireTypes() {
         val fields = Section.entries.flatMap { it.fields.keys }
-        assertEquals(8, Section.entries.size)
+        assertEquals(9, Section.entries.size)
+        assertTrue(Section.fromId("modules")!!.fields.isEmpty())
         assertEquals(70, fields.size)
         assertEquals(AppSettingsKeys.ALL.toSet(), fields.toSet())
         assertTrue(setOf("homeLayout", "disabledComicSources").intersect(syncChoices.keys).isEmpty())
@@ -66,9 +67,9 @@ class SettingsTest {
     }
 
     @Test fun sectionKeysAndGroupsAreStableAcrossLocalizationAndLayout() {
-        val ids = listOf("discover", "reader", "appearance", "favorites", "app", "network", "about", "debug")
+        val ids = listOf("discover", "reader", "appearance", "modules", "favorites", "app", "network", "about", "debug")
         assertEquals(ids, sectionGroups.flatten().map { it.id })
-        assertEquals(listOf(4, 2, 2), sectionGroups.map { it.size })
+        assertEquals(listOf(5, 2, 2), sectionGroups.map { it.size })
         assertEquals(ids.map { "settings.$it" }, Section.entries.map { it.sharedKey })
         assertEquals(null, Section.fromId("unknown"))
         for (section in Section.entries) assertEquals(section, Section.fromId(section.id))
