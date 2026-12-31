@@ -103,6 +103,7 @@ internal sealed partial class ReaderWindow
     {
         try
         {
+            Review.Log("Navigation view loaded");
             AppWindow.Resize(new(1120, 860));
             await Capture("Empty");
             Require(library.Books.Length == 0, "No sample titles");

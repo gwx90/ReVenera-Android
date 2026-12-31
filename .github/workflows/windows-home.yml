@@ -5,6 +5,7 @@ on:
     branches: [main, desktop-navigation]
     paths:
       - 'windows/**'
+      - 'docs/images/logo.png'
       - 'ReVenera-Core/**'
       - 'protocol/home/v1/**'
       - 'apple/prepare_samples.py'

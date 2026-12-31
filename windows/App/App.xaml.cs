@@ -6,7 +6,18 @@ public partial class App : Application
 {
     private Window? window;
 
-    public App() => InitializeComponent();
+    public App()
+    {
+#if DEBUG
+        if (Review.Enabled)
+        {
+            Review.Log("Starting WinUI");
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => Review.Log(e.ExceptionObject.ToString()!);
+            UnhandledException += (_, e) => Review.Fail(e.Exception);
+        }
+#endif
+        InitializeComponent();
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -15,8 +26,8 @@ public partial class App : Application
 #if DEBUG
         if (Review.Enabled)
         {
+            Review.Log("Creating reader window");
             directory = Review.Temp;
-            UnhandledException += (_, e) => Review.Fail(e.Exception);
         }
 #endif
         try

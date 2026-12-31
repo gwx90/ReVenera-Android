@@ -9,6 +9,8 @@ $rid = "win-" + $Platform.ToLowerInvariant()
 $report = Join-Path $PWD "out\Review"
 New-Item -ItemType Directory -Force $report | Out-Null
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+# The repository's 256x256 PNG is a valid ICO payload. Preserve its original bytes.
+python -c "import pathlib,struct; data=pathlib.Path('../docs/images/logo.png').read_bytes(); pathlib.Path('out/ReVenera.ico').write_bytes(struct.pack('<HHHBBBBHHII',0,1,1,0,0,0,0,1,32,len(data),22)+data)"
 rustc -vV
 dotnet --version
 cargo test --locked --manifest-path native/Cargo.toml
@@ -28,14 +30,20 @@ function Publish-Reader([string]$Configuration) {
 if ($Review) {
     Publish-Reader "Debug"
     $env:REVENERA_REVIEW = $report
-    $process = Start-Process out\Debug\ReVenera.exe -ArgumentList "--review" -PassThru
+    $started = Get-Date
+    $process = Start-Process "$PWD\out\Debug\ReVenera.exe" -WorkingDirectory "$PWD\out\Debug" -ArgumentList "--review" -PassThru
     if (!$process.WaitForExit(90000)) {
         $process.Kill()
         throw "Windows UI review timed out"
     }
-    $log = Get-Content "$report\Review.txt"
+    "WinUI process exit $($process.ExitCode)"
+    $log = Get-Content "$report\Review.txt" -ErrorAction SilentlyContinue
     $log
     if ($process.ExitCode -ne 0 -or $log -notcontains "PASS Windows") {
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started} -MaxEvents 25 -ErrorAction SilentlyContinue |
+                Where-Object Message -Match 'ReVenera.exe' | ForEach-Object { $_.Message }
+        }
         throw "WinUI review failed ($($process.ExitCode))"
     }
 }
