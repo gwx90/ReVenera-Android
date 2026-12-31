@@ -2,6 +2,8 @@ import SwiftUI
 
 struct HomeView: View {
     @Binding var session: HomeSession
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @State private var choosing = false
     @State private var failed = false
 
@@ -28,6 +30,17 @@ struct HomeView: View {
             .background(ReadingColors.page)
             .navigationTitle("ReVenera")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if supportsMultipleWindows {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { openWindow(id: "home") } label: {
+                            Label("新建窗口", systemImage: "plus.rectangle.on.rectangle")
+                        }
+                        .keyboardShortcut("n")
+                        .accessibilityIdentifier("new-home-window")
+                    }
+                }
+            }
             .navigationDestination(isPresented: Binding(
                 get: { session.destination != nil },
                 set: { if !$0 { session.close() } }
@@ -63,6 +76,7 @@ private struct SceneControl: View {
 
     var body: some View {
         control
+            .keyboardShortcut("l", modifiers: [.command, .shift])
             .accessibilityLabel("切换场景")
             .accessibilityValue(Text(scenario?.label ?? ""))
             .accessibilityIdentifier("scene-picker")

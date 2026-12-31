@@ -8,6 +8,7 @@ fi
 python3 -B -m unittest discover -s Tests
 python3 -B prepare_samples.py
 swiftc -frontend -parse App/*.swift Tests/UI/*.swift
+swiftc -frontend -parse -target arm64-apple-ios16.0-simulator -D C2_SIMULATOR_INPUT App/*.swift Tests/UI/*.swift
 swiftc -frontend -parse -D DEBUG -target arm64-apple-macosx14.0 macOS/App/*.swift
 swiftc -swift-version 5 -warnings-as-errors Shared/ReadingLayout.swift Tests/Layout/main.swift -o build/Layout
 build/Layout

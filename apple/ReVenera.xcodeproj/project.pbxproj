@@ -20,6 +20,7 @@
 		A00000000000000000000020 /* Assets.xcassets in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000D /* Assets.xcassets */; };
 		A00000000000000000000023 /* ReVeneraCore.xcframework in Embed Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A00000000000000000000025 /* HomeUITests.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000008 /* HomeUITests.swift */; };
+		C00000000000000000000025 /* SimulatorInputTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = C00000000000000000000008 /* SimulatorInputTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -57,6 +58,7 @@
 		B00000000000000000000006 /* ReadingLayout.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadingLayout.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
+		C00000000000000000000008 /* SimulatorInputTests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SimulatorInputTests.swift"; sourceTree = "<group>"; };
 		A00000000000000000000009 /* Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 		A0000000000000000000000A /* ReVeneraCore.xcframework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ReVeneraCore.xcframework; path = "../ReVenera-Core/target/apple/ReVeneraCore.xcframework"; sourceTree = "<group>"; };
 		A0000000000000000000000C /* HomeSamples */ = { isa = PBXFileReference; lastKnownFileType = folder; name = HomeSamples; path = "build/HomeSamples"; sourceTree = "<group>"; };
@@ -111,6 +113,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000008 /* HomeUITests.swift */,
+				C00000000000000000000008 /* SimulatorInputTests.swift */,
 			);
 			path = "Tests/UI";
 			sourceTree = "<group>";
@@ -251,6 +254,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00000000000000000000025 /* HomeUITests.swift in Sources */,
+				C00000000000000000000025 /* SimulatorInputTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

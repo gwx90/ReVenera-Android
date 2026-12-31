@@ -27,6 +27,10 @@ struct ShelfPanels: View {
                         HomePanel(panel: panel, layout: layout, paired: row.count == 2) { book in
                             open(panel, book)
                         }
+                        #if os(iOS)
+                        // Read each chart's heading and entries together, even in a two-column row.
+                        .accessibilityElement(children: .contain)
+                        #endif
                         .frame(width: layout.panelWidth(paired: row.count == 2), alignment: .leading)
                     }
                 }
@@ -123,6 +127,9 @@ struct HomePanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        #if os(iOS)
+        .keyboardShortcut(book.progress == nil ? nil : KeyboardShortcut("r", modifiers: [.command, .shift]))
+        #endif
         .accessibilityLabel(Text(book.spokenLabel))
         .accessibilityHint(book.progress == nil ? "打开作品详情" : "继续阅读")
         .accessibilityIdentifier("book.\(panel.id).\(book.sourceKey).\(book.comicId)")

@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct ReVeneraApp: App {
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "home") {
             HomeWindow()
                 #if DEBUG
                 .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-reviewDark") ? .dark : nil)
