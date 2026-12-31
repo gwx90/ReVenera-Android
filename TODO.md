@@ -116,6 +116,7 @@
   - [x] [iPad 分屏](./docs/images/apple-ipad-split.png)与[独立窗口](./docs/images/apple-ipad-windows.png)。用 ⌘N 打开新窗口，通过系统平铺和拖动检查两榜重排。两个窗口分别保留 A 源第 12 话第 38 页和 B 源同 ID 作品的详情。
   - [x] [VoiceOver 朗读](./apple/Tests/UI/SimulatorInputTests.swift)。修正并排时两个榜单标题可能连续朗读的问题，核对普通首页 13 项和隐藏 A 榜后 8 项的顺序、来源、名次、进度和操作提示。
   - [x] [iPad 快捷键](./apple/README.md#ipad-键盘)。检查场景选择、取消、续读、返回、新窗口及 B 源详情从后台返回。
+  - [x] [合入后的常规回归](https://github.com/gwx90/ReVenera-Android/actions/runs/52974940570)。iPhone 和 iPad 在 26.5 模拟器上各通过 4 项。对比 22 张截图，除状态栏外，iPhone 画面未变，iPad 的差异仅在右上角的「新建窗口」按钮及其阴影范围内。
   - [ ] 检查 Esc 能否取消场景选择，复核开启全键盘控制后的 Tab、方向键、空格操作，确认隐藏项不参与键盘焦点移动。
   - [ ] 真机验收暂缓。恢复时按[设备验收表](./apple/README.md#设备验收)分别记录 iPhone 和 iPad 触控、动态字体、VoiceOver、外接键盘、分屏、多窗口和系统重建后的状态。
 - [x] **C3 macOS 首页原型。** [原生工程与构建说明](./apple/macOS/README.md)复用 Swift 宿主、Rust 布局、封面、书目、详情和续读组件。使用系统分栏、菜单与工具栏，macOS 26 及以上支持 Liquid Glass。
