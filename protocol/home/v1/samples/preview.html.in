@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>ReVenera · 首页模块样例</title>
+<style>
+* { box-sizing: border-box }
+:root { color: #162f32; background: #f4f5ee; font: 16px/1.5 system-ui, sans-serif }
+body { margin: auto; max-width: 1060px; padding: 32px }
+button, select { color: inherit; font: inherit; cursor: pointer; border: 0; background: none; padding: 0 }
+button:focus-visible, select:focus-visible { outline: 3px solid #d67430; outline-offset: 3px }
+header, .bar, .title, .source, .list button, .resume, .controls { display: flex; align-items: center; gap: 12px }
+header, .bar, .title { justify-content: space-between; flex-wrap: wrap }
+header { padding-bottom: 18px; border-bottom: 1px solid #ced5cf }
+.brand { font: italic 800 26px Georgia, serif; letter-spacing: -.7px }
+.brand::before { content: ""; display: inline-block; width: 19px; height: 19px; background: #dc6938;
+  transform: skew(-15deg); border-radius: 5px; box-shadow: 5px -4px #153e3f; margin-right: 13px }
+small, label, footer { color: #53686a; font-size: 14px }
+.bar { margin: 28px 0 20px }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: 28px }
+h2 { font-size: 20px }
+select { background: white; padding: 10px 14px; border: 1px solid #ced5cf; border-radius: 14px }
+main { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,365px),1fr)); gap: 18px }
+section, dialog { background: white; border: 1px solid #e0e5df; border-radius: 24px; padding: 24px; min-width: 0 }
+.wide { grid-column: 1/-1 }
+.reading { background: #153e3f; color: #fff; border: 0 }
+.reading h2 { color: #c4ded2; font-size: 15px }
+.resume { text-align: left; width: 100%; gap: 22px }
+.resume strong { font-size: 25px }
+.resume .action { margin-left: auto; background: #e0f2b5; color: #162f32; font-weight: 600; border-radius: 24px; padding: 10px 18px }
+.progress { width: 100%; display: block; margin-top: 10px; accent-color: #d2efa9; height: 7px }
+.source { flex-wrap: wrap; gap: 8px }
+.source b { font-size: 13px; color: #245b51; background: #d9efe5; border-radius: 8px; padding: 4px 8px }
+.title { margin-bottom: 14px }
+[data-query], .close { color: #38645e; font-size: 14px; padding: 8px 4px; text-decoration: underline; text-underline-offset: 4px }
+.list button, .grid button { position: relative; text-align: left; width: 100%; padding: 10px; border-radius: 14px }
+.list button + button { border-top: 1px solid #edf0eb }
+.list button::after { content: "›"; margin-left: auto; color: #718b84; font-size: 23px }
+button:hover { background: #eaf2e9 }
+.resume:hover { background: transparent }
+.resume:hover .action { background: white }
+.rank { color: #b5491b; font: italic bold 18px Georgia, serif }
+.grid { display: grid; grid-template-columns: repeat(2,1fr); gap: 6px }
+.grid .rank { position: absolute; left: 18px; top: 18px; z-index: 1; padding: 4px 7px; border-radius: 8px; background: #fff7dd }
+.cover { display: block; position: relative; flex: none; width: 51px; aspect-ratio: 4/5; border-radius: 9px; overflow: hidden;
+  background: radial-gradient(circle at 68% 34%, #fff2c0 0 14%, transparent 15%), linear-gradient(#ea8461, #ffd47d) }
+.cover::after, .cover::before { content: ""; position: absolute; inset: 22% -8% -3%; background: #265660;
+  clip-path: polygon(0 53%, 32% 18%, 49% 44%, 64% 29%, 100% 69%, 100% 100%, 0 100%) }
+.cover::before { transform: scaleX(-1) translateY(-12%); opacity: .5 }
+.cover[data-book="source_a:57"] { background: repeating-radial-gradient(ellipse at 35% 48%,#ffe5af 0 2%,#183d50 3% 9%,#468a94 10% 14%) }
+.cover[data-book="source_a:31"] { background: linear-gradient(#a2b9d9,#f2cbbe 65%,#516181 66%) }
+.cover[data-book="source_a:31"]::before { background: #272e52; clip-path: polygon(0 100%,0 60%,26% 60%,30% 16%,42% 16%,47% 62%,100% 82%,100% 100%) }
+.cover[data-book="source_a:90"] { background: linear-gradient(145deg,#343064 32%,#ee7466 77%) }
+.cover[data-book="source_b:42"] { background: radial-gradient(circle at 30% 38%,#ffedc5 0 10%,transparent 11%),linear-gradient(#74bcab,#b9e8cc) }
+.cover[data-book="source_b:18"] { background: repeating-linear-gradient(113deg,#afb4d8 0 1px,transparent 2px 12px),linear-gradient(#353663,#beabc9) }
+.cover[data-book="source_b:66"] { background: radial-gradient(circle,#fecf80 0 8%,#fff0bd 9% 15%,transparent 16%) 0 0/38px 38px,#df8068 }
+.cover[data-book="source_b:11"] { background: radial-gradient(circle at 60% 25%,#fff6c0 0 13%,transparent 14%),linear-gradient(#76aeda,#f8cb9b) }
+.cover[data-book="source_b:11"]::after { background: #8f4c3c; clip-path: polygon(0 76%,34% 20%,66% 20%,100% 76%,89% 76%,89% 100%,0 100%) }
+.resume .cover { width: 84px }
+.grid .cover { width: 100%; aspect-ratio: 1.75; margin-bottom: 8px }
+.empty { padding: 24px 0 }
+footer { padding: 18px 2px }
+dialog { color: inherit; width: min(90vw,460px); box-shadow: 0 6px 40px #13292928 }
+dialog::backdrop { background: #09232678 }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f4f5ef; padding: 15px; border-radius: 12px; font-size: 14px }
+@media(max-width:600px) {
+  body { padding: 16px }
+  section { padding: 16px }
+  .bar { margin: 18px 0 }
+  .resume { display: grid; grid-template-columns: auto 1fr; gap: 12px }
+  .resume .cover { grid-row: span 2; width: 68px }
+  .resume .action { margin: 0; text-align: center; padding: 7px 10px }
+}
+</style>
+<header><div class="brand">ReVenera</div><small>首页模块样例 · 离线</small></header>
+<div class="bar">
+  <h1>我的首页</h1>
+  <div class="controls"><label for="case">场景</label><select id="case"></select></div>
+</div>
+<main aria-live="polite"></main>
+<footer>点按作品查看宿主请求。样例使用固定数据，不访问漫画源，也不写入阅读记录。</footer>
+<dialog aria-labelledby="action">
+  <form method="dialog" class="title"><h2 id="action"></h2><button class="close">关闭</button></form>
+  <p id="target"></p><pre id="request"></pre>
+</dialog>
+<script type="application/json" id="samples">__SAMPLES__</script>
+<script>
+const samples = JSON.parse(document.querySelector('#samples').textContent)
+const picker = document.querySelector('#case')
+const main = document.querySelector('main')
+const source = key => key === 'source_a' ? 'A 源' : 'B 源'
+const messages = {denied:'未授权，无法读取数据', 'no-week':'该漫画源没有周榜', 'missing-source':'找不到该漫画源',
+  'future-layout':'布局版本过高，已保留原有布局。', 'future-manifest':'周榜模块版本过高，无法加载。'}
+function add(parent, tag, text = '', style = '') {
+  const node = document.createElement(tag)
+  node.className = style
+  node.textContent = text
+  parent.append(node)
+  return node
+}
+function dispatch(command, title) {
+  const resume = command.action === 'resume'
+  const query = command.action === 'query-ranking'
+  document.querySelector('#action').textContent = resume ? '继续阅读' : query ? '查询周榜' : '打开详情'
+  document.querySelector('#target').textContent = source(command.sourceKey) + ' · ' + title +
+    (resume ? ' · 第 ' + command.episode + ' 话 · 第 ' + command.page + ' 页' : '')
+  document.querySelector('#request').textContent = JSON.stringify(command, null, 2)
+  document.querySelector('dialog').showModal()
+}
+function render() {
+  const {panels} = samples.find(c => c.id === picker.value)
+  main.replaceChildren()
+  for (const [id, panel] of Object.entries(panels)) {
+    const recent = panel.component === 'ContinueReading'
+    const section = add(main, 'section', '', recent ? 'wide reading' : id === 'host' ? 'wide' : '')
+    section.dataset.id = id
+    const bar = add(section, 'div', '', 'title')
+    const heading = add(bar, 'div', '', 'source')
+    add(heading, 'h2', recent ? '继续阅读' : id === 'host' ? '首页布局' : '本周热门')
+    if (panel.sourceKey) add(heading, 'b', source(panel.sourceKey))
+    if (panel.query) {
+      const query = add(bar, 'button', '查看查询')
+      query.dataset.query = ''
+      query.onclick = () => dispatch(panel.query, '本周热门')
+    }
+    if (!panel.items.length) {
+      add(section, 'p', messages[panel.error] || (recent ? '暂无阅读记录' : '本周暂无作品'), 'empty')
+      continue
+    }
+    const books = add(section, 'div', '', recent ? '' : panel.component === 'ComicGrid' ? 'grid' : 'list')
+    panel.items.forEach((book, index) => {
+      const button = add(books, 'button', '', recent ? 'resume' : '')
+      const cmd = panel.commands[index]
+      button.dataset.action = cmd.action
+      button.onclick = () => dispatch(cmd, book.title)
+      if (panel.component === 'RankedList' || panel.component === 'ComicGrid') add(button, 'span', book.rank, 'rank')
+      add(button, 'span', '', 'cover').dataset.book = book.sourceKey + ':' + book.comicId
+      const info = add(button, 'span')
+      add(info, 'strong', book.title)
+      if (recent) {
+        const progress = book.progress
+        add(info, 'span', '第 ' + progress.episode + ' 话 · 第 ' + progress.page + ' 页').style.display = 'block'
+        const meter = add(info, 'progress', '', 'progress')
+        meter.max = progress.maxPage
+        meter.value = progress.page
+        meter.setAttribute('aria-label', '本话阅读进度')
+        add(button, 'span', '继续阅读 →', 'action')
+      }
+    })
+  }
+}
+for (const sample of samples) add(picker, 'option', sample.label).value = sample.id
+picker.onchange = render
+render()
+</script>
+</html>

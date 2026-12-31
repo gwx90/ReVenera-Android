@@ -1,0 +1,98 @@
+[
+  {
+    "id": "home", "label": "续读和双源周榜",
+    "expect": {
+      "local.read": {
+        "component": "ContinueReading", "state": "ready",
+        "commands": [{"action": "resume", "sourceKey": "source_a", "comicId": "42",
+                      "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}]
+      },
+      "local.weekly_a": {
+        "component": "RankedList", "state": "ready",
+        "query": {"action": "query-ranking", "sourceKey": "source_a", "filters": {"period": ["week"], "category": ["冒险"]},
+                  "sort": {"key": "rank", "direction": "asc"}}
+      },
+      "local.weekly_b": {
+        "component": "ComicGrid", "state": "ready",
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]},
+                  "sort": {"key": "rank", "direction": "asc"}}
+      }
+    }
+  },
+  {
+    "id": "same-id", "label": "同 ID 不同源",
+    "sources": {
+      "source_a": {"week": [{"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1}]},
+      "source_b": {"week": [{"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1}]}
+    },
+    "expect": {
+      "local.weekly_a": {"commands": [{"action": "open-details", "sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null}]},
+      "local.weekly_b": {"commands": [{"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null}]}
+    }
+  },
+  {
+    "id": "swap-views", "label": "切换视图",
+    "instances": {"local.weekly_a": {"componentId": "community.weekly.grid"},
+                  "local.weekly_b": {"componentId": "community.weekly.list"}},
+    "expect": {"local.weekly_a": {"component": "ComicGrid", "sourceKey": "source_a"},
+               "local.weekly_b": {"component": "RankedList", "sourceKey": "source_b"}}
+  },
+  {
+    "id": "change-source", "label": "换源待授权",
+    "instances": {"local.weekly_a": {"sourceKey": "source_b"}},
+    "expect": {"local.weekly_a": {"sourceKey": "source_b", "error": "denied", "query": null},
+               "local.weekly_b": {"component": "ComicGrid", "state": "ready"}}
+  },
+  {
+    "id": "grant-source", "label": "换源后授权",
+    "instances": {"local.weekly_a": {"sourceKey": "source_b"}},
+    "grant": [{"pluginId": "community.weekly", "version": "1.2.0", "instanceId": "local.weekly_a",
+               "providerId": "community.weekly.ranking", "name": "ranking.query", "sourceKey": "source_b"}],
+    "expect": {"local.weekly_a": {"component": "RankedList", "state": "ready", "sourceKey": "source_b"},
+               "local.weekly_b": {"component": "ComicGrid", "state": "ready", "sourceKey": "source_b"}}
+  },
+  {
+    "id": "hide-one", "label": "隐藏 A 源",
+    "instances": {"local.weekly_a": {"hidden": true}},
+    "expect": {"local.weekly_a": null, "local.weekly_b": {"component": "ComicGrid", "state": "ready"}}
+  },
+  {
+    "id": "empty", "label": "空数据",
+    "history": [], "sources": {"source_a": {"week": []}},
+    "expect": {"local.read": {"state": "empty", "commands": []}, "local.weekly_a": {"state": "empty", "commands": []},
+               "local.weekly_b": {"state": "ready"}}
+  },
+  {
+    "id": "missing-source", "label": "缺少漫画源",
+    "sources": {"source_a": null},
+    "expect": {"local.weekly_a": {"error": "missing-source", "query": null}, "local.weekly_b": {"state": "ready"}}
+  },
+  {
+    "id": "no-week", "label": "无周榜",
+    "sources": {"source_a": {"day": [{"sourceKey": "source_a", "comicId": "77", "title": "仅限日榜", "rank": 1}]}},
+    "expect": {"local.weekly_a": {"error": "no-week", "query": null}, "local.weekly_b": {"state": "ready"}}
+  },
+  {
+    "id": "unknown-view", "label": "未知组件",
+    "unsupported": ["view.comic-grid"],
+    "expect": {"local.weekly_b": {"component": "ComicList", "state": "ready"}}
+  },
+  {
+    "id": "denied", "label": "拒绝授权",
+    "deny": ["local.read", "local.weekly_a"],
+    "expect": {"local.read": {"error": "denied", "commands": []},
+               "local.weekly_a": {"error": "denied", "query": null}, "local.weekly_b": {"state": "ready"}}
+  },
+  {
+    "id": "future-layout", "label": "未来布局",
+    "layoutVersion": 3,
+    "expect": {"host": {"state": "error", "error": "future-layout", "commands": []}}
+  },
+  {
+    "id": "future-manifest", "label": "未来清单",
+    "manifestVersion": 2,
+    "expect": {"local.read": {"state": "ready"},
+               "local.weekly_a": {"state": "error", "error": "future-manifest", "commands": []},
+               "local.weekly_b": {"state": "error", "error": "future-manifest", "commands": []}}
+  }
+]

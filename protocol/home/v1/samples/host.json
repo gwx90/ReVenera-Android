@@ -1,0 +1,32 @@
+{
+  "grants": [
+    {"pluginId": "demo.home", "version": "1.0.0", "instanceId": "local.read",
+     "providerId": "demo.home.recent", "name": "history.read", "sourceKey": null},
+    {"pluginId": "community.weekly", "version": "1.2.0", "instanceId": "local.weekly_a",
+     "providerId": "community.weekly.ranking", "name": "ranking.query", "sourceKey": "source_a"},
+    {"pluginId": "community.weekly", "version": "1.2.0", "instanceId": "local.weekly_b",
+     "providerId": "community.weekly.ranking", "name": "ranking.query", "sourceKey": "source_b"}
+  ],
+  "history": [
+    {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null,
+     "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+  ],
+  "sources": {
+    "source_a": {
+      "week": [
+        {"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1},
+        {"sourceKey": "source_a", "comicId": "57", "title": "风眼", "rank": 2},
+        {"sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "rank": 3},
+        {"sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "rank": 4}
+      ]
+    },
+    "source_b": {
+      "week": [
+        {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+        {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+        {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+        {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+      ]
+    }
+  }
+}

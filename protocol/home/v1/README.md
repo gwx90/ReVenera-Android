@@ -2,7 +2,32 @@
 
 [清单示例](./examples/manifest.json)声明「本周热门」所需的宿主能力。[布局示例](./examples/layout.json)把同一个插件放到首页两次。第一份显示 A 源的列表，第二份保留 B 源的网格设置并处于隐藏状态。修改其中一份无需改动插件包。
 
-这些文件供协议开发和测试使用。Android 目前仍使用内置模块和原有布局。[TODO](../../../TODO.md) 的 P4 跟踪两份可复用样例，A1 和 A2 跟踪旧布局迁移与插件安装。
+这些文件供协议开发和测试使用。Android 的「设置 → 模块」管理已注册的首页模块。旧布局迁移与外部包安装分别见 [A1 和 A2](../../../TODO.md#a--android-首个可安装模块)。
+
+## 离线交互样例
+
+在仓库根目录运行以下命令，然后用浏览器打开 `build/home-samples.html`。页面使用固定数据，可以离线运行。切换场景后点按卡片、作品或「查看查询」，即可查看宿主返回的指令。
+
+```sh
+python3 -m pip install -r protocol/home/v1/requirements.txt
+python3 -B protocol/home/v1/samples.py --preview build/home-samples.html
+python3 -B protocol/home/v1/samples.py --case home
+python3 -B -m unittest discover -s protocol/home/v1
+```
+
+| 样例包 | 预期行为 |
+|---|---|
+| [continue-reading.rvp](./samples/continue-reading.rvp) | 点按《远行》，请求 A 源作品 `42` 的第 2 组、第 12 话、第 38 页，章节 ID 为 `ep12`。 |
+| [weekly-ranking.rvp](./samples/weekly-ranking.rvp) | [布局](./samples/layout.json)同时显示 A 源列表和 B 源网格。两份周榜的榜首 ID 都是 `42`，分别打开《远行》和《山间来信》。更换视图不影响授权，换源需要重新授权。 |
+
+### 在其他客户端重放
+
+1. 读取两个包和[本机布局](./samples/layout.json)。本阶段的 `.rvp` 是仅在根目录包含一个 UTF-8 `manifest.json` 的无压缩 ZIP。包内不含历史、漫画源、授权或脚本。这是未签名的测试格式，Android 暂不接受外部安装。
+2. 每个场景从原始布局与[模拟宿主](./samples/host.json)重新开始。历史和排行已经按源的返回顺序排列。周榜请求携带 `filters.period = ["week"]`。缺源或没有周榜时不发出查询，也不借用日榜或其他源的数据。
+3. 从 [cases.json](./samples/cases.json) 选取场景。用 `instances` 按实例 ID 覆盖指定字段，用 `history` 替换历史，用 `sources` 按源替换可用周期和数据，值为 `null` 表示缺源。`deny` 移除指定实例的授权，`grant` 添加明确列出的授权。`unsupported` 指定宿主不认识的可选能力。`layoutVersion` 和 `manifestVersion` 分别覆盖布局版本和周榜清单格式版本。
+4. 按布局顺序展示可见实例，逐项模拟点击。对照 `expect` 中列出的字段，`null` 实例表示不应展示。每个 `commands` 元素与同位置的 `items` 元素对应。清单过新只影响该包的实例，布局过新时只返回 `host` 错误。预览页展示[参考宿主](./samples.py)预先逐项验证过的指令，不执行实际导航或网络请求。
+
+可用 `--case denied` 或 `--case grant-source` 单独检查场景。修改[续读清单](./samples/continue-reading.json)或[周榜清单](./examples/manifest.json)后，运行 `python3 -B protocol/home/v1/samples.py --pack` 重建两个包。[样例测试](./test_samples.py)会比对打包结果和场景预期。
 
 ## 身份归属
 

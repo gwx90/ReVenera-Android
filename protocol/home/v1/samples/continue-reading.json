@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 1,
+  "pluginId": "demo.home",
+  "pluginVersion": "1.0.0",
+  "hostApiVersion": 1,
+  "requiredCapabilities": ["data.recent-reading", "view.continue-reading"],
+  "providers": [
+    {"providerId": "demo.home.recent", "capability": "data.recent-reading", "actions": ["resume"]}
+  ],
+  "components": [
+    {"componentId": "demo.home.card", "capability": "view.continue-reading"}
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "layoutVersion": 2,
+  "instances": [
+    {
+      "instanceId": "local.read",
+      "pluginId": "demo.home",
+      "providerId": "demo.home.recent",
+      "componentId": "demo.home.card",
+      "sourceKey": null,
+      "filters": {},
+      "sort": {"key": "lastRead", "direction": "desc"},
+      "hidden": false
+    },
+    {
+      "instanceId": "local.weekly_a",
+      "pluginId": "community.weekly",
+      "providerId": "community.weekly.ranking",
+      "componentId": "community.weekly.list",
+      "sourceKey": "source_a",
+      "filters": {"period": ["week"], "category": ["冒险"]},
+      "sort": {"key": "rank", "direction": "asc"},
+      "hidden": false
+    },
+    {
+      "instanceId": "local.weekly_b",
+      "pluginId": "community.weekly",
+      "providerId": "community.weekly.ranking",
+      "componentId": "community.weekly.grid",
+      "sourceKey": "source_b",
+      "filters": {"period": ["week"], "language": ["中文"]},
+      "sort": {"key": "rank", "direction": "asc"},
+      "hidden": false
+    }
+  ]
+}
