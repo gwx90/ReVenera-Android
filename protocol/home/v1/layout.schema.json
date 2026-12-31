@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReVenera local home instances v2 (protocol fixture)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["layoutVersion", "instances"],
+  "properties": {
+    "layoutVersion": {"const": 2},
+    "instances": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["instanceId", "pluginId", "providerId", "componentId", "sourceKey", "filters", "sort", "hidden"],
+        "properties": {
+          "instanceId": {"$ref": "#/$defs/externalId"},
+          "pluginId": {"$ref": "#/$defs/externalId"},
+          "providerId": {"$ref": "#/$defs/externalId"},
+          "componentId": {"$ref": "#/$defs/externalId"},
+          "sourceKey": {"type": ["string", "null"], "pattern": "\\S"},
+          "filters": {
+            "type": "object",
+            "propertyNames": {"pattern": "\\S"},
+            "additionalProperties": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+          },
+          "sort": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "direction"],
+            "properties": {
+              "key": {"type": "string", "pattern": "\\S"},
+              "direction": {"enum": ["asc", "desc"]}
+            }
+          },
+          "hidden": {"type": "boolean"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "externalId": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$",
+      "not": {"pattern": "^revenera\\.|[^a-z0-9_.-]"}
+    }
+  }
+}

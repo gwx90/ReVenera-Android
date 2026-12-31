@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "pluginId": "community.weekly",
+  "pluginVersion": "1.2.0",
+  "hostApiVersion": 1,
+  "requiredCapabilities": ["data.source-ranking", "view.ranked-list"],
+  "optionalCapabilities": ["view.comic-grid"],
+  "providers": [
+    {"providerId": "community.weekly.ranking", "capability": "data.source-ranking"}
+  ],
+  "components": [
+    {"componentId": "community.weekly.list", "capability": "view.ranked-list"},
+    {"componentId": "community.weekly.grid", "capability": "view.comic-grid"}
+  ]
+}
