@@ -38,7 +38,9 @@ def compile_module(binary, stem, archive, *, flags=(), install_name=None, sdk=No
     interface = f"{stem}.swiftinterface"
     link = ["-Xlinker", "-install_name", "-Xlinker", install_name] if install_name else []
     compiler = ["xcrun", "--sdk", sdk, "swiftc"] if sdk else ["swiftc"]
-    run(*compiler, *flags, "-parse-as-library", "-enable-library-evolution", "-module-name", MODULE,
+    # Keep the emitted interface and its verification in the same language mode on Xcode 27.
+    run(*compiler, *flags, "-swift-version", "5", "-parse-as-library", "-enable-library-evolution",
+        "-module-name", MODULE,
         "-emit-library", "-emit-module", "-emit-module-path", f"{stem}.swiftmodule",
         "-emit-module-interface-path", interface,
         "-Xcc", f"-fmodule-map-file={BINDINGS}/swift/ReVeneraCoreFFI.modulemap",

@@ -1,0 +1,236 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		C00000000000000000000011 /* HomeLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000001 /* HomeLibrary.swift */; };
+		C00000000000000000000012 /* HomeSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000002 /* HomeSession.swift */; };
+		C00000000000000000000013 /* ReadingLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000003 /* ReadingLayout.swift */; };
+		C00000000000000000000014 /* ReadingStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000004 /* ReadingStyle.swift */; };
+		C00000000000000000000015 /* HomePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005 /* HomePanel.swift */; };
+		C00000000000000000000016 /* BookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000006 /* BookView.swift */; };
+		C00000000000000000000017 /* CoverArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000007 /* CoverArt.swift */; };
+		C00000000000000000000018 /* HomeSamples in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000008 /* HomeSamples */; };
+		C00000000000000000000019 /* Mac.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000009 /* Mac.xcassets */; };
+		C0000000000000000000001A /* libReVeneraCore.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* libReVeneraCore.dylib */; };
+		C0000000000000000000001B /* libReVeneraCore.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* libReVeneraCore.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C00000000000000000000023 /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				C0000000000000000000001B /* libReVeneraCore.dylib in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		C00000000000000000000001 /* HomeLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeLibrary.swift; path = ../Shared/HomeLibrary.swift; sourceTree = "<group>"; };
+		C00000000000000000000002 /* HomeSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeSession.swift; path = ../Shared/HomeSession.swift; sourceTree = "<group>"; };
+		C00000000000000000000003 /* ReadingLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadingLayout.swift; path = ../Shared/ReadingLayout.swift; sourceTree = "<group>"; };
+		C00000000000000000000004 /* ReadingStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadingStyle.swift; path = ../App/ReadingStyle.swift; sourceTree = "<group>"; };
+		C00000000000000000000005 /* HomePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomePanel.swift; path = ../App/HomePanel.swift; sourceTree = "<group>"; };
+		C00000000000000000000006 /* BookView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BookView.swift; path = ../App/BookView.swift; sourceTree = "<group>"; };
+		C00000000000000000000007 /* CoverArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoverArt.swift; path = ../App/CoverArt.swift; sourceTree = "<group>"; };
+		C00000000000000000000008 /* HomeSamples */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HomeSamples; path = ../build/HomeSamples; sourceTree = "<group>"; };
+		C00000000000000000000009 /* Mac.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Mac.xcassets; path = ../build/Mac.xcassets; sourceTree = "<group>"; };
+		C0000000000000000000000A /* libReVeneraCore.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libReVeneraCore.dylib; path = "../../ReVenera-Core/target/bindings/host/libReVeneraCore.dylib"; sourceTree = "<group>"; };
+		C0000000000000000000000B /* ReVenera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReVenera.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0000000000000000000000C /* ReVeneraMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ReVeneraMac.entitlements; sourceTree = "<group>"; };
+		C0000000000000000000000D /* ReVeneraMac.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ReVeneraMac.xcconfig; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		C00000000000000000000030 /* App */ = {isa = PBXFileSystemSynchronizedRootGroup; path = App; sourceTree = "<group>"; };
+		C00000000000000000000031 /* Model */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Model; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C00000000000000000000021 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0000000000000000000001A /* libReVeneraCore.dylib in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		C00000000000000000000032 = {
+			isa = PBXGroup;
+			children = (
+				C00000000000000000000030 /* App */,
+				C00000000000000000000031 /* Model */,
+				C00000000000000000000033 /* Apple */,
+				C00000000000000000000008 /* HomeSamples */,
+				C00000000000000000000009 /* Mac.xcassets */,
+				C0000000000000000000000A /* libReVeneraCore.dylib */,
+				C0000000000000000000000C /* ReVeneraMac.entitlements */,
+				C0000000000000000000000D /* ReVeneraMac.xcconfig */,
+				C00000000000000000000034 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C00000000000000000000033 /* Apple */ = {
+			isa = PBXGroup;
+			children = (
+				C00000000000000000000001 /* HomeLibrary.swift */,
+				C00000000000000000000002 /* HomeSession.swift */,
+				C00000000000000000000003 /* ReadingLayout.swift */,
+				C00000000000000000000004 /* ReadingStyle.swift */,
+				C00000000000000000000005 /* HomePanel.swift */,
+				C00000000000000000000006 /* BookView.swift */,
+				C00000000000000000000007 /* CoverArt.swift */,
+			);
+			name = Apple;
+			sourceTree = "<group>";
+		};
+		C00000000000000000000034 /* Products */ = {
+			isa = PBXGroup;
+			children = (C0000000000000000000000B /* ReVenera.app */, );
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		C00000000000000000000040 /* ReVeneraMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000000000000000000055 /* Target configurations */;
+			buildPhases = (
+				C00000000000000000000020 /* Sources */,
+				C00000000000000000000021 /* Frameworks */,
+				C00000000000000000000022 /* Resources */,
+				C00000000000000000000023 /* Embed Frameworks */,
+			);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				C00000000000000000000030 /* App */,
+				C00000000000000000000031 /* Model */,
+			);
+			name = ReVeneraMac;
+			productName = ReVenera;
+			productReference = C0000000000000000000000B /* ReVenera.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		C00000000000000000000041 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					C00000000000000000000040 = {CreatedOnToolsVersion = 26.0; };
+				};
+			};
+			buildConfigurationList = C00000000000000000000054 /* Project configurations */;
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = ("zh-Hans", en, Base, );
+			mainGroup = C00000000000000000000032;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C00000000000000000000034 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (C00000000000000000000040 /* ReVeneraMac */, );
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		C00000000000000000000022 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00000000000000000000018 /* HomeSamples in Resources */,
+				C00000000000000000000019 /* Mac.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		C00000000000000000000020 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C00000000000000000000011 /* HomeLibrary.swift in Sources */,
+				C00000000000000000000012 /* HomeSession.swift in Sources */,
+				C00000000000000000000013 /* ReadingLayout.swift in Sources */,
+				C00000000000000000000014 /* ReadingStyle.swift in Sources */,
+				C00000000000000000000015 /* HomePanel.swift in Sources */,
+				C00000000000000000000016 /* BookView.swift in Sources */,
+				C00000000000000000000017 /* CoverArt.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C00000000000000000000050 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {SDKROOT = macosx; };
+			name = Debug;
+		};
+		C00000000000000000000051 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {SDKROOT = macosx; };
+			name = Release;
+		};
+		C00000000000000000000052 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C0000000000000000000000D /* ReVeneraMac.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		C00000000000000000000053 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = C0000000000000000000000D /* ReVeneraMac.xcconfig */;
+			buildSettings = {
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C00000000000000000000054 /* Project configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C00000000000000000000050 /* Debug */,
+				C00000000000000000000051 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C00000000000000000000055 /* Target configurations */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C00000000000000000000052 /* Debug */,
+				C00000000000000000000053 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = C00000000000000000000041 /* Project object */;
+}
