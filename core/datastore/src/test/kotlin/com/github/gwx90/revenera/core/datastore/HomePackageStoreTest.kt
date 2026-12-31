@@ -20,16 +20,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomePackageStoreTest {
-    private val env = TestStoreEnvironment()
-    private val data = env.implicitDataStore
-    private val store = HomePackageStore(data)
+    private var env = TestStoreEnvironment()
+    private val store get() = env.homePackages
     private val protocol = File(checkNotNull(System.getProperty("home.protocol")))
     private val weekly = "community.weekly"
     private val provider = "$weekly.ranking"
     private val grants = mapOf(provider to "source_a")
     private val sources = setOf("source_a", "source_b")
     private val firstId = HomeLayoutConfig.defaultInstanceId(weekly)
-    private val secondId = HomeLayoutConfig.newCopySlot(2).removePrefix("@")
+    private val copySlot = HomeLayoutConfig.newCopySlot(2)
+    private val secondId = copySlot.removePrefix("@")
     private val secondConfig = HomeInstanceConfig(provider, "$weekly.grid", "source_b", "week", granted = true)
 
     @After fun close() = env.close()
@@ -48,21 +48,16 @@ class HomePackageStoreTest {
         store.configureInstance(installed, secondId, secondConfig, sources)
         rejected { store.configureInstance(installed, firstId, first.copy(period = "day"), sources) }
         store.configureInstance(current(), firstId, first.copy(period = "day"), sources)
-        val reopened = TestStoreEnvironment()
-        try {
-            env.implicitFile.copyTo(reopened.implicitFile)
-            val pkg = HomePackageStore(reopened.implicitDataStore).installed.first().single()
-            assertEquals(first.copy(period = "day"), pkg.configuration(firstId))
-            assertEquals(secondConfig, pkg.configuration(secondId))
-            assertTrue(pkg.permits("1.2.0", secondId, provider, "ranking.query", "source_b"))
-            assertFalse(pkg.permits("1.2.0", secondId, provider, "ranking.query", "source_a"))
-            assertFalse(pkg.permits("1.2.0", firstId, provider, "ranking.query", "source_b"))
-            assertFalse(pkg.permits("1.3.0", secondId, provider, "ranking.query", "source_b"))
-            assertFalse(pkg.permits("1.2.0", secondId, provider, "history.read", "source_b"))
-            assertFalse(pkg.permits("1.2.0", secondId, "other.provider", "ranking.query", "source_b"))
-        } finally {
-            reopened.close()
-        }
+        env = env.reopen()
+        val pkg = current()
+        assertEquals(first.copy(period = "day"), pkg.configuration(firstId))
+        assertEquals(secondConfig, pkg.configuration(secondId))
+        assertTrue(pkg.permits("1.2.0", secondId, provider, "ranking.query", "source_b"))
+        assertFalse(pkg.permits("1.2.0", secondId, provider, "ranking.query", "source_a"))
+        assertFalse(pkg.permits("1.2.0", firstId, provider, "ranking.query", "source_b"))
+        assertFalse(pkg.permits("1.3.0", secondId, provider, "ranking.query", "source_b"))
+        assertFalse(pkg.permits("1.2.0", secondId, provider, "history.read", "source_b"))
+        assertFalse(pkg.permits("1.2.0", secondId, "other.provider", "ranking.query", "source_b"))
         store.configure(current(), true, mapOf(provider to "source_b"), sources)
         assertEquals(first.copy(sourceKey = "source_b"), current().configuration(firstId))
         assertEquals(secondConfig, current().configuration(secondId))
@@ -75,7 +70,7 @@ class HomePackageStoreTest {
     @Test fun instanceSelectionRejectsUnknownKeysWrongTypesDisabledSourcesAndOversizeValues() = runBlocking {
         store.install(sample("weekly-ranking-1.2.0"), true)
         val before = current()
-        for (bad in listOf("other.instance", "@$secondId", HomeLayoutConfig.defaultInstanceId("other.id"))) {
+        for (bad in listOf("other.instance", copySlot, HomeLayoutConfig.defaultInstanceId("other.id"))) {
             rejected { store.configureInstance(before, bad, secondConfig, sources) }
         }
         for (bad in listOf(secondConfig.copy(sourceKey = null), secondConfig.copy(sourceKey = "disabled"),
@@ -192,13 +187,8 @@ class HomePackageStoreTest {
         assertFalse(env.settings.backupSnapshot().toString().contains(weekly))
         assertNull(env.implicit.webdavPendingUpload.first())
         assertEquals(HomeLayoutConfig.DEFAULT_B, env.implicit.homeLayout.first())
-        val reopened = TestStoreEnvironment()
-        try {
-            env.implicitFile.copyTo(reopened.implicitFile)
-            assertEquals(app, HomePackageStore(reopened.implicitDataStore).installed.first().single())
-        } finally {
-            reopened.close()
-        }
+        env = env.reopen()
+        assertEquals(app, current())
     }
 
     @Test fun pauseUpdateReauthorizeUninstallAndReinstallAreIndependentOfHomeVisibility() = runBlocking {
@@ -236,7 +226,9 @@ class HomePackageStoreTest {
 
     @Test fun rejectedUpdatesDoNotReplaceOrAuthorizeTheInstalledPackage() = runBlocking {
         store.install(sample("weekly-ranking-1.2.0"), true, grants, sources)
+        store.configureInstance(current(), secondId, secondConfig, sources)
         val before = current()
+        val bytesBefore = env.homePackagesFile.readBytes()
         val raw = protocol.resolve("signed/weekly-ranking-1.3.0.rvp").readBytes()
         val tampered = raw.clone().apply { this[60] = (this[60].toInt() xor 1).toByte() }
         for (bytes in listOf(tampered, raw.copyOf(raw.size - 1), raw + 0.toByte(), ByteArray(32769),
@@ -245,8 +237,63 @@ class HomePackageStoreTest {
             assertEquals(before, current())
         }
         rejected { protocol.resolve("signed/continue-reading-1.0.0.rvp").inputStream().use { store.review(it, before) } }
+        assertArrayEquals(bytesBefore, env.homePackagesFile.readBytes())
         store.uninstall(before)
         rejected { store.review(pack(manifest()).inputStream()) }
+    }
+
+    @Test fun failedUpgradePreservesBothBindingsOnDiskAndReinstallKeepsLayoutWithoutGrants() = runBlocking {
+        store.install(sample("weekly-ranking-1.2.0"), true)
+        val first = HomeInstanceConfig(provider, "$weekly.list", "source_a", "day", granted = true)
+        store.configureInstance(current(), firstId, first, sources)
+        store.configureInstance(current(), secondId, secondConfig, sources)
+        val layout = HomeLayoutConfig(orderedIds = listOf(copySlot) + HomeLayoutConfig.DEFAULT_ORDER + weekly,
+            hiddenIds = setOf(weekly), isCustomized = true, copies = mapOf(copySlot to weekly))
+        env.implicit.saveHomeLayout(HomeLayoutConfig.DEFAULT_B, layout)
+        val before = current()
+        val bytes = env.homePackagesFile.readBytes()
+        val update = sample("weekly-ranking-1.3.0")
+        assertEquals(before, update.previous)
+
+        // Block the real DataStore write before atomic replacement, even on privileged CI runners.
+        val scratch = File("${env.homePackagesFile}.tmp")
+        check(scratch.mkdir())
+        val failure = runCatching { store.install(update, false) }.exceptionOrNull()
+        assertTrue("Expected an I/O failure, got $failure", failure is IOException)
+        if (scratch.exists()) check(scratch.delete())
+        assertArrayEquals(bytes, env.homePackagesFile.readBytes())
+        assertEquals(before, current())
+
+        env = env.reopen()
+        val recovered = current()
+        assertEquals(before, recovered)
+        assertEquals(first, recovered.configuration(firstId))
+        assertEquals(secondConfig, recovered.configuration(secondId))
+        assertTrue(recovered.permits("1.2.0", firstId, provider, "ranking.query", "source_a"))
+        assertTrue(recovered.permits("1.2.0", secondId, provider, "ranking.query", "source_b"))
+        assertEquals(layout, env.implicit.homeLayout.first())
+
+        store.uninstall(recovered)
+        env = env.reopen()
+        assertTrue(store.installed.first().isEmpty())
+        assertEquals(layout, env.implicit.homeLayout.first())
+        store.install(sample("weekly-ranking-1.2.0"), false)
+        env = env.reopen()
+        val fresh = current()
+        assertTrue(fresh.grants.isEmpty())
+        assertTrue(fresh.instances.isEmpty())
+        for (id in listOf(firstId, secondId)) {
+            assertEquals(HomeInstanceConfig(provider, "$weekly.list"), fresh.configuration(id))
+            for (source in sources) {
+                assertFalse(fresh.permits("1.2.0", id, provider, "ranking.query", source))
+            }
+        }
+        assertEquals(layout, env.implicit.homeLayout.first())
+
+        store.uninstall(fresh)
+        env.implicit.forgetHomePackage(weekly)
+        env = env.reopen()
+        assertEquals(HomeLayoutConfig.DEFAULT_B, env.implicit.homeLayout.first())
     }
 
     @Test fun badSignaturesUnsupportedManifestsAndConflictingDeclarationsAreRejectedBeforeConsent() = runBlocking {
@@ -290,7 +337,7 @@ class HomePackageStoreTest {
         val before = current()
         val update = store.review(pack(manifest("1.10.0")).inputStream(), before)
         for (failure in listOf(IOException("disk full"), CancellationException("interrupted"))) {
-            val broken = HomePackageStore(object : DataStore<Preferences> by data {
+            val broken = HomePackageStore(object : DataStore<Preferences> by env.homePackagesDataStore {
                 override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
                     transform(data.first())
                     throw failure

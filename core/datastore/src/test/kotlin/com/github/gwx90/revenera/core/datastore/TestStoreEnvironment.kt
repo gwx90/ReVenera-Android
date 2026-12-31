@@ -9,20 +9,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 
-/**
- * Two independent preference files in a temporary directory, exactly like the
- * production `filesDir/datastore` layout.
- */
-class TestStoreEnvironment {
-
-    val directory: File = Files.createTempDirectory("revenera-datastore").toFile()
+/** Separate files for settings, layout and installed packages, as in production. */
+class TestStoreEnvironment private constructor(val directory: File) {
+    constructor() : this(Files.createTempDirectory("revenera-datastore").toFile())
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     val settingsFile: File = File(directory, DataStoreFilesNames.SETTINGS)
 
     val implicitFile: File = File(directory, DataStoreFilesNames.IMPLICIT)
+
+    val homePackagesFile: File = File(directory, DataStoreFilesNames.HOME_PACKAGES)
 
     val settingsDataStore: DataStore<Preferences> = PreferenceDataStoreFactory.create(
         scope = scope,
@@ -38,6 +38,18 @@ class TestStoreEnvironment {
 
     val implicit = ImplicitDataStore(implicitDataStore)
 
+    val homePackagesDataStore by lazy {
+        PreferenceDataStoreFactory.create(scope = scope) { homePackagesFile }
+    }
+
+    val homePackages by lazy { HomePackageStore(homePackagesDataStore) }
+
+    /** Release DataStore's file handles and caches before reading back the same files. */
+    suspend fun reopen(): TestStoreEnvironment {
+        scope.coroutineContext.job.cancelAndJoin()
+        return TestStoreEnvironment(directory)
+    }
+
     fun close() {
         scope.cancel()
         directory.deleteRecursively()
@@ -47,5 +59,6 @@ class TestStoreEnvironment {
     object DataStoreFilesNames {
         const val SETTINGS = "settings.preferences_pb"
         const val IMPLICIT = "implicit.preferences_pb"
+        const val HOME_PACKAGES = "home-packages.preferences_pb"
     }
 }
