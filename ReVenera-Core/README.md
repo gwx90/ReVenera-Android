@@ -32,7 +32,7 @@ python3 -m pip install -r protocol/home/v1/requirements.txt
 scripts/verify-rustbridge.sh
 ```
 
-脚本运行 Rust 测试、协议校验和 [Kotlin 绑定测试](../core/rustbridge/src/test/kotlin/com/github/gwx90/revenera/core/rustbridge/BindingsTest.kt)。[布局对照](../tools/home-layout/README.md)同时检查 Kotlin 参考实现、Rust 命令行工具和 Android 绑定。最后检查 AAR 中的 Kotlin 类和两种架构的核心库，以及 FOSS、FCM 共四个调试 APK 中的 Rust 和 JNA 动态库。
+脚本运行 Rust 测试、协议校验和 [Kotlin 绑定测试](../core/rustbridge/src/test/kotlin/com/github/gwx90/revenera/core/rustbridge/BindingsTest.kt)。[布局对照](../tools/home-layout/README.md)同时检查 Kotlin 参考实现、Rust 命令行工具和 Android 绑定。脚本还检查 AAR 中的 Kotlin 类、两种架构的核心库和四个调试 APK 中的 Rust、JNA 动态库，并依次验证调试对照、Rust 主路径和切回 Kotlin。
 
 只构建桥接库或试用 Android 客户端时，可分别运行以下命令。
 
@@ -41,7 +41,71 @@ scripts/verify-rustbridge.sh
 ./gradlew -PreveneraRustLayout=true :app:assembleFossDebug
 ```
 
-[:core:rustbridge](../core/rustbridge/build.gradle.kts) 使用项目指定的 NDK 和最低 API 编译动态库，产物为 `core/rustbridge/build/outputs/aar/rustbridge-release.aar`。[首页模块](../feature/home/build.gradle.kts)仅在开启开关时引用该 AAR 和 Android 版 JNA，并选用 [Rust 适配器](../feature/home/src/rust/kotlin/com/github/gwx90/revenera/feature/home/ui/PlatformHomeLayout.kt)。去掉参数重建应用即可切回 Kotlin。默认的 `:app` 构建与 `:feature:home` 测试无需 Rust。直接构建桥接库或运行覆盖所有模块的聚合任务时需安装 Rust。
+[:core:rustbridge](../core/rustbridge/build.gradle.kts) 使用项目指定的 NDK 和最低 API 编译动态库，产物为 `core/rustbridge/build/outputs/aar/rustbridge-release.aar`。[首页模块](../feature/home/build.gradle.kts)按下表选择是否引用该 AAR、Android 版 JNA 和 [Rust 适配器](../feature/home/src/rust/kotlin/com/github/gwx90/revenera/feature/home/ui/PlatformHomeLayout.kt)。默认的 `:app` 构建与 `:feature:home` 测试无需 Rust。直接构建桥接库或运行覆盖所有模块的聚合任务时需安装 Rust。
+
+### 调试对照和回退
+
+按构建版本分批试用，保持应用 ID、签名和布局格式不变。没有远程开关或用户分组服务。
+
+| Gradle 参数 | Debug | Release |
+|---|---|---|
+| 不传或 `-PreveneraRustLayout=false` | Kotlin | Kotlin |
+| `-PreveneraRustLayout=shadow` | Kotlin 返回结果，后台用 Rust 对照 | Kotlin，排除桥接依赖 |
+| `-PreveneraRustLayout=true` | Rust 优先 | Rust 优先 |
+
+[对照逻辑](../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutRollout.kt)仅向后台传递模块列表和已保存配置的副本，比较完整编辑草稿。编辑、订阅、查询和保存始终由同一个宿主执行。日志标签为 `ReVeneraLayout`，只记录首次成功或失败状态，不记录书名、源、模块 ID 或错误原文。
+
+- `SHADOW_MATCH` 表示首次对照一致。`MISMATCH` 表示发现差异，本进程停止对照，继续使用 Kotlin。排除差异前不要扩大试用。
+- `RUST_ACTIVE` 表示 Rust 主路径首次计算成功。`UNAVAILABLE` 表示加载或调用失败，本次与后续计算改用 Kotlin。进程崩溃等致命错误无法由此机制恢复。
+- 整体回退时用 `-PreveneraRustLayout=false` 重建并覆盖安装，保留数据。正式分发时沿用签名并递增版本号。[回退测试](../feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutRolloutTest.kt)覆盖双向编辑、隐藏项、暂时缺失的 ID、未来版本只读和异常处理。
+
+### 发布与测量
+
+先在联网环境准备 Gradle 依赖。以下发布脚本使用离线模式，默认生成未签名 APK。传入 `--rust` 时，两种图标配置的 FOSS、FCM 和两种 ABI 均须包含 Rust 核心和 JNA，并保留绑定类。默认构建须排除两者。[发布检查](../scripts/verify-release.py)还会验证 APK 的 ZIP 对齐、打包前后每个 ELF 的架构和 16 KB 段对齐。
+
+```sh
+scripts/build-release.sh
+scripts/build-release.sh --rust
+python3 scripts/measure_home.py sizes app/build/phase5-release/default app/build/phase5-release-rust/default
+```
+
+用专用测试设备，分别安装相同渠道、架构、图标和签名的 Kotlin 与 Rust 包。每次安装后先启动一次，完成初始化并保持相同的首页布局、数据和解锁状态。测量会强制停止该测试应用，经过默认桌面图标 `LauncherWrite` 启动，结束后保留应用数据。请先选用默认的「合写」图标。以下示例选择 FOSS 版。
+
+```sh
+# 安装并初始化 Kotlin 版后运行
+python3 scripts/measure_home.py cold --serial "$ANDROID_SERIAL" --runs 3
+# 覆盖安装并初始化 Rust 版后运行
+python3 scripts/measure_home.py cold --serial "$ANDROID_SERIAL" --runs 3 --rust
+# 覆盖安装 Kotlin 版后复测回退路径
+python3 scripts/measure_home.py cold --serial "$ANDROID_SERIAL" --runs 3
+```
+
+[测量工具](../scripts/measure_home.py)按 APK 文件字节数计算差值。冷启动记录 `am start -W -S` 的 `TotalTime` 及中位数，只接受返回成功、启动类型为 `COLD` 且目标正确的样本。Rust 测试还会按进程核对启动日志。首次展示耗时与推荐内容加载耗时分别看待。
+
+在速度较慢的模拟器上，`am start -W` 可能在首帧绘制前超时。可给上面三条冷启动命令都加上 `--frame`，使用设备单调时钟，独立测量新进程的 `am_proc_start` 到 `MainActivity` 首个 `FrameCompleted` 的间隔。此模式要求设备保持唤醒，且能读取 Android 事件日志和 `dumpsys gfxinfo` 的完整首帧记录。它不计进程创建前的等待时间，也不使用超时返回的 `WaitTime`。两种口径的样本不能混合统计。
+
+### R3 验证记录
+
+以 R2 完成后的 Kotlin 版本 `bc01007` 为基线，对照开启 Rust 的 `e728de2`。下表为相同默认图标配置下未签名发布 APK 的字节数。八个包均通过 ZIP 和 ELF 的 16 KB 对齐检查。四个 Rust 包都包含桥接类、核心库和 JNA，四个 Kotlin 包均未包含它们。
+
+| 渠道 | 架构 | Kotlin | Rust | 增加 |
+|---|---|---:|---:|---:|
+| FOSS | ARM64 | 17,966,082 | 18,785,786 | 819,704 |
+| FOSS | x86_64 | 18,998,269 | 19,801,583 | 803,314 |
+| FCM | ARM64 | 18,341,696 | 19,161,400 | 819,704 |
+| FCM | x86_64 | 19,373,883 | 20,177,197 | 803,314 |
+
+在 Android 13 x86_64 模拟器上使用同一测试签名，按下表顺序覆盖安装 FOSS 版，保留应用数据。每个版本先启动一次，再用 `--frame` 记录三次冷启动，单位为毫秒。预热不计入结果。
+
+| 布局实现 | 第一次 | 第二次 | 第三次 | 中位数 |
+|---|---:|---:|---:|---:|
+| Kotlin 基线 | 29,158 | 32,464 | 30,368 | 30,368 |
+| Rust | 36,732 | 22,302 | 25,832 | 25,832 |
+| 切回 Kotlin | 15,554 | 23,799 | 14,329 | 15,554 |
+
+三个 Rust 进程均记录 `RUST_ACTIVE`。切回后首页可启动，取回的 APK 与原 Kotlin 测试包逐字节一致。两种实现相互读取编辑结果另由[布局回退测试](../feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutRolloutTest.kt)验证。
+
+模拟器使用纯软件模拟，启动时曾遇到系统服务超时。采样期间延长了系统服务的等待时间。相同 Kotlin 包的两轮结果相差很大，无法据此判断哪种实现更快。此次未测 ARM64 真机、FCM 设备启动或无白龙娘图标的发布包。默认仍用 Kotlin，扩大试用前需在真机上复测。
 
 ### Swift
 
