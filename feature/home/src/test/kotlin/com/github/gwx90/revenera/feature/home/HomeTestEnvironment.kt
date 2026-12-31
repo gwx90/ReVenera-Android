@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.datastore.HomePackageStore
 import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.jsengine.ComicSourceParser
@@ -53,6 +54,9 @@ class HomeTestEnvironment(context: Context) : AutoCloseable {
         File(directory, "implicit.preferences_pb")
     }
     val implicit = ImplicitDataStore(implicitData)
+    val packages = HomePackageStore(PreferenceDataStoreFactory.create(scope = scope) {
+        File(directory, "packages.preferences_pb")
+    })
     val history = com.github.gwx90.revenera.core.database.repository.HistoryRepository(database.historyDao())
     val favorites = com.github.gwx90.revenera.core.database.repository.LocalFavoritesRepository(database.favoriteDao())
     val runtime = QuickJsRuntime(context, JsMessageDispatcher(context, http, cookieJar))

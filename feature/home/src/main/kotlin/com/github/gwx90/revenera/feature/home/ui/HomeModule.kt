@@ -2,21 +2,24 @@ package com.github.gwx90.revenera.feature.home.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import com.github.gwx90.revenera.core.designsystem.LibraryEntry
 import com.github.gwx90.revenera.core.model.DailySelection
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
-import javax.inject.Inject
-import javax.inject.Singleton
 
 internal enum class HomeData { RECENT, HISTORY_COUNT, LOCAL_COUNT, IMAGE_COUNT, FOLLOW_UNREAD, DAILY }
 
 internal data class HomeModuleDescriptor(
     val id: String,
-    val nameRes: Int,
+    val nameRes: Int? = null,
     val apiVersion: Int = 1,
     val defaultOrder: Int? = null,
     val data: Set<HomeData> = emptySet(),
-)
+    val packageLabel: String? = null,
+) {
+    @Composable
+    fun title(): String = packageLabel ?: stringResource(requireNotNull(nameRes))
+}
 
 internal interface HomeModule {
     val descriptor: HomeModuleDescriptor
@@ -54,13 +57,10 @@ internal data class HomeModuleRegistrationIssue(
     enum class Reason { INCOMPATIBLE_VERSION, INVALID_ID, DUPLICATE_ID }
 }
 
-@Singleton
 internal class HomeModuleRegistry(
     modules: Set<HomeModule>,
-    private val resolver: HomeLayoutResolver,
+    private val resolver: HomeLayoutResolver = platformHomeLayoutResolver,
 ) {
-    @Inject constructor(modules: Set<@JvmSuppressWildcards HomeModule>) : this(modules, platformHomeLayoutResolver)
-
     val issues: List<HomeModuleRegistrationIssue>
     private val registered: List<HomeModule>
 
@@ -92,8 +92,14 @@ internal class HomeModuleRegistry(
     }
 
     private val entries = registered.map { HomeLayoutEntry(it.descriptor.id, hiddenByDefault = !it.isBuiltIn()) }
+    private val packages = registered.filterIsInstance<PackageHomeModule>().associateBy { it.pluginId }
 
     fun available(): List<HomeModule> = registered
+
+    fun modulesFor(draft: HomeLayoutDraft): Map<String, HomeModule> = buildMap {
+        registered.forEach { put(it.descriptor.id, it) }
+        for ((slot, id) in draft.copies) packages[id]?.let { put(slot, it.copy(slot = slot)) }
+    }
 
     // Resolve for presentation only. CAS still uses the untouched persisted record.
     fun resolveLayout(config: HomeLayoutConfig = HomeLayoutConfig.DEFAULT_B): HomeLayoutDraft =
@@ -102,19 +108,20 @@ internal class HomeModuleRegistry(
     /** Keep opaque legacy module names out of the v1 resolver's ID filter. Only registered modules render. */
     fun resolveInstances(saved: HomeLayoutConfig): HomeLayoutDraft {
         if (!saved.isCustomized || saved.schemaVersion != HomeLayoutConfig.SCHEMA_VERSION) {
-            return resolveLayout(saved)
+            return resolveLayout(saved).bind(HomeLayoutConfig.DEFAULT_B, packages.keys)
         }
-        val modules = saved.orderedIds + saved.hiddenIds + entries.map { it.id }
-        val keys = modules.distinct().associateWith(HomeLayoutConfig::defaultInstanceId)
+        val active = entries + saved.copies.filterValues { it in packages }.keys.map { HomeLayoutEntry(it, true) }
+        val modules = saved.orderedIds + saved.hiddenIds + active.map { it.id }
+        val keys = modules.distinct().associateWith(saved::instanceId)
         val bindings = keys.entries.associate { (module, instance) -> instance to module }
         check(bindings.size == keys.size)
-        val instances = entries.map { it.copy(id = keys.getValue(it.id)) }
+        val instances = active.map { it.copy(id = keys.getValue(it.id)) }
         val layout = saved.copy(
             orderedIds = saved.orderedIds.map(keys::getValue),
             hiddenIds = saved.hiddenIds.mapTo(mutableSetOf(), keys::getValue),
+            copies = emptyMap(),
         )
-        // The editor and CAS still address the single default instance by its original module ID.
-        return resolver.resolve(instances, layout).mapIds(bindings::getValue)
+        return resolver.resolve(instances, layout).mapIds(bindings::getValue).bind(saved, packages.keys)
     }
 
     // Content can be empty before the first emission. Only the persisted layout owns subscriptions.

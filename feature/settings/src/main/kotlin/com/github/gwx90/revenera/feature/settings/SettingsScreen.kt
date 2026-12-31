@@ -433,7 +433,8 @@ private fun ModuleOptions(vm: SettingsViewModel, onCustomizeHome: () -> Unit) {
             options.isEmpty() -> OptionRow("暂无可用模块")
             else -> options.forEachIndexed { index, option ->
                 key(option.id) {
-                    ToggleRow(stringResource(option.nameRes), option.enabled, index = index, count = options.size) {
+                    val title = option.packageLabel?.let { "显示 $it" } ?: stringResource(requireNotNull(option.nameRes))
+                    ToggleRow(title, option.enabled, index = index, count = options.size) {
                         vm.setModuleEnabled(option.id, it)
                     }
                 }

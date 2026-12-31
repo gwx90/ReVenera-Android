@@ -60,11 +60,11 @@ fun HomeRoute(
     val menu = viewModel.sourceMenu
     val sources by menu.state.collectAsStateWithLifecycle()
     val editing = layout.draft != null
-    val registry = viewModel.registry
-    val modules = remember(registry) { registry.available().associateBy { it.descriptor.id } }
+    val registry = layout.registry
     val preview = layout.draft ?: remember(layout.saved, registry) {
         layout.saved?.let(registry::resolveInstances)
     }
+    val modules = remember(registry, preview?.copies) { preview?.let(registry::modulesFor).orEmpty() }
     val begin = {
         menu.close()
         editor.begin()

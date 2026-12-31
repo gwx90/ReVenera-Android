@@ -66,9 +66,10 @@ import com.github.gwx90.revenera.feature.home.ui.HomeSourceSelection
 import com.github.gwx90.revenera.feature.home.ui.HomeRoute
 import com.github.gwx90.revenera.feature.home.ui.HomeModule
 import com.github.gwx90.revenera.feature.home.ui.HomeModuleBindings
-import com.github.gwx90.revenera.feature.home.ui.HomeModuleRegistry
+import com.github.gwx90.revenera.feature.home.ui.HomeModuleCatalog
 import com.github.gwx90.revenera.feature.home.ui.HomeViewModel
 import com.github.gwx90.revenera.feature.home.ui.dailyFeed
+import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.time.LocalDate
@@ -574,7 +575,7 @@ class HomeViewModelTest {
             hiddenIds = setOf("missing.slot", HomeLayoutConfig.MODULE_CONTINUE), isCustomized = true)
         environment.implicit.saveHomeLayout(base, saved)
         openHome(extra = extra)
-        val settings = HomeModuleSettings(viewModel.registry, environment.implicit)
+        val settings = HomeModuleSettings(viewModel.catalog, environment.implicit)
         val initial = settings.options.first()
         assertEquals(base.orderedIds.reversed() + extra.descriptor.id, initial.map { it.id })
         assertEquals(listOf(false, true, true, false), initial.map { it.enabled })
@@ -596,14 +597,14 @@ class HomeViewModelTest {
         environment.implicitData.edit { it[key] = raw }
         val extra = TestStatusModule()
         openHome(extra = extra)
-        val settings = HomeModuleSettings(viewModel.registry, environment.implicit)
+        val settings = HomeModuleSettings(viewModel.catalog, environment.implicit)
         val editor = viewModel.layout
         awaitUntil { editor.state.value.saved != null }
         editor.begin()
         val draft = requireNotNull(editor.state.value.draft)
         assertEquals(old + HomeLayoutConfig.DEFAULT_ORDER + extra.descriptor.id, draft.order)
         assertTrue(draft.visibleIds.isEmpty())
-        assertTrue(viewModel.registry.requiredData(editor.state.value.saved!!).isEmpty())
+        assertTrue(editor.state.value.registry.requiredData(editor.state.value.saved!!).isEmpty())
         editor.edit { it.restoreDefaults() }
         requireNotNull(editor.save()).join()
         val reset = environment.implicit.homeLayout.first()
@@ -622,7 +623,7 @@ class HomeViewModelTest {
         openHome()
         val base = HomeLayoutConfig.DEFAULT_B
         val remote = base.copy(orderedIds = base.orderedIds.reversed(), isCustomized = true)
-        val settings = HomeModuleSettings(viewModel.registry, interceptWrites {
+        val settings = HomeModuleSettings(viewModel.catalog, interceptWrites {
             environment.implicit.saveHomeLayout(base, remote)
         })
         val id = HomeLayoutConfig.MODULE_DAILY
@@ -631,7 +632,7 @@ class HomeViewModelTest {
         val key = stringPreferencesKey("homeLayoutV2")
         val future = """{"layoutVersion":3,"instances":[]}"""
         environment.implicitData.edit { it[key] = future }
-        val fresh = HomeModuleSettings(viewModel.registry, environment.implicit)
+        val fresh = HomeModuleSettings(viewModel.catalog, environment.implicit)
         assertTrue(runCatching { fresh.setEnabled(id, false) }.exceptionOrNull() is IllegalStateException)
         assertEquals(future, environment.implicitData.data.first()[key])
     }
@@ -781,7 +782,8 @@ class HomeViewModelTest {
         viewModel = with(environment) {
             HomeViewModel(manager, data, settings, daily,
                 EhTagAssetLoader(ApplicationProvider.getApplicationContext<Context>()), store,
-                HomeModuleRegistry(with(HomeModuleBindings) { setOfNotNull(daily(), shortcuts(), continueReading(), extra) }))
+                HomeModuleCatalog(with(HomeModuleBindings) { setOfNotNull(daily(), shortcuts(), continueReading(), extra) },
+                    packages))
         }
     }
 
@@ -1173,10 +1175,54 @@ class HomeViewModelTest {
 
     @Test
     @Config(qualifiers = "w420dp-h960dp-mdpi")
+    fun routeSignedCopiesCanBeHiddenRemovedAndRestoredWithNoSources() {
+        val bar = EditBar()
+        val packages = environment.packages
+        val id = "community.weekly"
+        val second = "$id · 第 2 份"
+        withDashboard(bridge = bar::bridge) { root ->
+            bar.request.value = 1L
+            awaitUntil { root.frame(); root.shows("拖动继续阅读") }
+            for (name in listOf("每日推荐", "快捷入口", "继续阅读")) root.click("隐藏$name")
+            runBlocking {
+                val file = File(checkNotNull(System.getProperty("home.package.samples")), "weekly-ranking-1.2.0.rvp")
+                packages.install(file.inputStream().use { packages.review(it) }, true)
+            }
+            awaitUntil { root.frame(); id in viewModel.layout.state.value.draft!!.addableIds }
+            fun add(label: String) {
+                requireNotNull(bar.actions).onAdd()
+                root.popup().click(label)
+                root.frame(500)
+            }
+            add(id)
+            add("再添加一份 $id")
+            assertTrue(root.shows("移除$second"))
+            root.click("隐藏$second")
+            add(second)
+            root.click("移除$id")
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); bar.actions == null && root.shows(second) }
+            assertFalse(root.shows(id))
+            val installed = runBlocking { packages.installed.first().single() }
+            runBlocking { packages.configure(installed, false, emptyMap()) }
+            awaitUntil { root.frame(); root.shows("自定义首页") }
+            assertFalse(root.shows(second))
+            root.click("自定义首页")
+            requireNotNull(bar.actions).onReset()
+            awaitUntil { root.frame(); root.shows("拖动快捷入口") }
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); bar.actions == null && root.shows("历史") }
+            assertTrue(root.shows("还没有漫画源"))
+        }
+        assertEquals(HomeLayoutConfig.DEFAULT_B, runBlocking { environment.implicit.homeLayout.first() })
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h960dp-mdpi")
     fun routeExtensionAddsReordersHidesPersistsAndDisappearsWhenUnregistered() {
         val extra = TestStatusModule()
         val bar = EditBar()
-        val name = ApplicationProvider.getApplicationContext<Context>().getString(extra.descriptor.nameRes)
+        val name = ApplicationProvider.getApplicationContext<Context>().getString(requireNotNull(extra.descriptor.nameRes))
         withDashboard(extra = extra, bridge = bar::bridge) { root ->
             fun add() {
                 requireNotNull(bar.actions).onAdd()

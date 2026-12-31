@@ -59,7 +59,7 @@ internal fun ModulePackages(vm: SettingsViewModel) {
             }
         }
     }
-    Text("当前版本支持安装和管理外部模块包，首页暂时只显示内置模块。",
+    Text("安装后可在上方开启显示，或在「自定义首页」中添加多份。当前版本显示模块信息，暂不加载内容。",
         Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -88,12 +88,20 @@ private fun PackageDialog(
     var chooseSource by remember { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf(false) }
     if (removing && installed != null) {
+        var forget by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { removing = false },
             title = { Text("卸载 ${manifest.pluginId}？") },
-            text = { Text("模块包和授权将被清除。本机会保留发布者指纹和版本记录，防止同名冒用或降级。") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("将清除模块包、授权和已选漫画源。本机保留发布者指纹和版本记录，防止同名冒用或降级。")
+                    ToggleRow("同时清除首页位置", forget, "默认保留所有实例的位置和隐藏状态，重装后可恢复。") {
+                        forget = it
+                    }
+                }
+            },
             confirmButton = {
-                TextButton(enabled = !busy, onClick = { vm.uninstallPackage(installed); close() }) {
+                TextButton(enabled = !busy, onClick = { vm.uninstallPackage(installed, forget); close() }) {
                     Text("确认卸载", color = MaterialTheme.colorScheme.error)
                 }
             },
@@ -123,7 +131,7 @@ private fun PackageDialog(
                 val oldVersion = previous?.let { "v${it.manifest.pluginVersion} → " }.orEmpty()
                 Text(oldVersion + "v${manifest.pluginVersion} · API ${manifest.hostApiVersion}")
                 if (installed != null) {
-                    ToggleRow("启用模块包", enabled, "停用并保存后将撤销授权") { enabled = it }
+                    ToggleRow("启用模块包", enabled, "停用会撤销授权，所有实例暂时从首页消失，位置保留。") { enabled = it }
                 } else if (previous != null) {
                     Text(if (enabled) "更新后需重新授权，之前的权限不会自动沿用。" else "更新后仍将保持停用。")
                 }
@@ -142,7 +150,7 @@ private fun PackageDialog(
                 }
                 if (enabled) {
                     Text("数据授权", style = MaterialTheme.typography.titleSmall)
-                    Text("可先不授权。未授权的模块无法使用相应数据。")
+                    Text("可以先不授权。以下授权仅限默认实例，新增副本不会继承。")
                     for (provider in manifest.providers) {
                         val id = provider.providerId
                         val label = permissionLabel(provider)

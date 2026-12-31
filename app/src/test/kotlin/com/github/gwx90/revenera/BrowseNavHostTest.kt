@@ -15,6 +15,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.inspector.WindowInspector
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -106,6 +107,7 @@ import com.github.gwx90.revenera.feature.settings.AuthResult
 import com.github.gwx90.revenera.privacy.PrivacyController
 import com.github.gwx90.revenera.privacy.PrivacyState
 import com.github.gwx90.revenera.push.OPEN_FOLLOW
+import java.io.File
 import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -1148,6 +1150,52 @@ class BrowseNavHostTest {
         application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
     )
     fun manageHomeModulesFromSettingsPane() = checkHomeModules(wide = true)
+
+    @Test
+    @Config(
+        sdk = [34], qualifiers = "w412dp-h960dp",
+        application = ReVeneraApplication::class, shadows = [NavigationApplicationShadow::class],
+    )
+    fun manageHomeModulesInstallAndAddWithoutRestarting() = withHomeShell {
+        val activity = (this as View).findViewTreeOnBackPressedDispatcherOwner() as MainActivity
+        val uri = Uri.parse("content://modules/weekly.rvp")
+        shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
+            File(checkNotNull(System.getProperty("home.package.weekly"))).inputStream()
+        }
+        fun dialogClick(label: String) {
+            val button = awaitFrame(label) {
+                WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+                    .filterIsInstance<RootForTest>().filter { it !== this }.firstNotNullOfOrNull { root ->
+                        root.measureAndLayoutForTest()
+                        root.semanticsOwner.getAllSemanticsNodes(true).firstOrNull {
+                            it.hasLabel(label) && SemanticsActions.OnClick in it.config &&
+                                SemanticsProperties.Disabled !in it.config
+                        }
+                    }
+            }
+            assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+            frames(34)
+        }
+        tapAndSettle(node("设置"))
+        tapAndSettle(node("模块"))
+        tapAndSettle(node("从文件安装模块"))
+        val picker = shadowOf(activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.action)
+        shadowOf(activity).receiveResult(picker, Activity.RESULT_OK, Intent().setData(uri))
+        dialogClick("我已核对发布者指纹")
+        dialogClick("安装")
+        assertEquals(ToggleableState.Off, node("显示 community.weekly").config[SemanticsProperties.ToggleableState])
+        tapAndSettle(node("自定义首页"))
+        tapAndSettle(node("添加模块"))
+        dialogClick("community.weekly")
+        node("拖动community.weekly")
+        tapAndSettle(node("完成"))
+        node("community.weekly")
+        node("v1.2.0 · 未授权")
+        tapAndSettle(node("设置"))
+        tapAndSettle(node("模块"))
+        assertEquals(ToggleableState.On, node("显示 community.weekly").config[SemanticsProperties.ToggleableState])
+    }
 
     private fun checkHomeModules(wide: Boolean) = withHomeShell { nav ->
         fun openModules() {

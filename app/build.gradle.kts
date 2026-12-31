@@ -199,6 +199,9 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    val weekly = rootProject.file("protocol/home/v1/signed/weekly-ranking-1.2.0.rvp")
+    inputs.file(weekly)
+    systemProperty("home.package.weekly", weekly.absolutePath)
     systemProperty("reveneraDragonIcon", withDragonIcon.toString())
     if (layoutMode == "true" || (layoutMode == "shadow" && name.contains("Debug"))) {
         systemProperty("jna.library.path", rootProject.file("core/rustbridge/build/generated/uniffi/host").absolutePath)

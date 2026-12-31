@@ -58,6 +58,9 @@ tasks.withType<Test>().configureEach {
     val cases = rootProject.file("protocol/home/layout-v1-cases.json")
     inputs.file(cases)
     systemProperty("home.layout.cases", cases.absolutePath)
+    val samples = rootProject.file("protocol/home/v1/signed")
+    inputs.dir(samples)
+    systemProperty("home.package.samples", samples.absolutePath)
     if (useRustLayout || (compareLayout && name.contains("Debug"))) {
         systemProperty("home.layout.native", useRustLayout.toString())
         systemProperty("home.layout.shadow", compareLayout.toString())

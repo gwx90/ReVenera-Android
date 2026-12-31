@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 internal enum class EditPhase { VIEWING, EDITING, SAVING, CONFLICT, READ_ONLY }
 
 internal data class HomeLayoutState(
+    val registry: HomeModuleRegistry,
     val saved: HomeLayoutConfig? = null,
     val expected: HomeLayoutConfig? = null,
     val draft: HomeLayoutDraft? = null,
@@ -28,15 +29,25 @@ internal data class HomeLayoutState(
 
 /** Owned by HomeViewModel. Store emissions update the preview baseline only on explicit user action. */
 internal class HomeLayoutEditor(
-    private val registry: HomeModuleRegistry,
+    catalog: HomeModuleCatalog,
     private val store: ImplicitDataStore,
     private val scope: CoroutineScope,
 ) {
-    private val current = MutableStateFlow(HomeLayoutState())
+    private val current = MutableStateFlow(HomeLayoutState(catalog.initial))
     val state = current.asStateFlow()
 
     init {
         observeLayout()
+        scope.launch {
+            catalog.registries.collect { registry ->
+                // Publish availability and its draft together. Do not replace the edit baseline
+                // or re-read the persisted order while the user is dragging a module.
+                current.update { old ->
+                    if (old.registry === registry) old else old.copy(registry = registry,
+                        draft = old.draft?.let { if (it.canSave) registry.resolveInstances(it.toConfig()) else it })
+                }
+            }
+        }
     }
 
     fun retryRead() {
@@ -63,7 +74,7 @@ internal class HomeLayoutEditor(
     fun begin() = current.update { old ->
         val saved = old.saved ?: return@update old
         if (old.phase != EditPhase.VIEWING) old
-        else old.copy(expected = saved, draft = registry.resolveInstances(saved), phase = EditPhase.EDITING, message = null)
+        else old.copy(expected = saved, draft = old.registry.resolveInstances(saved), phase = EditPhase.EDITING, message = null)
     }
 
     fun edit(change: (HomeLayoutDraft) -> HomeLayoutDraft) = current.update { old ->
@@ -71,7 +82,7 @@ internal class HomeLayoutEditor(
         else old.copy(draft = change(old.draft), message = null)
     }
 
-    fun discard() = current.update { if (it.navigationBlocked) it else HomeLayoutState(saved = it.saved) }
+    fun discard() = current.update { if (it.navigationBlocked) it else HomeLayoutState(it.registry, saved = it.saved) }
 
     fun dismissMessage() = current.update { if (it.phase == EditPhase.EDITING) it.copy(message = null) else it }
 
@@ -79,7 +90,7 @@ internal class HomeLayoutEditor(
     fun resolveConflict(keepDraft: Boolean) = current.update { old ->
         val latest = old.saved ?: return@update old
         if (old.phase != EditPhase.CONFLICT || latest == old.expected) old
-        else old.copy(expected = latest, draft = if (keepDraft) old.draft else registry.resolveInstances(latest),
+        else old.copy(expected = latest, draft = if (keepDraft) old.draft else old.registry.resolveInstances(latest),
             phase = EditPhase.EDITING, message = null)
     }
 
@@ -110,7 +121,7 @@ internal class HomeLayoutEditor(
                     return@launch
                 }
                 ensureActive()
-                current.update { HomeLayoutState(saved = next) }
+                current.update { HomeLayoutState(it.registry, saved = next) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

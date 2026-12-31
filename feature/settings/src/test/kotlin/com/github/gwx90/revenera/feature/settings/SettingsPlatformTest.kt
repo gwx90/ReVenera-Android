@@ -54,6 +54,7 @@ import com.github.gwx90.revenera.core.designsystem.LocalSharedTransitionScope
 import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraTheme
+import com.github.gwx90.revenera.core.model.HomeLayoutConfig
 import dagger.Lazy
 import java.io.File
 import java.time.Duration
@@ -256,11 +257,18 @@ class SettingsPlatformTest {
             val paused = runBlocking { packageStore.installed.first().single() }
             assertFalse(paused.enabled)
             assertTrue(paused.grants.isEmpty())
+            val initial = HomeLayoutConfig.DEFAULT_B
+            runBlocking {
+                implicit.saveHomeLayout(initial, initial.copy(orderedIds = initial.orderedIds + "demo.home",
+                    isCustomized = true))
+            }
             clickField("demo.home")
             clickField("卸载模块")
+            clickField("同时清除首页位置")
             clickField("确认卸载")
             waitFor("尚未安装模块包")
             assertTrue(runBlocking { packageStore.installed.first().isEmpty() })
+            assertEquals(initial, runBlocking { implicit.homeLayout.first() })
         }
         settle()
     }

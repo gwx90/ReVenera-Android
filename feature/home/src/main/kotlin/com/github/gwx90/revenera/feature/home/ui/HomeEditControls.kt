@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -45,8 +44,10 @@ internal fun HomeEditControls(
     val draft = layout.draft ?: return
     val canEdit = layout.phase == EditPhase.EDITING
     val addable = draft.addableIds
-    val canAdd = canEdit && addable.isNotEmpty()
+    val duplicates = draft.duplicableIds
+    val canAdd = canEdit && (addable.isNotEmpty() || duplicates.isNotEmpty())
     var adding by remember { mutableStateOf(false) }
+    LaunchedEffect(canAdd) { if (!canAdd) adding = false }
     val actions = remember(editor, canAdd, layout.navigationBlocked) {
         HomeEditActions(
             canAdd = canAdd, saving = layout.navigationBlocked,
@@ -66,13 +67,20 @@ internal fun HomeEditControls(
             Text("添加模块", Modifier.padding(20.dp), style = MaterialTheme.typography.titleLarge)
             LazyColumn {
                 items(addable, key = { it }) { id ->
+                    val descriptor = modules.getValue(id).descriptor
                     Text(
-                        stringResource(modules.getValue(id).descriptor.nameRes),
+                        descriptor.title(),
                         Modifier.fillMaxWidth().clickable {
                             editor.edit { it.setHidden(id, false) }
                             adding = false
                         }.padding(20.dp),
                     )
+                }
+                items(duplicates, key = { "copy:$it" }) { id ->
+                    Text("再添加一份 $id", Modifier.fillMaxWidth().clickable {
+                        editor.edit { it.addCopy(id) }
+                        adding = false
+                    }.padding(20.dp))
                 }
             }
         }

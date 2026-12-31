@@ -124,8 +124,17 @@ internal class SettingsViewModel @Inject constructor(
             if (enabled) "已保存模块设置" else "模块已停用"
         }
 
-    fun uninstallPackage(pkg: InstalledHomePackage) = runTask("卸载模块") {
+    fun uninstallPackage(pkg: InstalledHomePackage, forget: Boolean) = runTask("卸载模块") {
         packageStore.get().uninstall(pkg)
+        if (forget) {
+            try {
+                implicit.forgetHomePackage(pkg.manifest.pluginId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@runTask "模块已卸载，首页位置清除失败"
+            }
+        }
         "模块已卸载"
     }
 

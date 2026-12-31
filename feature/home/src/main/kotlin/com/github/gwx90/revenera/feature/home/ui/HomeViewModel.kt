@@ -100,18 +100,18 @@ class HomeViewModel @Inject internal constructor(
     private val recommendations: DailyRecommendations,
     tagAssets: EhTagAssetLoader,
     implicit: ImplicitDataStore,
-    internal val registry: HomeModuleRegistry,
+    internal val catalog: HomeModuleCatalog,
 ) : ViewModel() {
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
-    internal val layout = HomeLayoutEditor(registry, implicit, viewModelScope)
+    internal val layout = HomeLayoutEditor(catalog, implicit, viewModelScope)
     internal val sourceMenu = HomeSourceSelection(manager, implicit, viewModelScope) { checkDaily(settledDisabled = it) }
 
     private val requiredData = layout.state
         .filter { it.saved != null || it.readFailed }
-        .map { it.saved }
+        .map { it.registry to it.saved }
         .distinctUntilChanged()
-        .map { saved -> saved?.let(registry::requiredData).orEmpty() }
+        .map { (registry, saved) -> saved?.let(registry::requiredData).orEmpty() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     internal val dailyEnabled = enabled(HomeData.DAILY)
 

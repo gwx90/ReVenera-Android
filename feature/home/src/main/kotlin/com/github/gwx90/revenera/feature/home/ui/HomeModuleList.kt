@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +28,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -148,7 +148,7 @@ private fun ModuleTools(
 ) {
     val haptics = LocalReVeneraHaptics.current
     val id = descriptor.id
-    val title = stringResource(descriptor.nameRes)
+    val title = descriptor.title()
     fun move(target: String): Boolean {
         editor.edit { it.move(id, target) }
         haptics.select()
@@ -180,6 +180,12 @@ private fun ModuleTools(
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Default.Menu, null) }
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+        if (descriptor.packageLabel != null) {
+            IconButton(
+                enabled = enabled,
+                onClick = { haptics.tap(); editor.edit { it.remove(id) } },
+            ) { Icon(Icons.Default.Delete, "移除$title") }
+        }
         IconButton(
             enabled = enabled,
             onClick = { haptics.tap(); editor.edit { it.setHidden(id, true) } },
