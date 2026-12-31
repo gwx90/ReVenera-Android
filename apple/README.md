@@ -1,5 +1,7 @@
 # ReVenera 首页原型 · iPhone 与 iPad
 
+Mac 用户请看[独立的 macOS 工程和操作说明](./macOS/README.md)。两个工程复用 Swift 数据、封面、首页书目组件和详情页。
+
 这个 SwiftUI 工程面向 iOS / iPadOS 16 及以上版本。打开首页可点「继续阅读」或两份「本周热门」，底部的场景按钮可以切换 [C1 的 13 个场景](../protocol/home/v1/samples/README.md)。应用只使用随包数据，详情页和续读页展示实际解析出的跳转目标。样例不含漫画正文，不连接站点，也不接受外部模块安装。
 
 用 Xcode 26 或更高版本构建并在 iOS / iPadOS 26 或更高版本运行，场景按钮采用系统 Liquid Glass。旧系统、旧编译器、开启「降低透明度」或「增强对比度」时，该按钮使用实底和描边。页面共用[排版与颜色规则](./Shared/ReadingLayout.swift)和[原生样式](./App/ReadingStyle.swift)。

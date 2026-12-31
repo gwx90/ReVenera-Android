@@ -1,13 +1,13 @@
-# ReVenera iPhone 与 iPad 界面规范
+# ReVenera Apple 端界面规范
 
-这份规范适用于 [Apple 首页原型](../apple/README.md)的首页、场景选择、作品详情、续读位置，以及所有加载、空白、错误和权限状态。用户首先要看清作品、来源和进度，其次才是切换场景。打开详情或将 iPad 窗口缩窄时，应保留当前作品和场景。
+这份规范适用于 [iPhone 和 iPad](../apple/README.md) 与 [Mac](../apple/macOS/README.md) 的首页、场景选择、作品详情、续读位置，以及加载、空白、错误和权限状态。用户首先要看清作品、来源和进度，其次才是切换场景。打开详情或缩窄窗口时，应保留当前作品和场景。
 
 ## 设计依据与取舍
 
 | 依据 | 在本项目中的决定 |
 |---|---|
-| [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) 的[材质](https://developer.apple.com/design/human-interface-guidelines/materials)和[布局](https://developer.apple.com/design/human-interface-guidelines/layout) | 系统导航、返回、取消和表单使用原生控件。自定义玻璃仅用于悬浮的场景操作。书目、进度和状态消息读起来要稳定，使用实底。 |
-| [Apple 排版](https://developer.apple.com/design/human-interface-guidelines/typography)与[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility) | 使用动态字体和系统阅读顺序。应用自定义点按目标至少 44 × 44 pt，普通文字对比度目标至少 4.5∶1。 |
+| [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) 的[材质](https://developer.apple.com/design/human-interface-guidelines/materials)和[布局](https://developer.apple.com/design/human-interface-guidelines/layout) | 系统导航、返回、取消和表单使用原生控件。触屏的场景操作和 Mac 的工具栏编辑按钮使用原生玻璃。书目、进度和状态消息使用实底。 |
+| [Apple 排版](https://developer.apple.com/design/human-interface-guidelines/typography)与[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility) | 使用系统字体样式和阅读顺序。触屏上自定义点按目标至少 44 × 44 pt，普通文字对比度目标至少 4.5∶1。 |
 | [Fluent 2 布局](https://fluent2.microsoft.design/layout)与[排版](https://fluent2.microsoft.design/typography) | 用一个基础单位协调页边距、列距和内容间距，字体按含义分工。所有尺寸在 Apple 端以 pt 定义。 |
 | [Carbon 网格](https://carbondesignsystem.com/elements/2x-grid/overview/)与[字体层级](https://carbondesignsystem.com/elements/typography/overview/) | 采用固定间距、弹性列宽、按倍数分栏以及可复用文字样式。列数从 1 到 2 再到 4，不另引入第二套尺寸。 |
 | [Material 自适应布局](https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts) | 按当前窗口可用宽度决定单栏与并排，选中的作品和场景独立于布局。iPad 窄窗口也走单栏路径。 |
@@ -65,7 +65,26 @@
 - 减弱动态效果开启时，应用关闭额外动画。系统导航仍使用原生行为。
 - 书目和续读卡只有一个点按目标。辅助功能标签读出书名和漫画源，按用途附加名次或完整阅读位置。封面不重复朗读。场景按钮提供当前值，选中行提供勾选符号和选中状态。
 
-## 逐页检查
+## macOS 窗口和操作
+
+[Mac 原型](../apple/macOS/README.md)遵循 Apple 的 [macOS 设计指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos)。书目、详情和续读保持相同的阅读顺序、封面比例、语义字体和 4 pt 间距体系。窗口、侧栏、工具栏和菜单保留 Mac 的原生尺寸。侧栏小封面宽 24 pt，圆角 4 pt，标题下保留来源。用系统分隔色描出实底卡片的轮廓。44 pt 的触控约束适用于 iPhone 和 iPad 上自定义的点按目标。
+
+| 界面 | 实现与检查 |
+|---|---|
+| [窗口](https://developer.apple.com/design/human-interface-guidelines/windows) | 系统窗口可独立缩放。初始大小 1104 × 800 pt，最小 600 × 420 pt。把分栏后的内容区宽度传给共享排版规则，达到 744 pt 时允许相邻两榜并排。窗口变窄时重排书目，不重建选择。 |
+| [侧栏](https://developer.apple.com/design/human-interface-guidelines/sidebars) | 提供首页、可见模块和上榜作品。以来源和作品 ID 区分同名或同 ID 作品。隐藏或失去授权的内容不留快捷入口。 |
+| [工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars) | 返回、场景选择和编辑使用标准工具栏项。macOS 26 及以上的编辑按钮选用 `.buttonStyle(.glass)`，并关闭该项的共享背景以避免叠加材质。降低透明度、增强对比度或旧系统使用原生描边样式。 |
+| [菜单](https://developer.apple.com/design/human-interface-guidelines/menus)与[键盘](https://developer.apple.com/design/human-interface-guidelines/keyboards) | 使用当前窗口的选择执行命令。禁用无效的返回、续读或保存操作。关闭编辑器前按 Esc 取消，按 Return 保存。 |
+| [布局编辑器](../apple/macOS/App/LayoutEditor.swift) | 勾选框表达显示状态，移动按钮有文字说明。两个窗口同时编辑时提示冲突，保留旧草稿并禁止覆盖。文件由[系统授权面板](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox)选择，导入预览也需点击保存。 |
+
+<p align="center">
+  <a href="./images/apple-mac-home.png"><img src="./images/apple-mac-home.png" width="49%" alt="浅色 Mac 窗口，作品侧栏和两份周榜并排，右上角是场景和布局操作"></a>
+  <a href="./images/apple-mac-home-dark.png"><img src="./images/apple-mac-home-dark.png" width="49%" alt="深色 Mac 窗口，续读进度和排行名次使用浅色强调"></a>
+</p>
+
+在 Apple 芯片 Mac 上用 Xcode 27.3、macOS 27.3.1 构建并检查应用。上图为应用自己的窗口原图。把窗口从 1104 pt 缩到 640 pt 后，[《山间来信》仍处于选中状态](./images/apple-mac-narrow.png)。尝试在两个窗口保存不同顺序或隐藏状态时，[旧草稿的保存按钮停用](./images/apple-mac-conflict.png)。快捷键检查将事件发送给当前应用，由系统验证菜单状态。深色截图还核对窗口实际采用的外观。
+
+## iPhone 与 iPad 逐页检查
 
 | 页面或组件 | 已处理的不一致 | 检查方法 |
 |---|---|---|

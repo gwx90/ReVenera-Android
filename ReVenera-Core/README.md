@@ -117,6 +117,10 @@ ReVenera-Core/verify-swift.sh
 
 [验证脚本](./verify-swift.sh)把锁定版本的 UniFFI 绑定和 Rust 静态库编译为 `target/bindings/host/` 下的 `ReVeneraCore` 动态库及 Swift 模块。原始绑定保留在 `target/bindings/swift/`。独立的[测试程序](./tests/main.swift)只需导入 `ReVeneraCore` 即可调用 `resolveLayout`，无需另配 C 头文件或模块映射。Kotlin 与 Swift 共用 [5 组样例](./tests/bindings.json)，检查空配置、隐藏与缺失项、未来版本、中文 ID 的错误回传和重复注册。
 
+### macOS 应用
+
+[Mac 首页原型](../apple/macOS/README.md)在 `apple/verify.sh` 中构建本机架构的 Swift 模块和 `libReVeneraCore.dylib`，Rust 与 Swift 的最低部署版本都设为 macOS 14。运行 `apple/macOS/build.sh` 后，动态库随应用嵌入 `Contents/Frameworks` 并签名。Xcode 从 `@executable_path/../Frameworks` 加载它。
+
 ### iOS XCFramework
 
 在装有完整 Xcode 的 Mac 上，从仓库根目录运行以下命令。

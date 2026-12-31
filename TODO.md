@@ -13,11 +13,11 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，各平台原生样例 | C1 已完成，C2 已有 iOS 和 iPadOS 原型，后续接入 macOS、Windows，Linux 按需求启动 |
+| 4 | C1–C5，各平台原生样例 | C1 和 C3 已完成，C2 继续设备验收，后续接入 Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**C2 正在进行。** [SwiftUI 原型](./apple/README.md)已接入两个内置样例。Swift 宿主与 C1 预期一致，首页和跳转页面共用[一份界面规范](./docs/apple-design.md)。下一步按[设备验收表](./apple/README.md#设备验收)记录真机及多任务操作。每项勾选时附上测试结果、可运行样例或构建产物。
+**C3 已完成 Mac 首页原型。** [iPhone、iPad](./apple/README.md) 和 [Mac](./apple/macOS/README.md) 共用 Swift 宿主、Rust 布局和[界面规范](./docs/apple-design.md)。C2 继续按[设备验收表](./apple/README.md#设备验收)记录真机及多任务操作，下一项原生客户端原型为 C4 Windows。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -113,7 +113,10 @@
   - [x] 统一[首页与场景面板](./apple/App/HomeView.swift)、[原生组件](./apple/App/HomePanel.swift)、[详情和续读位置](./apple/App/BookView.swift)的间距、字体和颜色。用[布局测试](./apple/Tests/Layout/main.swift)检查 280 到 1600 pt、两个字号区间、网格与固定实底对比度。
   - [x] [Xcode 26.6 验收](https://github.com/gwx90/ReVenera-Android/actions/runs/52949777972)完成 XCFramework 和未签名应用构建。iPhone 17 Pro 与 iPad Pro 13 英寸（M5）在 26.5 模拟器上各通过 4 项测试。复查 22 张截图，确认场景按钮与滚动区域分开，深色场景列表正文对比度从 4.31∶1 提高到 13.94∶1。见[截图与复查记录](./docs/apple-design.md#从模拟器截图发现的问题)。
   - [ ] 按[设备验收表](./apple/README.md#设备验收)补齐真机触控、动态字体、VoiceOver、键盘、iPad 分屏、多窗口和后台恢复，保留手动验收证据。
-- [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
+- [x] **C3 macOS 首页原型。** [原生工程与构建说明](./apple/macOS/README.md)复用 Swift 宿主、Rust 布局、封面、书目、详情和续读组件。使用系统分栏、菜单与工具栏，macOS 26 及以上支持 Liquid Glass。
+  - [x] [布局测试](./apple/Tests/MacLayout/main.swift)覆盖 13 个场景与 8 种隐藏组合、持久化、非法导入和过期草稿。[窗口测试](./apple/Tests/MacWindow/main.swift)覆盖独立选择、恢复、撤销访问及所有跳转目标。
+  - [x] 在 Apple 芯片 Mac 上用 Xcode 27.3 和 macOS 27.3.1 完成 Debug、Release 构建和签名检查。[应用检查](./apple/macOS/App/MacReview.swift)通过应用菜单验证续读与返回，确认缩窄窗口后仍选中 B 源《山间来信》，第二个窗口的旧草稿被拒绝并可重载。见[界面验收截图](./docs/apple-design.md#macos-窗口和操作)。
+  - [x] [系统文件面板](./apple/macOS/App/LayoutEditor.swift)仅在用户选择后读写 JSON。已验证沙盒签名权限和临时文件往返。系统面板的人工授权与取消、VoiceOver 实际朗读、旧版系统外观列入[手动复查](./apple/macOS/README.md#复查)。
 - [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
 - [ ] **C5 Linux（可选）。** 先用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita 直接调用 Rust crate，在 x86_64 跑通样例。验证 Wayland 下的缩放、键盘、文件选择和离线阅读，再决定 Flatpak 发布范围。
 - [ ] **C6 按平台验收可用客户端。** 每端先完成本地漫画导入、阅读、关闭重启和首页续读，再完成真实漫画源搜索、详情、章节、阅读、收藏与离线下载。保存可安装产物、测试平台与已知差异。仅跑通样例的端标为原型。
