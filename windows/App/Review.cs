@@ -155,6 +155,15 @@ internal sealed partial class ReaderWindow
             var restart = new Library(Review.Temp);
             Require(restart.Favorites.Count() == 2 && restart.State.Pages["远行.pdf"] == 1 &&
                     restart.State.Selected == Section.Local && restart.State.Bounds?.Width == 560, "Reopen state");
+            if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") == "github-hosted")
+            {
+                library.Close(new(20, 60, 800, 720), Section.Home);
+                string snapshot = Path.Combine(Review.Results, "..", "Restore");
+                Directory.CreateDirectory(Path.Combine(snapshot, "Books"));
+                foreach (var book in library.Books)
+                    File.Copy(library.FileFor(book), Path.Combine(snapshot, "Books", book), true);
+                File.Copy(Path.Combine(Review.Temp, "Library.json"), Path.Combine(snapshot, "Library.json"), true);
+            }
             Review.Log("PASS Windows");
             Directory.Delete(Review.Temp, true);
             Environment.Exit(0);

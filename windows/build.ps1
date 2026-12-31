@@ -30,6 +30,7 @@ function Publish-Reader([string]$Configuration) {
 if ($Review) {
     Publish-Reader "Debug"
     $env:REVENERA_REVIEW = $report
+    Remove-Item "$report\Review.txt" -ErrorAction SilentlyContinue
     $started = Get-Date
     $process = Start-Process "$PWD\out\Debug\ReVenera.exe" -WorkingDirectory "$PWD\out\Debug" -ArgumentList "--review" -PassThru
     if (!$process.WaitForExit(90000)) {
@@ -41,6 +42,7 @@ if ($Review) {
     $log
     if ($process.ExitCode -ne 0 -or $log -notcontains "PASS Windows") {
         if ($env:GITHUB_ACTIONS -eq 'true') {
+            Start-Sleep -Seconds 6
             Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started} -MaxEvents 25 -ErrorAction SilentlyContinue |
                 Where-Object Message -Match 'ReVenera.exe' | ForEach-Object { $_.Message }
         }

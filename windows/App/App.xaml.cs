@@ -34,6 +34,9 @@ public partial class App : Application
         {
             window = new ReaderWindow(new Library(directory));
             window.Activate();
+#if DEBUG
+            if (Review.Enabled) Review.Log("Window activated");
+#endif
         }
         catch (Exception failure)
         {

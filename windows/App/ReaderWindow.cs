@@ -48,9 +48,12 @@ internal sealed partial class ReaderWindow : Window
 
     internal ReaderWindow(Library library)
     {
+        Trace("Window constructed");
         this.library = library;
         Title = "ReVenera";
-        SystemBackdrop = new MicaBackdrop();
+        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
+            SystemBackdrop = new MicaBackdrop();
+        Trace("Configure navigation");
         foreach (var (key, (title, icon)) in Destinations)
         {
             if (key == Section.Settings) continue;
@@ -72,6 +75,7 @@ internal sealed partial class ReaderWindow : Window
         {
             if (e.Reason == AutoSuggestionBoxTextChangeReason.UserInput) Find(search.Text);
         };
+        Trace("Configure actions");
         var actions = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 12, 16, 12) };
         actions.ColumnDefinitions.Add(new ColumnDefinition());
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -94,6 +98,7 @@ internal sealed partial class ReaderWindow : Window
             int margin = e.NewSize.Width < 600 ? 16 : 24;
             page.Padding = new Thickness(margin, 12, margin, 32);
         };
+        Trace("Attach content");
         nav.Content = surface;
         Content = nav;
         Shortcut(VirtualKey.O, VirtualKeyModifiers.Control, Pick);
@@ -109,6 +114,7 @@ internal sealed partial class ReaderWindow : Window
                 try { library.Close(new(p.X, p.Y, size.Width, size.Height), here.Section); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         };
+        Trace("Restore placement");
         var saved = library.State.Bounds;
         var screen = saved == null ? DisplayArea.Primary :
             DisplayArea.GetFromPoint(new PointInt32(saved.Left, saved.Top), DisplayAreaFallback.Nearest);
@@ -119,6 +125,7 @@ internal sealed partial class ReaderWindow : Window
         nav.Loaded += (_, _) =>
         {
             if (loaded) return;
+            Trace("Restore destination");
             loaded = true;
             Show(new(library.State.Selected));
             if (library.ReadOnly) Warn("设置文件无法读取，已保留原文件。仍可打开漫画，暂时无法保存收藏和进度。");
@@ -126,6 +133,15 @@ internal sealed partial class ReaderWindow : Window
             if (Review.Enabled) RunReview();
 #endif
         };
+        Trace("Window ready");
+    }
+
+    [System.Diagnostics.Conditional("DEBUG")]
+    private static void Trace(string message)
+    {
+#if DEBUG
+        if (Review.Enabled) Review.Log(message);
+#endif
     }
 
     private void Shortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
