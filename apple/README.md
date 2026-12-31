@@ -44,20 +44,62 @@ apple/test-ios.sh
 
 脚本先构建未签名的通用 iOS 目标，随后按当前 SDK 各选择一台 iPhone 和 iPad 模拟器，运行[界面测试](./Tests/UI/HomeUITests.swift)。本机请在 Xcode 中提前创建这两类设备。结果与截图保存在 `apple/build/Tests.*/` 下的两个 `.xcresult` 包里。通用目标编译成功也需要另做真机测试。
 
+## 模拟器专项测试
+
+在 Mac 上用 Xcode 27.3 和 iOS 27.3 模拟器运行时复跑。先按上面的说明准备 Rust 和应用资源，再从仓库根目录运行以下命令。
+
+```sh
+apple/test-ios.sh inputs
+```
+
+[脚本](./test-ios.sh)为 iPhone 18 Pro 和 iPad Pro 13 英寸（M5）各新建一台临时模拟器。它只清理自己创建的设备，测试结果保留在 `apple/build/Tests.*/`。在 Xcode 里打开对应的 `.xcresult` 可查看测试步骤和附件。普通构建和常规测试不启用[这组测试](./Tests/UI/SimulatorInputTests.swift)。
+
+在[提交 8b86cb1](https://github.com/gwx90/ReVenera-Android/commit/8b86cb1a9593ae1987257866d5bd381bb31409bd)上，两台模拟器各通过两项 VoiceOver 测试。iPad 另通过键盘和双窗口两项测试。iPhone 跳过这两项 iPad 专用测试。共通过 6 项，失败 0 项。
+
+朗读检查使用 [XCTest 的 VoiceOver 服务](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)。在首页和「隐藏 A 源」两个场景逐项移动焦点，保存 VoiceOver 返回的朗读文本。隐藏 A 源榜单后，A 源的续读记录仍应可读。核对文本与焦点顺序时，还要检查作品名、来源、名次或进度，以及按钮的动作提示。语音发音、语速和上手体验留待人工复查。
+
+### iPad 键盘
+
+| 快捷键 | 模拟器验证结果 |
+|---|---|
+| ⇧⌘L | 在首页打开场景选择器 |
+| ⌘. | 取消选择并回到原场景 |
+| ⇧⌘R | 从续读卡打开《远行》第 2 组第 12 话第 38 页 |
+| ⌘[ | 从续读页或作品详情返回，保留所选场景 |
+| ⌘N | 从首页打开独立窗口 |
+
+另行检查时，按 Esc 后场景选择器仍在。开启[全键盘控制](https://support.apple.com/zh-cn/guide/ipad/ipad5f765d6f/27/ipados/27)后，在「隐藏 A 源」中发送 Tab、方向键和空格，未观察到焦点框移动或作品打开。以上两项未计入通过数。需再检查键盘能否依次聚焦可见项目、跳过隐藏榜单并激活所选作品。
+
+### iPad 分屏与多窗口
+
+在支持多窗口的 iPad 上，用首页工具栏的「新建窗口」或 ⌘N 打开第二个窗口。按住系统窗口控件，选择[左右平铺](https://support.apple.com/zh-cn/125309)。测试用例使用横向 13 英寸 iPad 的窗口手柄和分隔条，按实际窗口坐标检查以下变化。
+
+1. 将首页从 1376 pt 缩到 375 pt，确认相邻榜单从并排改为上下排列。
+2. 选择「隐藏 A 源」，新建窗口并平铺。两个窗口各宽 683 pt，左侧为默认场景，右侧只保留 B 榜和续读卡。
+3. 拖动分隔条，左窗超过 744 pt 后两榜恢复并排。右窗的隐藏设置不变。
+4. 左窗打开《远行》的续读位置，右窗打开《山间来信》的详情。把分隔条拖回左侧，核对左窗仍是第 2 组第 12 话第 38 页，右窗仍是 B 源作品。两本书的 ID 都是 42。
+
+<p align="center">
+  <a href="../docs/images/apple-ipad-split.png"><img src="../docs/images/apple-ipad-split.png" width="49%" alt="两个 iPad 窗口等分屏幕，左侧有两个周榜，右侧隐藏了 A 榜"></a>
+  <a href="../docs/images/apple-ipad-windows.png"><img src="../docs/images/apple-ipad-windows.png" width="49%" alt="再次拖动分隔条，左侧保留续读页码，右侧显示 B 源详情"></a>
+</p>
+
 ## 设备验收
 
 Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场景、17 次查询、68 个点击目标及其位置恢复。另测了两窗口隔离和失效目标。已用 `ReVenera-Core/build-apple.sh --rust-only` 交叉编译三种 Rust 静态库。
 
-[Xcode 16.4 首次完整验收](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名应用构建。iOS 18.5 的 iPhone 16 Pro、iPad Pro 11 英寸（M4）模拟器各通过 4 项界面测试。以下是仍需人工核对的项目，最新自动化结果见仓库根目录的 TODO。
+[Xcode 16.4 首次构建](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名应用构建。iOS 18.5 的 iPhone 16 Pro、iPad Pro 11 英寸（M4）模拟器各通过 4 项界面测试。下表区分[常规回归](https://github.com/gwx90/ReVenera-Android/actions/runs/52964434511)、Xcode 27.3 专项测试和仍待人工验证的项目。
 
 | 项目 | 通过条件 | 模拟器 | 真机 |
 |---|---|---|---|
-| iPhone、iPad 触控 | 打开两个源的同 ID 作品与续读卡，核对来源、分组、章节 ID 和页码。切换视图后作品顺序不变 | 待验 | 待验 |
-| 窄屏、宽屏和错误提示 | 核对 `home`、`unknown-view`、`denied` 截图。可用宽度达到 744 pt 且字号不超过 XXL 时默认两榜并排，其余情况纵向排列 | 待验 | 待验 |
-| 动态字体 | 调到辅助功能大号字体，检查书名、阅读位置和错误提示能换行，仍可滚动、切换场景和返回 | 待验 | 待验 |
-| VoiceOver 与键盘 | 检查标题、来源、排名、动作及焦点顺序。`hide-one` 中隐藏的实例不可聚焦 | 待验 | 待验 |
-| iPad 多任务 | 拖动分屏边界，检查两榜重新排版。打开两个窗口，分别选不同场景，缩放或切换窗口后保留各自的选择 | 待验 | 待验 |
-| 后台恢复 | 在续读位置、B 源详情分别切到后台再返回，核对场景和作品。系统恢复窗口时再核对一次 | 待验 | 待验 |
+| iPhone、iPad 触控 | 打开两个源的同 ID 作品与续读卡，核对来源、分组、章节 ID 和页码 | 模拟点击和跳转通过 | 暂缓 |
+| 窄屏、宽屏和错误提示 | 核对 `home`、`unknown-view`、`denied` 截图和 744 pt 切换条件 | 通过 | 暂缓 |
+| 动态字体 | 调到辅助功能大号字体，检查换行、滚动、场景切换和返回 | 大字号启动与操作通过，系统内实时调节待验 | 暂缓 |
+| VoiceOver | 检查标题、来源、排名、动作及焦点顺序。`hide-one` 中隐藏的榜单不可聚焦 | 两台均通过，默认首页 13 项、隐藏后 8 项 | 暂缓 |
+| iPad 键盘 | 检查场景面板、续读、返回、新窗口和焦点导航 | [5 个快捷键通过](#ipad-键盘)，Esc 与全键盘控制待复查 | 暂缓 |
+| iPad 分屏 | 拖动分屏边界，检查两榜重新排版 | 通过 | 暂缓 |
+| iPad 多窗口 | 打开两个窗口，分别选不同场景和作品，切换和缩放窗口后保留各自的选择 | 通过 | 暂缓 |
+| 后台恢复 | 在续读位置、B 源详情分别切到后台再返回。系统恢复窗口时再核对一次 | 续读和 B 源详情返回通过，系统重建待验 | 暂缓 |
 
 记录提交、Xcode 版本、系统、设备、输入方式、场景和结果，保留对应的结果包与截图。真机验收前 C2 保持未勾选。
 

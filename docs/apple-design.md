@@ -65,6 +65,12 @@
 - 减弱动态效果开启时，应用关闭额外动画。系统导航仍使用原生行为。
 - 书目和续读卡只有一个点按目标。辅助功能标签读出书名和漫画源，按用途附加名次或完整阅读位置。封面不重复朗读。场景按钮提供当前值，选中行提供勾选符号和选中状态。
 
+## iPad 分屏与焦点顺序
+
+在支持多窗口的 iPad 上，首页工具栏提供「新建窗口」。用 ⌘N 新建窗口后，每个窗口保留独立的场景和选书状态。按[系统窗口控件](https://support.apple.com/zh-cn/125309)左右平铺后，应依据各自窗口的可用宽度排版。测试中将窗口从 1376 pt 缩到 375 pt，两个周榜改为上下排列。平铺后两窗各宽 683 pt。把左窗扩大到 928.5 pt 后，双榜重新并排，右窗仍隐藏 A 榜。见[分屏示例和复跑方法](../apple/README.md#模拟器专项测试)。
+
+一次双栏测试中，VoiceOver 先读完 A、B 两个标题才开始读 A 榜作品。为此，[书目组件](../apple/App/HomePanel.swift)把每个模块的标题和条目放进同一个辅助功能容器，保留每个按钮的独立焦点。用 [VoiceOver 测试服务](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)逐项向前移动，依次检查续读标题与记录、A 榜标题与四部作品、B 榜标题与四部作品、场景按钮。隐藏 A 榜后，焦点应从续读记录直接移到 B 榜标题。
+
 ## macOS 窗口和操作
 
 [Mac 原型](../apple/macOS/README.md)遵循 Apple 的 [macOS 设计指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos)。书目、详情和续读保持相同的阅读顺序、封面比例、语义字体和 4 pt 间距体系。窗口、侧栏、工具栏和菜单保留 Mac 的原生尺寸。侧栏小封面宽 24 pt，圆角 4 pt，标题下保留来源。用系统分隔色描出实底卡片的轮廓。44 pt 的触控约束适用于 iPhone 和 iPad 上自定义的点按目标。
@@ -125,4 +131,4 @@
 
 在仓库根目录运行 `apple/verify.sh`。[布局测试](../apple/Tests/Layout/main.swift)检查 280 至 1600 pt 的每个整数宽度和两类字号，验证分栏、网格下限和对比度。浅色参考底为 `#FFFFFF`、`#F2F2F7`，深色参考底为 `#000000`、`#1C1C1E`、`#2C2C2E`。五种实底与相应自定义文字色组合的最低对比度为 6.91∶1。该结果仅覆盖固定实底，玻璃背景、系统文字和插画需单独复查。
 
-在 Mac 上按[运行说明](../apple/README.md)准备工程，运行 `apple/test-ios.sh`。对照[界面测试](../apple/Tests/UI/HomeUITests.swift)保存浅色、深色、大字号、授权状态、场景选择、空态、列表回退、详情和续读截图。调试参数只用于检查应用分支，系统设置、VoiceOver、外接键盘、真机触控、iPad 分屏和窗口恢复按[设备验收表](../apple/README.md#设备验收)另行记录。
+在 Mac 上按[运行说明](../apple/README.md)准备工程，运行 `apple/test-ios.sh`。对照[界面测试](../apple/Tests/UI/HomeUITests.swift)保存浅色、深色、大字号、授权状态、场景选择、空态、列表回退、详情和续读截图。另用 `apple/test-ios.sh inputs` 测试模拟器的窗口、VoiceOver 和键盘输入。按[设备验收表](../apple/README.md#设备验收)记录系统设置、外接键盘、真机触控和窗口恢复。
