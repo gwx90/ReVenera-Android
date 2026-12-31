@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 
 struct Fixture: Decodable {
     struct Entry: Decodable {
@@ -47,6 +48,8 @@ for fixture in cases {
             actual = Fixture.Failure(kind: "InvalidId", index: index, id: id)
         case .DuplicateId(let index, let id):
             actual = Fixture.Failure(kind: "DuplicateId", index: index, id: id)
+        @unknown default:
+            fatalError("Unexpected layout error in \(fixture.name)")
         }
         precondition(fixture.expected == nil && actual == fixture.error, fixture.name)
     }

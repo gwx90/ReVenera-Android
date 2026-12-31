@@ -115,4 +115,17 @@ python3 scripts/measure_home.py cold --serial "$ANDROID_SERIAL" --runs 3
 ReVenera-Core/verify-swift.sh
 ```
 
-[验证脚本](./verify-swift.sh)生成 `target/bindings/swift/` 下的 Swift 源码、C 头文件和模块映射，编译[测试程序](./tests/main.swift)并链接开发机动态库。两种语言读取相同的 [5 组样例](./tests/bindings.json)，检查空配置、隐藏与缺失项、未来版本、中文 ID 的错误回传和重复注册。iOS、macOS 客户端和设备验收见[后续计划](../TODO.md)。
+[验证脚本](./verify-swift.sh)把锁定版本的 UniFFI 绑定和 Rust 静态库编译为 `target/bindings/host/` 下的 `ReVeneraCore` 动态库及 Swift 模块。原始绑定保留在 `target/bindings/swift/`。独立的[测试程序](./tests/main.swift)只需导入 `ReVeneraCore` 即可调用 `resolveLayout`，无需另配 C 头文件或模块映射。Kotlin 与 Swift 共用 [5 组样例](./tests/bindings.json)，检查空配置、隐藏与缺失项、未来版本、中文 ID 的错误回传和重复注册。
+
+### iOS XCFramework
+
+在装有完整 Xcode 的 Mac 上，从仓库根目录运行以下命令。
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+ReVenera-Core/build-apple.sh
+```
+
+[打包脚本](./build_swift.py)先运行上述开发机测试，再分别构建 iOS 16.0 及以上版本的真机框架（arm64）和模拟器框架（arm64、x86_64）。每种架构都会编译并链接同一测试程序。将生成的 `ReVenera-Core/target/apple/ReVeneraCore.xcframework` 在应用目标中设为 **Embed & Sign**，运行路径包含 `@executable_path/Frameworks`，Swift 代码即可 `import ReVeneraCore`。
+
+在 Linux 上安装相同的 Rust 目标后，可用 `ReVenera-Core/build-apple.sh --rust-only` 单独检查三种架构的静态库构建。此命令跳过 Swift 编译和 XCFramework 打包。模拟器及真机运行仍需在 Mac 上验证。
