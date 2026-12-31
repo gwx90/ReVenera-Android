@@ -84,20 +84,19 @@ enum MacReview {
         emit("IMAGE \(name) \(data.base64EncodedString())")
     }
 
-    /// Route the shortcut through the app menu, never through the system event queue.
+    /// Send the shortcut only to this app so the normal command validation runs.
     private static func shortcut(_ key: String, code: UInt16, in window: NSWindow) async throws {
-        NSApp.mainMenu?.update()
-        let menu = NSApp.mainMenu?.items.first(where: { $0.title == "书架" })?.submenu
-        menu?.update()
-        for item in menu?.items ?? [] where !item.isSeparatorItem {
-            emit("STEP shortcut \(item.keyEquivalent.utf8.first ?? 0) enabled \(item.isEnabled) keyWindow \(window.isKeyWindow)")
-        }
-        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+        guard let menu = NSApp.mainMenu?.items.first(where: { $0.title == "书架" })?.submenu,
+              window.isKeyWindow,
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code),
-              menu?.performKeyEquivalent(with: event) == true else {
-            throw Failure("Menu shortcut \(code) not handled")
+            characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) else {
+            throw Failure("Menu shortcut \(code) unavailable")
         }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        emit("STEP shortcut \(code) enabled \(menu.items.filter(\.isEnabled).count)")
+        NSApp.sendEvent(event)
         try await settle()
     }
 

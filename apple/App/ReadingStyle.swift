@@ -85,6 +85,11 @@ private struct Paper: ViewModifier {
                 if outline {
                     shape.strokeBorder(.primary).allowsHitTesting(false)
                 }
+                #if os(macOS)
+                if !outline {
+                    shape.strokeBorder(Color(nsColor: .separatorColor)).allowsHitTesting(false)
+                }
+                #endif
             }
     }
 }
@@ -95,11 +100,12 @@ extension View {
 
 struct BookCover: View {
     let book: Book
+    var radius = Metric.coverRadius
 
     var body: some View {
         Color.clear.aspectRatio(Metric.coverRatio, contentMode: .fit)
             .overlay { CoverArt(sourceKey: book.sourceKey, comicID: book.comicId) }
-            .clipShape(RoundedRectangle(cornerRadius: Metric.coverRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .accessibilityHidden(true)
     }
 }

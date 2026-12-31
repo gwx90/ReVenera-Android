@@ -43,7 +43,10 @@ struct ShelfView: View {
             ShelfWindowLink { window in
                 if window.isKeyWindow { target.current = shelf }
                 #if DEBUG
-                if MacReview.enabled { MacReview.attach(window, shelf) { openWindow(id: "shelf") } }
+                if MacReview.enabled {
+                    MacReview.emit("STEP key route \(target.current === shelf)")
+                    MacReview.attach(window, shelf) { openWindow(id: "shelf") }
+                }
                 #endif
             } release: {
                 if target.current === shelf { target.current = nil }
@@ -101,11 +104,11 @@ struct ShelfView: View {
                 Section("上榜作品") {
                     ForEach(entries) { item in
                         HStack(spacing: Space.related) {
-                            BookCover(book: item.book).frame(width: Space.section)
+                            BookCover(book: item.book, radius: Space.tight).frame(width: Space.section)
                             VStack(alignment: .leading, spacing: Space.tight) {
                                 Text(item.book.title).font(ReadingFont.title)
                                 Text(sourceName(item.book.sourceKey))
-                                    .font(ReadingFont.note).foregroundStyle(.secondary)
+                                    .font(ReadingFont.note)
                             }
                         }
                         .padding(.vertical, Space.tight)
