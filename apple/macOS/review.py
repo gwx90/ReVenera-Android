@@ -19,7 +19,7 @@ def main():
         report = Path(folder) / "events"
         report.touch()
         result = subprocess.run(["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
-                                 "--args", "-reviewMac", "-ApplePersistenceIgnoreState", "YES"],
+                                 "--args", "-reviewMac"],
                                 stdin=subprocess.DEVNULL, timeout=60)
         status, output = result.returncode, report.read_bytes()
     saved = set()

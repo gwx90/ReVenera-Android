@@ -34,14 +34,6 @@ struct ReVeneraMac: App {
     }
 
     var body: some Scene {
-        if #available(macOS 15.0, *) {
-            shelfGroup.defaultLaunchBehavior(.presented)
-        } else {
-            shelfGroup
-        }
-    }
-
-    private var shelfGroup: some Scene {
         WindowGroup("ReVenera", id: "shelf") {
             if let workspace {
                 ShelfView(workspace: workspace)
