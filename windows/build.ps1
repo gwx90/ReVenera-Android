@@ -42,9 +42,6 @@ if ($Review) {
     $log
     if ($process.ExitCode -ne 0 -or $log -notcontains "PASS Windows") {
         if ($env:GITHUB_ACTIONS -eq 'true') {
-            $probe = Start-Process "$PWD\out\Debug\ReVenera.exe" -WorkingDirectory "$PWD\out\Debug" -ArgumentList @("--review","--probe") -PassThru
-            if (!$probe.WaitForExit(20000)) { $probe.Kill() }
-            Get-Content "$report\Review.txt" -Tail 24
             Start-Sleep -Seconds 2
             Get-WinEvent -FilterHashtable @{LogName='Application';StartTime=$started} -MaxEvents 25 -ErrorAction SilentlyContinue |
                 Where-Object Message -Match 'ReVenera.exe' | ForEach-Object { $_.Message }

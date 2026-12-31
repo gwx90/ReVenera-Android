@@ -29,41 +29,6 @@ internal static class Review
         Environment.Exit(1);
     }
 
-    internal static async void Probe(Window window)
-    {
-        Log("Probe text");
-        var text = new TextBlock { Text = "ReVenera" };
-        window.Content = text;
-        window.Activate();
-        await Task.Delay(750);
-        Log("Probe button");
-        var button = new Button { Content = "ReVenera" };
-        window.Content = button;
-        await Task.Delay(750);
-        Log("Probe navigation");
-        var nav = new NavigationView();
-        window.Content = nav;
-        await Task.Delay(750);
-        Log("Probe menu item");
-        nav.MenuItems.Add(new NavigationViewItem { Content = "ReVenera", Icon = new FontIcon { Glyph = "\uE80F" } });
-        await Task.Delay(750);
-        Log("Probe content");
-        var grid = new StackPanel();
-        grid.Children.Add(new AutoSuggestBox { QueryIcon = new SymbolIcon(Symbol.Find) });
-        grid.Children.Add(new InfoBar());
-        grid.Children.Add(new ScrollViewer());
-        nav.Content = grid;
-        await Task.Delay(750);
-        Log("Probe styled button");
-        grid.Children.Add(new Button { Content = "Open", Style = (Style)Application.Current.Resources["AccentButtonStyle"] });
-        await Task.Delay(750);
-        Log("Probe keyboard");
-        nav.KeyboardAccelerators.Add(new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape });
-        await Task.Delay(750);
-        Log("Probe complete");
-        Environment.Exit(0);
-    }
-
     internal static string Comic(string title, bool reverse)
     {
         // Two distinct vector pages and a real cross-reference table, without network or fonts.
@@ -106,10 +71,23 @@ internal sealed partial class ReaderWindow
 {
     private async Task Capture(string name)
     {
+        // RenderTargetBitmap does not include the compositor's Mica layer.
+        nav.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
         await Task.Delay(700);
         var view = new RenderTargetBitmap();
         await view.RenderAsync(nav);
         var pixels = await view.GetPixelsAsync();
+        if (name == "Page")
+        {
+            // Page two has a yellow moon on navy. A clipped corner has no moon.
+            var data = pixels.ToArray();
+            int yellow = 0;
+            for (int i = 0; i < data.Length; i += 4)
+                if (data[i] is > 125 and < 200 && data[i + 1] > 202 && data[i + 2] > 224) yellow++;
+            Require(yellow > 400, "Visible second-page moon");
+        }
+        if (name == "NarrowSettings")
+            Require(search.TransformToVisual(nav).TransformPoint(default).X >= 96, "Search clears pane buttons");
         if (view.PixelWidth < 360 || view.PixelHeight < 360) throw new InvalidOperationException("Missing window");
         using var file = File.Create(Path.Combine(Review.Results, name + ".png")).AsRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file);
@@ -199,9 +177,10 @@ internal sealed partial class ReaderWindow
                     File.Copy(library.FileFor(book), Path.Combine(snapshot, "Books", book), true);
                 File.Copy(Path.Combine(Review.Temp, "Library.json"), Path.Combine(snapshot, "Library.json"), true);
             }
-            Review.Log("PASS Windows");
+            Close();
             Directory.Delete(Review.Temp, true);
-            Environment.Exit(0);
+            Review.Log("PASS Windows");
+            Application.Current.Exit();
         }
         catch (Exception e) { Review.Fail(e); }
     }

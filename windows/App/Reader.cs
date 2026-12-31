@@ -51,11 +51,22 @@ internal sealed partial class ReaderWindow
             Content = image, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        void Resize() => viewport.Height = Math.Max(208, scroll.ActualHeight - 144);
+        // ScrollViewer measures its child unconstrained. Fit a complete page at 1x
+        // before applying the user's independent zoom and pan.
+        void Resize()
+        {
+            var top = viewport.TransformToVisual(page).TransformPoint(default).Y;
+            viewport.Height = Math.Max(208, scroll.ActualHeight - Math.Max(top, 96) - page.Padding.Bottom);
+        }
+        viewport.SizeChanged += (_, e) =>
+        {
+            image.Width = Math.Max(1, e.NewSize.Width);
+            image.Height = Math.Max(1, e.NewSize.Height);
+        };
         void Changed(object sender, SizeChangedEventArgs e) => Resize();
         scroll.SizeChanged += Changed;
         viewport.Unloaded += (_, _) => scroll.SizeChanged -= Changed;
-        Resize();
+        viewport.Loaded += (_, _) => Resize();
         Button previous = null!, next = null!;
         previous = ActionButton("上一页", "\uE76B", () => Turn(index - 1), "previous");
         next = ActionButton("下一页", "\uE76C", () => Turn(index + 1), "next");
@@ -63,6 +74,7 @@ internal sealed partial class ReaderWindow
             Math.Min(5, viewport.ZoomFactor + .25f)), "zoom");
         var fit = ActionButton("适应窗口", "\uE8A4", () => viewport.ChangeView(0, 0, 1), "fit");
         var buttons = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
+        buttons.SizeChanged += (_, _) => { if (viewport.IsLoaded) Resize(); };
         buttons.Children.Add(Row(previous, status, next));
         buttons.Children.Add(Row(zoom, fit));
         Arrange(buttons, 300, 2);
@@ -81,6 +93,7 @@ internal sealed partial class ReaderWindow
                 Identify(image, "page", $"第 {index + 1} 页，共 {result.Total} 页");
                 image.Source = result.Image;
                 viewport.ChangeView(0, 0, 1, true);
+                if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 previous.IsEnabled = index > 0;
                 next.IsEnabled = index + 1 < result.Total;
                 if (!library.ReadOnly)

@@ -29,12 +29,6 @@ public partial class App : Application
 #if DEBUG
         if (Review.Enabled)
         {
-            if (Environment.GetCommandLineArgs().Contains("--probe"))
-            {
-                window = new Window();
-                Review.Probe(window);
-                return;
-            }
             Review.Log("Creating reader window");
             directory = Review.Temp;
         }
