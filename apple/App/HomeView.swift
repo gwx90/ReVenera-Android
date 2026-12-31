@@ -24,13 +24,15 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     HStack(spacing: 8) {
-                        Image("logo").resizable().frame(width: 30, height: 30)
+                        Image(decorative: "logo").renderingMode(.original)
+                            .resizable().frame(width: 30, height: 30)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .accessibilityHidden(true)
                         if !typeSize.isAccessibilitySize {
                             Text("ReVenera").font(.headline)
                         }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("ReVenera")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { choosing = true } label: {

@@ -14,18 +14,18 @@ on:
       runner:
         description: macOS simulator host
         type: choice
-        default: macos-26
+        default: macos-15
         options:
+          - macos-15
           - macos-26
           - macos-15-intel
-          - macos-15
 
 permissions:
   contents: read
 
 jobs:
   home:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

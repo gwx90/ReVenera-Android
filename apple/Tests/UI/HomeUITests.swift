@@ -18,11 +18,19 @@ final class HomeUITests: XCTestCase {
     private func tap(_ id: String, in app: XCUIApplication) {
         let button = app.buttons[id]
         _ = button.waitForExistence(timeout: 2)
+        let list = app.collectionViews.firstMatch
+        let isScenario = id.hasPrefix("scenario.")
+        let viewport: XCUIElement = isScenario && list.exists ? list : app
+        // isHittable can be true for a sliver of a row behind the home indicator.
+        let safe = viewport.frame.insetBy(dx: 0, dy: isScenario ? 30 : 0)
         for _ in 0..<8 {
-            if button.exists && button.isHittable { break }
-            app.swipeUp()
+            if button.exists && button.isHittable {
+                if !isScenario || safe.intersection(button.frame).height >= 44 { break }
+            }
+            viewport.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(button.isHittable, "Missing or unreachable button \(id)")
+        if isScenario { XCTAssertGreaterThanOrEqual(safe.intersection(button.frame).height, 44) }
         button.tap()
     }
 
