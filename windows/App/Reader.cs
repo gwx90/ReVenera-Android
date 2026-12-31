@@ -11,7 +11,7 @@ internal static class PdfSource
 {
     internal static async Task<bool> Valid(string path)
     {
-        using var file = File.OpenRead(path).AsRandomAccessStream();
+        using var file = await FileRandomAccessStream.OpenAsync(path, Windows.Storage.FileAccessMode.Read);
         var pdf = await PdfDocument.LoadFromStreamAsync(file);
         return pdf.PageCount > 0;
     }
@@ -20,7 +20,7 @@ internal static class PdfSource
         string path, uint requested, uint width, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var file = File.OpenRead(path).AsRandomAccessStream();
+        using var file = await FileRandomAccessStream.OpenAsync(path, Windows.Storage.FileAccessMode.Read);
         var pdf = await PdfDocument.LoadFromStreamAsync(file).AsTask(token);
         if (pdf.PageCount == 0) throw new InvalidDataException();
         var index = Math.Min(requested, pdf.PageCount - 1);

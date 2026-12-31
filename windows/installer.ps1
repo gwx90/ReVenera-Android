@@ -57,6 +57,11 @@ try {
 } finally {
     if (!$reader.HasExited) {
         [void]$reader.CloseMainWindow()
-        if (!$reader.WaitForExit(5000)) { $reader.Kill() }
+        if (!$reader.WaitForExit(15000)) {
+            $reader.Kill()
+            throw 'Installed reader did not close'
+        }
+        if ($reader.ExitCode -ne 0) { throw "Installed reader exit $($reader.ExitCode)" }
+        'Installed release closed normally'
     }
 }

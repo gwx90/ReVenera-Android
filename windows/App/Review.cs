@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
 using System.Runtime.InteropServices.WindowsRuntime;
 
 namespace ReVenera;
@@ -95,11 +96,16 @@ internal sealed partial class ReaderWindow
             Require(background[index] < 128 && background[index + 3] == 255, "Dark theme has a solid dark background");
         }
         if (view.PixelWidth < 360 || view.PixelHeight < 360) throw new InvalidOperationException("Missing window");
-        using var file = File.Create(Path.Combine(Review.Results, name + ".png")).AsRandomAccessStream();
+        using var file = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file);
         encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)view.PixelWidth,
                              (uint)view.PixelHeight, 96, 96, pixels.ToArray());
         await encoder.FlushAsync();
+        file.Seek(0);
+        using var reader = new DataReader(file);
+        await reader.LoadAsync(checked((uint)file.Size));
+        await File.WriteAllBytesAsync(Path.Combine(Review.Results, name + ".png"),
+                                      reader.ReadBuffer((uint)file.Size).ToArray());
         Review.Log($"{name} {view.PixelWidth}x{view.PixelHeight}, scale {nav.XamlRoot.RasterizationScale}");
     }
 
@@ -157,7 +163,6 @@ internal sealed partial class ReaderWindow
         Close();
         Directory.Delete(Review.Temp, true);
         Review.Log(message);
-        Application.Current.Exit();
     }
 
     private async Task ReviewContrast()

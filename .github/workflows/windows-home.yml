@@ -42,7 +42,21 @@ jobs:
         run: python -m pip install -r protocol/home/v1/requirements.txt
       - name: Build, review native windows and publish
         shell: pwsh
-        run: ./windows/build.ps1 -Platform ${{ matrix.platform }} -Review
+        run: |
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\ReVenera.exe'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path $key)) { throw 'Requires empty hosted runner' }
+          New-Item $key -Force | Out-Null
+          try {
+            New-ItemProperty $key -Name DumpFolder -Value $env:RUNNER_TEMP -PropertyType ExpandString | Out-Null
+            New-ItemProperty $key -Name DumpType -Value 1 -PropertyType DWord | Out-Null
+            ./windows/build.ps1 -Platform ${{ matrix.platform }} -Review
+          } finally {
+            Remove-Item $key
+            Get-ChildItem "$env:RUNNER_TEMP\ReVenera.exe*.dmp" | ForEach-Object {
+              python -B windows/trace_review.py $_.FullName
+              Remove-Item $_.FullName
+            }
+          }
       - name: Open the reader under a system contrast theme
         shell: pwsh
         run: ./windows/contrast.ps1
