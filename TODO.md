@@ -12,12 +12,12 @@
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
-| 3 | A1–A5，Android 离线安装与多实例 | A1–A4 已完成，下一步做 A5 首版验收 |
+| 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
 | 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 A5。** 在同一个 APK 上验证安装、双实例配置、重启、更新失败回滚、卸载重装和离线恢复。各端可继续复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 C1。** 固定 P4 两个样例的包校验值、输入数据和预期操作结果，供各端核对漫画身份、排序和续读位置。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -86,7 +86,11 @@
   - [探索页][ranking]与[首页][package-runtime]共用[排行查询][ranking-api]，按源声明的周期和页码或游标翻页。[双实例测试][runtime-tests]覆盖同 ID 不同源、换视图保留分页、换周期丢弃旧响应、重试、重复游标和重载源脚本。
   - [品牌栏与源选择器测试][header-tests]替换原生视图后，设置、搜索、主题和漫画源管理仍由宿主处理。打开详情和续读时，[首页][route]重新核对权限和作品身份。模块故障时仍可通过宿主恢复默认布局。
   - 在 JVM 上用 [A3](https://github.com/gwx90/ReVenera-Android/commit/da85d2c) 安装周榜并授权 A 源，用 A4 给副本选择 B 源、网格和自定义周期。回退到 A3 时，模块包读取和更新校验会被拒绝，记录逐字节不变。回到 A4 后两份授权和副本配置仍在。
-- [ ] **A5 走通首版验收。** 在同一 APK 上完成安装、双实例、独立换源和换视图、拖动、隐藏、重启、升级失败回滚、卸载和重装。一个实例报错不影响另一个。断网且没有第三方模块时，仍能读本地漫画并编辑首页。
+- [x] **A5 走通首版验收。** Android 13 x86_64 模拟器断网，在同一个 FOSS 调试 APK 上分三个进程完成[验收](#复跑-a5-首版验收)。
+  - 安装签名周榜 1.2.0，添加两份并长按拖动换序。两份分别用列表和网格展示不同源。两源的漫画 ID 都是 `42`，一份切到故障榜时，另一份仍能打开正确的详情。隐藏一份后再次核对。
+  - 强制停止再打开，核对可见性。提交损坏的 1.3.0 后，旧包记录逐字节不变。找回隐藏的一份，核对顺序、源、周期、视图和授权。卸载后重装恢复原位置，两份都需重新授权。
+  - 再次卸载并清除位置，移除测试源。重启后从空首页添加模块、恢复默认，导入本地 CBZ 并读到第一页。
+  - [首页测试][home-tests]另测翻页报错后的详情跳转和布局恢复。[存储测试][package-tests]用有效的 1.3.0 触发临时文件写入失败，重新打开磁盘文件后，1.2.0 的两份配置、授权和布局仍在。
 
 ## C · 原生客户端与共用验收
 
@@ -182,6 +186,25 @@ ReVenera-Core/verify-swift.sh
 ```sh
 ./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.*ome*' --tests '*BrowseNavHostTest.settings*' --tests '*HomeShortcutsTest*'
 ./gradlew :app:assembleFossDebug :app:assembleFcmDebug
+```
+
+### 复跑 A5 首版验收
+
+准备一台空白的 Android 13 或更高版本模拟器，关闭移动数据和 Wi-Fi，解锁屏幕。将下方序列号换成 `adb devices` 列出的模拟器。建议使用硬件加速。
+
+```sh
+scripts/verify-home-android.sh emulator-5554
+```
+
+[脚本](./scripts/verify-home-android.sh)遇到已有的 FOSS 调试版或测试包会停止。它构建并安装应用与测试包，首尾比对应用 APK 的 SHA-256，在各阶段检查默认网络，强制停止应用后分别运行 `install`、`restart` 和 `offline`。三次都应输出对应的 `homePassed` 和 `OK (1 test)`。测试数据留在模拟器上。
+
+[设备用例](./app/src/androidTest/kotlin/com/github/gwx90/revenera/HomeAcceptanceTest.kt)用两个本地 QuickJS 测试源，不访问线上站点。系统文件选择器由测试返回文件 URI，应用负责实际读包、验签、导入和图片解码。冷启动若提示读取设置超时，测试会点一次「重新读取」。
+
+只复跑双实例交互和升级写入失败的回归测试可用以下命令。
+
+```sh
+./gradlew :feature:home:testDebugUnitTest --tests '*HomeViewModelTest.routeSignedCopiesKeepTheirSourcesAndViewsAcrossFailureDragHideAndReopen'
+./gradlew :core:datastore:testDebugUnitTest --tests '*HomePackageStoreTest.failedUpgradePreservesBothBindingsOnDiskAndReinstallKeepsLayoutWithoutGrants'
 ```
 
 [modules]: settings.gradle.kts
