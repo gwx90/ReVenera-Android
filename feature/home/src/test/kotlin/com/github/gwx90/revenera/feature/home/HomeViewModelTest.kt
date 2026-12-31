@@ -1223,6 +1223,90 @@ class HomeViewModelTest {
     }
 
     @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h1080dp-mdpi")
+    fun routeSignedCopiesKeepTheirSourcesAndViewsAcrossFailureDragHideAndReopen() {
+        runBlocking {
+            for (key in listOf("alpha", "beta")) environment.manager.install("""
+                class Rank extends ComicSource {
+                    key = '$key'; name = '$key'; version = '1.0.0';
+                    categoryComics = {ranking: {options:['day-今日','week-本周'], load(period, page) {
+                        if (page > 1) throw Error('offline');
+                        return {comics:[{id:'42', title:'$key-' + period}], maxPage:'$key' === 'alpha' ? 2 : 1};
+                    }}};
+                }
+            """.trimIndent(), "$key.js")
+            showOnlyPackage("weekly-ranking-1.2.0")
+        }
+        val bar = EditBar()
+        val first = "community.weekly"
+        val second = "$first · 第 2 份"
+        val clicks = mutableListOf<String>()
+        fun RootForTest.beginEdit(request: Long, label: String) {
+            bar.request.value = request
+            awaitUntil { frame(); shows("拖动$label") }
+            frame(500)
+        }
+        fun RootForTest.add(label: String) {
+            requireNotNull(bar.actions).onAdd()
+            popup().click(label)
+            frame(500)
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { frame(); bar.actions == null && shows("配置$first") && shows("配置$second") }
+        }
+        fun RootForTest.configure(label: String, source: String, period: String, view: String) {
+            click("配置$label")
+            with(popup()) {
+                click(view)
+                click("$source · $source")
+                click(period)
+                click("允许这一份查询所选源的排行")
+                click("保存")
+            }
+        }
+        fun RootForTest.checkBothViews() {
+            awaitUntil { frame(); shows("alpha-day") && shows("beta-week") }
+            assertFalse(shows("beta-day"))
+            // The numbered row spans the list, while a grid tile takes only one column.
+            assertTrue(node("1").boundsInRoot.width > node("beta-week").boundsInRoot.width)
+        }
+        withDashboard(bridge = bar::bridge, navigate = { clicks += it }, awaitContent = false) { root ->
+            awaitUntil { root.frame(); root.shows("配置$first") && viewModel.packages.sources.value.size == 2 }
+            root.beginEdit(1L, first)
+            root.add("再添加一份 $first")
+            val layout = requireNotNull(viewModel.layout.state.value.saved)
+            val copy = layout.copies.keys.single()
+            val details = "open/beta/42/" + sharedCoverKey("home.${layout.instanceId(copy)}", "beta", "42")
+            root.configure(first, "beta", "今日", "漫画网格")
+            awaitUntil { root.frame(); root.shows("beta-day") }
+            root.configure(second, "beta", "本周", "漫画网格")
+            awaitUntil { root.frame(); root.shows("beta-week") }
+            root.configure(first, "alpha", "今日", "排行列表")
+            root.checkBothViews()
+            root.click("加载更多")
+            awaitUntil { root.frame(); root.shows("排行加载失败") }
+            root.click("beta-week")
+            assertEquals(listOf(details), clicks)
+            root.beginEdit(2L, second)
+            root.press(root.node("拖动$second").boundsInRoot.center, root.node("拖动$first").boundsInRoot.center)
+            assertEquals(listOf(copy, first), viewModel.layout.state.value.draft!!.visibleIds)
+            root.click("隐藏$first")
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); bar.actions == null && root.shows("beta-week") }
+            assertFalse(root.shows("配置$first"))
+            root.click("beta-week")
+            assertEquals(listOf(details, details), clicks)
+        }
+        withDashboard(bridge = bar::bridge, awaitContent = false) { root ->
+            awaitUntil { root.frame(); root.shows("beta-week") }
+            assertFalse(root.shows("配置$first"))
+            root.beginEdit(3L, second)
+            root.add(first)
+            root.checkBothViews()
+            assertTrue(root.node("配置$second").boundsInRoot.top < root.node("配置$first").boundsInRoot.top)
+        }
+    }
+
+    @Test
     @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h960dp-mdpi")
     fun routeSignedProviderChangeNeedsFreshConsentAndShowsOnlyItsData() {
         // test-dashboard.rvp is signed by sign.py with an ephemeral test key. It declares two providers.
