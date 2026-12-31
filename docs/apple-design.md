@@ -1,0 +1,73 @@
+# ReVenera iPhone 与 iPad 界面规范
+
+这份规范适用于 [Apple 首页原型](../apple/README.md)的首页、场景选择、作品详情、续读位置，以及所有加载、空白、错误和权限状态。用户首先要看清作品、来源和进度，其次才是切换场景。打开详情或将 iPad 窗口缩窄时，应保留当前作品和场景。
+
+## 设计依据与取舍
+
+| 依据 | 在本项目中的决定 |
+|---|---|
+| [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/) 的[材质](https://developer.apple.com/design/human-interface-guidelines/materials)和[布局](https://developer.apple.com/design/human-interface-guidelines/layout) | 系统导航、返回、取消和表单使用原生控件。自定义玻璃仅用于悬浮的场景操作。书目、进度和状态消息读起来要稳定，使用实底。 |
+| [Apple 排版](https://developer.apple.com/design/human-interface-guidelines/typography)与[辅助功能](https://developer.apple.com/design/human-interface-guidelines/accessibility) | 使用动态字体和系统阅读顺序。应用自定义点按目标至少 44 × 44 pt，普通文字对比度目标至少 4.5∶1。 |
+| [Fluent 2 布局](https://fluent2.microsoft.design/layout)与[排版](https://fluent2.microsoft.design/typography) | 用一个基础单位协调页边距、列距和内容间距，字体按含义分工。所有尺寸在 Apple 端以 pt 定义。 |
+| [Carbon 网格](https://carbondesignsystem.com/elements/2x-grid/overview/)与[字体层级](https://carbondesignsystem.com/elements/typography/overview/) | 采用固定间距、弹性列宽、按倍数分栏以及可复用文字样式。列数从 1 到 2 再到 4，不另引入第二套尺寸。 |
+| [Material 自适应布局](https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts) | 按当前窗口可用宽度决定单栏与并排，选中的作品和场景独立于布局。iPad 窄窗口也走单栏路径。 |
+
+这些是 ReVenera 对指南的具体取舍。下列数值由[布局代码](../apple/Shared/ReadingLayout.swift)和[样式代码](../apple/App/ReadingStyle.swift)统一定义。系统原生控件保留自己的安全区、字距、行高与内边距。
+
+## 间距、网格与尺寸
+
+应用自己设置的间距统一从 4 pt 递增。相邻项按关系紧密程度选用下表的值，避免同类间距出现多个近似数值。
+
+| 名称 | pt | 用途 |
+|---|---:|---|
+| `tight` | 4 | 图标内的紧密关系，预留最小间距 |
+| `related` | 8 | 同一作品的标题、元数据、进度和操作 |
+| `item` | 12 | 标题与内容、列表行内元素、行的上下留白 |
+| `inset` | 16 | 卡片内边距、封面网格列间距、窄窗口页边距 |
+| `section` | 24 | 模块之间、双栏之间、宽窗口页边距 |
+| `page` | 32 | 宽屏详情的封面与文字之间 |
+
+- 取当前窗口安全区内的宽度。小于 600 pt 时左右各留 16 pt，其他情况各留 24 pt。内容宽度上限 1024 pt，超出部分两侧平分。
+- 默认两份周榜各需 336 pt，之间留 24 pt，加左右页边距共 744 pt。达到此宽度且动态字体不大于 XXL 时并排，其他情况纵排。双栏顶部对齐，顺序始终来自模块布局。
+- 普通网格按所在模块宽度选择能放下的 1、2 或 4 列，每列至少 128 pt，列距与行距均为 16 pt。两份周榜并排时根据各自的宽度计算。单条数据也保留网格对齐线。
+- 字号超过 XXL 时，续读和详情改为上下排列，榜单转成单列文字行。保留来源、标题、名次和操作，隐藏会挤压文字的缩略图。正文允许换行。
+- 封面比例统一为 3∶4。榜单缩略图宽 48 pt，双栏时 72 pt。续读封面宽 96 pt，宽屏 120 pt。详情最大宽 240 pt，大字时 120 pt。封面圆角 12 pt，内容容器圆角 20 pt。插画内部的坐标只用于图形绘制。
+
+## 字体、颜色与操作
+
+| 语义 | SwiftUI 样式 | 使用位置 |
+|---|---|---|
+| 作品主标题 | `largeTitle.bold()` | 详情与续读位置的作品名 |
+| 分区标题 | `title2.bold()` | 首页模块、续读书名、资源加载失败 |
+| 重点信息 | `headline` | 作品列表、网格、章节位置和场景按钮 |
+| 正文 | `body` | 场景选项、来源、错误与空态 |
+| 补充信息 | `subheadline`、`footnote` | 页码、章节 ID、样例说明 |
+| 名次 | `headline` 配合圆角等宽数字 | 排行序号。始终用数字表达名次 |
+
+使用系统分组背景与正文色。用于实底的强调色为浅色 `#5035AE`、深色 `#C6B9FF`，辅助文字为浅色 `#545160`、深色 `#C5C3D1`。开启增强对比度时，两者都使用系统主文字色，并为内容容器增加轮廓。勾选、名次、授权状态和阅读进度均有文字或符号，不依赖颜色识别。
+
+### Liquid Glass
+
+按 Apple 的[采用指南](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)和 [GlassButtonStyle](https://developer.apple.com/documentation/swiftui/glassbuttonstyle) 分配材质。使用 Xcode 26 及以上版本构建且运行在 iOS 或 iPadOS 26 及以上时，底部场景按钮使用 `.buttonStyle(.glass)`。导航栏、返回键和场景面板交给系统渲染。场景按钮通过 `safeAreaInset` 预留空间，滚到末尾仍可点按最后一项。
+
+- 降低透明度、增强对比度或版本不支持时，场景按钮改用不透明胶囊和描边。玻璃上的文字使用系统前景色。
+- 减弱动态效果开启时，应用关闭额外动画。系统导航仍使用原生行为。
+- 书目和续读卡只有一个点按目标。辅助功能标签读出书名和漫画源，按用途附加名次或完整阅读位置。封面不重复朗读。场景按钮提供当前值，选中行提供勾选符号和选中状态。
+
+## 逐页检查
+
+| 页面或组件 | 已处理的不一致 | 检查方法 |
+|---|---|---|
+| [首页和场景入口](../apple/App/HomeView.swift) | 去掉标题旁的空白图片位与重复场景入口，底部保留一个带名称的操作。长标题在空间不足时显示短标签，完整名称仍可朗读。 | 检查底部按钮尺寸、末项可达性、浅深背景上的辨识度。 |
+| [续读卡](../apple/App/HomePanel.swift) | 统一封面比例、书名层级和进度间距。宽屏把续读操作移到行尾，大字模式改为上下排列。 | 从首页进入第 2 组第 12 话第 38 页，退到后台再返回。 |
+| [排行榜、网格与回退列表](../apple/App/HomePanel.swift) | 统一卡片内边距、标题基线和列距，按容器宽度分栏。 | 核对两源同 ID 的详情，检查 `unknown-view` 的通用列表、顺序与点击。 |
+| [场景面板](../apple/App/HomeView.swift) | 使用原生列表、选中状态和取消操作，放大字号时允许多行。 | 读出当前项，滚动到拒绝授权并选中。检查点按前有足够可见区域。 |
+| [作品详情和续读位置](../apple/App/BookView.swift) | 共用页面宽度、封面和文字层级，宽屏并列。详情展示来源和名次，续读展示分组、话数、页码和章节 ID。 | 查看两个同 ID 的详情、深色外观、续读落点及返回行为。 |
+| [空态与错误](../apple/App/HomePanel.swift) | 空历史、无榜单、缺源、未授权和未来版本分别说明。错误模块不保留旧作品或动作。 | 检查 `empty`、`denied` 和其他错误场景，核对未受影响的模块仍可打开。 |
+| [加载、资源失败与操作失败](../apple/App/ReVeneraApp.swift) | 加载使用系统进度指示，无法读取内置资源时显示原因和处理办法，操作失败使用系统警告。 | 审查加载、缺资源与失败路径。正式验收另在设备上检查朗读和焦点。 |
+
+## 复查方法
+
+在仓库根目录运行 `apple/verify.sh`。[布局测试](../apple/Tests/Layout/main.swift)检查 280 至 1600 pt 的每个整数宽度和两类字号，验证分栏、网格下限和对比度。浅色参考底为 `#FFFFFF`、`#F2F2F7`，深色参考底为 `#000000`、`#1C1C1E`。四种实底与相应文字色组合的最低对比度为 6.91∶1。该结果仅覆盖固定实底，玻璃背景、系统文字和插画需单独目视复查。
+
+在 Mac 上按[运行说明](../apple/README.md)准备工程，运行 `apple/test-ios.sh`。对照[界面测试](../apple/Tests/UI/HomeUITests.swift)保存浅色、深色、大字号、授权状态、场景选择、空态、列表回退、详情和续读截图。调试参数只用于检查应用分支，系统设置、VoiceOver、外接键盘、真机触控、iPad 分屏和窗口恢复按[设备验收表](../apple/README.md#设备验收)另行记录。

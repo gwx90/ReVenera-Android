@@ -17,7 +17,7 @@
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**C2 正在进行。** [SwiftUI 原型](./apple/README.md)已接入两个内置样例。Swift 宿主与 C1 预期一致，下一步按[设备验收表](./apple/README.md#设备验收)分别记录模拟器和真机结果。每项勾选时附上测试结果、可运行样例或构建产物。
+**C2 正在进行。** [SwiftUI 原型](./apple/README.md)已接入两个内置样例。Swift 宿主与 C1 预期一致，首页和跳转页面共用[一份界面规范](./docs/apple-design.md)。下一步按[设备验收表](./apple/README.md#设备验收)记录真机及多任务操作。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -109,9 +109,9 @@
 - [ ] **C2 iOS / iPadOS。** [SwiftUI 工程](./apple/README.md)随包内置两个样例，外部安装按 D3 独立验收。
   - [x] 在 Linux 上用 [Swift 宿主](./apple/Shared/HomeLibrary.swift)调用独立的 `ReVeneraCore` 模块。[离线重放](./apple/verify.sh)的 13 个场景、17 次查询和 68 个点击目标与 C1 一致。验证全部目标的位置恢复、窗口隔离及过期授权拒绝。
   - [x] [构建脚本](./ReVenera-Core/README.md#ios-xcframework)已交叉编译真机 arm64、模拟器 arm64 和 x86_64 三种 Rust 静态库。
-  - [x] 在 macOS 上用 Xcode 16.4 打包含 Swift 绑定的 XCFramework，完成未签名 iOS 应用构建。Mac 和 Linux 的重放结果逐字节一致。[首次构建记录](https://github.com/gwx90/ReVenera-Android/actions/runs/52930156568/job/163870729012)在选择模拟器时中断，随后改为按当前 SDK 从 CoreSimulator 选择并启动设备。
-  - [ ] 在 iPhone 与 iPad 模拟器运行 [UI 测试](./apple/Tests/UI/HomeUITests.swift)，保留截图和结果包。
-  - [ ] 按[设备验收表](./apple/README.md#设备验收)分开记录模拟器和真机的触控、动态字体、辅助功能、iPad 分屏及后台恢复。
+  - [x] [Xcode 16.4 构建及模拟器基线](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名 iOS 应用构建。Mac 和 Linux 的重放结果逐字节一致。iOS 18.5 的 iPhone 16 Pro 与 iPad Pro 11 英寸（M4）各通过 4 项界面测试，包括同 ID 分源、续读和后台返回、组件回退以及大字号下的授权拒绝。
+  - [x] 统一[首页与场景面板](./apple/App/HomeView.swift)、[原生组件](./apple/App/HomePanel.swift)、[详情和续读位置](./apple/App/BookView.swift)的间距、字体和颜色。用[布局测试](./apple/Tests/Layout/main.swift)检查 280 到 1600 pt、两个字号区间、网格与固定实底对比度。
+  - [ ] 按[设备验收表](./apple/README.md#设备验收)补齐真机触控、动态字体、VoiceOver、键盘、iPad 分屏、多窗口和后台恢复，保留手动验收证据。
 - [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
 - [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
 - [ ] **C5 Linux（可选）。** 先用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita 直接调用 Rust crate，在 x86_64 跑通样例。验证 Wayland 下的缩放、键盘、文件选择和离线阅读，再决定 Flatpak 发布范围。
