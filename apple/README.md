@@ -38,7 +38,7 @@ apple/verify.sh
 apple/test-ios.sh
 ```
 
-脚本先构建未签名的通用 iOS 目标，随后从 Xcode 的可用设备中各选一台 iPhone 和 iPad 模拟器，运行[界面测试](./Tests/UI/HomeUITests.swift)。结果与截图保存在 `apple/build/Tests.*/` 下的两个 `.xcresult` 包里。通用目标编译成功也需要另做真机测试。
+脚本先构建未签名的通用 iOS 目标，随后按当前 SDK 各选择一台 iPhone 和 iPad 模拟器，运行[界面测试](./Tests/UI/HomeUITests.swift)。本机请在 Xcode 中提前创建这两类设备。结果与截图保存在 `apple/build/Tests.*/` 下的两个 `.xcresult` 包里。通用目标编译成功也需要另做真机测试。
 
 ## 设备验收
 
@@ -58,3 +58,5 @@ Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场�
 ## 自动检查
 
 [GitHub Actions 工作流](../.github/workflows/ios-home.yml)在 `main` 收到 Apple 工程、共享核心、首页协议、图标或工作流的变更时运行，也可手动触发。查看 [iOS home prototype](https://github.com/gwx90/ReVenera-Android/actions/workflows/ios-home.yml) 的运行记录，下载 `ios-home-results` 查看该次生成的重放结果和模拟器测试包。结果保留 7 天。
+
+自动检查默认在 Intel Mac 上运行，手动触发时也可以选择 Apple 芯片的 Mac。两种运行器都构建三种架构。工作流会把截图从测试包单独导出到 `*-attachments` 目录。

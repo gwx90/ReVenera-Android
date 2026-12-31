@@ -10,13 +10,21 @@ on:
       - 'docs/images/logo.png'
       - '.github/workflows/ios-home.yml'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS simulator host
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-15
 
 permissions:
   contents: read
 
 jobs:
   home:
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +49,14 @@ jobs:
             xcodebuild -downloadPlatform iOS
           fi
           apple/test-ios.sh
+      - name: Export screenshots for review outside Xcode
+        if: always()
+        run: |
+          for bundle in apple/build/Tests.*/*.xcresult; do
+            if [[ -d "$bundle" ]]; then
+              xcrun xcresulttool export attachments --path "$bundle" --output-path "${bundle%.xcresult}-attachments"
+            fi
+          done
       - name: Save test results and screenshots
         if: always()
         uses: actions/upload-artifact@v4
