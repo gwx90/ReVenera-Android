@@ -4,14 +4,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.github.gwx90.revenera.core.designsystem.LibraryEntry
 import com.github.gwx90.revenera.core.model.DailySelection
+import com.github.gwx90.revenera.core.model.HomeLayoutConfig
 import javax.inject.Inject
 import javax.inject.Singleton
+
+internal enum class HomeData { RECENT, HISTORY_COUNT, LOCAL_COUNT, IMAGE_COUNT, FOLLOW_UNREAD, DAILY }
 
 internal data class HomeModuleDescriptor(
     val id: String,
     val nameRes: Int,
     val apiVersion: Int = 1,
     val defaultOrder: Int? = null,
+    val data: Set<HomeData> = emptySet(),
 )
 
 internal interface HomeModule {
@@ -85,4 +89,10 @@ internal class HomeModuleRegistry @Inject constructor(modules: Set<@JvmSuppressW
     }
 
     fun available(): List<HomeModule> = registered
+
+    // Content can be empty before the first emission. Only the persisted layout owns subscriptions.
+    fun requiredData(saved: HomeLayoutConfig): Set<HomeData> {
+        val visible = resolveLayout(saved).visibleIds.toSet()
+        return registered.filter { it.descriptor.id in visible }.flatMapTo(mutableSetOf()) { it.descriptor.data }
+    }
 }

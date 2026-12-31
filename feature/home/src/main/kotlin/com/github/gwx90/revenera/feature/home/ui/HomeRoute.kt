@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -38,6 +37,7 @@ import com.github.gwx90.revenera.core.model.ThemeMode
 import java.time.Duration
 import java.time.ZonedDateTime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 fun HomeRoute(
@@ -69,18 +69,19 @@ fun HomeRoute(
         menu.close()
         editor.begin()
     }
-    // Installing or removing a source outside this page must show up without a restart.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        viewModel.checkDaily()
-    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, viewModel) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                val now = ZonedDateTime.now()
-                val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
-                delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
+            viewModel.dailyEnabled.collectLatest { enabled ->
+                // Refresh the host's source menu on resume, even with an empty dashboard.
                 viewModel.checkDaily()
+                if (!enabled) return@collectLatest
+                while (true) {
+                    val now = ZonedDateTime.now()
+                    val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+                    delay(Duration.between(now, midnight).toMillis().coerceAtLeast(1))
+                    viewModel.checkDaily()
+                }
             }
         }
     }

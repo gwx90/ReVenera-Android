@@ -47,6 +47,7 @@ internal fun HomeModule.isBuiltIn() =
 internal object DailyModule : HomeModule {
     override val descriptor = HomeModuleDescriptor(
         HomeLayoutConfig.MODULE_DAILY, R.string.home_daily, defaultOrder = 0,
+        data = setOf(HomeData.DAILY),
     )
 
     @Composable
@@ -75,7 +76,10 @@ internal object DailyModule : HomeModule {
 }
 
 internal object ShortcutsModule : HomeModule {
-    override val descriptor = HomeModuleDescriptor(HomeLayoutConfig.MODULE_SHORTCUTS, R.string.home_shortcuts, defaultOrder = 1)
+    override val descriptor = HomeModuleDescriptor(
+        HomeLayoutConfig.MODULE_SHORTCUTS, R.string.home_shortcuts, defaultOrder = 1,
+        data = setOf(HomeData.HISTORY_COUNT, HomeData.LOCAL_COUNT, HomeData.IMAGE_COUNT, HomeData.FOLLOW_UNREAD),
+    )
 
     @Composable
     override fun Content(host: HomeModuleHost, modifier: Modifier) {
@@ -93,6 +97,7 @@ internal object ShortcutsModule : HomeModule {
 internal object ContinueReadingModule : HomeModule {
     override val descriptor = HomeModuleDescriptor(
         HomeLayoutConfig.MODULE_CONTINUE, R.string.home_continue_reading, defaultOrder = 2,
+        data = setOf(HomeData.RECENT),
     )
 
     override fun hasContent(state: HomeUiState) = state.lastRead != null

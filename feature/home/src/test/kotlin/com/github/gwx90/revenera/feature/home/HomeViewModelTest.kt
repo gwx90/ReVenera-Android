@@ -72,6 +72,7 @@ import java.io.IOException
 import java.time.Duration
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -79,9 +80,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -1234,23 +1238,207 @@ class HomeViewModelTest {
     fun editingIsAvailableWhileBothHistoryAndRecommendationsArePending() {
         pendingFeed()
         val recent = CompletableDeferred<List<HistoryRecord>>()
+        val allowSourceRead = CompletableDeferred<Unit>()
+        val backing = environment.implicitData
+        var layoutRead = false
+        val store = ImplicitDataStore(object : DataStore<Preferences> by backing {
+            override val data = flow {
+                if (layoutRead) allowSourceRead.await()
+                layoutRead = true
+                emitAll(backing.data)
+            }
+        })
         val bar = EditBar()
+        val clicks = mutableListOf<String>()
         withDashboard(
-            bridge = bar::bridge, data = streams.copy(recent = flow { emit(recent.await()) }), awaitContent = false,
+            bridge = bar::bridge, navigate = { clicks += it }, store = store,
+            data = streams.copy(recent = flow { emit(recent.await()) }), awaitContent = false,
         ) { root ->
+            awaitUntil { root.frame(); root.shows("历史") && root.shows("正在加载每日推荐") }
+            assertFalse(viewModel.state.value.dailyCacheChecked)
+            root.click("历史")
+            assertEquals(listOf("history"), clicks)
+            bar.request.value = 1L
+            awaitUntil { root.frame(); root.shows("拖动快捷入口") && bar.actions != null }
+            allowSourceRead.complete(Unit)
             awaitUntil {
                 root.frame()
                 viewModel.state.value.dailyLoading &&
                     runBlocking { environment.manager.evaluateDebugJs("typeof globalThis.resumeFeed") == "function" }
             }
-            bar.request.value = 1L
-            awaitUntil { root.frame(); root.shows("拖动快捷入口") && bar.actions != null }
+            assertTrue(root.shows("拖动快捷入口"))
             assertFalse(root.shows("正在加载首页"))
             assertFalse(recent.isCompleted)
             assertTrue(viewModel.state.value.dailyLoading)
             requireNotNull(bar.actions).onCancel()
             awaitUntil { root.frame(); root.shows("历史") && root.shows("正在加载每日推荐") }
             runBlocking { environment.manager.evaluateDebugJs("resumeFeed(); true") }
+        }
+    }
+
+    private suspend fun hideAllModules() {
+        val base = HomeLayoutConfig.DEFAULT_B
+        environment.implicit.saveHomeLayout(base, base.copy(hiddenIds = base.orderedIds.toSet(), isCustomized = true))
+    }
+
+    @Test fun hiddenHomeDoesNotLoadHistoryCountsOrRecommendationsOnResume() = runBlocking {
+        environment.history.recordVisit(HistoryRecord("old", "上次阅读", "", 1, "feed", ep = 12, page = 38))
+        installDailyFeed()
+        hideAllModules()
+        openHome()
+        viewModel.checkDaily().join()
+        val state = viewModel.state.value
+        assertEquals(0, (environment.manager.evaluateDebugJs("globalThis.calls || 0") as Number).toInt())
+        assertTrue(state.daily.isEmpty())
+        assertTrue(state.recent.isEmpty())
+        assertEquals(0, state.historyCount)
+        assertEquals(listOf("Feed"), state.sourceNames)
+    }
+
+    @Test fun restoringDailyDuringAnOpenMenuRunsOneDeferredCheckEvenWithoutToggles() = runBlocking {
+        installDailyFeed()
+        hideAllModules()
+        openHome()
+        viewModel.checkDaily().join()
+        val menu = viewModel.sourceMenu
+        menu.open()
+        val editor = viewModel.layout
+        editor.begin()
+        editor.edit { it.restoreDefaults() }
+        requireNotNull(editor.save()).join()
+        repeat(2) { viewModel.checkDaily().join() }
+        assertFalse(viewModel.state.value.dailyCacheChecked)
+        requireNotNull(menu.close()).join()
+        assertEquals(3, viewModel.state.value.daily.size)
+        assertEquals(1, (environment.manager.evaluateDebugJs("calls") as Number).toInt())
+    }
+
+    @Test fun savedVisibilitySharesAndStopsSubscriptionsWithoutPreviewLoads() = runBlocking {
+        hideAllModules()
+        val extra = TestStatusModule()
+        val recent = MutableStateFlow(emptyList<HistoryRecord>())
+        val history = MutableStateFlow(7)
+        val local = MutableStateFlow(3)
+        val images = MutableStateFlow(2)
+        val follow = MutableStateFlow(1)
+        val starts = AtomicInteger()
+        fun <T> track(flow: Flow<T>) = flow.onStart { starts.incrementAndGet() }
+        val subscriptions = listOf(recent, history, local, images, follow).map { it.subscriptionCount }
+        fun expectSubscribers(vararg counts: Int) = awaitUntil { subscriptions.map { it.value } == counts.toList() }
+        openHome(
+            extra = extra,
+            data = HomeDataStreams(track(recent), track(history), track(local), track(images), track(follow)),
+        )
+        val editor = viewModel.layout
+        withTimeout(4_000) { editor.state.first { it.saved != null } }
+        editor.begin()
+        editor.edit { it.restoreDefaults() }
+        editor.discard()
+        viewModel.checkDaily().join()
+        expectSubscribers(0, 0, 0, 0, 0)
+        assertEquals(0, starts.get())
+
+        editor.begin()
+        editor.edit { it.restoreDefaults().setHidden(extra.descriptor.id, false) }
+        requireNotNull(editor.save()).join()
+        expectSubscribers(1, 1, 1, 1, 1)
+        assertNull(viewModel.state.value.lastRead)
+        recent.value = listOf(HistoryRecord("new", "第一次阅读", "", 1, "feed"))
+        awaitUntil { viewModel.state.value.lastRead?.comicId == "new" && viewModel.state.value.historyCount == 7 }
+        editor.begin()
+        editor.edit { it.setHidden(HomeLayoutConfig.MODULE_SHORTCUTS, true) }
+        requireNotNull(editor.save()).join()
+        expectSubscribers(1, 1, 0, 0, 0)
+        history.value = 8
+        awaitUntil {
+            viewModel.state.value.run {
+                historyCount == 8 && localCount == 0 && imageFavoriteCount == 0 && followUnreadCount == 0
+            }
+        }
+        editor.begin()
+        editor.edit { it.setHidden(extra.descriptor.id, true).setHidden(HomeLayoutConfig.MODULE_CONTINUE, true) }
+        requireNotNull(editor.save()).join()
+        expectSubscribers(0, 0, 0, 0, 0)
+        awaitUntil { viewModel.state.value.historyCount == 0 && viewModel.state.value.recent.isEmpty() }
+        assertEquals(5, starts.get())
+    }
+
+    @Test fun hidingDailyCancelsTheRequestAndIgnoresLateResultsAndDayChanges() = runBlocking {
+        pendingFeed()
+        openHome()
+        val manager = environment.manager
+        val request = viewModel.checkDaily()
+        withTimeout(4_000) {
+            while (manager.evaluateDebugJs("typeof globalThis.resumeFeed") != "function") delay(10)
+        }
+        val editor = viewModel.layout
+        editor.begin()
+        editor.edit { it.setHidden(HomeLayoutConfig.MODULE_DAILY, true) }
+        assertTrue(request.isActive)
+        requireNotNull(editor.save()).join()
+        withTimeout(4_000) { request.join() }
+        assertTrue(request.isCancelled)
+        manager.evaluateDebugJs("resumeFeed(); true")
+        val tomorrow = LocalDate.now().plusDays(1)
+        viewModel.checkDaily(day = tomorrow, changeBatch = true).join()
+        val menu = viewModel.sourceMenu
+        menu.open()
+        requireNotNull(menu.setEnabled("feed", false)).join()
+        requireNotNull(menu.close()).join()
+        assertTrue(viewModel.state.value.allSourcesDisabled)
+        menu.open()
+        requireNotNull(menu.setEnabled("feed", true)).join()
+        requireNotNull(menu.close()).join()
+        assertFalse(viewModel.state.value.allSourcesDisabled)
+        assertEquals(1, (manager.evaluateDebugJs("calls") as Number).toInt())
+        assertTrue(viewModel.state.value.daily.isEmpty())
+        assertFalse(viewModel.state.value.dailyLoading)
+        assertNull(viewModel.state.value.dailyLabels)
+        assertNull(viewModel.state.value.selectedDailyKey)
+
+        editor.begin()
+        editor.edit { it.restoreDefaults() }
+        requireNotNull(editor.save()).join()
+        repeat(2) { viewModel.checkDaily(day = tomorrow).join() }
+        assertEquals(2, (manager.evaluateDebugJs("calls") as Number).toInt())
+        assertEquals("今日样书", viewModel.state.value.daily.single().title)
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h924dp-mdpi")
+    fun hiddenHomeKeepsSettingsAndSourceMenuAndOnlyLoadsOnSavedReset() {
+        installDailyFeed()
+        runBlocking { hideAllModules() }
+        val bar = EditBar()
+        val clicks = mutableListOf<String>()
+        fun calls() = (runBlocking { environment.manager.evaluateDebugJs("globalThis.calls || 0") } as Number).toInt()
+        withDashboard(bridge = bar::bridge, navigate = { clicks += it }, awaitContent = false) { root ->
+            awaitUntil {
+                root.frame()
+                root.shows("自定义首页") && root.shows("1/1") && viewModel.sourceMenu.state.value.initialized
+            }
+            root.click("设置")
+            root.click("漫画源")
+            root.popup().click("管理漫画源")
+            awaitUntil { root.frame(64); clicks == listOf("settings", "sources") }
+            root.click("自定义首页")
+            requireNotNull(bar.actions).onAdd()
+            root.popup().click("每日推荐")
+            awaitUntil { root.frame(80); root.shows("拖动每日推荐") }
+            requireNotNull(bar.actions).onCancel()
+            awaitUntil { root.frame(); root.shows("自定义首页") }
+            assertEquals(0, calls())
+            root.click("自定义首页")
+            requireNotNull(bar.actions).onReset()
+            awaitUntil { root.frame(); root.shows("拖动快捷入口") }
+            assertEquals(0, calls())
+            requireNotNull(bar.actions).onDone()
+            awaitUntil { root.frame(); root.shows("历史") && viewModel.state.value.daily.size == 3 }
+            val second = recreate()
+            awaitUntil { second.frame(); second.shows("历史") }
+            val resumed = viewModel.checkDaily()
+            awaitUntil { second.frame(); resumed.isCompleted }
+            assertEquals(1, calls())
         }
     }
 

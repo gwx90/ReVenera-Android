@@ -42,7 +42,15 @@ internal class HomeSourceSelection(
     private var committed = emptySet<String>()
     private var installed = emptyMap<String, ComicSource>()
     private var before = emptySet<String>()
+    private var refreshDeferred = false
     val active get() = state.value.open || state.value.settling
+
+    // A newly visible module may still need its first load even if no switches change.
+    fun deferRefreshIfActive(): Boolean {
+        if (!active) return false
+        refreshDeferred = true
+        return true
+    }
 
     suspend fun readDisabled(): Set<String> {
         val disabled = store.disabledComicSources.first()
@@ -116,7 +124,8 @@ internal class HomeSourceSelection(
                     ensureActive()
                     val enabled = manager.all().mapTo(mutableSetOf()) { it.key } - committed
                     installed = emptyMap()
-                    val snapshot = committed.takeIf { enabled != before }
+                    val snapshot = committed.takeIf { enabled != before || refreshDeferred }
+                    refreshDeferred = false
                     current.update { it.copy(disabled = committed, settling = false) }
                     snapshot
                 }

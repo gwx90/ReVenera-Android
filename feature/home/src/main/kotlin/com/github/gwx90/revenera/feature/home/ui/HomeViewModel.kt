@@ -27,12 +27,16 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -103,8 +107,17 @@ class HomeViewModel @Inject internal constructor(
     internal val layout = HomeLayoutEditor(registry, implicit, viewModelScope)
     internal val sourceMenu = HomeSourceSelection(manager, implicit, viewModelScope) { checkDaily(settledDisabled = it) }
 
+    private val requiredData = layout.state
+        .filter { it.saved != null || it.readFailed }
+        .map { it.saved }
+        .distinctUntilChanged()
+        .map { saved -> saved?.let(registry::requiredData).orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    internal val dailyEnabled = enabled(HomeData.DAILY)
+
     private val dailyCheck = Mutex()
     private var sourceSnapshot: List<ComicSource>? = null
+    private var preparingDaily: Job? = null
     private var dailyJob: Job? = null
     private var feedKey: String? = null
     private var blockedWords: List<String> = emptyList()
@@ -121,26 +134,51 @@ class HomeViewModel @Inject internal constructor(
                 }
         }
         viewModelScope.launch { checkLocal { syncSources() } }
+        observe(HomeData.RECENT, data.recent, emptyList()) { copy(recent = it) }
+        observe(HomeData.HISTORY_COUNT, data.historyCount, 0) { copy(historyCount = it) }
+        observe(HomeData.LOCAL_COUNT, data.localCount, 0) { copy(localCount = it) }
+        observe(HomeData.IMAGE_COUNT, data.imageCount, 0) { copy(imageFavoriteCount = it) }
+        observe(HomeData.FOLLOW_UNREAD, data.followUnread, 0) { copy(followUnreadCount = it) }
         viewModelScope.launch {
-            data.recent.collect { recent -> _state.update { it.copy(recent = recent) } }
-        }
-        viewModelScope.launch {
-            data.historyCount.collect { count -> _state.update { it.copy(historyCount = count) } }
-        }
-        viewModelScope.launch {
-            combine(
-                data.localCount, data.imageCount, data.followUnread,
-                ::Triple,
-            ).collect { (localCount, imageCount, unread) ->
-                _state.update {
-                    it.copy(localCount = localCount, imageFavoriteCount = imageCount, followUnreadCount = unread)
-                }
-            }
+            dailyEnabled.collect { if (!it) stopDaily() }
         }
         viewModelScope.launch {
             settings.settings.collect { appSettings ->
                 _state.update { it.copy(themeMode = appSettings.themeMode) }
             }
+        }
+    }
+
+    private fun enabled(data: HomeData) = requiredData.filterNotNull()
+        .map { data in it }.distinctUntilChanged()
+
+    private fun <T> observe(
+        data: HomeData, values: Flow<T>, empty: T, publish: HomeUiState.(T) -> HomeUiState,
+    ) = viewModelScope.launch {
+        enabled(data).collectLatest { active ->
+            if (active) {
+                values.collect { value ->
+                    currentCoroutineContext().ensureActive()
+                    _state.update { it.publish(value) }
+                }
+            } else {
+                _state.update { it.publish(empty) }
+            }
+        }
+    }
+
+    private fun stopDaily() {
+        preparingDaily?.cancel()
+        dailyJob?.cancel()
+        dailyJob = null
+        feedKey = null
+        blockedWords = emptyList()
+        _state.update {
+            it.copy(
+                daily = emptyList(), dailySelection = DailySelection.DEFAULT, dailyLoading = false,
+                dailyCacheChecked = false, selectedDailyKey = null, dailySources = emptyMap(),
+                dailyTags = emptyList(), dailyLabels = null, translator = null,
+            )
         }
     }
 
@@ -153,6 +191,8 @@ class HomeViewModel @Inject internal constructor(
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             null
+        } finally {
+            preparingDaily = null
         }
     }
 
@@ -199,18 +239,26 @@ class HomeViewModel @Inject internal constructor(
     ): Job =
         viewModelScope.launch {
             val job = coroutineContext.job
+            val requestedDaily = dailyEnabled.first()
             // A new menu session may open before the last dismissal finishes loading metadata.
-            fun deferUntilClose() = settledDisabled == null && sourceMenu.active
+            fun deferUntilClose() = settledDisabled == null && sourceMenu.deferRefreshIfActive()
             while (true) {
                 val (feed, previous, snapshot) = checkLocal {
                     if (deferUntilClose()) return@launch
+                    val disabled = settledDisabled ?: sourceMenu.readDisabled()
                     val sources = syncSources()
                     // A manager snapshot can be partial. Never normalize stored preferences against it.
                     val prefs = settings.current()
-                    val disabled = settledDisabled ?: sourceMenu.readDisabled()
                     if (deferUntilClose()) return@launch
                     val language = effectiveLanguage(prefs.language)
                     val names = sources.associate { it.key to it.translate(it.name, language) }
+                    val noneEnabled = names.isNotEmpty() && names.keys.all { it in disabled }
+                    // The host still needs the catalog, but no login checks, labels or cache access.
+                    if (!requestedDaily || HomeData.DAILY !in requiredData.value.orEmpty()) {
+                        _state.update { it.copy(installedSources = names, allSourcesDisabled = noneEnabled) }
+                        return@launch
+                    }
+                    preparingDaily = job
                     val selection = prefs.dailyRecommendations
                     val feed = withContext(Dispatchers.IO) { dailyFeed(sources, prefs, day, disabled) }
                     val current = state.value
@@ -223,7 +271,6 @@ class HomeViewModel @Inject internal constructor(
                     if (deferUntilClose()) return@launch
                     if (manager.all() != sources) continue
                     // Keep the card underneath the menu still until the last write has settled.
-                    val noneEnabled = names.isNotEmpty() && names.keys.all { it in disabled }
                     if (!changeBatch && same && dailyJob?.isCancelled != true) {
                         _state.update { it.copy(installedSources = names, allSourcesDisabled = noneEnabled) }
                         return@launch
@@ -248,7 +295,10 @@ class HomeViewModel @Inject internal constructor(
                     if (dailyJob?.isActive != true || dailyJob === job) {
                         val names = manager.all().associate { it.key to it.name }
                         _state.update {
-                            it.copy(installedSources = names, sourcesReady = true, dailyCacheChecked = true, dailyLoading = false)
+                            it.copy(
+                                installedSources = names, sourcesReady = true, dailyLoading = false,
+                                dailyCacheChecked = HomeData.DAILY in requiredData.value.orEmpty(),
+                            )
                         }
                     }
                     return@launch
