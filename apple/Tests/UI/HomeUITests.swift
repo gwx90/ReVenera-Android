@@ -17,6 +17,10 @@ final class HomeUITests: XCTestCase {
         XCTAssertTrue(picker.isHittable)
         XCTAssertGreaterThanOrEqual(picker.frame.width, minimumTarget)
         XCTAssertGreaterThanOrEqual(picker.frame.height, minimumTarget)
+        // No heading or partial row should scroll under the scene control, even with enlarged type.
+        let shelf = app.scrollViews.firstMatch
+        XCTAssertTrue(shelf.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(shelf.frame.maxY, picker.frame.minY)
         return app
     }
 
@@ -59,6 +63,9 @@ final class HomeUITests: XCTestCase {
             XCTAssertLessThan(list.frame.maxX, grid.frame.minX)
         } else {
             XCTAssertLessThan(list.frame.maxY, grid.frame.minY)
+            if !largeText && app.frame.height >= 870 {
+                XCTAssertLessThanOrEqual(grid.frame.maxY, app.buttons["scene-picker"].frame.minY)
+            }
         }
     }
 
@@ -95,6 +102,7 @@ final class HomeUITests: XCTestCase {
         let last = app.buttons["book.local.weekly_b.source_b.11"]
         if !last.isHittable || last.frame.maxY > app.buttons["scene-picker"].frame.minY { app.swipeUp() }
         XCTAssertTrue(last.isHittable)
+        XCTAssertLessThanOrEqual(last.frame.maxY, app.buttons["scene-picker"].frame.minY)
         capture("Fallback", app)
         tap("book.local.weekly_b.source_b.42", in: app)
         let name = app.staticTexts["destination.title"]

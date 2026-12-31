@@ -11,6 +11,7 @@ enum ReadingFont {
 }
 
 struct ReadingColors {
+    static let page = Color(uiColor: .systemGroupedBackground)
     let accent, supporting: Color
 
     init(dark: Bool, strong: Bool) {
@@ -59,11 +60,11 @@ struct ReadingPage<Content: View>: View {
             ScrollView {
                 content(layout)
                     .frame(width: layout.contentWidth, alignment: .leading)
-                    .padding(.vertical, Space.section)
+                    .padding(.vertical, layout.margin)
                     .frame(maxWidth: .infinity)
             }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(ReadingColors.page)
     }
 }
 

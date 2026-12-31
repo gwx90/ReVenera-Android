@@ -7,19 +7,21 @@ struct HomeView: View {
 
     var body: some View {
         NavigationStack {
-            ReadingPage { layout in
-                modules(layout)
-            }
-            .id(session.scenarioID)
-            .navigationTitle("ReVenera")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Keep the scroll viewport clear of the control at every scroll offset and text size.
+            VStack(spacing: 0) {
+                ReadingPage { layout in
+                    modules(layout)
+                }
+                .id(session.scenarioID)
                 SceneControl(scenario: session.library.scenarios.first { $0.id == session.scenarioID }) {
                     choosing = true
                 }
                 .padding(.horizontal, Space.inset)
                 .padding(.vertical, Space.related)
             }
+            .background(ReadingColors.page)
+            .navigationTitle("ReVenera")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: Binding(
                 get: { session.destination != nil },
                 set: { if !$0 { session.close() } }

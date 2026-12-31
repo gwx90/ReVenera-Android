@@ -14,7 +14,7 @@ enum Metric {
     static let target: CGFloat = 44
     static let radius: CGFloat = 20
     static let coverRadius: CGFloat = 12
-    static let thumbnail: CGFloat = 48
+    static let thumbnail: CGFloat = 40
     static let wideThumbnail: CGFloat = 72
     static let readingCover: CGFloat = 96
     static let wideReadingCover: CGFloat = 120

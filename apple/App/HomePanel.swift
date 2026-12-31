@@ -81,7 +81,7 @@ struct HomePanel: View {
                 } else {
                     row(book)
                         .padding(.horizontal, Space.inset)
-                        .padding(.vertical, Space.item)
+                        .padding(.vertical, layout.canPair || layout.largeText ? Space.item : Space.related)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
