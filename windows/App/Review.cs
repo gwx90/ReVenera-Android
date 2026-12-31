@@ -29,6 +29,41 @@ internal static class Review
         Environment.Exit(1);
     }
 
+    internal static async void Probe(Window window)
+    {
+        Log("Probe text");
+        var text = new TextBlock { Text = "ReVenera" };
+        window.Content = text;
+        window.Activate();
+        await Task.Delay(750);
+        Log("Probe button");
+        var button = new Button { Content = "ReVenera" };
+        window.Content = button;
+        await Task.Delay(750);
+        Log("Probe navigation");
+        var nav = new NavigationView();
+        window.Content = nav;
+        await Task.Delay(750);
+        Log("Probe menu item");
+        nav.MenuItems.Add(new NavigationViewItem { Content = "ReVenera", Icon = new FontIcon { Glyph = "\uE80F" } });
+        await Task.Delay(750);
+        Log("Probe content");
+        var grid = new StackPanel();
+        grid.Children.Add(new AutoSuggestBox { QueryIcon = new SymbolIcon(Symbol.Find) });
+        grid.Children.Add(new InfoBar());
+        grid.Children.Add(new ScrollViewer());
+        nav.Content = grid;
+        await Task.Delay(750);
+        Log("Probe styled button");
+        grid.Children.Add(new Button { Content = "Open", Style = (Style)Application.Current.Resources["AccentButtonStyle"] });
+        await Task.Delay(750);
+        Log("Probe keyboard");
+        nav.KeyboardAccelerators.Add(new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.Escape });
+        await Task.Delay(750);
+        Log("Probe complete");
+        Environment.Exit(0);
+    }
+
     internal static string Comic(string title, bool reverse)
     {
         // Two distinct vector pages and a real cross-reference table, without network or fonts.

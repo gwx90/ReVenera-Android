@@ -58,7 +58,7 @@ internal sealed partial class ReaderWindow : Window
         {
             if (key == Section.Settings) continue;
             if (key is Section.Local or Section.Sources) nav.MenuItems.Add(new NavigationViewItemSeparator());
-            var item = new NavigationViewItem { Content = title, Tag = key, Icon = Icon(icon) };
+            var item = new NavigationViewItem { Content = title, Tag = key.ToString(), Icon = Icon(icon) };
             Identify(item, "nav." + key, title);
             nav.MenuItems.Add(item);
         }
@@ -66,7 +66,7 @@ internal sealed partial class ReaderWindow : Window
         nav.ItemInvoked += (_, e) =>
         {
             if (e.IsSettingsInvoked) Select(Section.Settings);
-            else if (e.InvokedItemContainer?.Tag is Section section) Select(section);
+            else if (Enum.TryParse<Section>(e.InvokedItemContainer?.Tag as string, out var section)) Select(section);
         };
         nav.BackRequested += (_, _) => Back();
         Identify(search, "search", "搜索漫画或来源");
@@ -100,6 +100,7 @@ internal sealed partial class ReaderWindow : Window
         };
         Trace("Attach content");
         nav.Content = surface;
+        nav.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Content = nav;
         Shortcut(VirtualKey.O, VirtualKeyModifiers.Control, Pick);
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => search.Focus(FocusState.Keyboard));
@@ -209,7 +210,7 @@ internal sealed partial class ReaderWindow : Window
         here = destination;
         if (search.Text != here.Query) search.Text = here.Query;
         nav.SelectedItem = here.Section == Section.Settings ? nav.SettingsItem :
-            nav.MenuItems.OfType<NavigationViewItem>().First(n => n.Tag is Section section && section == here.Section);
+            nav.MenuItems.OfType<NavigationViewItem>().First(n => n.Tag as string == here.Section.ToString());
         nav.IsBackEnabled = trail.Count > 0;
         notice.IsOpen = library.ReadOnly;
         page.Children.Clear();
