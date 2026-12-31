@@ -78,6 +78,9 @@ class ActionTest(unittest.TestCase):
         self.host.accept("batch-8", self.ranking)
         with self.assertRaises(ContractError):
             self.host.dispatch(self.details)
+        self.host.refresh("batch-9")
+        with self.assertRaises(ContractError):
+            self.host.refresh("batch-7")
 
     def test_revoke_hide_and_editor_block_actions(self):
         self.grants.add(self.host.permission)
@@ -129,6 +132,12 @@ class ActionTest(unittest.TestCase):
         self.assertEqual("ep12", host.dispatch(event, chapters=[[], ids])["chapterId"])
         with self.assertRaises(ContractError):
             host.dispatch(event, chapters=[ids])
+        # JSON Schema accepts 12.0 as an integer. Legacy ungrouped ordinals span groups.
+        self.recent["items"][0]["progress"] = {"episode": 12.0, "page": 38}
+        host.accept("batch-7", self.recent)
+        self.assertEqual(dict(action="resume", sourceKey="source_a", comicId="42", chapterId="ep12",
+                              chapterGroup=2, episode=2, page=38),
+                         host.dispatch(event, chapters=[ids[:10], ids[10:]]))
 
     def test_shortcut_must_exist_in_the_current_counts(self):
         host, event = self.bind(self.counts, "view.action-group", ["open-shortcut"])

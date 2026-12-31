@@ -21,7 +21,7 @@ def _position(progress, chapters):
     """The host supplies an ordered flat ID list or an ordered list of groups, for this book."""
     chapter = progress.get("chapterId")
     group = progress.get("chapterGroup")
-    episode = progress["episode"]
+    episode = int(progress["episode"])
     single_volume = chapters == [] and chapter is None and group is None and episode == 1
     if chapters is not None and not single_volume:
         if not isinstance(chapters, list):
@@ -66,12 +66,13 @@ class ActionHost:
         self.permission = Permission(manifest["pluginId"], manifest["pluginVersion"], instance["instanceId"],
                                      provider["providerId"], ACTIONS[self._kind]["permission"], source)
         self._grants = grants
-        self._request_id = None
+        self._issued = set()
         self.refresh(request_id)
 
     def refresh(self, request_id):
-        if not isinstance(request_id, str) or not request_id.strip() or request_id == self._request_id:
+        if not isinstance(request_id, str) or not request_id.strip() or request_id in self._issued:
             raise ContractError("expected a fresh request ID")
+        self._issued.add(request_id)
         self._request_id = request_id
         self._items = []
 
