@@ -42,7 +42,7 @@ struct ChartBook: Identifiable {
 #if os(macOS)
 @Observable
 #endif
-final class ShelfWindow {
+final class ShelfWindow: LayoutEditing {
     let workspace: MacWorkspace
     private(set) var session: HomeSession
     private var filter: String?
@@ -95,8 +95,6 @@ final class ShelfWindow {
     }
 
     var canGoBack: Bool { session.destination != nil || filter != nil }
-    var busy: Bool { choosingFile || draft != nil }
-    var canEdit: Bool { !busy && workspace.readOnlyReason == nil }
 
     private struct Location: Codable {
         let home: HomeLocation
@@ -160,38 +158,60 @@ final class ShelfWindow {
         else { filter = nil }
     }
 
+    var store: MacLayoutStore {
+        get { workspace.layout }
+        set { workspace.layout = newValue }
+    }
+    var layoutWarning: String? { workspace.readOnlyReason }
+    func didSave() { reconcile() }
+}
+
+protocol LayoutEditing: AnyObject {
+    var store: MacLayoutStore { get set }
+    var layoutWarning: String? { get }
+    var draft: MacLayoutDraft? { get set }
+    var problem: String? { get set }
+    var editorProblem: String? { get set }
+    var choosingFile: Bool { get set }
+    func didSave()
+}
+
+extension LayoutEditing {
+    var busy: Bool { choosingFile || draft != nil }
+    var canEdit: Bool { !busy && layoutWarning == nil }
+
     var isStale: Bool {
         guard let draft else { return false }
-        return draft.revision != workspace.layout.current.revision
+        return draft.revision != store.current.revision
     }
 
     func edit() {
         guard canEdit else { return }
         editorProblem = nil
-        draft = workspace.layout.current
+        draft = store.current
     }
 
     func preview(_ data: Data) throws {
         guard canEdit else { return }
-        draft = try workspace.layout.importDraft(data)
+        draft = try store.importDraft(data)
         editorProblem = nil
     }
 
     func reload() {
         do {
-            try workspace.layout.reload()
-            draft = workspace.layout.current
+            try store.reload()
+            draft = store.current
             editorProblem = nil
         } catch { editorProblem = error.localizedDescription }
     }
 
     func save() {
-        guard let draft, workspace.readOnlyReason == nil else { return }
+        guard let draft, layoutWarning == nil else { return }
         do {
-            try workspace.layout.save(draft)
+            try store.save(draft)
             self.draft = nil
             editorProblem = nil
-            reconcile()
+            didSave()
         } catch { editorProblem = error.localizedDescription }
     }
 }

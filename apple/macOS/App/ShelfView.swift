@@ -1,3 +1,4 @@
+#if DEBUG
 import SwiftUI
 
 extension Panel {
@@ -56,7 +57,7 @@ struct ShelfView: View {
         }
         .onChange(of: shelf.workspace.layout.current.revision) { _, _ in shelf.reconcile() }
         .sheet(isPresented: Binding(get: { shelf.draft != nil }, set: { if !$0 { shelf.draft = nil } })) {
-            LayoutEditor(shelf: shelf)
+            LayoutEditor(shelf: shelf, names: Dictionary(uniqueKeysWithValues: shelf.workspace.initial.panels.map { ($0.id, $0.sidebarTitle) }))
         }
         .alert("无法完成操作", isPresented: Binding(
             get: { shelf.problem != nil }, set: { if !$0 { shelf.problem = nil } }
@@ -186,3 +187,4 @@ struct ShelfView: View {
             .accessibilityIdentifier("shelf.edit")
     }
 }
+#endif

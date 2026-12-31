@@ -5,12 +5,15 @@ import subprocess
 import sys
 import tempfile
 
-APP = Path(__file__).resolve().parents[1] / "build/macOS/ReVenera.app/Contents/MacOS/ReVenera"
-TARGET = APP.parents[4] / "MacReview"
+APP = Path(__file__).resolve().parents[1] / "build/macOS/Debug/ReVenera.app/Contents/MacOS/ReVenera"
+TARGET = APP.parents[5] / "MacReview"
 VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Empty", "Denied", "Editor", "Conflict"}
 
 
-def main():
+READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryStars", "LibraryNarrow"}
+
+
+def check(flag, expected):
     TARGET.mkdir(exist_ok=True)
     if b"-reviewMac" not in APP.read_bytes() and not (APP.parent / "ReVenera.debug.dylib").exists():
         sys.exit("Build the Debug configuration before running the Mac review.")
@@ -19,7 +22,7 @@ def main():
         report = Path(folder) / "events"
         report.touch()
         result = subprocess.run(["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
-                                 "--args", "-reviewMac"],
+                                 "--args", flag],
                                 stdin=subprocess.DEVNULL, timeout=60)
         status, output = result.returncode, report.read_bytes()
     saved = set()
@@ -28,17 +31,18 @@ def main():
             _, raw_name, payload = line.split(b" ", 2)
             name = raw_name.decode("ascii")
             image = base64.b64decode(payload, validate=True)
-            if name not in VIEWS or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            if name not in expected or not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 sys.exit("Unexpected window attachment")
             (TARGET / f"{name}.png").write_bytes(image)
             saved.add(name)
             print("Captured", name, len(image))
         elif line.startswith((b"FAIL ", b"STEP ")):
             print(line.decode("utf-8", errors="replace"))
-    if status or saved != VIEWS or b"PASS macOS" not in output.splitlines():
-        sys.exit(f"Mac review failed (exit {status}, missing {sorted(VIEWS - saved)})")
+    if status or saved != expected or b"PASS macOS" not in output.splitlines():
+        sys.exit(f"Mac review failed (exit {status}, missing {sorted(expected - saved)})")
     print("Mac review passed: commands, resize, two windows, conflict, reload and file round trip")
 
 
 if __name__ == "__main__":
-    main()
+    check("-reviewMac", VIEWS)
+    check("-reviewReader", READER)

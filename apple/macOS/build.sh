@@ -36,11 +36,13 @@ for size in (16, 32, 128, 256, 512):
 PY
 
 build="$(cd ../build && pwd)"
+# Keep the public output path, but never carry Debug resources into Release.
+output="$build/macOS/$configuration"
 xcodebuild -project ReVeneraMac.xcodeproj -scheme ReVeneraMac -configuration "$configuration" \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$build/MacDerivedData" \
-    CONFIGURATION_BUILD_DIR="$build/macOS" build
+    CONFIGURATION_BUILD_DIR="$output" build
 
-app="$build/macOS/ReVenera.app"
+app="$output/ReVenera.app"
 codesign --verify --deep --strict "$app"
 codesign --display --entitlements - --xml "$app" | python3 -c '
 import plistlib, sys
@@ -51,7 +53,12 @@ with open("ReVeneraMac.entitlements", "rb") as file:
             sys.exit("Unexpected signed entitlement: " + key)
 '
 test -f "$app/Contents/Frameworks/libReVeneraCore.dylib"
-for sample in ../build/HomeSamples/*.json; do
-    cmp "$sample" "$app/Contents/Resources/HomeSamples/${sample##*/}"
-done
+if [[ "$configuration" == Release ]]; then
+    test ! -e "$app/Contents/Resources/HomeSamples"
+    test ! -e "$app/Contents/MacOS/ReVenera.debug.dylib"
+else
+    for sample in ../build/HomeSamples/*.json; do
+        cmp "$sample" "$app/Contents/Resources/HomeSamples/${sample##*/}"
+    done
+fi
 echo "Built $app"

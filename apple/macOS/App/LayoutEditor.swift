@@ -2,24 +2,27 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension ShelfWindow {
+extension LayoutEditing {
     /// AppKit starts a scoped grant for a URL returned by a panel. Keep no bookmark or path.
     @MainActor func importLayout() {
         guard canEdit, let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
+        #if DEBUG
+        if ReaderReview.enabled { ReaderReview.panel = panel }
+        #endif
         panel.title = "导入首页布局"
         panel.message = "请选择 ReVenera 导出的布局文件。确认保存后才会更改首页。"
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        let revision = workspace.layout.current.revision
+        let revision = store.current.revision
         choosingFile = true
         panel.beginSheetModal(for: window) { response in
             self.choosingFile = false
             guard response == .OK, let url = panel.url else { return }
             defer { url.stopAccessingSecurityScopedResource() }
             do {
-                guard self.workspace.layout.current.revision == revision else { throw MacLayoutError.conflict }
+                guard self.store.current.revision == revision else { throw MacLayoutError.conflict }
                 try self.preview(MacLayoutStore.readDocument(url))
             } catch { self.problem = error.localizedDescription }
         }
@@ -32,7 +35,7 @@ extension ShelfWindow {
         panel.nameFieldStringValue = "ReVenera 首页布局.json"
         panel.allowedContentTypes = [.json]
         panel.canCreateDirectories = true
-        let layout = workspace.layout.current
+        let layout = store.current
         choosingFile = true
         panel.beginSheetModal(for: window) { response in
             self.choosingFile = false
@@ -45,7 +48,8 @@ extension ShelfWindow {
 }
 
 struct LayoutEditor: View {
-    let shelf: ShelfWindow
+    let shelf: any LayoutEditing
+    let names: [String: String]
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -57,9 +61,7 @@ struct LayoutEditor: View {
             if let draft = shelf.draft {
                 VStack(spacing: Space.item) {
                     ForEach(draft.order, id: \.self) { id in
-                        if let panel = shelf.workspace.initial.panels.first(where: { $0.id == id }) {
-                            row(panel, draft)
-                        }
+                        row(id, draft)
                     }
                 }
                 .padding(Space.inset)
@@ -88,23 +90,23 @@ struct LayoutEditor: View {
         .frame(width: 448)
     }
 
-    private func row(_ panel: Panel, _ draft: MacLayoutDraft) -> some View {
-        let name = panel.sidebarTitle
+    private func row(_ id: String, _ draft: MacLayoutDraft) -> some View {
+        let name = names[id] ?? id
         return HStack(spacing: Space.related) {
-            Toggle(name, isOn: Binding(get: { !draft.hidden.contains(panel.id) }, set: {
-                shelf.draft?.setHidden(!$0, for: panel.id)
+            Toggle(name, isOn: Binding(get: { !draft.hidden.contains(id) }, set: {
+                shelf.draft?.setHidden(!$0, for: id)
             }))
             .toggleStyle(.checkbox)
-            .accessibilityIdentifier("layout.visible.\(panel.id)")
+            .accessibilityIdentifier("layout.visible.\(id)")
             Spacer()
             ForEach([-1, 1], id: \.self) { offset in
                 let title = (offset < 0 ? "上移" : "下移") + name
                 Button {
-                    shelf.draft?.move(panel.id, by: offset)
+                    shelf.draft?.move(id, by: offset)
                 } label: {
                     Image(systemName: offset < 0 ? "chevron.up" : "chevron.down")
                 }
-                .disabled((offset < 0 ? draft.order.first : draft.order.last) == panel.id)
+                .disabled((offset < 0 ? draft.order.first : draft.order.last) == id)
                 .accessibilityLabel(Text(title))
                 .help(title)
             }

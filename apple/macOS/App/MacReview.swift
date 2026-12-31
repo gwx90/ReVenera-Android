@@ -69,11 +69,11 @@ enum MacReview {
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
     }
 
-    private static func settle() async throws {
+    static func settle() async throws {
         try await Task.sleep(for: .milliseconds(650))
     }
 
-    private static func capture(_ name: String, _ window: NSWindow) async throws {
+    static func capture(_ name: String, _ window: NSWindow) async throws {
         emit("STEP capture \(name)")
         try await settle()
         window.contentView?.layoutSubtreeIfNeeded()
@@ -101,10 +101,10 @@ enum MacReview {
     }
 
     /// Send the shortcut only to this app so the normal command validation runs.
-    private static func shortcut(_ key: String, code: UInt16, in window: NSWindow) async throws {
+    static func shortcut(_ key: String, code: UInt16, in window: NSWindow, modifiers: NSEvent.ModifierFlags = [.command]) async throws {
         guard let menu = NSApp.mainMenu?.items.first(where: { $0.title == "书架" })?.submenu,
               window.isKeyWindow,
-              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
+              let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code) else {
             throw Failure("Menu shortcut \(code) unavailable")

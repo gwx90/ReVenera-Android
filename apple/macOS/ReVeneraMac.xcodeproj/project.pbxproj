@@ -13,6 +13,9 @@
 		C00000000000000000000015 /* HomePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005 /* HomePanel.swift */; };
 		C00000000000000000000016 /* BookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000006 /* BookView.swift */; };
 		C00000000000000000000017 /* CoverArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000007 /* CoverArt.swift */; };
+		D00000000000000000000041 /* ReaderNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000031 /* ReaderNavigation.swift */; };
+		D00000000000000000000042 /* ReaderLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000032 /* ReaderLibrary.swift */; };
+		D00000000000000000000043 /* WelcomeArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000033 /* WelcomeArt.swift */; };
 		C00000000000000000000018 /* HomeSamples in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000008 /* HomeSamples */; };
 		C00000000000000000000019 /* Mac.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000009 /* Mac.xcassets */; };
 		C0000000000000000000001A /* libReVeneraCore.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* libReVeneraCore.dylib */; };
@@ -41,6 +44,9 @@
 		C00000000000000000000005 /* HomePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomePanel.swift; path = ../App/HomePanel.swift; sourceTree = "<group>"; };
 		C00000000000000000000006 /* BookView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BookView.swift; path = ../App/BookView.swift; sourceTree = "<group>"; };
 		C00000000000000000000007 /* CoverArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoverArt.swift; path = ../App/CoverArt.swift; sourceTree = "<group>"; };
+		D00000000000000000000031 /* ReaderNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderNavigation.swift; path = ../App/ReaderNavigation.swift; sourceTree = "<group>"; };
+		D00000000000000000000032 /* ReaderLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReaderLibrary.swift; path = ../App/ReaderLibrary.swift; sourceTree = "<group>"; };
+		D00000000000000000000033 /* WelcomeArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WelcomeArt.swift; path = ../App/WelcomeArt.swift; sourceTree = "<group>"; };
 		C00000000000000000000008 /* HomeSamples */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HomeSamples; path = ../build/HomeSamples; sourceTree = "<group>"; };
 		C00000000000000000000009 /* Mac.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Mac.xcassets; path = ../build/Mac.xcassets; sourceTree = "<group>"; };
 		C0000000000000000000000A /* libReVeneraCore.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libReVeneraCore.dylib; path = "../../ReVenera-Core/target/bindings/host/libReVeneraCore.dylib"; sourceTree = "<group>"; };
@@ -91,6 +97,9 @@
 				C00000000000000000000005 /* HomePanel.swift */,
 				C00000000000000000000006 /* BookView.swift */,
 				C00000000000000000000007 /* CoverArt.swift */,
+				D00000000000000000000031 /* ReaderNavigation.swift */,
+				D00000000000000000000032 /* ReaderLibrary.swift */,
+				D00000000000000000000033 /* WelcomeArt.swift */,
 			);
 			name = Apple;
 			sourceTree = "<group>";
@@ -173,6 +182,9 @@
 				C00000000000000000000015 /* HomePanel.swift in Sources */,
 				C00000000000000000000016 /* BookView.swift in Sources */,
 				C00000000000000000000017 /* CoverArt.swift in Sources */,
+				D00000000000000000000041 /* ReaderNavigation.swift in Sources */,
+				D00000000000000000000042 /* ReaderLibrary.swift in Sources */,
+				D00000000000000000000043 /* WelcomeArt.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -205,6 +217,7 @@
 			buildSettings = {
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				SWIFT_COMPILATION_MODE = wholemodule;
+				EXCLUDED_SOURCE_FILE_NAMES = HomeSamples;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 			};
 			name = Release;

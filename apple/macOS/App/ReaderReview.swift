@@ -1,0 +1,163 @@
+#if DEBUG
+import AppKit
+import SwiftUI
+import PDFKit
+
+struct ReaderReviewWindow: NSViewRepresentable {
+    let reader: MacReader
+    let open: () -> Void
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        Task { @MainActor in
+            for _ in 0..<40 {
+                if let window = view.window {
+                    ReaderReview.attach(window, reader, open)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+@MainActor
+enum ReaderReview {
+    static let enabled = CommandLine.arguments.contains("-reviewReader")
+    private static let suite = "ReVeneraReview-" + UUID().uuidString
+    static let defaults = UserDefaults(suiteName: suite)!
+    static let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+    private static var windows: [(NSWindow, MacReader)] = []
+    static weak var panel: NSOpenPanel?
+
+    static func attach(_ window: NSWindow, _ reader: MacReader, _ open: @escaping () -> Void) {
+        guard !windows.contains(where: { $0.0 === window }) else { return }
+        windows.append((window, reader))
+        guard windows.count == 1 else { return }
+        Task {
+            var status: Int32 = 0
+            do {
+                try await check(window, reader, open)
+                MacReview.emit("PASS macOS")
+            } catch {
+                MacReview.emit("FAIL " + ((error as? Failure)?.step ?? "personal library review"))
+                status = 1
+            }
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+            exit(status)
+        }
+    }
+
+    private struct Failure: Error { let step: String }
+    private static func require(_ ok: Bool, _ message: String) throws {
+        if !ok { throw Failure(step: message) }
+        MacReview.emit("STEP " + message)
+    }
+
+    private static func add(_ name: String, _ art: [String], library: ReaderLibrary) async throws -> ShelfTitle {
+        let source = directory.appendingPathComponent("Originals")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let url = source.appendingPathComponent(name + ".pdf")
+        let pdf = PDFDocument()
+        for id in art {
+            let renderer = ImageRenderer(content: CoverArt(sourceKey: "source_a", comicID: id)
+                .frame(width: 480, height: 640))
+            guard let image = renderer.nsImage, let page = PDFPage(image: image) else {
+                throw Failure(step: "PDF fixture page")
+            }
+            pdf.insert(page, at: pdf.pageCount)
+        }
+        try require(pdf.write(to: url), "Wrote disposable PDF")
+        let id = try await library.importPDF(url)
+        guard let book = library.book(id) else { throw Failure(step: "missing PDF") }
+        return book
+    }
+
+    // Read only the accessibility tree exposed by this process's own content view.
+    private static func inspect(_ window: NSWindow) throws {
+        var seen = Set<ObjectIdentifier>(), identifiers = Set<String>()
+        func value(_ node: NSObject, _ property: String) -> AnyObject? {
+            let sel = NSSelectorFromString(property)
+            guard node.responds(to: sel) else { return nil }
+            return node.perform(sel)?.takeUnretainedValue()
+        }
+        func visit(_ node: NSObject) {
+            guard seen.count < 500, seen.insert(ObjectIdentifier(node)).inserted else { return }
+            if let id = value(node, "accessibilityIdentifier") as? String { identifiers.insert(id) }
+            for child in value(node, "accessibilityChildren") as? [NSObject] ?? [] { visit(child) }
+            if let view = node as? NSView { view.subviews.forEach(visit) }
+        }
+        if let content = window.contentView { visit(content) }
+        try require(identifiers.contains("shortcut.local") && identifiers.contains("reader.resume"),
+                    "Accessibility tree exposes library and resume controls")
+    }
+
+    private static func check(_ window: NSWindow, _ reader: MacReader, _ open: () -> Void) async throws {
+        window.setContentSize(NSSize(width: 1080, height: 816))
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        let library = reader.library
+        try require(library.visible.isEmpty, "No samples on first launch")
+        try await MacReview.capture("LibraryEmpty", window)
+        let a = try await add("远行", ["42", "90"], library: library)
+        let b = try await add("风眼", ["57", "31"], library: library)
+        reader.read(a)
+        reader.go(to: 1)
+        try await MacReview.capture("LibraryPage", window)
+        try require(reader.page == 1 && reader.document?.pageCount == 2, "Read page two")
+        try await MacReview.shortcut("[", code: 33, in: window)
+        try require(reader.document == nil && reader.current == a, "Back to details")
+        library.toggleFavorite(a.id)
+        reader.select(.home)
+        try await MacReview.capture("LibraryHome", window)
+        try inspect(window)
+        reader.search("风")
+        try await MacReview.capture("LibraryFind", window)
+        reader.select(.favorites)
+        reader.reviewDark = true
+        try await MacReview.capture("LibraryStars", window)
+        try await MacReview.shortcut("\r", code: 36, in: window)
+        try require(reader.current == a && reader.page == 1 && reader.document != nil, "Resume exact page")
+        open()
+        for _ in 0..<20 where windows.count < 2 { try await MacReview.settle() }
+        try require(windows.count == 2, "Second window")
+        let (second, other) = windows[1]
+        second.makeKeyAndOrderFront(nil)
+        second.setContentSize(NSSize(width: 656, height: 600))
+        other.columns = .detailOnly
+        other.show(b)
+        try await MacReview.capture("LibraryNarrow", second)
+        try await MacReview.shortcut("o", code: 31, in: second)
+        try require(panel?.title == "打开漫画" && other.editor.choosingFile && !reader.editor.busy, "Open in active window")
+        panel?.cancel(nil)
+        try await MacReview.settle()
+        try require(!other.editor.busy && other.current == b, "Cancel preserves selection")
+        window.makeKeyAndOrderFront(nil)
+        try await MacReview.settle()
+        try await MacReview.shortcut("O", code: 31, in: window, modifiers: [.command, .shift])
+        try require(panel?.title == "导入首页布局" && reader.editor.choosingFile && !other.editor.busy,
+                    "Import layout follows focus")
+        panel?.cancel(nil)
+        try await MacReview.settle()
+        try await MacReview.shortcut("[", code: 33, in: window)
+        try require(reader.document == nil && reader.current == a && other.current == b, "Independent shortcut")
+        reader.editor.edit()
+        other.editor.edit()
+        reader.editor.draft?.setHidden(true, for: "local.recent")
+        reader.editor.save()
+        try require(other.editor.isStale, "Reject stale personal editor")
+        other.editor.reload()
+        other.editor.draft?.setHidden(true, for: "local.shortcuts")
+        other.editor.save()
+        try require(reader.editor.store.current.visibleIDs.isEmpty, "All modules hidden")
+        reader.select(.local)
+        try await MacReview.settle()
+        let restarted = ReaderLibrary(directory: directory, defaults: defaults)
+        let reopened = MacReader(restarted, layout: reader.editor.layout, defaults: defaults)
+        try require(restarted.favorites.first == a && restarted.recent.first == a &&
+                    reopened.lastPage(a) == 1 && restarted.visible.count == 2, "Reopen library with page and star")
+    }
+}
+#endif

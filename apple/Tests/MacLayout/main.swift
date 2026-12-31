@@ -139,3 +139,18 @@ try FileManager.default.removeItem(at: file)
 try store.reload()
 precondition(store.current.order == initial.order && store.current.revision != loaded.revision)
 print("Mac layout: concurrent edits, reset, restart, \(masks) scenario layouts and restricted JSON passed")
+
+// A sample import must never overwrite the personal layout, even with a matching schema.
+let personal = folder.appendingPathComponent("personal.json")
+var local = try MacLayoutStore(defaults: ["local.shortcuts", "local.recent"], file: personal)
+rejects({ _ = try local.importDraft(initial.encoded()) }, as: .invalid)
+var fromFirst = local.current, stale = local.current
+fromFirst.move("local.recent", by: -1)
+try local.save(fromFirst)
+precondition(local.current.visibleIDs == ["local.recent", "local.shortcuts"])
+rejects({ try local.save(stale) }, as: .conflict)
+var allOff = local.current
+for slot in allOff.order { allOff.setHidden(true, for: slot) }
+try local.save(allOff)
+let restoredLocal = try MacLayoutStore(defaults: ["local.shortcuts", "local.recent"], file: personal)
+precondition(restoredLocal.current.visibleIDs.isEmpty)

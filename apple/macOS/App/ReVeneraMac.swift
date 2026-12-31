@@ -2,91 +2,148 @@ import SwiftUI
 
 @main
 struct ReVeneraMac: App {
-    private let workspace: MacWorkspace?
+    private let library: ReaderLibrary
+    private let layout: PersonalLayout
+    private let defaults: UserDefaults
+    #if DEBUG
+    private var samples: MacWorkspace?
+    #endif
 
     init() {
         #if DEBUG
-        if MacReview.enabled { MacReview.start() }
-        #endif
-        do {
-            guard let url = Bundle.main.url(forResource: "HomeSamples", withExtension: nil)
-            else { throw HomeError.invalidSample }
-            let library = try HomeLibrary(directory: url)
-            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                                      appropriateFor: nil, create: true)
-            var file: URL? = support.appendingPathComponent("ReVenera/HomeLayout.json")
-            #if DEBUG
-            if MacReview.enabled { file = nil }
-            #endif
-            workspace = try MacWorkspace(library: library, file: file)
-            #if DEBUG
-            if MacReview.enabled { MacReview.emit("STEP samples") }
-            #endif
-        } catch {
-            #if DEBUG
-            if MacReview.enabled {
+        if MacReview.enabled || CommandLine.arguments.contains("-homeSamples") {
+            guard let url = Bundle.main.url(forResource: "HomeSamples", withExtension: nil),
+                  let fixtures = try? HomeLibrary(directory: url),
+                  let workspace = try? MacWorkspace(library: fixtures, file: nil) else {
                 MacReview.emit("FAIL loading samples")
                 exit(1)
             }
-            #endif
-            workspace = nil
+            samples = workspace
+            if MacReview.enabled { MacReview.start() }
         }
+        if ReaderReview.enabled || samples != nil || CommandLine.arguments.contains("-navigationDemo") {
+            defaults = ReaderReview.defaults
+            library = ReaderLibrary(directory: ReaderReview.directory, defaults: defaults)
+            layout = PersonalLayout(file: nil)
+            return
+        }
+        #endif
+        defaults = .standard
+        library = ReaderLibrary()
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        layout = PersonalLayout(file: support?.appendingPathComponent("ReVenera/ReaderLayout.json"))
     }
 
     var body: some Scene {
         WindowGroup("ReVenera", id: "shelf") {
-            if let workspace {
-                ShelfView(workspace: workspace)
+            #if DEBUG
+            if let samples {
+                ShelfView(workspace: samples)
             } else {
-                ContentUnavailableView("无法打开内置样例", systemImage: "books.vertical",
-                    description: Text("请重新准备 HomeSamples 并构建应用。"))
+                reader
             }
+            #else
+            reader
+            #endif
         }
         .defaultSize(width: 1104, height: 800)
         .commands {
             SidebarCommands()
             ShelfCommands()
         }
+        Settings {
+            MacSettings(layout: layout, library: library)
+        }
+    }
+
+    private var reader: some View {
+        ReaderShelf(library: library, layout: layout, defaults: defaults)
     }
 }
 
-private struct CurrentShelf: FocusedValueKey {
-    typealias Value = ShelfWindow
-}
+private struct CurrentShelf: FocusedValueKey { typealias Value = ShelfWindow }
+private struct CurrentReader: FocusedValueKey { typealias Value = MacReader }
 
 extension FocusedValues {
     var shelf: ShelfWindow? {
         get { self[CurrentShelf.self] }
         set { self[CurrentShelf.self] = newValue }
     }
+    var reader: MacReader? {
+        get { self[CurrentReader.self] }
+        set { self[CurrentReader.self] = newValue }
+    }
 }
 
 struct ShelfCommands: Commands {
     @FocusedValue(\.shelf) private var shelf
+    @FocusedValue(\.reader) private var reader
+    private var editor: (any LayoutEditing)? {
+        if let reader { return reader.editor }
+        return shelf
+    }
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("导入首页布局…") { shelf?.importLayout() }
+            Button("打开漫画…") { reader?.importBook() }
                 .keyboardShortcut("o")
-                .disabled(shelf?.canEdit != true)
-            Button("导出首页布局…") { shelf?.exportLayout() }
+                .disabled(reader == nil || editor?.busy != false)
+            Divider()
+            Button("导入首页布局…") { editor?.importLayout() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(editor?.canEdit != true)
+            Button("导出首页布局…") { editor?.exportLayout() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(shelf?.busy != false)
+                .disabled(editor?.busy != false)
         }
         CommandMenu("书架") {
-            Button("返回") { shelf?.back() }
-                .keyboardShortcut("[")
-                .disabled(shelf?.busy != false || shelf?.canGoBack != true)
-            Button("首页") { shelf?.select(.home) }
-                .keyboardShortcut("1")
-                .disabled(shelf?.busy != false)
-            Button("继续阅读") { shelf?.resume() }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(shelf?.busy != false || shelf?.resumeTarget == nil)
+            Button("返回") {
+                if let reader { reader.back() } else { shelf?.back() }
+            }
+            .keyboardShortcut("[")
+            .disabled(editor?.busy != false || (reader?.canGoBack ?? shelf?.canGoBack) != true)
+            Button("首页") {
+                if let reader { reader.select(.home) } else { shelf?.select(.home) }
+            }
+            .keyboardShortcut("1")
+            .disabled(editor?.busy != false)
+            Button("继续阅读") {
+                if let reader, let book = reader.library.recent.first { reader.read(book) }
+                else { shelf?.resume() }
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(editor?.busy != false || (reader?.library.recent.first == nil && shelf?.resumeTarget == nil))
             Divider()
-            Button("编辑首页布局…") { shelf?.edit() }
+            Button("编辑首页布局…") { editor?.edit() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
-                .disabled(shelf?.canEdit != true)
+                .disabled(editor?.canEdit != true)
         }
+    }
+}
+
+private struct MacSettings: View {
+    let layout: PersonalLayout
+    @ObservedObject var library: ReaderLibrary
+    @AppStorage("pdf.fitWidth") private var fitWidth = false
+    var body: some View {
+        Form {
+            Section("首页") {
+                ForEach(layout.store.current.order, id: \.self) { id in
+                    LabeledContent(PersonalLayout.names[id] ?? id,
+                                   value: layout.store.current.hidden.contains(id) ? "已隐藏" : "显示")
+                }
+                Text("在书架窗口按 ⇧⌘L 调整模块顺序和可见性。").foregroundStyle(.secondary)
+            }
+            Section("本地书库") {
+                LabeledContent("已导入的漫画", value: "\(library.visible.count) 本")
+                Text("打开 PDF 会在本机保存副本。收藏、历史和页码仅保存在这台 Mac 上。")
+                    .foregroundStyle(.secondary)
+            }
+            Section("阅读") {
+                Toggle("打开漫画时适应页宽", isOn: $fitWidth)
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 448, height: 400)
     }
 }

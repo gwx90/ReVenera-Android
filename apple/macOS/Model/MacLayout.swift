@@ -51,10 +51,14 @@ struct MacLayoutDraft: Equatable {
     func panels(_ panels: [Panel]) -> [Panel] {
         // An incompatible host layout has one diagnostic in place of all registered slots.
         if panels.first?.error == "future-layout" { return panels }
-        let entries = panels.map { LayoutEntry(id: $0.id, hiddenByDefault: false) }
+        return visibleIDs.compactMap { id in panels.first { $0.id == id } }
+    }
+
+    var visibleIDs: [String] {
+        let entries = defaults.map { LayoutEntry(id: $0, hiddenByDefault: false) }
         let config = LayoutConfig(schemaVersion: 1, orderedIds: order, hiddenIds: Array(hidden), isCustomized: true)
         guard let result = try? resolveLayout(entries: entries, config: config) else { return [] }
-        return result.visibleIds.compactMap { id in panels.first { $0.id == id } }
+        return result.visibleIds
     }
 
     func encoded() throws -> Data {
@@ -89,8 +93,17 @@ struct MacLayoutStore {
     private var saved: Data?
 
     init(library: HomeLibrary, file: URL? = nil) throws {
+        try self.init(defaults: library.panels(for: "home").map(\.id), file: file)
+    }
+
+    init(inMemory defaults: [String]) {
+        file = nil
+        current = MacLayoutDraft(defaults: defaults)
+    }
+
+    init(defaults: [String], file: URL? = nil) throws {
         self.file = file
-        current = MacLayoutDraft(defaults: try library.panels(for: "home").map(\.id))
+        current = MacLayoutDraft(defaults: defaults)
         try reload()
     }
 
