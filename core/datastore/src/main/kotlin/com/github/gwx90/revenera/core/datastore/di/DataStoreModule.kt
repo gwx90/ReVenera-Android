@@ -25,6 +25,10 @@ annotation class SettingsPreferences
 @Retention(AnnotationRetention.BINARY)
 annotation class ImplicitPreferences
 
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class HomePackagePreferences
+
 /** File names are frozen: they are the v2 storage contract. */
 object DataStoreFiles {
     const val DIRECTORY: String = "datastore"
@@ -35,6 +39,16 @@ object DataStoreFiles {
 @Module
 @InstallIn(SingletonComponent::class)
 object DataStoreModule {
+    @Provides
+    @Singleton
+    @HomePackagePreferences
+    fun homePackagePreferences(
+        @ApplicationContext context: Context,
+        @IoDispatcher dispatcher: CoroutineDispatcher,
+    ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        scope = CoroutineScope(dispatcher + SupervisorJob()),
+        produceFile = { File(context.noBackupFilesDir, "home-packages.preferences_pb") },
+    )
 
     @Provides
     @Singleton

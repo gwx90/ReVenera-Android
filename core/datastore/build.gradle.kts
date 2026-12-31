@@ -25,6 +25,14 @@ kotlin {
     }
 }
 
+tasks.withType<Test>().configureEach {
+    val contract = rootProject.file("protocol/home/v1")
+    inputs.dir(contract.resolve("signed"))
+    inputs.files(contract.resolve("actions.json"), contract.resolve("presentation.json"),
+        contract.resolve("samples/weekly-ranking.rvp"))
+    systemProperty("home.protocol", contract.absolutePath)
+}
+
 dependencies {
     api(project(":core:model"))
     implementation(project(":core:common"))

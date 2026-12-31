@@ -1,0 +1,241 @@
+package com.github.gwx90.revenera.core.datastore
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import com.github.gwx90.revenera.core.model.HomeLayoutConfig
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.security.KeyPair
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class HomePackageStoreTest {
+    private val env = TestStoreEnvironment()
+    private val data = env.implicitDataStore
+    private val store = HomePackageStore(data)
+    private val protocol = File(checkNotNull(System.getProperty("home.protocol")))
+    private val weekly = "community.weekly"
+    private val provider = "$weekly.ranking"
+    private val grants = mapOf(provider to "source_a")
+    private val sources = setOf("source_a", "source_b")
+
+    @After fun close() = env.close()
+
+    private suspend fun sample(name: String) = protocol.resolve("signed/$name.rvp").inputStream().use { store.review(it) }
+    private suspend fun current() = store.installed.first().single()
+
+    @Test fun capabilityTablesMatchTheSharedProtocol() {
+        fun rules(name: String) = Json.parseToJsonElement(protocol.resolve(name).readText()).jsonObject
+        fun JsonElement.strings() = jsonArray.map { it.jsonPrimitive.content }.toSet()
+        val actions = rules("actions.json").mapValues { (_, spec) ->
+            spec.jsonObject.getValue("permission").jsonPrimitive.content to spec.jsonObject.getValue("actions").strings()
+        }
+        assertEquals(actions, providerRules)
+        val components = rules("presentation.json").getValue("components").jsonObject
+        assertEquals(components.mapValues { it.value.jsonObject.getValue("accepts").strings() }, viewRules)
+    }
+
+    @Test fun zipChecksApplyBeforeAnIdentityHasBeenClaimed() = runBlocking {
+        val good = pack(manifest())
+        val name = "manifest.json".encodeToByteArray()
+        val directoryName = good.indices.last { i ->
+            i + name.size <= good.size && name.indices.all { good[i + it] == name[it] }
+        }
+        val changedDirectory = good.clone().also { it[directoryName] = 'M'.code.toByte() }
+        for (bad in listOf(changedDirectory, good.copyOf(good.size - 1), good + 0.toByte(),
+            pack(manifest(), "../manifest.json"), pack(manifest(), "folder/manifest.json"),
+            pack(manifest(), compressed = true), pack(manifest(), extra = "index.js"))) {
+            rejected { store.review(bad.inputStream()) }
+        }
+        assertTrue(store.installed.first().isEmpty())
+        assertEquals(weekly, store.review(good.inputStream()).manifest.pluginId)
+    }
+
+    @Test fun signedExamplesRequireExplicitTrustAndSourceSpecificGrants() = runBlocking {
+        val review = sample("weekly-ranking-1.2.0")
+        assertEquals(weekly, review.manifest.pluginId)
+        assertTrue(review.needsTrust)
+        assertTrue(store.installed.first().isEmpty())
+        rejected { store.install(review, false) }
+        rejected { store.install(review, true, grants) }
+        rejected { store.install(review, true, mapOf(provider to null), sources) }
+        rejected { store.install(review, true, mapOf("other.provider" to null)) }
+        store.install(review, true, grants, sources)
+        val app = current()
+        val instance = HomeLayoutConfig.defaultInstanceId(weekly)
+        fun allowed(ver: String = "1.2.0", key: String = instance, id: String = provider,
+                    name: String = "ranking.query", source: String? = "source_a") =
+            app.permits(ver, key, id, name, source)
+        assertTrue(allowed())
+        assertFalse(allowed(source = "source_b"))
+        assertFalse(allowed(source = null))
+        assertFalse(allowed(name = "history.read"))
+        assertFalse(allowed(key = "other.instance"))
+        assertFalse(allowed(ver = "1.3.0"))
+        assertFalse(allowed(id = "other.provider"))
+        assertFalse(env.settings.backupSnapshot().toString().contains(weekly))
+        assertNull(env.implicit.webdavPendingUpload.first())
+        assertEquals(HomeLayoutConfig.DEFAULT_B, env.implicit.homeLayout.first())
+        val reopened = TestStoreEnvironment()
+        try {
+            env.implicitFile.copyTo(reopened.implicitFile)
+            assertEquals(app, HomePackageStore(reopened.implicitDataStore).installed.first().single())
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test fun pauseUpdateReauthorizeUninstallAndReinstallAreIndependentOfHomeVisibility() = runBlocking {
+        val initial = sample("weekly-ranking-1.2.0")
+        store.install(initial, true, grants, sources)
+        val first = current()
+        val stale = sample("weekly-ranking-1.3.0")
+        store.configure(first, false, emptyMap())
+        assertFalse(current().enabled)
+        rejected { store.install(stale, true) }
+        rejected { store.uninstall(first) }
+        val next = sample("weekly-ranking-1.3.0")
+        assertFalse(next.needsTrust)
+        rejected { store.install(next, false, grants, sources) }
+        store.install(next, false)
+        val updated = current()
+        assertFalse(updated.enabled)
+        assertEquals("1.3.0", updated.manifest.pluginVersion)
+        assertTrue(updated.grants.isEmpty())
+        rejected { sample("weekly-ranking-1.2.0") }
+        rejected { sample("weekly-ranking-1.3.0") }
+        store.configure(updated, true, grants, sources)
+        assertTrue(current().enabled)
+        assertEquals(grants, current().grants)
+        store.configure(current(), true, emptyMap())
+        assertTrue(current().grants.isEmpty())
+        store.uninstall(current())
+        assertTrue(store.installed.first().isEmpty())
+        rejected { sample("weekly-ranking-1.2.0") }
+        store.install(sample("weekly-ranking-1.3.0"), false)
+        assertTrue(current().grants.isEmpty())
+        store.install(sample("continue-reading-1.0.0"), true)
+        assertEquals(2, store.installed.first().size)
+    }
+
+    @Test fun rejectedUpdatesDoNotReplaceOrAuthorizeTheInstalledPackage() = runBlocking {
+        store.install(sample("weekly-ranking-1.2.0"), true, grants, sources)
+        val before = current()
+        val raw = protocol.resolve("signed/weekly-ranking-1.3.0.rvp").readBytes()
+        val tampered = raw.clone().apply { this[60] = (this[60].toInt() xor 1).toByte() }
+        for (bytes in listOf(tampered, raw.copyOf(raw.size - 1), raw + 0.toByte(), ByteArray(32769),
+            protocol.resolve("samples/weekly-ranking.rvp").readBytes(), pack(manifest()))) {
+            rejected { store.review(bytes.inputStream()) }
+            assertEquals(before, current())
+        }
+        rejected { protocol.resolve("signed/continue-reading-1.0.0.rvp").inputStream().use { store.review(it, before) } }
+        store.uninstall(before)
+        rejected { store.review(pack(manifest()).inputStream()) }
+    }
+
+    @Test fun badSignaturesUnsupportedManifestsAndConflictingDeclarationsAreRejectedBeforeConsent() = runBlocking {
+        val source = manifest()
+        val bad = listOf(
+            source.replace("\"hostApiVersion\":1", "\"hostApiVersion\":2"),
+            source.replace("\"manifestVersion\":1", "\"manifestVersion\":2"),
+            source.replace("community.weekly", "revenera.weekly"),
+            source.replace("2.0.0", "02.0.0"),
+            source.replace("query-ranking", "resume"),
+            source.replace("data.source-ranking", "data.unavailable"),
+            source.replace("view.ranked-list", "view.action-group"),
+            source.replace("community.weekly.ranking", "other.name.ranking"),
+            source.replace("community.weekly.list", "community.weekly.ranking"),
+            source.replaceFirst("{", "{\"script\":\"test\","),
+            source.replaceFirst("{", "{\"hostApiVersion\":1,"),
+            "[".repeat(8192), "a".repeat(16385)
+        )
+        for (json in bad) rejected { store.review(pack(json).inputStream()) }
+        rejected { store.review(pack(source, sign = manifest("2.1.0")).inputStream()) }
+        val valid = store.review(pack(source).inputStream())
+        store.install(valid, true)
+        rejected { store.review(pack(source.replace("community.weekly", "community.weekly.list")).inputStream()) }
+        assertEquals(weekly, current().manifest.pluginId)
+    }
+
+    @Test fun samePublisherCannotReplaceAnUninstalledVersionWithADifferentManifest() = runBlocking {
+        val first = manifest()
+        store.install(store.review(pack(first).inputStream()), true)
+        store.uninstall(current())
+        val changed = first.replace("query-ranking", "open-details")
+        rejected { store.review(pack(changed).inputStream()) }
+        val original = store.review(pack(first).inputStream())
+        assertFalse(original.needsTrust)
+        store.install(original, false)
+        assertEquals("2.0.0", current().manifest.pluginVersion)
+    }
+
+    @Test fun numericVersionOrderAndAtomicWriteFailures() = runBlocking {
+        store.install(store.review(pack(manifest("1.9.0")).inputStream()), true, grants, sources)
+        val before = current()
+        val update = store.review(pack(manifest("1.10.0")).inputStream(), before)
+        for (failure in listOf(IOException("disk full"), CancellationException("interrupted"))) {
+            val broken = HomePackageStore(object : DataStore<Preferences> by data {
+                override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                    transform(data.first())
+                    throw failure
+                }
+            })
+            assertSame(failure, runCatching { broken.install(update, false) }.exceptionOrNull())
+            assertEquals(before, current())
+        }
+        val result = List(2) { async { runCatching { store.install(update, false) } } }.awaitAll()
+        assertEquals(1, result.count { it.isSuccess })
+        assertEquals("1.10.0", current().manifest.pluginVersion)
+        assertTrue(current().grants.isEmpty())
+    }
+
+    private suspend fun rejected(action: suspend () -> Unit) {
+        val error = runCatching { action() }.exceptionOrNull()
+        assertTrue("Expected a package rejection, got $error", error is HomePackageProblem)
+    }
+
+    private fun manifest(version: String = "2.0.0") =
+        """{"manifestVersion":1,"pluginId":"community.weekly","pluginVersion":"$version","hostApiVersion":1,"requiredCapabilities":["data.source-ranking","view.ranked-list"],"providers":[{"providerId":"community.weekly.ranking","capability":"data.source-ranking","actions":["query-ranking"]}],"components":[{"componentId":"community.weekly.list","capability":"view.ranked-list"}]}"""
+
+    private fun pack(text: String, name: String = "manifest.json", compressed: Boolean = false,
+                     extra: String? = null, sign: String = text): ByteArray {
+        val signature = Signature.getInstance("SHA256withRSA").apply {
+            initSign(publisher.private)
+            update("ReVenera RVP v1\u0000".encodeToByteArray())
+            update(sign.encodeToByteArray())
+        }.sign()
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            fun put(path: String, body: ByteArray) {
+                zip.putNextEntry(ZipEntry(path).apply {
+                    if (!compressed) {
+                        method = ZipEntry.STORED
+                        size = body.size.toLong()
+                        crc = CRC32().also { it.update(body) }.value
+                    }
+                })
+                zip.write(body)
+                zip.closeEntry()
+            }
+            put(name, text.encodeToByteArray())
+            put("publisher.der", publisher.public.encoded)
+            put("signature.bin", signature)
+            if (extra != null) put(extra, byteArrayOf(0))
+        }
+        return bytes.toByteArray()
+    }
+
+    companion object {
+        private val publisher: KeyPair by lazy { KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }.generateKeyPair() }
+    }
+}
