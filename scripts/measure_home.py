@@ -61,9 +61,13 @@ def first_frame_time(events, stats, component, pid, since):
     if len(parts) < 3:
         raise ValueError("missing frame statistics")
     header, *rows = parts[1].strip().splitlines()
-    if len(rows) != int(count[1]):
+    if len(rows) > int(count[1]):
+        return None  # Re-read once the pending frame is accounted for.
+    if len(rows) < int(count[1]):
         raise ValueError("frame history truncated")
     completed = int(rows[0].split(",")[header.split(",").index("FrameCompleted")])
+    if completed in (0, 2**63 - 1):
+        return None
     duration = round(completed / 1_000_000 - starts[0] * 1000)
     if duration <= 0:
         raise ValueError("inconsistent process and frame timestamps")

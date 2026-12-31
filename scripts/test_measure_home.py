@@ -17,6 +17,10 @@ class MeasurementTest(unittest.TestCase):
                   "Flags,FrameCompleted,\n1,24512000000,\n0,24613000000,\n---PROFILEDATA---\n")
         self.assertEqual(1112, first_frame_time(event, frames, component, "55", 23.2))
         self.assertIsNone(first_frame_time(event, "", component, "55", 23.2))
+        # gfxinfo can list the frame under construction before its completed count advances.
+        partial = frames.replace("rendered: 2", "rendered: 1").replace("24613000000", "0")
+        self.assertIsNone(first_frame_time(event, partial, component, "55", 23.2))
+        self.assertIsNone(first_frame_time(event, frames.replace("24512000000", "0"), component, "55", 23.2))
         for events, stats in ((event.replace(",55,", ",555,"), frames), (event.replace("23.400", "22.4"), frames),
                               (event.replace("next-top-activity", "broadcast"), frames),
                               (event, frames.replace("rendered: 2", "rendered: 200")),
