@@ -89,15 +89,27 @@
 
 键盘导航交给 [iPadOS 的焦点系统](https://developer.apple.com/design/human-interface-guidelines/focus-and-selection/)。在「隐藏 A 源」中，Tab 和 ⇧Tab 应能往返工具栏与书架，方向键应能在可见书目和场景按钮之间移动，空格打开当前作品。Esc 关闭面板并保留场景。按[键盘复跑说明](../apple/README.md#esc-与全键盘控制)核对系统焦点框和最后打开的作品。
 
+### 本地 PDF 阅读
+
+用 PDFKit 显示本地书页。iPhone、iPad 提供系统底部工具栏和方向键，读屏标签包含当前页和总页数。等视图完成首次布局，再跳转到保存位置，避免初始的第一页通知覆盖旧进度。关闭后回到详情，书库列表和阅读按钮显示续读页码。[界面测试](../apple/Tests/UI/ReaderUITests.swift)需要同时核对阅读器控件和页面内部印刷的页数。
+
 ## macOS 窗口和操作
 
-[Mac 原型](../apple/macOS/README.md)遵循 Apple 的 [macOS 设计指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos)。书目、详情和续读保持相同的阅读顺序、封面比例、语义字体和 4 pt 间距体系。窗口、侧栏、工具栏和菜单保留 Mac 的原生尺寸。侧栏小封面宽 24 pt，圆角 4 pt，标题下保留来源。用系统分隔色描出实底卡片的轮廓。44 pt 的触控约束适用于 iPhone 和 iPad 上自定义的点按目标。
+个人书库保留 Android 的主要目的地和书库入口。使用 [Apple 的设置约定](https://developer.apple.com/design/human-interface-guidelines/settings)提供应用菜单和 ⌘,，搜索固定在工具栏。⌘O 打开 PDF，⌘I 预览布局。下面两张图来自同一份本地文件，主窗口展示已保存的第二页，进入阅读后自动收起侧栏，返回时恢复原状态。
+
+<p align="center">
+  <a href="./images/apple-mac-library.png"><img src="./images/apple-mac-library.png" width="49%" alt="个人首页的侧栏、搜索、快捷入口、继续阅读和书架"></a>
+  <a href="./images/apple-mac-pdf.png"><img src="./images/apple-mac-pdf.png" width="49%" alt="收起侧栏后显示 PDF 的第二页与工具栏翻页操作"></a>
+</p>
+
+
+[Mac 客户端](../apple/macOS/README.md)遵循 Apple 的 [macOS 设计指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos)。书目、详情和续读保持相同的阅读顺序、封面比例、语义字体和 4 pt 间距体系。窗口、侧栏、工具栏和菜单保留 Mac 的原生尺寸。侧栏小封面宽 24 pt，圆角 4 pt，标题下保留来源。用系统分隔色描出实底卡片的轮廓。44 pt 的触控约束适用于 iPhone 和 iPad 上自定义的点按目标。
 
 | 界面 | 实现与检查 |
 |---|---|
 | [窗口](https://developer.apple.com/design/human-interface-guidelines/windows) | 系统窗口可独立缩放。初始大小 1104 × 800 pt，最小 600 × 420 pt。把分栏后的内容区宽度传给共享排版规则，达到 744 pt 时允许相邻两榜并排。窗口变窄时重排书目，不重建选择。 |
-| [侧栏](https://developer.apple.com/design/human-interface-guidelines/sidebars) | 提供首页、可见模块和上榜作品。以来源和作品 ID 区分同名或同 ID 作品。隐藏或失去授权的内容不留快捷入口。 |
-| [工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars) | 返回、场景选择和编辑使用标准工具栏项。macOS 26 及以上的编辑按钮选用 `.buttonStyle(.glass)`，并关闭该项的共享背景以避免叠加材质。降低透明度、增强对比度或旧系统使用原生描边样式。 |
+| [侧栏](https://developer.apple.com/design/human-interface-guidelines/sidebars) | 个人书库按浏览、书库、来源分组。样例回归另列可见模块和上榜作品。以来源和作品 ID 区分同名或同 ID 作品。隐藏或失去授权的内容不留快捷入口。 |
+| [工具栏](https://developer.apple.com/design/human-interface-guidelines/toolbars) | 返回、搜索、打开 PDF 和编辑使用标准工具栏项。场景选择仅出现在样例模式。macOS 26 及以上的编辑按钮选用 `.buttonStyle(.glass)`，并关闭该项的共享背景以避免叠加材质。降低透明度、增强对比度或旧系统使用原生描边样式。 |
 | [菜单](https://developer.apple.com/design/human-interface-guidelines/menus)与[键盘](https://developer.apple.com/design/human-interface-guidelines/keyboards) | 使用当前窗口的选择执行命令。禁用无效的返回、续读或保存操作。关闭编辑器前按 Esc 取消，按 Return 保存。 |
 | [布局编辑器](../apple/macOS/App/LayoutEditor.swift) | 勾选框表达显示状态，移动按钮有文字说明。两个窗口同时编辑时提示冲突，保留旧草稿并禁止覆盖。文件由[系统授权面板](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox)选择，导入预览也需点击保存。 |
 
@@ -106,7 +118,7 @@
   <a href="./images/apple-mac-home-dark.png"><img src="./images/apple-mac-home-dark.png" width="49%" alt="深色 Mac 窗口，续读进度和排行名次使用浅色强调"></a>
 </p>
 
-在 Apple 芯片 Mac 上用 Xcode 27.3、macOS 27.3.1 构建并检查应用。上图为应用自己的窗口原图。把窗口从 1104 pt 缩到 640 pt 后，[《山间来信》仍处于选中状态](./images/apple-mac-narrow.png)。尝试在两个窗口保存不同顺序或隐藏状态时，[旧草稿的保存按钮停用](./images/apple-mac-conflict.png)。快捷键检查将事件发送给当前应用，由系统验证菜单状态。深色截图还核对窗口实际采用的外观。
+在 Apple 芯片 Mac 上用 Xcode 27.3、macOS 27.3.1 构建并检查应用。上图为 Debug 样例模式下应用自己的窗口原图。把窗口从 1104 pt 缩到 640 pt 后，[《山间来信》仍处于选中状态](./images/apple-mac-narrow.png)。尝试在两个窗口保存不同顺序或隐藏状态时，[旧草稿的保存按钮停用](./images/apple-mac-conflict.png)。快捷键检查将事件发送给当前应用，由系统验证菜单状态。深色截图还核对窗口实际采用的外观。
 
 ## iPhone 与 iPad 逐页检查
 

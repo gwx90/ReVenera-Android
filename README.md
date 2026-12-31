@@ -75,7 +75,7 @@
 
 ## 开发路线图
 
-Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md) 默认打开本机书库，可导入 PDF、搜索、收藏并全屏查看。网络漫画源和按页续读仍在计划中，移动端[真机验收](./apple/README.md#设备验收)暂缓。[Mac 首页原型](./apple/macOS/README.md)和 iOS 的样例模式共用[跨端测试包](./protocol/home/v1/samples/README.md)的 13 个场景。
+Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md) 默认打开本机书库，可导入 PDF、搜索、收藏并按页续读。网络漫画源与多章节续读仍在计划中，移动端[真机验收](./apple/README.md#设备验收)暂缓。[Mac](./apple/macOS/README.md) 和 [Windows](./windows/README.md) 已接入本地 PDF 书库和按页续读。跨端用同一套[测试包](./protocol/home/v1/samples/README.md)检查 13 个首页场景。
 
 勾选表示代码已合入 `main`。安装包包含哪些功能，请以 [Releases](https://github.com/gwx90/ReVenera-Android/releases) 为准。各项的依赖、测试方法和验收条件见 [完整 TODO](./TODO.md)。
 
@@ -111,10 +111,11 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 - [ ] **C2**　[SwiftUI 原型](./apple/README.md)复用 Rust 布局，按 [Apple 端界面规范](./docs/apple-design.md)适配动态字体和宽窄窗口，iOS 26 和 iPadOS 26 起使用原生 Liquid Glass。模拟器通过了 [8 项常规测试](https://github.com/gwx90/ReVenera-Android/actions/runs/52984777561)和 [6 项窗口、朗读与快捷键测试](./apple/README.md#模拟器专项测试)，包括 iPad [分屏](./docs/images/apple-ipad-split.png)和[双窗口独立选书](./docs/images/apple-ipad-windows.png)。[2 项键盘测试](./apple/README.md#esc-与全键盘控制)验证了 Esc 取消和全键盘控制。查看[焦点选中《花房日记》](./docs/images/apple-ipad-keyboard-focus.png)与[按空格打开详情](./docs/images/apple-ipad-keyboard-selection.png)的截图。真机验收暂缓。
 - [x] **C2.1**　[iPhone 悬浮标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类和独立搜索。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)还可进入书库与设置，[分屏窄窗口](./docs/images/apple-ipad-navigation-tiled.png)改用标签栏。支持的系统使用原生 Liquid Glass。见[主导航操作与验收记录](./apple/README.md#主导航验收)。
 - [x] **C3**　[Mac 首页原型](./apple/macOS/README.md)支持独立窗口、可隐藏侧栏、菜单快捷键和布局文件导入导出。两个窗口同时编辑会提示冲突。macOS 26 及以上使用原生 Liquid Glass。查看[浅色首页](./docs/images/apple-mac-home.png)、[深色首页](./docs/images/apple-mac-home-dark.png)和[冲突提示](./docs/images/apple-mac-conflict.png)。
-- [ ] **C3.1**　Mac 从样例侧栏扩展到书库、收藏、发现、分类和追更。工具栏、菜单与快捷键作用于当前窗口。
-- [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。**C4.1** 接入可折叠导航窗格和文件入口。
+- [x] **C3.1**　[Mac 个人书库](./docs/images/apple-mac-library.png)支持工具栏搜索、系统设置和[按页续读](./docs/images/apple-mac-pdf.png)。⌘O 打开漫画，⌘I 导入布局。[双窗口检查](./apple/macOS/README.md#复查)覆盖命令、取消和草稿冲突。实际 VoiceOver 朗读待复查。
+- [ ] **C4**　[Windows 客户端](./windows/README.md)在 x64 和 ARM64 运行 WinUI 3 与 Rust DLL。两个架构都已通过[安装、升级、卸载与书库保留检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53026592028)。还需在未装开发工具的系统和高分屏上复查。
+- [ ] **C4.1**　[Windows 首页](./docs/images/windows-library.png)使用可折叠导航窗格，支持搜索、[自定义首页](./docs/images/windows-settings.png)和 [PDF 阅读](./docs/images/windows-pdf.png)。已验证窄窗、Esc 返回、焦点恢复与[系统高对比度](./docs/images/windows-contrast.png)，跨屏缩放待验。
 - [ ] **C5**　Linux 按社区需求评估 GTK 4、Wayland 和 Flatpak。启动后在 **C5.1** 验证自适应侧栏、键盘与文件访问。
-- [ ] **F1–F3**　[首页、书库与阅读器](./TODO.md#客户端功能与验收)。先让用户在没有漫画源时也能管理首页、导入本地漫画、选章阅读，重启后接着读。
+- [ ] **F1–F3**　[首页、书库与阅读器](./TODO.md#客户端功能与验收)。四端已接通本地 PDF 与按页续读，见 [iPhone 重开第二页](./docs/images/apple-iphone-pdf-resume.png)和 [iPad 重开第二页](./docs/images/apple-ipad-pdf-resume.png)。继续补齐模块配置、书库管理、压缩包与多章节恢复。
 - [ ] **F4–F7**　接入漫画源和登录、搜索与详情、收藏与追更、下载与离线阅读。
 - [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
 - [ ] **C6**　各平台分别用实际安装包验收本地阅读和联网阅读，公布通过范围和已知差异。仅跑通示例的版本标为原型。

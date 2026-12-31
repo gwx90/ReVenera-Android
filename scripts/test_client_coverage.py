@@ -40,6 +40,28 @@ def entries():
 
 
 class ClientCoverageTest(unittest.TestCase):
+    def test_desktop_destinations_cover_android_navigation(self):
+        # Check the actual catalogs, not localized strings or screenshot contents.
+        aliases = {"FOLLOW": "updates", "IMAGES": "pictures"}
+        required = {aliases.get(name, name.lower()) for item in entries()
+                    for category, _, name in [item.partition(".")]
+                    if category in {"MainTab", "LibraryEntry"}}
+        required.add("sources")
+        mac = read("apple/macOS/App/ReaderShelf.swift")
+        sections = re.findall(r"entries\(\[([^\]]+)\]\)", mac)
+        sidebar = {key for row in sections for key in re.findall(r"\.(\w+)", row)}
+        cases = re.findall(r"case ([^:\n]+):", mac)
+        routes = {key for row in cases for key in re.findall(r"\.(\w+)", row)}
+        self.assertFalse(required - (sidebar & routes), f"Mac 缺少 {required - (sidebar & routes)}")
+        self.assertIn(".searchable(", mac)
+        self.assertIn("Settings {", read("apple/macOS/App/ReVeneraMac.swift"))
+        windows = read("windows/App/ReaderWindow.cs")
+        menu = {key.lower() for key in re.findall(r"\[Section\.(\w+)\]\s*=", windows)}
+        routes = {key.lower() for key in re.findall(r"case Section\.(\w+)", windows)}
+        self.assertIn("search.QuerySubmitted", windows)
+        required.add("settings")
+        self.assertFalse(required - (menu & routes), f"Windows 缺少 {required - (menu & routes)}")
+
     def test_each_entry_has_a_planned_flow(self):
         tasks = set(re.findall(r"\*\*([A-Z]\d+(?:\.\d+)?)(?=\s|\*\*)", read("TODO.md")))
         mapped = set()

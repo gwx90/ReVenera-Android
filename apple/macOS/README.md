@@ -1,6 +1,10 @@
-# ReVenera · macOS 首页原型
+# ReVenera · macOS
 
-Mac 端用 SwiftUI 和 AppKit 展示与 [iPhone、iPad](../README.md) 相同的两个离线模块，包含 13 个[内置场景](../../protocol/home/v1/samples/README.md)。可以核对来源、排行榜、章节与续读页码，调整首页布局。这套样例没有漫画正文、网络漫画源和外部插件安装功能。
+Mac 默认打开个人书库。按 ⌘O 导入一本未加密的 PDF，打开后用方向键翻页。收藏和最近阅读由所有窗口共享，搜索、选书和返回操作各自独立。关掉「快捷入口」和「最近阅读」后仍可用侧栏、菜单与工具栏。本地书架保留书目，便于继续找书。
+
+[查看首页](../../docs/images/apple-mac-library.png) · [收起侧栏的详情](../../docs/images/apple-mac-reader-narrow.png) · [实际 PDF 第二页](../../docs/images/apple-mac-pdf.png)
+
+「发现」列出已有书籍，「分类」按来源浏览。追更、图片收藏和管理漫画源提供状态说明和返回入口。网络漫画源、图片收藏操作、下载、压缩漫画、多章进度和外部模块仍见[功能对照](../../docs/client-coverage.md)。本地文件使用文件名标识，重名时保留书库中的原文件，需更名后再导入。
 
 ## 在 Mac 上运行
 
@@ -12,16 +16,16 @@ source apple/build/venv/bin/activate
 python3 -m pip install -r protocol/home/v1/requirements.txt
 apple/verify.sh
 apple/macOS/build.sh
-open apple/build/macOS/ReVenera.app
+open apple/build/macOS/Debug/ReVenera.app
 ```
 
-打开 [ReVeneraMac.xcodeproj](./ReVeneraMac.xcodeproj)，使用 `ReVeneraMac` 方案和「我的 Mac」也可调试。修改核心或样例后重新运行上面的验证与构建步骤。用 `apple/macOS/build.sh Release` 构建本机架构的发行配置。产物使用本机临时签名，未做 Developer ID 签名和公证。
+打开 [ReVeneraMac.xcodeproj](./ReVeneraMac.xcodeproj)，使用 `ReVeneraMac` 方案和「我的 Mac」也可调试。修改核心或样例后重新运行上面的验证与构建步骤。用 `apple/macOS/build.sh Release` 构建本机架构的发行配置，输出到 `apple/build/macOS/Release/ReVenera.app`。产物使用本机临时签名，未做 Developer ID 签名和公证。
 
 在 macOS 26 及以上，窗口采用系统分栏、可隐藏侧栏和原生 Liquid Glass 工具栏。开启降低透明度、增强对比度或使用旧系统时，编辑按钮切换为标准描边样式。详见 [Apple 端界面规范](../../docs/apple-design.md)。
 
 ## 浏览与键盘
 
-在侧栏选择「首页」、单个模块或上榜作品。点击续读卡进入第 2 组、第 12 话、第 38 页。选择「同 ID 不同源」场景，点击两份榜单的第一项，分别打开《远行》和《山间来信》。每个窗口单独记住场景、选中的模块和作品。收起侧栏或缩放窗口不会切换作品。
+从侧栏切换首页、收藏、发现、分类、本地漫画、历史、追更、图片收藏和源管理。工具栏搜索书名或来源。打开「ReVenera → 设置」选择是否适应页宽。右键点按书目可加入收藏或直接阅读。文件菜单把 PDF 复制到应用沙盒，校验成功后才加入书库。损坏、加密或同名文件不会覆盖已导入的书。页码从 1 开始显示，重开会按当前文档页数校正。
 
 | 操作 | 快捷键 |
 |---|---|
@@ -30,13 +34,16 @@ open apple/build/macOS/ReVenera.app
 | 继续阅读 | ⌘↩ |
 | 返回 | ⌘[ |
 | 编辑首页布局 | ⇧⌘L |
-| 导入首页布局 | ⌘O |
+| 打开漫画 | ⌘O |
+| 导入首页布局 | ⌘I |
+| 设置 | ⌘, |
+| 上一页、下一页 | ←、→ |
 | 导出首页布局 | ⇧⌘E |
 | 保存或取消编辑 | ↩ 或 Esc |
 
 ## 布局、冲突和文件授权
 
-点击「编辑布局」后，可勾选模块、上下移动或恢复默认，保存后对同一应用的所有窗口生效。关闭全部模块时仍能进入编辑。隐藏某个模块后，其他窗口会退出该模块的详情，其他模块的选中项保持不变。
+点击「自定义首页」后，可勾选模块、上下移动或恢复默认，保存后对同一应用的所有窗口生效。关闭全部模块时仍能进入编辑。切换个人布局不关闭其他窗口正在阅读的 PDF。
 
 同时在两个窗口开始编辑，先在第一个窗口调整顺序并保存。第二个窗口会保留自己的草稿，提示有新布局，禁止覆盖。选择「重新载入布局」会放弃本窗口的修改并取得最新布局。取消编辑不会写盘。冲突检查针对同一进程的多个窗口，保存前还会核对沙盒里的文件有无变化。
 
@@ -45,14 +52,22 @@ open apple/build/macOS/ReVenera.app
 ```json
 {
   "schemaVersion": 1,
-  "orderedIds": ["local.read", "local.weekly_a", "local.weekly_b"],
-  "hiddenIds": ["local.weekly_a"]
+  "orderedIds": ["local.shortcuts", "local.recent"],
+  "hiddenIds": ["local.recent"]
 }
 ```
 
-仅支持 64 KiB 以内的普通 UTF-8 JSON 文件。三个内置实例都要出现且只能出现一次，隐藏项只能来自这三个实例。未知字段、重复项及未来版本都会被拒绝。这是 Mac 原型的布局文件，与 Android 备份分开使用。
+仅支持 64 KiB 以内的普通 UTF-8 JSON 文件。个人布局中的两个实例都要出现且只能出现一次，隐藏项只能来自这两个实例。未知字段、重复项及未来版本都会被拒绝。这是 Mac 原型的布局文件，与 Android 备份分开使用。
+
+## 样例回归
+
+使用 Debug 构建，执行 `open -n apple/build/macOS/Debug/ReVenera.app --args -homeSamples` 查看 13 个[内置场景](../../protocol/home/v1/samples/README.md)。在「同 ID 不同源」中分别选择榜首，应打开《远行》和《山间来信》。样例布局只有三个预设实例，使用独立的内存草稿。个人布局不接受样例布局的文件，原有 C3 数据保留。Release 不打包 HomeSamples。
 
 ## 复查
+
+在 Apple 芯片 Mac、macOS 27.3.1 和 Xcode 27.3 上跑过 Debug 与 Release。个人书库检查用[临时生成的两份 PDF](./App/ReaderReview.swift)，验证第二页、续读、收藏、历史、窄窗、两窗口焦点切换、PDF 和 JSON 文件面板的类型及取消、过期草稿和全隐藏。重建书库对象时再次检查书名、星标和页码。
+
+在调试窗口里单独设置 [SwiftUI 的辅助功能环境](https://developer.apple.com/documentation/swiftui/environmentvalues/accessibilityenabled)，不更改 Mac 的系统偏好。检查会遍历滚动内容，要求同时找到四个快捷入口和「继续阅读，远行，第 2 页」标签。此检查不覆盖 VoiceOver 的实际朗读。
 
 - `apple/verify.sh` 在 Linux 和 Mac 上核对 Swift 与 Rust、C1 重放、窗口恢复、布局冲突、受限导入和文件写入失败。Mac 构建脚本还会核对签名、沙盒权限、内嵌动态库和样例文件。
 - 在已登录图形会话的 Mac 上完成 Debug 构建后，执行 `python3 apple/macOS/review.py`。应用会短暂打开自己的窗口并退出。检查用内存布局，通过应用菜单分发快捷键。截图要求 macOS 14.4 或更高版本，使用 [ScreenCaptureKit 的当前进程接口](https://developer.apple.com/documentation/screencapturekit/scshareablecontent/getcurrentprocessshareablecontent%28completionhandler%3A%29)获取指定的应用窗口，在 `apple/build/MacReview/` 中保存 PNG。

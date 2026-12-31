@@ -2,7 +2,7 @@ name: Windows reader
 
 on:
   push:
-    branches: [main, desktop-navigation]
+    branches: [main]
     paths:
       - 'windows/**'
       - 'docs/images/logo.png'

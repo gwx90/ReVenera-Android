@@ -13,11 +13,11 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 已完成，Mac 下一步为 C3.1。下一项新平台原型为 C4，C5 按需求启动 |
+| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通，Windows 继续验收 C4、C4.1，C5 按需求启动 |
 | 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | 有主导航即可开始本地阅读。按需接入 B1–B5 共享业务。D1–D3 负责分发，内置模块和本地阅读可独立推进 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**目前可以验证什么。** [iPhone、iPad](./apple/README.md) 可在本机书库导入 PDF、搜索、收藏和查看。开发时可与 [Mac](./apple/macOS/README.md) 共用固定数据核对首页和跳转位置。C2 的[真机验收](./apple/README.md#设备验收)暂缓，保留未勾选。C2.1 单独记录主导航和模拟器结果。各页面还缺什么、如何从 Android 核对入口，见[跨端功能对照表](./docs/client-coverage.md)。
+**目前可以验证什么。** [iPhone、iPad](./apple/README.md) 可在本机书库导入 PDF、搜索、收藏和按页续读。[Mac](./apple/macOS/README.md) 和 [Windows](./windows/README.md) 使用本机书库，另用共享测试数据核对首页和跳转位置。C2 的[真机验收](./apple/README.md#设备验收)暂缓，保留未勾选。C2.1 单独记录主导航和模拟器结果。各页面还缺什么、如何从 Android 核对入口，见[跨端功能对照表](./docs/client-coverage.md)。
 
 ## 已有基础
 
@@ -125,14 +125,21 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
   - [x] [正常启动](./apple/App/ReVeneraApp.swift)打开本机书库，提供导入、管理漫画源和设置。Release 构建和专项测试包均不含 `HomeSamples`。Debug 下的 `-homeSamples` 保留 13 个 C1 场景，`-navigationDemo` 使用独立的内存书目。两者都不读写个人书库。
   - [x] [iPhone 原生浮动标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类与独立搜索，支持的系统使用 Liquid Glass。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)另列本地漫画、历史、追更、图片收藏、漫画源和设置。[平铺时](./docs/images/apple-ipad-navigation-tiled.png)每窗各宽 683 pt，均用标签栏。拉宽至 744 pt 且系统允许常规布局时切换到侧栏。关闭快捷入口后仍有本地入口，设置保留书库各页。
   - [x] [逐窗口保存导航](./apple/App/ReaderNavigation.swift)。在分类中筛选「山」，打开 B 源《山间来信》并收藏，切换页面后核对详情、[筛选](./docs/images/apple-ipad-filter.png)和滚动位置。全屏预览隐藏导航，关闭后返回原处。首页编辑可取消、完成或恢复默认。
-  - [x] [模拟器验收](./apple/README.md#主导航验收)通过 10 项主导航与 5 项专项测试，覆盖大字号末行、搜索键盘、进入后台再返回、VoiceOver、Esc、全键盘控制、分屏和双窗口。保留[原型测试](./apple/Tests/UI/HomeUITests.swift)与[主导航测试](./apple/Tests/UI/ReaderUITests.swift)各自的截图和断言。
+  - [x] [模拟器验收](./apple/README.md#主导航验收)通过 12 项主导航与此前的 5 项专项测试，覆盖大字号末行、搜索键盘、进入后台再返回、VoiceOver、Esc、全键盘控制、分屏和双窗口。保留[原型测试](./apple/Tests/UI/HomeUITests.swift)与[主导航测试](./apple/Tests/UI/ReaderUITests.swift)各自的截图和断言。
 - [x] **C3 macOS 首页原型。** [原生工程与构建说明](./apple/macOS/README.md)复用 Swift 宿主、Rust 布局、封面、书目、详情和续读组件。使用系统分栏、菜单与工具栏，macOS 26 及以上支持 Liquid Glass。
   - [x] [布局测试](./apple/Tests/MacLayout/main.swift)覆盖 13 个场景与 8 种隐藏组合、持久化、非法导入和过期草稿。[窗口测试](./apple/Tests/MacWindow/main.swift)覆盖独立选择、恢复、撤销访问及所有跳转目标。
   - [x] 在 Apple 芯片 Mac 上用 Xcode 27.3 和 macOS 27.3.1 完成 Debug、Release 构建和签名检查。[应用检查](./apple/macOS/App/MacReview.swift)通过应用菜单验证续读与返回，确认缩窄窗口后仍选中 B 源《山间来信》，第二个窗口的旧草稿被拒绝并可重载。见[界面验收截图](./docs/apple-design.md#macos-窗口和操作)。
   - [x] [系统文件面板](./apple/macOS/App/LayoutEditor.swift)仅在用户选择后读写 JSON。已验证沙盒签名权限和临时文件往返。系统面板的人工授权与取消、VoiceOver 实际朗读、旧版系统外观列入[手动复查](./apple/macOS/README.md#复查)。
-- [ ] **C3.1 Mac 主导航。** 侧栏提供与移动端相同的主要目的地、本地书库和追更。搜索用工具栏，设置接入系统菜单。分开打开漫画和导入布局的[菜单与快捷键](./apple/macOS/App/ReVeneraMac.swift)。样例只在测试模式加载。两个窗口分别打开不同作品，收起侧栏、切换焦点、执行返回和导入，确认命令发给当前窗口。复查布局冲突、文件授权取消与 VoiceOver。
-- [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
-- [ ] **C4.1 Windows 主导航。** 原型通过后，用可折叠的导航窗格连接主要页面、书库与设置。验证搜索、打开文件、键盘返回、高对比度、跨屏缩放和窗口恢复。
+- [x] **C3.1 Mac 主导航。** [个人书库](./apple/macOS/README.md)用原生侧栏、工具栏搜索和系统设置，Release 无样例。[可复跑的窗口检查](./apple/macOS/App/ReaderReview.swift)和[截图](./docs/apple-design.md#macos-窗口和操作)涵盖窄窗、收藏与 PDF 续读。
+  - [x] 两个窗口打开不同漫画、折叠侧栏后切换焦点，⌘O 只选 PDF，⌘I 只选 JSON，分别取消并返回。已检查过期草稿、隐藏全部模块、重建书库后页码与星标，以及辅助功能树中的四个快捷入口和续读标签。
+  - [ ] 人工复查 VoiceOver 实际播报、系统文件面板选定外部文件后的授权，以及旧系统外观。
+- [ ] **C4 Windows。** [构建与运行](./windows/README.md)使用 C#、WinUI 3 和 Rust DLL。
+  - [x] [C 接口](./windows/native/src/lib.rs)与 [LibraryImport][windows] 使用调用方缓冲区，处理无效布局、错误码和取消。原生 x64 与 ARM64 已核对 [13 个 C1 场景](./windows/Checks/Replay.cs)和[书库恢复](./windows/Checks/Program.cs)。
+  - [x] [两种架构的安装测试](https://github.com/gwx90/ReVenera-Android/actions/runs/53026592028)使用同一套二进制验证两个安装器版本。覆盖用户级升级、保留 PDF 和书库数据、安装后从应用目录加载运行库、启动、正常退出和卸载，复核卸载后书库不变。已排除 PATH 里的开发工具。
+  - [ ] 在没有开发工具的干净系统检查安装与卸载。用高分屏、物理键鼠复查，确认右键能唤起当前书目的菜单。
+- [ ] **C4.1 Windows 主导航。** [窗口](./windows/App/ReaderWindow.cs)提供可折叠导航窗格、搜索、本地书库、设置和文件面板。
+  - [x] [实际窗口检查](./windows/App/Review.cs)导入两本 PDF，核对第二页画面、收藏、上下文菜单、筛选、Esc、返回焦点、[窄窗深色界面](./docs/images/windows-settings.png)、[高对比度](./docs/images/windows-contrast.png)、隐藏全部模块及重新读取窗口位置。检查程序覆盖复制失败、权限拒绝、损坏文件、取消和重名。
+  - [ ] 从系统文件选择器授权和取消，拔掉副屏后重开，复查跨屏缩放与恢复。
 - [ ] **C5 Linux（可选）。** 先用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita 直接调用 Rust crate，在 x86_64 跑通样例。验证 Wayland 下的缩放、键盘、文件选择和离线阅读，再决定 Flatpak 发布范围。
 - [ ] **C5.1 Linux 主导航（随 C5 启动）。** 验证侧栏与窄窗口切换、搜索、键盘焦点和文件选择。取消或失去文件访问权限后仍能返回书库并重新选择。
 
@@ -151,14 +158,16 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 | **F7** 下载与离线 | 选择章节下载，查看队列，暂停、恢复、重试、取消和清理。按 B3 管理缓存与文件 | 断网、重启或空间不足后可继续，未完成的章节不会标为可读。下载完成后断网阅读，清缓存保留书库与下载 |
 | **F8** 设置、隐私与数据 | 管理启动页、显示、阅读偏好、语言、网络、应用锁、备份与同步。按 B4 核对数据边界 | 验证全局、设备和单本设置的继承与重置。恢复后实际打开原章节和页码。失败可回退，换设备不沿用本机权限。锁定时遮蔽内容 |
 
+**F3 本地 PDF 验收。** 在 [iPhone](./docs/images/apple-iphone-pdf-resume.png) 和 [iPad](./docs/images/apple-ipad-pdf-resume.png) 模拟器上读到第二页，结束进程再从首页打开，前后截图逐像素一致。Mac 和 Windows 测试重新创建书库对象，核对页码与收藏。后续仍需真实多章节漫画、分组、章节重排、缺页与跨设备恢复。
+
 **各端进度**按能复跑的用户操作更新，已有原型结果保留在 C2、C3。每次更新写明对应的 F 编号并附测试记录。
 
 | 平台 | 主导航 | 本地导入与重启续读 | 真实源与离线阅读 | 可安装版本验收 |
 |---|---|---|---|---|
-| iPhone | [C2.1](./apple/README.md#主导航验收) | 可导入和查看 PDF，F2、F3 仍需补齐归档与按页续读 | 待做 | 真机暂缓 |
-| iPad | [C2.1](./apple/README.md#主导航验收) | 可导入和查看 PDF，F2、F3 仍需补齐归档与按页续读 | 待做 | 真机暂缓 |
-| Mac | 待做 C3.1 | 待做 | 待做 | 待验 |
-| Windows | C4 原型后做 C4.1 | 待做 | 待做 | 待验 |
+| iPhone | [C2.1](./apple/README.md#主导航验收) | F2、F3 已有 PDF 导入与按页续读，压缩包和多章待做 | 待做 | 真机暂缓 |
+| iPad | [C2.1](./apple/README.md#主导航验收) | F2、F3 已有 PDF 导入与按页续读，压缩包和多章待做 | 待做 | 真机暂缓 |
+| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 已有布局、PDF 导入与按页续读，压缩包和多章待做 | 待做 | 本机临时签名，未公证 |
+| Windows | [C4.1](./windows/README.md#验收) | F1–F3 已有布局、PDF 导入和按页续读，压缩包和多章待做 | 待做 | x64 与 ARM64 已验证用户级安装升级，干净系统待验 |
 | Linux | C5、C5.1 按需启动 | — | — | — |
 
 - [ ] **C6 按平台验收可用客户端。** 分别记录 iPhone、iPad、Mac、Windows 和已启动的 Linux 端，保留构建、系统版本、操作记录、已知差异和复测结果。
