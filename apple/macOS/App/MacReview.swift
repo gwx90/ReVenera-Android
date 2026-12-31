@@ -101,10 +101,16 @@ enum MacReview {
 
     /// Route the shortcut through the app menu, never through the system event queue.
     private static func shortcut(_ key: String, code: UInt16, in window: NSWindow) async throws {
+        NSApp.mainMenu?.update()
+        let menu = NSApp.mainMenu?.items.first(where: { $0.title == "书架" })?.submenu
+        menu?.update()
+        for item in menu?.items ?? [] where !item.isSeparatorItem {
+            emit("STEP shortcut \(item.keyEquivalent.utf8.first ?? 0) enabled \(item.isEnabled) keyWindow \(window.isKeyWindow)")
+        }
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code),
-              NSApp.mainMenu?.performKeyEquivalent(with: event) == true else {
+              menu?.performKeyEquivalent(with: event) == true else {
             throw Failure("Menu shortcut \(code) not handled")
         }
         try await settle()
@@ -113,6 +119,7 @@ enum MacReview {
     private static func check(_ window: NSWindow, _ shelf: ShelfWindow, _ open: () -> Void) async throws {
         window.appearance = NSAppearance(named: .aqua)
         window.setContentSize(NSSize(width: 1104, height: 800))
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         try await settle()
         try await capture("Home", window)

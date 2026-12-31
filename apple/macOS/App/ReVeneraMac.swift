@@ -34,6 +34,14 @@ struct ReVeneraMac: App {
     }
 
     var body: some Scene {
+        if #available(macOS 15.0, *) {
+            shelfGroup.defaultLaunchBehavior(.presented)
+        } else {
+            shelfGroup
+        }
+    }
+
+    private var shelfGroup: some Scene {
         WindowGroup("ReVenera", id: "shelf") {
             if let workspace {
                 ShelfView(workspace: workspace)
@@ -80,7 +88,12 @@ struct ShelfCommands: Commands {
             Button("首页") { shelf?.select(.home) }
                 .keyboardShortcut("1")
                 .disabled(shelf?.busy != false)
-            Button("继续阅读") { shelf?.resume() }
+            Button("继续阅读") {
+                shelf?.resume()
+                #if DEBUG
+                if MacReview.enabled { MacReview.emit("STEP resume \(shelf?.destination?.command.page ?? -1)") }
+                #endif
+            }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(shelf?.busy != false || shelf?.resumeTarget == nil)
             Divider()
