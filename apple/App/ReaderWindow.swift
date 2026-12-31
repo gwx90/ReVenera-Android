@@ -20,8 +20,6 @@ struct ReaderWindow: View {
         _saved = SceneStorage(demo ? "reader.demo.v1" : "reader.navigation.v1")
     }
 
-    private var wide: Bool { UIDevice.current.userInterfaceIdiom == .pad && size == .regular }
-
     var body: some View {
         Group {
             if !restored {
@@ -31,18 +29,16 @@ struct ReaderWindow: View {
                     }
                     restored = true
                 }
-            } else if wide {
-                let tab = navigation.active
-                NavigationSplitView(columnVisibility: $columns) {
-                    sidebar
-                } detail: {
-                    stack(tab)
+            } else if UIDevice.current.userInterfaceIdiom == .pad {
+                GeometryReader { window in
+                    // A 683 pt tiled window can still have a regular size class.
+                    // An expanded overlay sidebar would block the book controls.
+                    if size == .regular && ReadingLayout(width: window.size.width, largeText: false).fitsColumns {
+                        split
+                    } else {
+                        tabs.environment(\.horizontalSizeClass, .compact)
+                    }
                 }
-                .navigationSplitViewStyle(.balanced)
-                // On iPadOS 26 a split controller can retain the searched detail
-                // after its root changes. Scope it to the destination, while keeping
-                // column visibility and each path in the window above it.
-                .id(tab)
             } else {
                 tabs
             }
@@ -82,6 +78,20 @@ struct ReaderWindow: View {
         .alert("无法导入漫画", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) { error = nil }
         } message: { Text(error ?? "") }
+    }
+
+    private var split: some View {
+        let tab = navigation.active
+        return NavigationSplitView(columnVisibility: $columns) {
+            sidebar
+        } detail: {
+            stack(tab, wide: true)
+        }
+        .navigationSplitViewStyle(.balanced)
+        // On iPadOS 26 a split controller can retain the searched detail
+        // after its root changes. Scope it to the destination, while keeping
+        // column visibility and each path in the window above it.
+        .id(tab)
     }
 
     @ViewBuilder private var tabs: some View {
@@ -133,7 +143,7 @@ struct ReaderWindow: View {
         .navigationTitle("ReVenera")
     }
 
-    private func stack(_ tab: ReaderTab) -> some View {
+    private func stack(_ tab: ReaderTab, wide: Bool = false) -> some View {
         let trail = Binding(get: { navigation[tab] }, set: { updated in
             // A disappearing split detail may write an empty path as the sidebar selection changes.
             guard navigation.active == tab else { return }

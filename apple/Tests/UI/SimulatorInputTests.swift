@@ -384,6 +384,7 @@ final class SimulatorInputTests: XCTestCase {
         let halves = windows.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertEqual(halves[0].frame.width, halves[1].frame.width, accuracy: 4)
         let divider = (halves[0].frame.maxX + halves[1].frame.minX) / 2
+        waitUntil { halves.allSatisfy { $0.tabBars.firstMatch.exists } }
         let right = halves[1].buttons["home.settings"].firstMatch
         right.tap()
         XCTAssertTrue(app.buttons["settings.edit"].firstMatch.waitForExistence(timeout: 5))

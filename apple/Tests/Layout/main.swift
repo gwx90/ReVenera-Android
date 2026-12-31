@@ -6,6 +6,7 @@ for width in 280...1600 {
         let layout = ReadingLayout(width: CGFloat(width), largeText: large)
         precondition(layout.contentWidth + 2 * layout.margin <= CGFloat(width))
         precondition(layout.contentWidth <= 1024)
+        precondition(layout.fitsColumns == (width >= 744))
         precondition(layout.canPair == (width >= 744 && !large))
         for paired in [false, true] where !paired || layout.canPair {
             let panel = layout.panelWidth(paired: paired)

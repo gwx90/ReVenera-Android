@@ -36,7 +36,8 @@ struct ReadingLayout {
         self.largeText = largeText
     }
 
-    var canPair: Bool { !largeText && contentWidth >= 2 * Metric.minPanel + Space.section }
+    var fitsColumns: Bool { contentWidth >= 2 * Metric.minPanel + Space.section }
+    var canPair: Bool { !largeText && fitsColumns }
 
     func panelWidth(paired: Bool) -> CGFloat {
         paired ? (contentWidth - Space.section) / 2 : contentWidth
