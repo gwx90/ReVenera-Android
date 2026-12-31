@@ -2,7 +2,7 @@
 
 [清单示例](./examples/manifest.json)声明「本周热门」所需的宿主能力。[布局示例](./examples/layout.json)把同一个插件放到首页两次。第一份显示 A 源的列表，第二份保留 B 源的网格设置并处于隐藏状态。修改其中一份无需改动插件包。
 
-这些文件供协议开发和测试使用。Android 的「设置 → 模块」管理已注册的首页模块。旧布局迁移与外部包安装分别见 [A1 和 A2](../../../TODO.md#a--android-首个可安装模块)。
+这些文件供协议开发和测试使用。Android 的「设置 → 模块」管理已注册的首页模块。[A1](../../../TODO.md#a--android-首个可安装模块) 已迁移本机布局，外部包安装留到 A2。
 
 ## 离线交互样例
 
@@ -47,9 +47,11 @@ python3 -B -m unittest discover -s protocol/home/v1
 | [manifest.json](./manifest.schema.json) | `manifestVersion` | 清单格式为 1。 |
 | 同上 | `pluginVersion` | 包版本为三段非负整数，如 `1.2.0`。除 0 外不允许前导零。 |
 | 同上 | `hostApiVersion` | 本版要求宿主 API 1。更换包版本不会改变 API 要求。 |
-| [layout.json](./layout.schema.json) | `layoutVersion` | 多实例布局样例使用 2，与 Android 的 `HomeLayoutConfig.schemaVersion = 1` 分开。 |
+| [layout.json](./layout.schema.json) | `layoutVersion` | 外部模块的多实例布局样例使用 2。 |
 
 `instances` 数组顺序就是首页顺序。每项保存 `sourceKey`、`filters`、`componentId`、`sort` 和 `hidden`。不需要指定漫画源时使用 `null`。筛选键对应字符串列表，排序保存字段和方向。允许空布局和全部隐藏。清单不能写入设备的实例设置。
+
+Android 的[本机布局](../../../core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutStore.kt)独立版本化。A1 的 `homeLayoutV2` 只记录自定义标记及按顺序排列的 `instanceId`、`moduleId`、`hidden`，每个模块有一个默认实例。宿主保留 `revenera.*` 命名空间，外部包不能使用。上述外部布局样例不能直接写入 Android 的本机记录。
 
 ## 数据与展示
 

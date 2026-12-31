@@ -12,12 +12,12 @@
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
-| 3 | A1–A5，Android 离线安装与多实例 | 先做 A1 布局迁移，随后扩展已有的「设置 → 模块」入口 |
+| 3 | A1–A5，Android 离线安装与多实例 | A1 本机布局迁移已完成，下一步在「设置 → 模块」接入 A2 本地安装 |
 | 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 A1。** 将现有三个内置模块迁移为稳定的默认实例，保留顺序、隐藏状态和暂时不可用的模块，保证旧版可以安全回退。各端也可开始复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 A2。** 在「设置 → 模块」接入声明式模块包，先校验来源、版本和资源，再展示能力与授权。安装或更新失败时保留可用版本。各端可继续复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -49,7 +49,7 @@
 
 ## P · 定义首页模块协议 v1
 
-- [x] **P1 定义身份和版本。** [插件清单](./protocol/home/v1/manifest.schema.json)和[实例布局](./protocol/home/v1/layout.schema.json)区分 `pluginId`、`instanceId`、`providerId` 和 `componentId`。清单格式、包版本、宿主 API 和布局分别版本化。[双实例样例](./protocol/home/v1/examples/layout.json)独立保存源、筛选、视图和排序。[12 项测试](./protocol/home/v1/test_contract.py)覆盖官方命名空间、重复身份、跨包引用、必需能力不兼容和可选能力缺失。多实例布局 v2 仅供协议验证，Android 现有布局 v1 的迁移留到 A1。
+- [x] **P1 定义身份和版本。** [插件清单](./protocol/home/v1/manifest.schema.json)和[实例布局](./protocol/home/v1/layout.schema.json)区分 `pluginId`、`instanceId`、`providerId` 和 `componentId`。清单格式、包版本、宿主 API 和布局分别版本化。[双实例样例](./protocol/home/v1/examples/layout.json)独立保存源、筛选、视图和排序。[12 项测试](./protocol/home/v1/test_contract.py)覆盖官方命名空间、重复身份、跨包引用、必需能力不兼容和可选能力缺失。外部模块的多实例布局供协议验证，Android 内置模块的本机记录见 A1。
 - [x] **P2 拆开数据和展示。** [数据快照](./protocol/home/v1/snapshot.schema.json)覆盖[最近阅读、快捷计数、每日推荐和漫画源排行](./protocol/home/v1/examples/snapshots.json)。[组件表](./protocol/home/v1/presentation.json)声明 `ContinueReading`、`ActionGroup`、`ComicCarousel`、`RankedList`、`ComicGrid` 支持的数据类型。[8 项测试](./protocol/home/v1/test_presentation.py)验证加载、空、成功、失败与重试，检查实例和漫画源身份、窗口断点、触控、鼠标、键盘和通用列表回退。原生界面与真实数据接入留到 A4。
 - [x] **P3 约定操作和授权。** [动作登记表](./protocol/home/v1/actions.json)限定每类提供者能声明的动作。[宿主参考实现](./protocol/home/v1/actions.py)在取数、接收结果和点击时检查授权，按 `sourceKey + comicId` 重新查找，优先匹配章节 ID，保留分组、话数和页码。[10 项测试](./protocol/home/v1/test_actions.py)覆盖过期结果、撤权、越权、编辑状态、同 ID 不同源、目录重排和旧记录。[周榜请求](./protocol/home/v1/examples/actions.json)只使用指定源的查询权，无需读取历史。
 - [x] **P4 交付两个可复用样例。** [继续阅读](./protocol/home/v1/samples/continue-reading.rvp)使用固定历史，点击请求第 12 话第 38 页。[本周热门](./protocol/home/v1/samples/weekly-ranking.rvp)同时展示 A 源列表和 B 源网格。两个榜首 ID 相同，点击后分别打开两本书。
@@ -68,7 +68,10 @@
 
 ## A · Android 首个可安装模块
 
-- [ ] **A1 升级本机布局。** 为现有三个 ID 生成确定的默认实例，保留顺序、隐藏状态和暂时不可用的条目。新安装模块默认隐藏，用户主动添加后显示。覆盖旧版 64 项、ID 长 96 字节、布局 16 KiB 的边界，以及全隐藏、重复 ID、并发编辑和未来版本。保留原始记录供回退，禁止旧客户端覆盖新版布局。
+- [x] **A1 升级本机布局。** [默认实例](./core/model/src/main/kotlin/com/github/gwx90/revenera/core/model/HomeLayoutConfig.kt)的 ID 与位置无关。[注册表][registry]用实例 ID 计算自定义布局，保留原模块 ID 以便重新注册。新扩展默认隐藏，用户主动添加或启用后才显示。
+  - [本机存储][layout-store]首次读取有效的 `homeLayout` 时，在同一事务中复查并写入 `homeLayoutV2`。原记录保持不变，旧版的保存不会覆盖新版。重复的旧 ID 保留首次出现的位置，只在隐藏列表中出现的条目按原顺序补到末尾。保存时检查编辑基线，拒绝覆盖未来版本或无法识别的实例。
+  - [迁移测试][migration-tests]覆盖旧版 64 项、单个 ID 96 字节、布局 16 KiB、全隐藏、并发、写入失败和回退重开。新版上限为 128 项、64 KiB，给实例信息和新增条目留出空间。[首页测试][home-tests]验证 64 个暂不可用的条目与三个内置模块和一个新扩展共存，恢复默认、重新启用后原条目不丢失。
+  - 在 JVM 上用 [迁移前](https://github.com/gwx90/ReVenera-Android/commit/86233b2)和 [A1](https://github.com/gwx90/ReVenera-Android/commit/844ace1) 的代码交替读写同一份测试用 `implicit.preferences_pb`。旧版保存自定义顺序，新版迁移后全部隐藏，旧版再恢复默认。重新升级后仍全部隐藏，`homeLayoutV2` 逐字节一致。
 - [ ] **A2 实现本地安装。** 在「设置 → 模块」提供包信息、能力授权、安装、停用、更新和卸载。首版只解析声明式包。先校验来源签名、版本、资源大小和解包路径，再原子切换。损坏、同名冒用、磁盘写满或升级中断时，旧模块仍可用。
 - [ ] **A3 让注册表随安装变化。** 合并现有 Hilt 内置模块与已安装模块，安装后无需重启。区分移除单个实例、停用整包和卸载。重装可恢复位置，私有数据可清除，权限须重新确认。用户可移除全部官方展示模块，并离线恢复出厂布局。
 - [ ] **A4 接入真实数据与原生组件。** 复用现有续读动画、快捷入口和 [每日推荐][daily]。提取 [探索页的排行查询][ranking]，沿用源实际提供的周期和分页能力。将品牌栏、源选择器视图做成可替换组件，设置、导航、源管理和故障恢复一直归宿主。
@@ -133,6 +136,13 @@ ReVenera-Core/verify-swift.sh
 ./gradlew :feature:home:testDebugUnitTest :feature:settings:testDebugUnitTest :core:datastore:testDebugUnitTest :verifyShiftLeft
 ```
 
+单独复跑 A1 的存储迁移、注册表和设置联动测试。
+
+```sh
+./gradlew :core:datastore:testDebugUnitTest --tests '*HomeLayoutMigrationTest' --tests '*ImplicitDataStoreTest'
+./gradlew :feature:home:testDebugUnitTest --tests '*HomeModuleRegistryTest' --tests '*HomeViewModelTest.fullLegacyLayout*' --tests '*HomeViewModelTest.moduleSettings*'
+```
+
 验证首页与应用导航的衔接，并构建两个调试版本。
 
 ```sh
@@ -146,6 +156,8 @@ ReVenera-Core/verify-swift.sh
 [layout]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutDraft.kt
 [editor]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutEditor.kt
 [store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/ImplicitDataStore.kt
+[layout-store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutStore.kt
+[migration-tests]: core/datastore/src/test/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutMigrationTest.kt
 [home-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeViewModelTest.kt
 [registry-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeModuleRegistryTest.kt
 [vm]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeViewModel.kt

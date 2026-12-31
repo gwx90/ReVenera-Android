@@ -1,6 +1,6 @@
 # 首页布局对照验证
 
-Android 默认使用 [Kotlin 实现](../../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutResolver.kt)。这个命令行工具在开发机上处理对照输入，复用 [ReVenera-Core](../../ReVenera-Core/README.md) 的布局算法。Android 可通过 UniFFI 试用同一份库。校验覆盖当前 Android 布局 v1。插件协议中的[多实例布局样例](../../protocol/home/v1/examples/layout.json)由后续迁移工作接入。
+Android 默认使用 [Kotlin 实现](../../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutResolver.kt)。这个命令行工具在开发机上处理对照输入，复用 [ReVenera-Core](../../ReVenera-Core/README.md) 的布局算法。Android 可通过 UniFFI 试用同一份库。校验覆盖布局计算接口 v1。[A1 迁移](../../TODO.md#a--android-首个可安装模块)后，Android 将本机 v2 自定义布局的实例 ID 传给该接口，再将结果映射回已注册模块和暂不可用的条目。
 
 ## 计算边界
 
