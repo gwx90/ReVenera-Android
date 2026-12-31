@@ -68,7 +68,21 @@ apple/test-ios.sh inputs
 | ⌘[ | 从续读页或作品详情返回，保留所选场景 |
 | ⌘N | 从首页打开独立窗口 |
 
-另行检查时，按 Esc 后场景选择器仍在。开启[全键盘控制](https://support.apple.com/zh-cn/guide/ipad/ipad5f765d6f/27/ipados/27)后，在「隐藏 A 源」中发送 Tab、方向键和空格，未观察到焦点框移动或作品打开。以上两项未计入通过数。需再检查键盘能否依次聚焦可见项目、跳过隐藏榜单并激活所选作品。
+### Esc 与全键盘控制
+
+用 Xcode 27.3 和 iPadOS 27.3 在临时 iPad Pro 13 英寸（M5）上验证。准备好前述构建资源后，在仓库根目录运行以下命令。
+
+```sh
+apple/test-ios.sh keyboard
+```
+
+原先用 XCTest 的 `typeKey` 发送 Esc 和 Tab 时，场景面板仍在，焦点也没有移动。接入虚拟硬件键盘后，同一版应用能正常取消。启用[全键盘控制](https://support.apple.com/zh-cn/guide/ipad/ipad5f765d6f/27/ipados/27)后，在 XCTest 会话内逐键操作时，焦点仍会停在滚动区域。把按键操作放在两次 XCTest 会话之间，系统焦点能正常移动。应用沿用原生按钮和系统焦点顺序。
+
+1. [第一项测试](./Tests/UI/SimulatorInputTests.swift)在默认场景和「隐藏 A 源」分别按 Esc，确认面板关闭、原场景保留。随后在临时设备的设置中打开全键盘控制并核对开关状态。
+2. [测试脚本](./test-ios.sh)重新激活同一个窗口。Tab 进入续读卡，⇧Tab 回到工具栏，再按 Tab 回到续读卡。↓ 进入 B 榜《雨停之前》，→ 到《花房日记》，← 返回《雨停之前》。↓ 到场景按钮，↑ 回到原书，→ 再选《花房日记》，空格打开详情。隐藏的 A 榜没有获得焦点。
+3. 第二项测试读取当前页面，核对《花房日记》、漫画源 B 和 ID 66。两项均通过。按序复查 `apple/build/Tests.*/Focus-*.png` 的 12 张截图，可以看到每次按键前后的系统焦点。两个测试结果分别保存在 `iPad.xcresult` 和 `Selection.xcresult`。
+
+[虚拟键盘工具](./Tests/SimulatorKeyboard.m)参考 [idb 的模拟器键盘实现](https://github.com/meta/idb/commit/2ada75055661c33eb7f6a47b2c36be2966da3864)，仅在 Mac 上单独编译，未链接到应用或 UI 测试包。工具核对本次临时模拟器的名称和 UUID，只向它发送测试键。它依赖 Xcode 27 的非公开模拟器接口，升级 Xcode 后需复查。脚本退出时删除临时设备。真机外接键盘验收暂缓。
 
 ### iPad 分屏与多窗口
 
@@ -88,7 +102,7 @@ apple/test-ios.sh inputs
 
 Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场景、17 次查询、68 个点击目标及其位置恢复。另测了两窗口隔离和失效目标。已用 `ReVenera-Core/build-apple.sh --rust-only` 交叉编译三种 Rust 静态库。
 
-[Xcode 16.4 首次构建](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名应用构建。iOS 18.5 的 iPhone 16 Pro、iPad Pro 11 英寸（M4）模拟器各通过 4 项界面测试。下表区分[常规回归](https://github.com/gwx90/ReVenera-Android/actions/runs/52964434511)、Xcode 27.3 专项测试和仍待人工验证的项目。
+[Xcode 16.4 首次构建](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名应用构建。iOS 18.5 的 iPhone 16 Pro、iPad Pro 11 英寸（M4）模拟器各通过 4 项界面测试。下表区分[常规回归](https://github.com/gwx90/ReVenera-Android/actions/runs/52974940570)、Xcode 27.3 专项测试和仍待人工验证的项目。
 
 | 项目 | 通过条件 | 模拟器 | 真机 |
 |---|---|---|---|
@@ -96,7 +110,7 @@ Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场�
 | 窄屏、宽屏和错误提示 | 核对 `home`、`unknown-view`、`denied` 截图和 744 pt 切换条件 | 通过 | 暂缓 |
 | 动态字体 | 调到辅助功能大号字体，检查换行、滚动、场景切换和返回 | 大字号启动与操作通过，系统内实时调节待验 | 暂缓 |
 | VoiceOver | 检查标题、来源、排名、动作及焦点顺序。`hide-one` 中隐藏的榜单不可聚焦 | 两台均通过，默认首页 13 项、隐藏后 8 项 | 暂缓 |
-| iPad 键盘 | 检查场景面板、续读、返回、新窗口和焦点导航 | [5 个快捷键通过](#ipad-键盘)，Esc 与全键盘控制待复查 | 暂缓 |
+| iPad 键盘 | 检查场景面板、续读、返回、新窗口和焦点导航 | [5 个快捷键](#ipad-键盘)、[Esc 与全键盘控制](#esc-与全键盘控制)均通过 | 暂缓 |
 | iPad 分屏 | 拖动分屏边界，检查两榜重新排版 | 通过 | 暂缓 |
 | iPad 多窗口 | 打开两个窗口，分别选不同场景和作品，切换和缩放窗口后保留各自的选择 | 通过 | 暂缓 |
 | 后台恢复 | 在续读位置、B 源详情分别切到后台再返回。系统恢复窗口时再核对一次 | 续读和 B 源详情返回通过，系统重建待验 | 暂缓 |

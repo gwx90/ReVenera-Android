@@ -71,6 +71,8 @@
 
 一次双栏测试中，VoiceOver 先读完 A、B 两个标题才开始读 A 榜作品。为此，[书目组件](../apple/App/HomePanel.swift)把每个模块的标题和条目放进同一个辅助功能容器，保留每个按钮的独立焦点。用 [VoiceOver 测试服务](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)逐项向前移动，依次检查续读标题与记录、A 榜标题与四部作品、B 榜标题与四部作品、场景按钮。隐藏 A 榜后，焦点应从续读记录直接移到 B 榜标题。
 
+键盘导航交给 [iPadOS 的焦点系统](https://developer.apple.com/design/human-interface-guidelines/focus-and-selection/)。在「隐藏 A 源」中，Tab 和 ⇧Tab 应能往返工具栏与书架，方向键应能在可见书目和场景按钮之间移动，空格打开当前作品。Esc 关闭面板并保留场景。按[键盘复跑说明](../apple/README.md#esc-与全键盘控制)核对系统焦点框和最后打开的作品。
+
 ## macOS 窗口和操作
 
 [Mac 原型](../apple/macOS/README.md)遵循 Apple 的 [macOS 设计指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos)。书目、详情和续读保持相同的阅读顺序、封面比例、语义字体和 4 pt 间距体系。窗口、侧栏、工具栏和菜单保留 Mac 的原生尺寸。侧栏小封面宽 24 pt，圆角 4 pt，标题下保留来源。用系统分隔色描出实底卡片的轮廓。44 pt 的触控约束适用于 iPhone 和 iPad 上自定义的点按目标。

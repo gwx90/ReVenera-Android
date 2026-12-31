@@ -130,6 +130,74 @@ final class SimulatorInputTests: XCTestCase {
         capture("KeyboardBack", app.screenshot())
     }
 
+    #if C2_HARDWARE_KEYS
+    /// The input suite owns this simulator. Leave other devices and existing settings alone.
+    private func enableFullKeyboardAccess() {
+        let name = ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? ""
+        XCTAssertTrue(name.hasPrefix("ReVenera-Keyboard-") && name.hasSuffix("-iPad"),
+                      "Use apple/test-ios.sh keyboard on a disposable iPad")
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.launch()
+        for labels in [
+            ["Accessibility", "无障碍", "辅助功能"],
+            ["Keyboards & Typing", "键盘与键入"],
+            ["Full Keyboard Access", "全键盘控制"]
+        ] {
+            let option = settings.descendants(matching: .any)
+                .matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), labels[0])
+            option.tap()
+        }
+        let toggle = settings.switches["FKAEnabledSwitch"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        func state() -> String? { toggle.value.map { String(describing: $0) } }
+        XCTAssertEqual(state(), "0", "Expected a new simulator with Full Keyboard Access off")
+        // The switch element covers the full row, including its label.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        waitUntil { state() == "1" }
+        capture("KeyboardAccess", settings.screenshot())
+    }
+
+    @available(iOS 18, *)
+    func testHardwareKeyboard() {
+        let app = launch()
+        let home = app.buttons["scenario.home"]
+        let scene = app.buttons[picker]
+        func cancel(_ label: String, _ shot: String) {
+            scene.tap()
+            XCTAssertTrue(home.waitForExistence(timeout: 5))
+            print("C2-SEND Esc")
+            XCTAssertTrue(home.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(scene.waitForExistence(timeout: 5))
+            XCTAssertEqual(scene.value as? String, label)
+            capture(shot, app.screenshot())
+        }
+        cancel("续读和双源周榜", "Escape")
+        scene.tap()
+        app.buttons["scenario.hide-one"].tap()
+        XCTAssertTrue(scene.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts[a].exists)
+        cancel("隐藏 A 源", "EscapeHidden")
+        XCTAssertTrue(app.buttons[firstB].isHittable)
+        enableFullKeyboardAccess()
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+    }
+
+    // Run only after the standalone keyboard has activated a book. Launching
+    // with -freshScene here would discard the state being verified.
+    func testKeyboardDestination() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.activate()
+        let title = app.staticTexts["destination.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label, "花房日记")
+        XCTAssertEqual(app.staticTexts["detail.source"].label, "漫画源 B · ID 66")
+        capture("BookOpened", app.screenshot())
+    }
+    #endif
+
     func testWindowTilingAndSelection() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad windowing")
         let app = launch()

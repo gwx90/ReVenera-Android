@@ -4,38 +4,65 @@ set -euo pipefail
 cd "$(dirname "$0")"
 options=(-project ReVenera.xcodeproj -scheme ReVenera -configuration Debug -derivedDataPath "$PWD/build/DerivedData")
 runtime=
-case "${1:-all}" in
+suite=${1:-all}
+case "$suite" in
     build|all)
         xcodebuild "${options[@]}" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-        if [[ "${1:-all}" == build ]]; then exit 0; fi
+        if [[ "$suite" == build ]]; then exit 0; fi
         models=(iPhone iPad)
         ;;
     iPhone|iPad) models=("$1") ;;
-    inputs)
+    inputs|keyboard)
         sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
         if [[ ${sdk%%.*} -lt 27 ]]; then
-            echo "The VoiceOver tests require Xcode 27 and an iOS 27 simulator runtime." >&2
+            echo "The input tests require Xcode 27 and an iOS 27 simulator runtime." >&2
             exit 2
         fi
         runtime="com.apple.CoreSimulator.SimRuntime.iOS-${sdk//./-}"
-        models=(iPhone iPad)
-        options+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) C2_SIMULATOR_INPUT'
-                  -only-testing:ReVeneraUITests/SimulatorInputTests)
+        if [[ "$suite" == keyboard ]]; then
+            models=(iPad)
+            options+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) C2_SIMULATOR_INPUT C2_HARDWARE_KEYS')
+        else
+            models=(iPhone iPad)
+            options+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) C2_SIMULATOR_INPUT'
+                      -only-testing:ReVeneraUITests/SimulatorInputTests)
+        fi
         ;;
-    *) echo "Usage: $0 [build|iPhone|iPad|inputs]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [build|iPhone|iPad|inputs|keyboard]" >&2; exit 2 ;;
 esac
 
 results=$(mktemp -d "$PWD/build/Tests.XXXXXXXX")
+if [[ "$suite" == keyboard ]]; then
+    # Build a host-only test tool. The application and UI test bundle never link it.
+    xcrun --sdk macosx clang -fobjc-arc -framework Foundation Tests/SimulatorKeyboard.m -o "$results/keyboard"
+fi
 xcrun simctl list runtimes
+keyboard_navigation() (
+    local device="$1" index=0 key
+    # Start the keyboard before bringing back the same scene. Save each focus stop for review.
+    echo "C2-SEND Attach"
+    sleep 2
+    xcrun simctl launch "$device" com.github.gwx90.ReVenera.HomePrototype || return 1
+    sleep 2
+    xcrun simctl io "$device" screenshot "$results/Focus-00-Start.png" || return 1
+    for key in Tab Tab BackTab Tab Down Right Left Down Up Right Space; do
+        index=$((index + 1))
+        echo "C2-SEND $key"
+        sleep 1
+        xcrun simctl io "$device" screenshot "$results/Focus-$(printf %02d "$index")-$key.png" || return 1
+    done
+)
+
 run_simulator_tests() (
-    local model="$1" device type
+    local model="$1" device type label="ReVenera-$$-$1"
     if [[ -n "$runtime" ]]; then
         # These tests manipulate system windows and accessibility on disposable devices only.
         case "$model" in
             iPhone) type="iPhone 18 Pro" ;;
             iPad) type="iPad Pro 13-inch (M5)" ;;
         esac
-        device=$(xcrun simctl create "ReVenera-$$-$model" "$type" "$runtime") || return 1
+        if [[ "$suite" == keyboard ]]; then label="ReVenera-Keyboard-${results##*.}-$model"; fi
+        device=$(xcrun simctl create "$label" "$type" "$runtime") || return 1
         trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device"' EXIT
         echo "Created $type on $runtime"
     else
@@ -43,9 +70,21 @@ run_simulator_tests() (
     fi
     echo "Testing on $model $device"
     xcrun simctl bootstatus "$device" -b || return 1
-    xcodebuild "${options[@]}" -destination "platform=iOS Simulator,id=$device" \
+    local -a test_command=(xcodebuild "${options[@]}" -destination "platform=iOS Simulator,id=$device" \
         -parallel-testing-enabled NO -test-timeouts-enabled YES \
-        -maximum-test-execution-time-allowance 180 -resultBundlePath "$results/$model.xcresult" test
+        -maximum-test-execution-time-allowance 180)
+    if [[ "$suite" == keyboard ]]; then
+        local -a keyboard=("$results/keyboard" "$device" "$label" "${DEVELOPER_DIR:-$(xcode-select -p)}")
+        "${test_command[@]}" -resultBundlePath "$results/iPad.xcresult" \
+            -only-testing:ReVeneraUITests/SimulatorInputTests/testHardwareKeyboard test 2>&1 | "${keyboard[@]}" || return 1
+        # Full Keyboard Access and XCTest both manage focus. Exercise the system
+        # focus ring between the two XCTest sessions, then read the live destination.
+        keyboard_navigation "$device" | "${keyboard[@]}" || return 1
+        "${test_command[@]}" -resultBundlePath "$results/Selection.xcresult" \
+            -only-testing:ReVeneraUITests/SimulatorInputTests/testKeyboardDestination test-without-building
+    else
+        "${test_command[@]}" -resultBundlePath "$results/$model.xcresult" test
+    fi
 )
 
 status=0
