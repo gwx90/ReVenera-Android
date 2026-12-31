@@ -10,7 +10,14 @@ left[.categories].query = "山"
 left[.categories].firstVisible = b
 left[.categories].path.append(.work(b))
 left.active = .favorites
-left[.favorites].path = [.work(a)]
+// Keep one binding key path across sidebar changes, as the iPad detail does.
+let detail = \ReaderNavigation.activePath
+precondition(left[keyPath: detail].isEmpty)
+left[keyPath: detail] = [.work(a)]
+left.active = .categories
+precondition(left[keyPath: detail] == [.category("旅行"), .work(b)])
+left.active = .favorites
+precondition(left[keyPath: detail] == [.work(a)])
 precondition(right == ReaderNavigation())
 precondition(left[.categories].query == "山" && left[.categories].firstVisible == b)
 let saved = try JSONEncoder().encode(left)

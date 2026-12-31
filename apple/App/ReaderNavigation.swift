@@ -78,6 +78,13 @@ struct ReaderNavigation: Codable, Equatable {
         set { trails[tab] = newValue }
     }
 
+    // A split view owns a single detail stack. Its binding must follow the
+    // selected destination even if SwiftUI retains the original binding.
+    var activePath: [ReaderRoute] {
+        get { self[active].path }
+        set { self[active].path = newValue }
+    }
+
     static func restore(_ saved: Data?, valid: Set<TitleID>) -> Self {
         guard let saved, var state = try? JSONDecoder().decode(Self.self, from: saved) else { return Self() }
         for (tab, var trail) in state.trails {

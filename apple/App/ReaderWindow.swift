@@ -34,7 +34,7 @@ struct ReaderWindow: View {
                 NavigationSplitView {
                     sidebar
                 } detail: {
-                    stack(navigation.active)
+                    stack(navigation.active, detailPath: $navigation.activePath)
                 }
                 .navigationSplitViewStyle(.balanced)
             } else {
@@ -127,13 +127,13 @@ struct ReaderWindow: View {
         .navigationTitle("ReVenera")
     }
 
-    private func stack(_ tab: ReaderTab) -> some View {
+    private func stack(_ tab: ReaderTab, detailPath: Binding<[ReaderRoute]>? = nil) -> some View {
         let trail = Binding(get: { navigation[tab] }, set: { updated in
             // A disappearing split detail may write an empty path as the sidebar selection changes.
             guard navigation.active == tab else { return }
             navigation[tab] = updated
         })
-        return NavigationStack(path: trail.path) {
+        return NavigationStack(path: detailPath ?? trail.path) {
             LibraryScreens(tab: tab, trail: trail, wide: wide, edit: { editing = true }, pick: pick)
                 .navigationDestination(for: ReaderRoute.self) { route in
                     switch route {
