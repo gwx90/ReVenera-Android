@@ -43,6 +43,9 @@ jobs:
       - name: Build, review native windows and publish
         shell: pwsh
         run: ./windows/build.ps1 -Platform ${{ matrix.platform }} -Review
+      - name: Open the reader under a system contrast theme
+        shell: pwsh
+        run: ./windows/contrast.ps1
       - name: Verify a per-user install and upgrade
         shell: pwsh
         run: ./windows/installer.ps1 -Platform ${{ matrix.platform }} -Review

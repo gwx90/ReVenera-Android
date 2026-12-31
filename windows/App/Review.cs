@@ -146,49 +146,20 @@ internal sealed partial class ReaderWindow
         Require(ReferenceEquals(FocusManager.GetFocusedElement(nav.XamlRoot), controls["book.远行.pdf"]), "Focus returned to the selected title");
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ContrastState
+    private async Task ReviewContrast()
     {
-        internal uint Size;
-        internal uint Flags;
-        internal nint Scheme;
-    }
-
-    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
-    private static partial int Contrast(uint action, uint size, ref ContrastState state, uint notify);
-
-    private async Task CheckContrast()
-    {
-        // Never change a developer's desktop. This test is limited to ephemeral hosted CI.
-        if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
-            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
-        nav.RequestedTheme = ElementTheme.Default;
-        var state = new ContrastState { Size = (uint)Marshal.SizeOf<ContrastState>() };
-        const uint get = 0x0042, set = 0x0043, on = 1, broadcast = 2;
-        if (Contrast(get, state.Size, ref state, 0) == 0) { Review.Log("No contrast settings available"); return; }
-        var original = state.Flags;
-        state.Flags |= on;
-        state.Scheme = 0;
-        // Use the existing contrast scheme. No write to the user's profile.
-        if (Contrast(set, state.Size, ref state, broadcast) == 0) { Review.Log("Cannot switch contrast theme"); return; }
-        try
-        {
-            var settings = new Windows.UI.ViewManagement.AccessibilitySettings();
-            for (int i = 0; i < 20 && !settings.HighContrast; i++) await Task.Delay(100);
-            if (!settings.HighContrast) { Review.Log("Contrast theme unavailable in session"); return; }
-            Require(controls.ContainsKey("book.远行.pdf"), "High contrast preserves book controls");
-            await Capture("Contrast");
-        }
-        finally
-        {
-            state.Flags = original;
-            Require(Contrast(set, state.Size, ref state, broadcast) != 0, "Restored contrast settings");
-            // Returning from SPI does not mean XAML has processed the theme change.
-            var restored = new Windows.UI.ViewManagement.AccessibilitySettings();
-            for (int i = 0; i < 30 && restored.HighContrast != ((original & on) != 0); i++) await Task.Delay(100);
-            Require(restored.HighContrast == ((original & on) != 0), "Theme restored before close");
-            await Task.Delay(1800);
-        }
+        Require(new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast, "System high contrast active");
+        await library.ImportAsync(Review.Comic("远行", false), PdfSource.Valid, change.Token);
+        await library.ImportAsync(Review.Comic("雾港旧事", true), PdfSource.Valid, change.Token);
+        library.Toggle("远行.pdf");
+        AppWindow.Resize(new(560, 680));
+        Select(Section.Local);
+        nav.IsPaneOpen = false;
+        Require(controls.ContainsKey("book.远行.pdf"), "High contrast preserves book controls");
+        await Capture("Contrast");
+        Close();
+        Directory.Delete(Review.Temp, true);
+        Review.Log("PASS high contrast");
     }
 
     private async void RunReview()
@@ -196,6 +167,11 @@ internal sealed partial class ReaderWindow
         try
         {
             Review.Log("Navigation view loaded");
+            if (Environment.GetCommandLineArgs().Contains("--contrast"))
+            {
+                await ReviewContrast();
+                return;
+            }
             AppWindow.Resize(new(1120, 860));
             await Capture("Empty");
             Require(library.Books.Length == 0, "No sample titles");
@@ -243,7 +219,6 @@ internal sealed partial class ReaderWindow
             Require(!controls.ContainsKey("shortcut.Local") && !controls.ContainsKey("resume"), "Hide both modules");
             Select(Section.Local);
             await Capture("Local");
-            await CheckContrast();
             library.Close(new(20, 60, 560, 680), Section.Local);
             var restart = new Library(Review.Temp);
             Require(restart.Favorites.Count() == 2 && restart.State.Pages["远行.pdf"] == 1 &&
@@ -260,7 +235,6 @@ internal sealed partial class ReaderWindow
             Close();
             Directory.Delete(Review.Temp, true);
             Review.Log("PASS Windows");
-
         }
         catch (Exception e) { Review.Fail(e); }
     }
