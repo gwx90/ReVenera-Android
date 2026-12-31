@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct ReVeneraMac: App {
     private let workspace: MacWorkspace?
+    @StateObject private var target = ShelfCommandTarget()
 
     init() {
         #if DEBUG
@@ -36,7 +37,7 @@ struct ReVeneraMac: App {
     var body: some Scene {
         WindowGroup("ReVenera", id: "shelf") {
             if let workspace {
-                ShelfView(workspace: workspace)
+                ShelfView(workspace: workspace, target: target)
             } else {
                 ContentUnavailableView("无法打开内置样例", systemImage: "books.vertical",
                     description: Text("请重新准备 HomeSamples 并构建应用。"))
@@ -45,24 +46,19 @@ struct ReVeneraMac: App {
         .defaultSize(width: 1104, height: 800)
         .commands {
             SidebarCommands()
-            ShelfCommands()
+            ShelfCommands(target: target)
         }
     }
 }
 
-private struct CurrentShelf: FocusedValueKey {
-    typealias Value = ShelfWindow
-}
-
-extension FocusedValues {
-    var shelf: ShelfWindow? {
-        get { self[CurrentShelf.self] }
-        set { self[CurrentShelf.self] = newValue }
-    }
+/// Menu commands follow the key window even before a sidebar row gains keyboard focus.
+final class ShelfCommandTarget: ObservableObject {
+    @Published var current: ShelfWindow?
 }
 
 struct ShelfCommands: Commands {
-    @FocusedValue(\.shelf) private var shelf
+    @ObservedObject var target: ShelfCommandTarget
+    private var shelf: ShelfWindow? { target.current }
 
     var body: some Commands {
         CommandGroup(after: .newItem) {

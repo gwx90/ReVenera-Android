@@ -18,13 +18,15 @@ extension Panel {
 
 struct ShelfView: View {
     @State private var shelf: ShelfWindow
+    let target: ShelfCommandTarget
     @SceneStorage("revenera.mac.window.v1") private var location: Data?
     @State private var restored = false
     @Environment(\.opaqueControls) private var opaque
     @Environment(\.readingReducedMotion) private var reducedMotion
     @Environment(\.openWindow) private var openWindow
 
-    init(workspace: MacWorkspace) {
+    init(workspace: MacWorkspace, target: ShelfCommandTarget) {
+        self.target = target
         _shelf = State(initialValue: ShelfWindow(workspace: workspace))
     }
 
@@ -37,7 +39,19 @@ struct ShelfView: View {
                 .toolbar { toolbar }
         }
         .frame(minWidth: 600, minHeight: 420)
-        .focusedSceneValue(\.shelf, shelf)
+        .background {
+            ShelfWindowLink { window in
+                if window.isKeyWindow { target.current = shelf }
+                #if DEBUG
+                if MacReview.enabled { MacReview.attach(window, shelf) { openWindow(id: "shelf") } }
+                #endif
+            } release: {
+                if target.current === shelf { target.current = nil }
+            }
+        }
+        .onChange(of: [shelf.canGoBack, shelf.canEdit, shelf.busy, shelf.resumeTarget != nil]) { _, _ in
+            if target.current === shelf { target.objectWillChange.send() }
+        }
         .onAppear {
             guard !restored else { return }
             #if DEBUG
@@ -64,13 +78,6 @@ struct ShelfView: View {
             Button("好", role: .cancel) { shelf.problem = nil }
         } message: { Text(shelf.problem ?? "") }
         .transaction { if reducedMotion { $0.disablesAnimations = true } }
-        #if DEBUG
-        .background {
-            if MacReview.enabled {
-                ReviewWindow(shelf: shelf) { openWindow(id: "shelf") }
-            }
-        }
-        #endif
     }
 
     private var selection: Binding<ShelfSelection?> {
@@ -183,5 +190,42 @@ struct ShelfView: View {
             .help("编辑首页布局（⇧⌘L）")
             .disabled(!shelf.canEdit)
             .accessibilityIdentifier("shelf.edit")
+    }
+}
+
+private struct ShelfWindowLink: NSViewRepresentable {
+    let connect: (NSWindow) -> Void
+    let release: () -> Void
+
+    final class Link: NSView {
+        var connect: ((NSWindow) -> Void)?
+        var releaseTarget: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else {
+                DispatchQueue.main.async { self.releaseTarget?() }
+                return
+            }
+            center.addObserver(self, selector: #selector(activate), name: NSWindow.didBecomeKeyNotification, object: window)
+            center.addObserver(self, selector: #selector(releaseCommand), name: NSWindow.didResignKeyNotification, object: window)
+            DispatchQueue.main.async { self.activate() }
+        }
+
+        @objc func activate() { if let window { connect?(window) } }
+        @objc func releaseCommand() { releaseTarget?() }
+    }
+
+    func makeNSView(context: Context) -> Link {
+        let view = Link()
+        view.connect = connect
+        view.releaseTarget = release
+        return view
+    }
+    func updateNSView(_ view: Link, context: Context) {
+        view.connect = connect
+        view.releaseTarget = release
     }
 }

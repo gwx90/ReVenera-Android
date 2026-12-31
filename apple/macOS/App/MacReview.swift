@@ -1,30 +1,9 @@
 #if DEBUG
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
-/// Attach to our own WindowGroup. No screen recording, Accessibility privileges or desktop events.
-struct ReviewWindow: NSViewRepresentable {
-    let shelf: ShelfWindow
-    let openAnother: () -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        MacReview.emit("STEP creating window")
-        let view = NSView()
-        Task { @MainActor in
-            for _ in 0..<40 {
-                if let window = view.window {
-                    MacReview.attach(window, shelf, openAnother)
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {}
-}
-
+/// Inspect this process's own windows. Never request desktop or other apps' content.
 @MainActor
 enum MacReview {
     static let enabled = CommandLine.arguments.contains("-reviewMac")
@@ -85,14 +64,20 @@ enum MacReview {
     private static func capture(_ name: String, _ window: NSWindow) async throws {
         emit("STEP capture \(name)")
         try await settle()
-        guard let content = window.contentView else { throw Failure("No content for \(name)") }
-        let frame = content.superview ?? content
-        frame.layoutSubtreeIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        guard let bitmap = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else {
-            throw Failure("No bitmap for \(name)")
-        }
-        frame.cacheDisplay(in: frame.bounds, to: bitmap)
+        guard #available(macOS 14.4, *) else { throw Failure("Window review requires macOS 14.4") }
+        let ours = try await SCShareableContent.currentProcess
+        guard let source = ours.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
+        else { throw Failure("Window is not visible for \(name)") }
+        let filter = SCContentFilter(desktopIndependentWindow: source)
+        let configuration = SCStreamConfiguration()
+        configuration.showsCursor = false
+        configuration.ignoreShadowsSingleWindow = true
+        configuration.width = Int(source.frame.width * window.backingScaleFactor)
+        configuration.height = Int(source.frame.height * window.backingScaleFactor)
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        let bitmap = NSBitmapImageRep(cgImage: image)
         guard let data = bitmap.representation(using: .png, properties: [:]) else {
             throw Failure("PNG export failed for \(name)")
         }
