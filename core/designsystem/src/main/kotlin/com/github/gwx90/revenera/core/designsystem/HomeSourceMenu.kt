@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,21 @@ import androidx.compose.ui.window.PopupProperties
 import kotlin.math.roundToInt
 
 data class HomeSourceItem(val key: String, val name: String, val enabled: Boolean)
+
+/** Native content only. The menu owns focus, gestures, source identities and the management entry. */
+class HomeSourceSelectorView(
+    val title: @Composable RowScope.(
+        sources: List<HomeSourceItem>, updates: Int, expanded: Boolean, progress: () -> Float,
+    ) -> Unit,
+    val item: @Composable RowScope.(HomeSourceItem) -> Unit,
+)
+
+val LocalHomeSourceSelector = staticCompositionLocalOf {
+    HomeSourceSelectorView(
+        title = { sources, updates, _, progress -> DefaultSourceTitle(sources, updates, progress) },
+        item = { DefaultSourceItem(it) },
+    )
+}
 
 private const val OpenMillis = 383
 private const val CloseMillis = 250
@@ -109,13 +126,7 @@ fun HomeSourceMenu(
     val latestManage by rememberUpdatedState(onManage)
     var anchor by remember { mutableStateOf(IntRect.Zero) }
     var origin by remember { mutableStateOf<IntOffset?>(null) }
-    val count = sources.count { it.enabled }
-    val names = when {
-        sources.isEmpty() -> "暂无已安装漫画源"
-        count == 0 -> "选择漫画源"
-        else -> sources.asSequence().filter { it.enabled }.take(2).joinToString("、") { it.name }
-    }
-    val badge = if (sources.isEmpty()) null else "$count/${sources.size}"
+    val selector = LocalHomeSourceSelector.current
     LaunchedEffect(open, reduce) {
         if (!open && !mounted) return@LaunchedEffect
         mounted = true
@@ -150,7 +161,7 @@ fun HomeSourceMenu(
     ) {
         val covered = mounted && origin != null
         SourceTitle(
-            names, badge, updates, enabled, false, progress, toggle,
+            selector, sources, updates, enabled, false, progress, toggle,
             Modifier.focusRequester(focus)
                 .then(if (covered) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
                 .graphicsLayer { alpha = if (covered) 0f else 1f }
@@ -192,7 +203,7 @@ fun HomeSourceMenu(
                         }
                         .background(colors.secondaryContainer).pointerInput(Unit) {},
                 ) {
-                    SourceTitle(names, badge, updates, enabled, open, progress, toggle)
+                    SourceTitle(selector, sources, updates, enabled, open, progress, toggle)
                     LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
                         if (sources.isEmpty()) item {
                             Text("暂无已安装漫画源", Modifier.padding(16.dp), color = colors.onSecondaryContainer)
@@ -207,13 +218,7 @@ fun HomeSourceMenu(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Box(Modifier.size(28.dp).background(colors.tertiaryContainer, CircleShape)
-                                    .clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                                    Text(item.name.take(1), color = colors.onTertiaryContainer)
-                                }
-                                Text(item.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    color = colors.onSecondaryContainer)
-                                Checkbox(checked = item.enabled, onCheckedChange = null)
+                                selector.item(this, item)
                             }
                         }
                     }
@@ -249,8 +254,8 @@ internal fun sourceFanSpread(reduce: Boolean, progress: () -> Float): Float =
 
 @Composable
 private fun SourceTitle(
-    names: String,
-    badge: String?,
+    selector: HomeSourceSelectorView,
+    sources: List<HomeSourceItem>,
     updates: Int,
     enabled: Boolean,
     expanded: Boolean,
@@ -258,8 +263,6 @@ private fun SourceTitle(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val reduce = LocalReduceMotion.current
     Row(
         modifier.fillMaxWidth().height(SourceHeaderHeight)
             .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
@@ -268,16 +271,42 @@ private fun SourceTitle(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        BookFan { sourceFanSpread(reduce, progress) }
-        Text("漫画源", color = colors.onSecondaryContainer, maxLines = 1, style = MaterialTheme.typography.titleSmall)
-        if (badge != null) Badge(containerColor = colors.tertiary, contentColor = colors.onTertiary) { Text(badge) }
-        Column(Modifier.weight(1f)) {
-            Text(names, color = colors.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium)
-            if (updates > 0) Text("$updates 个更新", color = colors.onSecondaryContainer,
-                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = progress() * 180f },
-            tint = colors.onSecondaryContainer)
+        selector.title(this, sources, updates, expanded, progress)
     }
+}
+
+@Composable
+private fun RowScope.DefaultSourceItem(item: HomeSourceItem) {
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.size(28.dp).background(colors.tertiaryContainer, CircleShape)
+        .clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Text(item.name.take(1), color = colors.onTertiaryContainer)
+    }
+    Text(item.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = colors.onSecondaryContainer)
+    Checkbox(checked = item.enabled, onCheckedChange = null)
+}
+
+@Composable
+private fun RowScope.DefaultSourceTitle(sources: List<HomeSourceItem>, updates: Int, progress: () -> Float) {
+    val colors = MaterialTheme.colorScheme
+    val reduce = LocalReduceMotion.current
+    val count = sources.count { it.enabled }
+    val names = when {
+        sources.isEmpty() -> "暂无已安装漫画源"
+        count == 0 -> "选择漫画源"
+        else -> sources.asSequence().filter { it.enabled }.take(2).joinToString("、") { it.name }
+    }
+    val badge = if (sources.isEmpty()) null else "$count/${sources.size}"
+    BookFan { sourceFanSpread(reduce, progress) }
+    Text("漫画源", color = colors.onSecondaryContainer, maxLines = 1, style = MaterialTheme.typography.titleSmall)
+    if (badge != null) Badge(containerColor = colors.tertiary, contentColor = colors.onTertiary) { Text(badge) }
+    Column(Modifier.weight(1f)) {
+        Text(names, color = colors.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium)
+        if (updates > 0) Text("$updates 个更新", color = colors.onSecondaryContainer,
+            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.graphicsLayer { rotationZ = progress() * 180f },
+        tint = colors.onSecondaryContainer)
 }
