@@ -2,6 +2,8 @@ package com.github.gwx90.revenera.feature.home
 
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
@@ -1341,6 +1343,49 @@ class HomeViewModelTest {
             val id = HomeLayoutConfig.defaultInstanceId("test.dashboard")
             val key = sharedCoverKey("home.$id", book.sourceKey, book.id)
             assertEquals(listOf("history", "open/feed/${book.id}/$key"), clicks)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h1560dp-mdpi")
+    fun routeSignedSharedHomeCompact() = checkSharedHome("compact", columns = 2)
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w840dp-h1280dp-mdpi")
+    fun routeSignedSharedHomeTablet() = checkSharedHome("tablet", columns = 4)
+
+    private fun checkSharedHome(window: String, columns: Int) {
+        val targets = runBlocking { environment.prepareSharedHome() }
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }, awaitContent = false) { root ->
+            awaitUntil { root.frame(); targets.all { root.shows(it.first) } && root.shows("第12话 · 38/56") }
+            root.frame(500)
+            assertEquals("ep12", viewModel.state.value.recent.single().eid)
+            // The same title appears twice. Resolve by visual position, never by title or comic ID alone.
+            val books = root.semanticsOwner.getAllSemanticsNodes(true).mapNotNull { node ->
+                val title = node.config.getOrNull(SemanticsProperties.Text)
+                    ?.firstOrNull { text -> targets.any { it.first == text.text } } ?: return@mapNotNull null
+                node to title.text
+            }.sortedWith(compareBy({ it.first.boundsInRoot.top }, { it.first.boundsInRoot.left }))
+            assertEquals(targets.map { it.first }, books.map { it.second })
+            val positions = books.map { it.first.boundsInRoot }
+            assertTrue(positions.none { it.isEmpty })
+            assertEquals(4, positions.drop(1).take(4).map { it.top }.distinct().size)
+            assertEquals(columns, positions.takeLast(4).map { it.left }.distinct().size)
+            System.getProperty("home.acceptance.screens")?.let { (root as View).captureHome(File(it, "$window.png")) }
+            for ((node, title) in books) assertTrue(title, node.config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(targets.map { it.second }, clicks)
+        }
+    }
+
+    private fun View.captureHome(file: File) {
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try {
+            draw(Canvas(image))
+            file.parentFile!!.mkdirs()
+            file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            image.recycle()
         }
     }
 

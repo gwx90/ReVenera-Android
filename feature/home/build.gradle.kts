@@ -61,6 +61,17 @@ tasks.withType<Test>().configureEach {
     val samples = rootProject.file("protocol/home/v1/signed")
     inputs.dir(samples)
     systemProperty("home.package.samples", samples.absolutePath)
+    val acceptance = rootProject.file("protocol/home/v1/samples")
+    inputs.dir(acceptance)
+    systemProperty("home.acceptance", acceptance.absolutePath)
+    // Robolectric uses separate class loaders for native and legacy graphics. All QuickJS tests in
+    // the same JVM must use one mode because the JNI library can only be loaded by one class loader.
+    if (providers.gradleProperty("captureHomeScreens").orNull.toBoolean()) {
+        systemProperty("robolectric.graphicsMode", "NATIVE")
+        val screens = layout.buildDirectory.dir("reports/home-acceptance/$name")
+        outputs.dir(screens)
+        systemProperty("home.acceptance.screens", screens.get().asFile.absolutePath)
+    }
     if (useRustLayout || (compareLayout && name.contains("Debug"))) {
         systemProperty("home.layout.native", useRustLayout.toString())
         systemProperty("home.layout.shadow", compareLayout.toString())
