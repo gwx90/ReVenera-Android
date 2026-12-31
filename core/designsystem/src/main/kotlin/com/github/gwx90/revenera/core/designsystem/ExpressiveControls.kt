@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -137,7 +139,9 @@ fun <T : Any> ReVeneraButtonGroup(
     ButtonGroup(
         overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(it, enabled = enabled) },
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-        modifier = modifier,
+        // Material 3 measures the overflow button with the remaining width but inherits
+        // the group's minimum. Keep the caller's width outside that measurement.
+        modifier = modifier.wrapContentWidth(Alignment.Start),
     ) {
         options.forEachIndexed { index, option ->
             customItem(

@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.feature.explore
 
 import android.os.Looper
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
@@ -33,6 +34,8 @@ import com.github.gwx90.revenera.feature.explore.ui.ExploreTab
 import com.github.gwx90.revenera.feature.explore.ui.ExploreTabContent
 import com.github.gwx90.revenera.feature.explore.ui.ExploreTabState
 import com.github.gwx90.revenera.feature.explore.ui.ExploreViewModel
+import com.github.gwx90.revenera.feature.explore.ui.RANKING_PARAM
+import com.github.gwx90.revenera.feature.explore.ui.RANKING_TITLE
 import java.time.Duration
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.job
@@ -131,6 +134,54 @@ class CategoriesRouteTest {
                 awaitUntil { root.textNode("Recent") != null }
                 assertTrue(root.textNode("更多")!!.config[SemanticsActions.OnClick].action!!.invoke())
                 assertEquals("Fresh", query)
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w360dp-h640dp-xxhdpi")
+    fun rankingOverflowLoadsTheSelectedCategoryFromPageOne() {
+        ExploreTestEnvironment(ApplicationProvider.getApplicationContext()).use { env ->
+            runBlocking {
+                env.manager.install("""
+                    class Demo extends ComicSource {
+                        key='demo'; name='Demo'; version='1.0.0';
+                        categoryComics={ranking:{
+                            options:['day-今日', 'week-本週', 'month-本月', 'year-今年',
+                                'week:5-本週·同人誌', 'week:6-本週·單行本', 'week:7-本週·雜誌&短篇',
+                                'week:19-本週·韓漫', 'week:3-本週·寫真&Cosplay', 'week:22-本週·3D&漫畫'],
+                            load(option, page) {
+                                globalThis.args = [option, page].join('/');
+                                return {comics:[], maxPage:1};
+                            }
+                        }};
+                    }
+                """.trimIndent(), "ranking.js")
+            }
+            val vm = CategoryComicsViewModel(env.manager)
+            withTab(vm, {
+                CategoryComicsRoute("demo", RANKING_TITLE, RANKING_PARAM, {}, { _, _, _, _, _ -> }, viewModel = vm)
+            }) { root ->
+                awaitUntil { root.textNode("今日") != null && !vm.state.value.loading }
+                assertEquals("day/1", runBlocking { env.manager.evaluateDebugJs("globalThis.args") })
+
+                val overflow = root.nodes().single {
+                    "More options" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                }
+                assertTrue(overflow.config[SemanticsActions.OnClick].action!!.invoke())
+                fun popup() = WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+                    .filterIsInstance<RootForTest>().singleOrNull { it !== root }
+                awaitUntil { root.nodes(); popup() != null }
+                val menu = checkNotNull(popup())
+                val last = "本週·3D&漫畫"
+                awaitUntil { menu.textNode(last)?.boundsInRoot?.isEmpty == false }
+                assertTrue(menu.textNode(last)!!.config[SemanticsActions.OnClick].action!!.invoke())
+                awaitUntil {
+                    root.nodes()
+                    vm.state.value.selection == listOf("week:22") && !vm.state.value.loading
+                }
+                assertEquals("week:22/1", runBlocking { env.manager.evaluateDebugJs("globalThis.args") })
+                awaitUntil { root.nodes(); popup() == null }
             }
         }
     }
