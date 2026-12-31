@@ -78,8 +78,8 @@ struct ReaderNavigation: Codable, Equatable {
         set { trails[tab] = newValue }
     }
 
-    // A split view owns a single detail stack. Its binding must follow the
-    // selected destination even if SwiftUI retains the original binding.
+    // Sidebar commands operate on the selected destination without replacing
+    // search or scroll state, or mutating any other tab's return path.
     var activePath: [ReaderRoute] {
         get { self[active].path }
         set { self[active].path = newValue }

@@ -9,6 +9,7 @@ struct ReaderWindow: View {
     @SceneStorage private var saved: Data?
     @State private var navigation = ReaderNavigation()
     @State private var restored = false
+    @State private var columns = NavigationSplitViewVisibility.automatic
     @State private var editing = false
     @State private var choosing = false
     @State private var importing = false
@@ -31,12 +32,17 @@ struct ReaderWindow: View {
                     restored = true
                 }
             } else if wide {
-                NavigationSplitView {
+                let tab = navigation.active
+                NavigationSplitView(columnVisibility: $columns) {
                     sidebar
                 } detail: {
-                    stack(navigation.active, detailPath: $navigation.activePath)
+                    stack(tab)
                 }
                 .navigationSplitViewStyle(.balanced)
+                // On iPadOS 26 a split controller can retain the searched detail
+                // after its root changes. Scope it to the destination, while keeping
+                // column visibility and each path in the window above it.
+                .id(tab)
             } else {
                 tabs
             }
@@ -102,7 +108,7 @@ struct ReaderWindow: View {
             ForEach(ReaderTab.allCases) { tab in
                 let selected = navigation.active == tab
                 Button {
-                    if selected { navigation[tab].path = [] }
+                    if selected { navigation.activePath = [] }
                     else { navigation.active = tab }
                 } label: {
                     Label(tab.title, systemImage: tab.icon)
@@ -117,7 +123,7 @@ struct ReaderWindow: View {
                 ForEach(ShelfLink.allCases) { link in
                     Button {
                         navigation.active = .home
-                        navigation[.home].path = [.shelf(link)]
+                        navigation.activePath = [.shelf(link)]
                     } label: { Label(link.title, systemImage: link.icon) }
                     .accessibilityIdentifier("sidebar." + link.rawValue)
                 }
@@ -127,13 +133,13 @@ struct ReaderWindow: View {
         .navigationTitle("ReVenera")
     }
 
-    private func stack(_ tab: ReaderTab, detailPath: Binding<[ReaderRoute]>? = nil) -> some View {
+    private func stack(_ tab: ReaderTab) -> some View {
         let trail = Binding(get: { navigation[tab] }, set: { updated in
             // A disappearing split detail may write an empty path as the sidebar selection changes.
             guard navigation.active == tab else { return }
             navigation[tab] = updated
         })
-        return NavigationStack(path: detailPath ?? trail.path) {
+        return NavigationStack(path: trail.path) {
             LibraryScreens(tab: tab, trail: trail, wide: wide, edit: { editing = true }, pick: pick)
                 .navigationDestination(for: ReaderRoute.self) { route in
                     switch route {
