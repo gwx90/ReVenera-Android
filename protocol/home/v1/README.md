@@ -2,7 +2,44 @@
 
 [清单示例](./examples/manifest.json)声明「本周热门」所需的宿主能力。[布局示例](./examples/layout.json)把同一个插件放到首页两次。第一份显示 A 源的列表，第二份保留 B 源的网格设置并处于隐藏状态。修改其中一份无需改动插件包。
 
-这些文件供协议开发和测试使用。Android 的「设置 → 模块」管理已注册的首页模块。[A1](../../../TODO.md#a--android-首个可安装模块) 已迁移本机布局，外部包安装留到 A2。
+Android 的「设置 → 模块」可管理内置模块和本地签名包。[A2](../../../TODO.md#a--android-首个可安装模块) 已支持安装，外部包接入首页的工作见 A3 和 A4。
+
+## Android 签名安装包
+
+在「设置 → 模块 → 从文件安装模块」中选择下表的文件。首次安装每个包时，请通过可信渠道核对完整的发布者公钥指纹。签名可验证清单内容和后续版本的发布者是否一致，无法单独证明作者身份。
+
+| 测试包 | 验证步骤 |
+|---|---|
+| [继续阅读 1.0.0](./signed/continue-reading-1.0.0.rvp) | 可先不授权，安装后点按 `demo.home` 授予或撤销最近阅读权限。 |
+| [本周热门 1.2.0](./signed/weekly-ranking-1.2.0.rvp) | 安装 `community.weekly`，选择一个已启用的漫画源，或保留未授权状态。 |
+| [本周热门 1.3.0](./signed/weekly-ranking-1.3.0.rvp) | 点按 1.2.0 的包名并选择「从文件更新」，确认需要重新授权。再次选择 1.2.0 应被拒绝。 |
+
+这三个样例使用同一把测试公钥。其 SHA-256 指纹为 `acf97fc8 1fa364a3 ffd5e988 cce9ced9 730ce874 24808910 41bccb96 7e2c9ffd`。应用不会自动信任它。
+
+同名更新只接受相同公钥和更高版本，保留停用状态。授权限于当前版本、默认实例和提供者，排行查询还绑定所选漫画源。停用或卸载会撤销授权。卸载会删除包内容，本机仍记录该 ID 的公钥指纹、最高版本和清单摘要。重装相同版本时清单须完全一致。每台设备可同时安装 32 个包，最多记录 128 个包 ID。
+
+### 制作自己的包
+
+参照[周榜清单](./examples/manifest.json)编写清单，为包、提供者和组件换用自己的 ID。请保管好发布者私钥，使用存放在仓库外的 RSA-3072 PEM 文件，公钥指数为 65537。使用加密的私钥时，[签名工具](./sign.py)会提示输入密码。以下命令从仓库根目录运行。
+
+```sh
+python3 -m pip install -r protocol/home/v1/requirements.txt
+mkdir -p build
+python3 -B protocol/home/v1/sign.py path/to/manifest.json \
+  --key "$HOME/.config/revenera/publisher.pem" --out build/my-module.rvp
+```
+
+工具输出发布者指纹，拒绝覆盖已有文件。发布时只分发签名包，并通过可信渠道公布指纹。可用[签名测试](./test_sign.py)核对样例与原始清单。
+
+### 文件格式与安装过程
+
+Android v1 只接受不超过 32 KiB 的无压缩 ZIP。根目录按顺序放入以下三个普通文件，不允许其他条目、额外字段、注释、数据描述符或尾随内容。
+
+1. `manifest.json` 为紧凑的 UTF-8 JSON，最多 16 KiB。v1 仅用 ASCII 标识符，版本号最多 96 个字符。宿主只接受已登记的数据和动作，至少要有一组兼容的提供者与组件。
+2. `publisher.der` 为 DER 编码的 SubjectPublicKeyInfo，最多 512 字节。对该文件计算 SHA-256 得到发布者指纹。
+3. `signature.bin` 为 384 字节的 RSA PKCS#1 v1.5 签名。签名输入由 ASCII 字符串 `ReVenera RVP v1`、一个零字节和清单原始字节依次拼接，使用 [Android Signature](https://developer.android.com/reference/java/security/Signature) 的 `SHA256withRSA` 验证。
+
+宿主在内存中校验文件头、目录、长度、CRC、签名和清单，不解包到磁盘，不执行包内代码。确认时使用已核验的同一份内容。包、发布者记录和本次授权通过独立的 [DataStore](https://developer.android.com/reference/kotlin/androidx/datastore/core/DataStore) 一起写入。校验未通过、写入失败或提交前中断时保留原版本。
 
 ## 离线交互样例
 
@@ -22,7 +59,7 @@ python3 -B -m unittest discover -s protocol/home/v1
 
 ### 在其他客户端重放
 
-1. 读取两个包和[本机布局](./samples/layout.json)。本阶段的 `.rvp` 是仅在根目录包含一个 UTF-8 `manifest.json` 的无压缩 ZIP。包内不含历史、漫画源、授权或脚本。这是未签名的测试格式，Android 暂不接受外部安装。
+1. 读取两个包和[本机布局](./samples/layout.json)。这里的 `.rvp` 是仅在根目录包含一个 UTF-8 `manifest.json` 的无压缩 ZIP。包内不含历史、漫画源、授权或脚本。它们仅供 P4 离线测试，Android 会拒绝安装这些未签名文件。
 2. 每个场景从原始布局与[模拟宿主](./samples/host.json)重新开始。历史和排行已经按源的返回顺序排列。周榜请求携带 `filters.period = ["week"]`。缺源或没有周榜时不发出查询，也不借用日榜或其他源的数据。
 3. 从 [cases.json](./samples/cases.json) 选取场景。用 `instances` 按实例 ID 覆盖指定字段，用 `history` 替换历史，用 `sources` 按源替换可用周期和数据，值为 `null` 表示缺源。`deny` 移除指定实例的授权，`grant` 添加明确列出的授权。`unsupported` 指定宿主不认识的可选能力。`layoutVersion` 和 `manifestVersion` 分别覆盖布局版本和周榜清单格式版本。
 4. 按布局顺序展示可见实例，逐项模拟点击。对照 `expect` 中列出的字段，`null` 实例表示不应展示。每个 `commands` 元素与同位置的 `items` 元素对应。清单过新只影响该包的实例，布局过新时只返回 `host` 错误。预览页展示[参考宿主](./samples.py)预先逐项验证过的指令，不执行实际导航或网络请求。
@@ -125,7 +162,7 @@ PY
 
 ## 离线校验
 
-在仓库根目录运行。首次使用需准备 Python 3 和 [jsonschema](./requirements.txt)。
+在仓库根目录运行。首次使用需准备 Python 3 和[项目依赖](./requirements.txt)。
 
 ```sh
 python3 -m pip install -r protocol/home/v1/requirements.txt

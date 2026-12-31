@@ -12,12 +12,12 @@
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
-| 3 | A1–A5，Android 离线安装与多实例 | A1 本机布局迁移已完成，下一步在「设置 → 模块」接入 A2 本地安装 |
+| 3 | A1–A5，Android 离线安装与多实例 | A1 布局迁移和 A2 本地安装已完成，下一步做 A3 动态注册 |
 | 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 A2。** 在「设置 → 模块」接入声明式模块包，先校验来源、版本和资源，再展示能力与授权。安装或更新失败时保留可用版本。各端可继续复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 A3。** 合并内置模块和本机已启用的模块包。安装后应能直接在编辑器里添加模块，停用和卸载时保留布局位置。各端可继续复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -72,7 +72,10 @@
   - [本机存储][layout-store]首次读取有效的 `homeLayout` 时，在同一事务中复查并写入 `homeLayoutV2`。原记录保持不变，旧版的保存不会覆盖新版。重复的旧 ID 保留首次出现的位置，只在隐藏列表中出现的条目按原顺序补到末尾。保存时检查编辑基线，拒绝覆盖未来版本或无法识别的实例。
   - [迁移测试][migration-tests]覆盖旧版 64 项、单个 ID 96 字节、布局 16 KiB、全隐藏、并发、写入失败和回退重开。新版上限为 128 项、64 KiB，给实例信息和新增条目留出空间。[首页测试][home-tests]验证 64 个暂不可用的条目与三个内置模块和一个新扩展共存，恢复默认、重新启用后原条目不丢失。
   - 在 JVM 上用 [迁移前](https://github.com/gwx90/ReVenera-Android/commit/86233b2)和 [A1](https://github.com/gwx90/ReVenera-Android/commit/844ace1) 的代码交替读写同一份测试用 `implicit.preferences_pb`。旧版保存自定义顺序，新版迁移后全部隐藏，旧版再恢复默认。重新升级后仍全部隐藏，`homeLayoutV2` 逐字节一致。
-- [ ] **A2 实现本地安装。** 在「设置 → 模块」提供包信息、能力授权、安装、停用、更新和卸载。首版只解析声明式包。先校验来源签名、版本、资源大小和解包路径，再原子切换。损坏、同名冒用、磁盘写满或升级中断时，旧模块仍可用。
+- [x] **A2 实现本地安装。** [设置 → 模块][package-ui]可从文件安装[签名声明式包](./protocol/home/v1/README.md#android-签名安装包)，查看包信息、授权、停用、更新和卸载。外部包尚未参与首页渲染。
+  - [校验器][package-verifier]只在内存读取固定路径的清单、公钥和签名，限制文件大小，拒绝脚本和额外文件。[清单检查][package-manifest]校验标识、版本、能力、组件和动作。首次安装由用户核对指纹。同名更新须使用相同公钥和更高版本。
+  - [本机包存储][package-store]将已核验的内容、发布者记录和本次授权一起提交。权限默认关闭，周榜需指定漫画源。更新不继承旧授权，停用和卸载会撤销授权。安装不改动首页布局或备份。
+  - [存储测试][package-tests]验证损坏包、无效签名、非法路径和同名冒用会被拒绝，并模拟并发更新、磁盘写满和写入中断。[界面测试][settings-tests]覆盖文件选择、取消、指纹确认、授权、周榜升级、停用和卸载。手机和宽屏入口见[导航测试][nav-tests]。
 - [ ] **A3 让注册表随安装变化。** 合并现有 Hilt 内置模块与已安装模块，安装后无需重启。区分移除单个实例、停用整包和卸载。重装可恢复位置，私有数据可清除，权限须重新确认。用户可移除全部官方展示模块，并离线恢复出厂布局。
 - [ ] **A4 接入真实数据与原生组件。** 复用现有续读动画、快捷入口和 [每日推荐][daily]。提取 [探索页的排行查询][ranking]，沿用源实际提供的周期和分页能力。将品牌栏、源选择器视图做成可替换组件，设置、导航、源管理和故障恢复一直归宿主。
 - [ ] **A5 走通首版验收。** 在同一 APK 上完成安装、双实例、独立换源和换视图、拖动、隐藏、重启、升级失败回滚、卸载和重装。一个实例报错不影响另一个。断网且没有第三方模块时，仍能读本地漫画并编辑首页。
@@ -143,6 +146,13 @@ ReVenera-Core/verify-swift.sh
 ./gradlew :feature:home:testDebugUnitTest --tests '*HomeModuleRegistryTest' --tests '*HomeViewModelTest.fullLegacyLayout*' --tests '*HomeViewModelTest.moduleSettings*'
 ```
 
+单独复跑 A2 的签名包校验、安装和设置交互测试。手动验证可按[安装说明](./README.md#安装本地模块包)依次选择两个周榜版本。
+
+```sh
+./gradlew :core:datastore:testDebugUnitTest --tests '*HomePackageStoreTest'
+./gradlew :feature:settings:testDebugUnitTest --tests '*SettingsPlatformTest.signedModule*'
+```
+
 验证首页与应用导航的衔接，并构建两个调试版本。
 
 ```sh
@@ -158,6 +168,13 @@ ReVenera-Core/verify-swift.sh
 [store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/ImplicitDataStore.kt
 [layout-store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutStore.kt
 [migration-tests]: core/datastore/src/test/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutMigrationTest.kt
+[package-ui]: feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/ModulePackages.kt
+[package-store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomePackageStore.kt
+[package-verifier]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/RvpArchive.kt
+[package-manifest]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomePackage.kt
+[package-tests]: core/datastore/src/test/kotlin/com/github/gwx90/revenera/core/datastore/HomePackageStoreTest.kt
+[settings-tests]: feature/settings/src/test/kotlin/com/github/gwx90/revenera/feature/settings/SettingsPlatformTest.kt
+[nav-tests]: app/src/test/kotlin/com/github/gwx90/revenera/BrowseNavHostTest.kt
 [home-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeViewModelTest.kt
 [registry-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeModuleRegistryTest.kt
 [vm]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeViewModel.kt
