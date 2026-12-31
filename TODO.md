@@ -117,7 +117,7 @@
   - [x] [VoiceOver 朗读](./apple/Tests/UI/SimulatorInputTests.swift)。修正并排时两个榜单标题可能连续朗读的问题，核对普通首页 13 项和隐藏 A 榜后 8 项的顺序、来源、名次、进度和操作提示。
   - [x] [iPad 快捷键](./apple/README.md#ipad-键盘)。检查场景选择、取消、续读、返回、新窗口及 B 源详情从后台返回。
   - [x] [合入后的常规回归](https://github.com/gwx90/ReVenera-Android/actions/runs/52974940570)。iPhone 和 iPad 在 26.5 模拟器上各通过 4 项。对比 22 张截图，除状态栏外，iPhone 画面未变，iPad 的差异仅在右上角的「新建窗口」按钮及其阴影范围内。
-  - [x] [Esc 与全键盘控制](./apple/README.md#esc-与全键盘控制)。用 `apple/test-ios.sh keyboard` 在 iPadOS 27.3 模拟器上通过 2 项测试。Esc 关闭场景面板并保留选择。复查 12 张截图，Tab、⇧Tab 和方向键能前后移动，焦点跳过隐藏的 A 榜。空格打开 B 源《花房日记》（ID 66）。
+  - [x] [Esc 与全键盘控制](./apple/README.md#esc-与全键盘控制)。用 `apple/test-ios.sh keyboard` 在 iPadOS 27.3 模拟器上通过 2 项测试。Esc 关闭场景面板并保留选择。复查 12 张截图，Tab、⇧Tab 和方向键能前后移动，[焦点跳过隐藏的 A 榜](./docs/images/apple-ipad-keyboard-focus.png)。[按空格打开 B 源《花房日记》](./docs/images/apple-ipad-keyboard-selection.png)（ID 66）。[常规回归 8 项通过](https://github.com/gwx90/ReVenera-Android/actions/runs/52984777561)。与上次回归对比，22 张截图的应用区域均无变化。
   - [ ] 真机验收暂缓。恢复时按[设备验收表](./apple/README.md#设备验收)分别记录 iPhone 和 iPad 触控、动态字体、VoiceOver、外接键盘、分屏、多窗口和系统重建后的状态。
 - [x] **C3 macOS 首页原型。** [原生工程与构建说明](./apple/macOS/README.md)复用 Swift 宿主、Rust 布局、封面、书目、详情和续读组件。使用系统分栏、菜单与工具栏，macOS 26 及以上支持 Liquid Glass。
   - [x] [布局测试](./apple/Tests/MacLayout/main.swift)覆盖 13 个场景与 8 种隐藏组合、持久化、非法导入和过期草稿。[窗口测试](./apple/Tests/MacWindow/main.swift)覆盖独立选择、恢复、撤销访问及所有跳转目标。
