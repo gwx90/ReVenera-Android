@@ -1,0 +1,352 @@
+package com.github.gwx90.revenera
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.core.content.FileProvider
+import androidx.core.view.allViews
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.runBlocking
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** Run via scripts/verify-home-android.sh on an empty emulator. Each phase starts in a new process. */
+class HomeAcceptanceTest {
+    private val instrument = InstrumentationRegistry.getInstrumentation()
+    private lateinit var activity: MainActivity
+    private val first = "community.weekly"
+    private val second = "$first · 第 2 份"
+    private val permission = "允许这一份查询所选源的排行"
+    private val sample = "weekly-ranking-1.2.0.rvp"
+
+    @Test fun homeAcceptance() {
+        val phase = InstrumentationRegistry.getArguments().getString("homePhase")
+        assumeTrue(phase != null)
+        val intent = Intent(instrument.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val launch = instrument.addMonitor(MainActivity::class.java.name, null, false)
+        try {
+            instrument.targetContext.startActivity(intent)
+            activity = checkNotNull(launch.waitForActivityWithTimeout(240_000)) as MainActivity
+        } finally {
+            instrument.removeMonitor(launch)
+        }
+        try {
+            // Slow emulators can exceed the initial settings read deadline. Use the visible retry once.
+            var retried = false
+            await("首页") { nodes ->
+                if (!retried && nodes.click("重新读取")) {
+                    Log.i("HomeAcceptance", "Retried reading settings")
+                    retried = true
+                }
+                nodes.any { it.matches("设置") }
+            }
+            when (phase) {
+                "install" -> installAndArrange()
+                "restart" -> restartAndRecover()
+                "offline" -> offlineReading()
+                else -> error("Unknown test phase")
+            }
+            instrument.sendStatus(0, Bundle().apply {
+                putString("homePassed", "$phase pid=${android.os.Process.myPid()}")
+            })
+        } finally {
+            main { activity.finish() }
+        }
+    }
+
+    private fun installAndArrange() {
+        expect("历史")
+        runBlocking {
+            val manager = activity.comicSourceManager
+            check(manager.initialize().isEmpty())
+            for (name in listOf("Alpha", "Beta")) {
+                val key = "a5_" + name.lowercase()
+                manager.install("""
+                    class Ranking extends ComicSource {
+                        key = '$key'; name = '$name'; version = '1.0.0';
+                        categoryComics = {ranking: {options:['week-本周','fail-故障榜'], load(period, page) {
+                            if(period==='fail') throw Error('fixture');
+                            return {comics:[{id:'42',title:'$name 榜首'}],maxPage:1};
+                        }}};
+                        comic = {loadInfo(id) {return {title:'$name 详情 '+id,cover:''};}};
+                    }
+                """.trimIndent(), "$key.js")
+            }
+        }
+        modules()
+        expect("尚未安装模块包")
+        choose("从文件安装模块", asset(sample))
+        expect("acf97fc8 1fa364a3 ffd5e988 cce9ced9 730ce874 24808910 41bccb96 7e2c9ffd")
+        tap("我已核对发布者指纹")
+        tap("安装")
+        expect("显示 $first")
+        tap("自定义首页")
+        for (label in listOf("每日推荐", "快捷入口", "继续阅读")) tap("隐藏$label")
+        tap("添加模块")
+        tap(first)
+        expect("拖动$first")
+        tap("添加模块")
+        tap("再添加一份 $first")
+        expect("拖动$second")
+        dragAbove(second, first)
+        tap("完成")
+        expect("v1.2.0 · 未授权", 2)
+        configure(second, "排行列表", "Alpha")
+        expect("Alpha 榜首")
+        configure(first, "漫画网格", "Beta")
+        expect("Beta 榜首")
+
+        // Same comic ID in both sources. A failing query in one instance must not disable its sibling.
+        configure(first, "排行列表", "Alpha", "故障榜")
+        expect("排行加载失败")
+        openAndReturn("Alpha")
+        configure(first, "漫画网格", "Beta")
+        openAndReturn("Beta")
+        modules()
+        tap("自定义首页")
+        tap("隐藏$first")
+        tap("完成")
+        openAndReturn("Alpha")
+    }
+
+    private fun restartAndRecover() {
+        expect("Alpha 榜首")
+        modules()
+        toggle("显示 $first", false)
+        toggle("显示 $second", true)
+        expect("v1.2.0 · 已启用 · 已授权 1/1")
+        val catalog = File(activity.noBackupFilesDir, "home-packages.preferences_pb")
+        val before = catalog.readBytes()
+        tap(first)
+        val broken = asset("weekly-ranking-1.3.0.rvp")
+        broken.writeBytes(broken.readBytes().let { it.copyOf(it.size - 1) })
+        choose("从文件更新", broken)
+        expect("模块包损坏、未签名或格式不受支持")
+        check(before.contentEquals(catalog.readBytes()))
+        tap("自定义首页")
+        tap("添加模块")
+        tap(first)
+        order(second, first)
+        tap("完成")
+        for ((instance, source, view) in listOf(
+            Triple(second, "Alpha", "排行列表"), Triple(first, "Beta", "漫画网格"),
+        )) {
+            expect("$source 榜首")
+            tap("配置$instance")
+            selected(view)
+            selected(sourceLabel(source))
+            selected("本周")
+            toggle(permission, true)
+            tap("取消")
+        }
+        openAndReturn("Beta")
+        modules()
+        uninstall(forget = false)
+        choose("从文件安装模块", asset(sample))
+        expect("签名与本机记录一致")
+        tap("安装")
+        expect("v1.2.0 · 已启用 · 已授权 0/1")
+        tap("自定义首页")
+        order(second, first)
+        tap("完成")
+        expect("v1.2.0 · 未授权", 2)
+        modules()
+        uninstall(forget = true)
+        runBlocking {
+            for (key in listOf("a5_alpha", "a5_beta")) check(activity.comicSourceManager.remove(key))
+        }
+    }
+
+    private fun offlineReading() {
+        check(runBlocking { activity.comicSourceManager.initialize() }.isEmpty())
+        expect("自定义首页")
+        tap("自定义首页")
+        tap("添加模块")
+        tap("快捷入口")
+        expect("拖动快捷入口")
+        tap("恢复默认")
+        expect("拖动每日推荐")
+        expect("拖动继续阅读")
+        tap("完成")
+        expect("还没有漫画源")
+        tap("本地")
+        tap("导入")
+        tap("单个归档")
+        val book = document("离线样书.cbz")
+        ZipOutputStream(book.outputStream()).use { zip ->
+            val page = Bitmap.createBitmap(120, 160, Bitmap.Config.ARGB_8888)
+            page.eraseColor(0xff3355aa.toInt())
+            zip.putNextEntry(ZipEntry("01.png"))
+            check(page.compress(Bitmap.CompressFormat.PNG, 100, zip))
+            zip.closeEntry()
+            page.recycle()
+        }
+        choose("继续", book)
+        tap("离线样书")
+        expect("第 1 页")
+    }
+
+    private fun modules() {
+        tap("设置")
+        tap("模块")
+        expect("从文件安装模块")
+    }
+
+    private fun sourceLabel(name: String) = "$name · a5_${name.lowercase()}"
+
+    private fun configure(instance: String, view: String, source: String, period: String = "本周") {
+        tap("配置$instance")
+        tap(view)
+        tap(sourceLabel(source))
+        tap(period)
+        selected(view)
+        selected(sourceLabel(source))
+        selected(period)
+        toggle(permission, false)
+        tap(permission)
+        toggle(permission, true)
+        tap("保存")
+    }
+
+    private fun openAndReturn(name: String) {
+        tap("$name 榜首")
+        expect("$name 详情 42")
+        main { activity.onBackPressedDispatcher.onBackPressed() }
+        expect("配置$second")
+    }
+
+    private fun uninstall(forget: Boolean) {
+        tap(first)
+        tap("卸载模块")
+        if (forget) tap("同时清除首页位置")
+        tap("确认卸载")
+        expect("尚未安装模块包")
+    }
+
+    private fun document(name: String) = File(activity.cacheDir, "reader-share/$name")
+        .also { it.parentFile!!.mkdirs() }
+
+    private fun asset(name: String) = document(name).apply {
+        instrument.context.assets.open(name).use { writeBytes(it.readBytes()) }
+    }
+
+    // Substitute only the system picker. The app still reads the content URI and verifies the original bytes.
+    private fun choose(label: String, file: File) {
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.reader.share", file)
+        val filter = IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addDataType("*/*")
+        }
+        val result = Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+        val monitor = instrument.addMonitor(filter, result, true)
+        try {
+            tap(label)
+            check(monitor.hits == 1) { "Document picker did not open for $label" }
+        } finally {
+            instrument.removeMonitor(monitor)
+        }
+    }
+
+    private fun <T> main(block: () -> T): T {
+        var result: Result<T>? = null
+        instrument.runOnMainSync { result = runCatching(block) }
+        return checkNotNull(result).getOrThrow()
+    }
+
+    private fun roots() = WindowInspector.getGlobalWindowViews().asReversed()
+        .flatMap { it.allViews.filter { view -> view.isAttachedToWindow && view.isLaidOut && view.isShown }
+            .filterIsInstance<RootForTest>().toList() }
+
+    private fun SemanticsNode.matches(label: String) =
+        label in config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() ||
+            config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+
+    private fun await(label: String, accept: (List<SemanticsNode>) -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 120_000
+        do {
+            if (main { accept(roots().flatMap { it.semanticsOwner.getAllSemanticsNodes(true) }) }) return
+            Thread.sleep(120)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        error("Timed out waiting for $label")
+    }
+
+    private fun expect(label: String, count: Int = 1) = await(label) { nodes ->
+        nodes.count { it.matches(label) } >= count
+    }
+
+    private fun tap(label: String) {
+        Log.i("HomeAcceptance", "Tap $label")
+        await(label) { it.click(label) }
+    }
+
+    private fun List<SemanticsNode>.click(label: String): Boolean {
+        val button = firstOrNull {
+            it.matches(label) && SemanticsActions.OnClick in it.config && SemanticsProperties.Disabled !in it.config
+        } ?: return false
+        check(button.config[SemanticsActions.OnClick].action!!.invoke())
+        return true
+    }
+
+    private fun selected(label: String) = await(label) { nodes ->
+        nodes.any { it.matches(label) && it.config.getOrNull(SemanticsProperties.Selected) == true }
+    }
+
+    private fun toggle(label: String, enabled: Boolean) = await(label) { nodes ->
+        val value = if (enabled) ToggleableState.On else ToggleableState.Off
+        nodes.any { it.matches(label) && it.config.getOrNull(SemanticsProperties.ToggleableState) == value }
+    }
+
+    private fun order(top: String, below: String) = await("order $top, $below") { nodes ->
+        val a = nodes.firstOrNull { it.matches("拖动$top") } ?: return@await false
+        val b = nodes.firstOrNull { it.matches("拖动$below") } ?: return@await false
+        a.boundsInRoot.center.y < b.boundsInRoot.center.y
+    }
+
+    private fun dragAbove(from: String, to: String) {
+        order(to, from)
+        val (view, start, end) = main {
+            val root = roots().first { it.semanticsOwner.getAllSemanticsNodes(true).any { it.matches("拖动$from") } }
+            fun grip(name: String) = root.semanticsOwner.getAllSemanticsNodes(true)
+                .single { it.matches("拖动$name") }.boundsInRoot.center
+            Triple(root as View, grip(from), grip(to))
+        }
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, at: Offset) = main {
+            val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val position = MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = 1f; size = 1f }
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(finger),
+                arrayOf(position), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            try { check(view.dispatchTouchEvent(event)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, start)
+        Thread.sleep(ViewConfiguration.getLongPressTimeout() + 180L)
+        repeat(8) {
+            send(MotionEvent.ACTION_MOVE, start + (end - start) * ((it + 1) / 8f))
+            Thread.sleep(32)
+        }
+        send(MotionEvent.ACTION_UP, end)
+        order(from, to)
+    }
+}

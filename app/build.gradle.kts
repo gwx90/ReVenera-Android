@@ -82,6 +82,7 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
 
     sourceSets {
+        getByName("androidTest").assets.srcDir(rootProject.file("protocol/home/v1/signed"))
         getByName("main") {
             val artwork = if (withDragonIcon) "src/dragonIcons" else "src/classicIcons"
             res.directories.add("src/classicIcons/shared")
@@ -192,6 +193,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.navigation.testing)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.junit)
     // Robolectric needs the host JNA dispatcher, separate from the Android AAR.
     if (layoutMode == "true") testRuntimeOnly(libs.jna)
     if (layoutMode == "shadow") add("testDebugRuntimeOnly", libs.jna)
