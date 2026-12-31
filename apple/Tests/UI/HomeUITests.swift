@@ -1,0 +1,113 @@
+import XCTest
+
+final class HomeUITests: XCTestCase {
+    @MainActor
+    private func launch(largeText: Bool = false) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-freshScene"]
+        if largeText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        }
+        app.launch()
+        XCTAssertTrue(app.buttons["scene-picker"].waitForExistence(timeout: 10))
+        return app
+    }
+
+    @MainActor
+    private func tap(_ id: String, in app: XCUIApplication) {
+        let button = app.buttons[id]
+        _ = button.waitForExistence(timeout: 2)
+        for _ in 0..<8 {
+            if button.exists && button.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(button.isHittable, "Missing or unreachable button \(id)")
+        button.tap()
+    }
+
+    @MainActor
+    private func capture(_ name: String, _ app: XCUIApplication) {
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    @MainActor
+    func testResumeAndBackground() {
+        let app = launch()
+        let list = app.staticTexts["panel.local.weekly_a.RankedList"]
+        let grid = app.staticTexts["panel.local.weekly_b.ComicGrid"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        if app.frame.width >= 740 {
+            XCTAssertEqual(list.frame.minY, grid.frame.minY, accuracy: 2)
+            XCTAssertLessThan(list.frame.minX, grid.frame.minX)
+        } else {
+            XCTAssertLessThan(list.frame.maxY, grid.frame.minY)
+        }
+        capture("Home", app)
+        tap("book.local.read.source_a.42", in: app)
+        let position = app.staticTexts["reader.position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        XCTAssertEqual(position.label, "第 2 组 · 第 12 话 · 第 38 页")
+        capture("Resume", app)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        XCTAssertEqual(position.label, "第 2 组 · 第 12 话 · 第 38 页")
+    }
+
+    @MainActor
+    func testUnsupportedGridFallsBackToList() {
+        let app = launch()
+        tap("scene-picker", in: app)
+        tap("scenario.unknown-view", in: app)
+        let list = app.staticTexts["panel.local.weekly_b.ComicList"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let first = app.buttons["book.local.weekly_b.source_b.42"]
+        if !first.isHittable { app.swipeUp() }
+        capture("Fallback", app)
+        tap("book.local.weekly_b.source_b.42", in: app)
+        let name = app.staticTexts["destination.title"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.label, "山间来信")
+    }
+
+    @MainActor
+    func testSameIDInBothSources() {
+        let app = launch()
+        tap("scene-picker", in: app)
+        tap("scenario.same-id", in: app)
+        for (key, title) in [("a", "远行"), ("b", "山间来信")] {
+            tap("book.local.weekly_\(key).source_\(key).42", in: app)
+            let name = app.staticTexts["destination.title"]
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            XCTAssertEqual(name.label, title)
+            XCTAssertEqual(app.staticTexts["detail.source"].label, "漫画源 \(key.uppercased()) · ID 42")
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
+    }
+
+    @MainActor
+    func testAccessibilitySizeAndRevokedAccess() {
+        let app = launch(largeText: true)
+        let resume = app.buttons["book.local.read.source_a.42"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertTrue(resume.label.contains("第 38 页"))
+        // The 128 pt cover stacks above the text at accessibility sizes.
+        XCTAssertGreaterThan(resume.frame.height, 240)
+        capture("Large type", app)
+        tap("scene-picker", in: app)
+        tap("scenario.denied", in: app)
+        XCTAssertTrue(app.staticTexts["status.local.read.denied"].waitForExistence(timeout: 5))
+        XCTAssertFalse(resume.exists)
+        capture("Denied", app)
+        tap("book.local.weekly_b.source_b.42", in: app)
+        let name = app.staticTexts["destination.title"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.label, "山间来信")
+    }
+}
