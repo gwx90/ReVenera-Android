@@ -31,6 +31,7 @@ class HomePackageReview internal constructor(
     val needsTrust get() = expectedRevision == null
 }
 
+@ConsistentCopyVisibility
 data class InstalledHomePackage internal constructor(
     val manifest: HomeManifest,
     val fingerprint: String,

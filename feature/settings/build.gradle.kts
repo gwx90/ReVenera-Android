@@ -21,6 +21,12 @@ kotlin {
     compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
 }
 
+tasks.withType<Test>().configureEach {
+    val samples = rootProject.file("protocol/home/v1/signed")
+    inputs.dir(samples)
+    systemProperty("home.package.samples", samples.absolutePath)
+}
+
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:database"))

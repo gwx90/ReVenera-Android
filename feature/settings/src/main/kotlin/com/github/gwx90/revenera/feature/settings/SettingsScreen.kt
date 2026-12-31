@@ -442,6 +442,7 @@ private fun ModuleOptions(vm: SettingsViewModel, onCustomizeHome: () -> Unit) {
     }
     Spacer(Modifier.height(12.dp))
     OptionRow("自定义首页", "拖动排序或恢复默认布局", action = onCustomizeHome)
+    ModulePackages(vm)
 }
 
 @Composable

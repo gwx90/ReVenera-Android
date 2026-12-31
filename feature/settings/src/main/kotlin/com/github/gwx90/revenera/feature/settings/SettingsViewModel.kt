@@ -44,6 +44,7 @@ internal class SettingsViewModel @Inject constructor(
     val reader: ReaderConfigResolver,
     savedState: SavedStateHandle,
     private val homeModules: Lazy<HomeModuleSettings>,
+    private val packageStore: Lazy<HomePackageStore>,
 ) : ViewModel() {
     val selectedSectionId = savedState.getMutableStateFlow<String?>("settings.section", null)
     private val started = SharingStarted.WhileSubscribed(5000)
@@ -80,6 +81,52 @@ internal class SettingsViewModel @Inject constructor(
 
     val moduleOptions by lazy {
         homeModules.get().options.map { Result.success(it) }.catch { emit(Result.failure(it)) }
+    }
+
+    val packages by lazy {
+        packageStore.get().installed.map { Result.success(it) }.catch { emit(Result.failure(it)) }
+    }
+    val pendingPackage = MutableStateFlow<HomePackageReview?>(null)
+
+    // Only the source chooser needs to initialize scripts. Reviewing a local package never does.
+    val packageSources = flow {
+        val manager = sources.get()
+        manager.initialize()
+        emitAll(manager.sourceNames)
+    }.combine(implicit.disabledComicSources) { names, disabled ->
+        names - disabled
+    }.flowOn(Dispatchers.IO).catch { emit(emptyMap()) }
+
+    fun inspectPackage(uri: Uri, target: String?) = runTask("校验模块包") {
+        require(uri.scheme == "content")
+        val packages = packageStore.get()
+        val replacing = target?.let { id -> packages.installed.first().single { it.manifest.pluginId == id } }
+        val review = checkNotNull(context.contentResolver.openInputStream(uri)).use { packages.review(it, replacing) }
+        currentCoroutineContext().ensureActive()
+        pendingPackage.value = review
+        null
+    }
+
+    private suspend fun availableSources(grants: Map<String, String?>): Set<String> =
+        if (grants.values.none { it != null }) emptySet() else packageSources.first().keys
+
+    fun installPackage(review: HomePackageReview, trusted: Boolean, grants: Map<String, String?>) {
+        if (!pendingPackage.compareAndSet(review, null)) return
+        runTask(if (review.previous == null) "安装模块" else "更新模块") {
+            packageStore.get().install(review, trusted, grants, availableSources(grants))
+            if (review.previous == null) "模块已安装" else "模块已更新"
+        }
+    }
+
+    fun savePackage(pkg: InstalledHomePackage, enabled: Boolean, grants: Map<String, String?>) =
+        runTask("保存模块设置") {
+            packageStore.get().configure(pkg, enabled, grants, availableSources(grants))
+            if (enabled) "已保存模块设置" else "模块已停用"
+        }
+
+    fun uninstallPackage(pkg: InstalledHomePackage) = runTask("卸载模块") {
+        packageStore.get().uninstall(pkg)
+        "模块已卸载"
     }
 
     fun setModuleEnabled(id: String, enabled: Boolean) {
@@ -159,7 +206,7 @@ internal class SettingsViewModel @Inject constructor(
 
     fun setAuto(enabled: Boolean) = viewModelScope.launch { implicit.setWebdavAutoSync(enabled) }
 
-    private fun runTask(title: String, action: suspend () -> String) {
+    private fun runTask(title: String, action: suspend () -> String?) {
         if (job?.isActive == true) return
         job = viewModelScope.launch {
             operation.value = title
@@ -170,7 +217,7 @@ internal class SettingsViewModel @Inject constructor(
             } catch (error: Exception) {
                 // Never surface arbitrary exception text. It may include credentials, file contents or URLs.
                 message.value = when (error) {
-                    is BackupProblem, is SourceMappingProblem -> error.message
+                    is BackupProblem, is SourceMappingProblem, is HomePackageProblem -> error.message
                     else -> "${title}失败，请检查配置、网络或存储空间"
                 }
             } finally {

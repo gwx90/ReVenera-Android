@@ -2,6 +2,8 @@ package com.github.gwx90.revenera.feature.settings
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
 import android.os.VibratorManager
@@ -53,6 +55,7 @@ import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraTheme
 import dagger.Lazy
+import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +86,7 @@ class SettingsPlatformTest {
     }
     private val store = AppSettingsStore(prefs("settings"))
     private val implicit = ImplicitDataStore(prefs("implicit"))
+    private val packageStore by lazy { HomePackageStore(prefs("packages")) }
     private val base = listOf(IconOption("write", "合写", true), IconOption("classic", "经典 V", false))
     private val extra = IconOption("dragon", "白龙娘", false)
     private val platform = object : SettingsPlatform {
@@ -109,7 +113,7 @@ class SettingsPlatformTest {
     }
     private val vm = SettingsViewModel(app, store, implicit, db, Lazy { error("sources") }, Lazy { error("disk") },
         WebDavStartup(app, store, implicit, Lazy { db }, Lazy { error("sources") }, Lazy { error("dispatcher") }),
-        platform, ReaderConfigResolver(), SavedStateHandle(), Lazy { error("home modules") })
+        platform, ReaderConfigResolver(), SavedStateHandle(), Lazy { error("home modules") }, Lazy { packageStore })
 
     @After fun close() = runBlocking {
         vm.viewModelScope.cancel()
@@ -193,6 +197,104 @@ class SettingsPlatformTest {
     private fun clickField(label: String) {
         val button = fieldNodes().single { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == label }
         assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+        settle()
+    }
+
+    private fun selectPackage(
+        activity: ComponentActivity, sample: String, action: String = "从文件安装模块", onRead: () -> Unit = {},
+    ) {
+        val uri = Uri.parse("content://test/$sample.rvp")
+        shadowOf(app.contentResolver).registerInputStreamSupplier(uri) {
+            onRead()
+            File(checkNotNull(System.getProperty("home.package.samples")), "$sample.rvp").inputStream()
+        }
+        clickField(action)
+        val host = shadowOf(activity)
+        val picker = host.nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.action)
+        host.receiveResult(picker, Activity.RESULT_OK, Intent().setData(uri))
+    }
+
+    private fun waitFor(label: String) = runBlocking {
+        withTimeout(10_000) {
+            while (true) {
+                settle()
+                val item = fieldNodes().firstOrNull {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
+                }
+                if (item != null && vm.operation.value == null) return@withTimeout item.config
+                delay(10)
+            }
+            error(label)
+        }
+    }
+
+    @Test fun signedModuleReviewRequiresConsentAndSupportsPauseAndRemoval() {
+        ShadowChoreographer.setPaused(true)
+        var reads = 0
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+            activity.get().setContent { ReVeneraTheme { Column { ModulePackages(vm) } } }
+            waitFor("从文件安装模块")
+            selectPackage(activity.get(), "continue-reading-1.0.0") { reads++ }
+            assertTrue(SemanticsProperties.Disabled in waitFor("安装"))
+            clickField("取消")
+            assertNull(vm.pendingPackage.value)
+            assertTrue(runBlocking { packageStore.installed.first().isEmpty() })
+            selectPackage(activity.get(), "continue-reading-1.0.0") { reads++ }
+            waitFor("安装")
+            clickField("我已核对发布者指纹")
+            clickField("读取最近阅读记录")
+            clickField("安装")
+            waitFor("demo.home")
+            val installed = runBlocking { packageStore.installed.first().single() }
+            assertEquals(mapOf("demo.home.recent" to null), installed.grants)
+            assertEquals(2, reads) // Once per picker result, including the dismissed review.
+            clickField("demo.home")
+            clickField("启用模块包")
+            clickField("保存")
+            waitFor("demo.home")
+            val paused = runBlocking { packageStore.installed.first().single() }
+            assertFalse(paused.enabled)
+            assertTrue(paused.grants.isEmpty())
+            clickField("demo.home")
+            clickField("卸载模块")
+            clickField("确认卸载")
+            waitFor("尚未安装模块包")
+            assertTrue(runBlocking { packageStore.installed.first().isEmpty() })
+        }
+        settle()
+    }
+
+    @Test fun signedModuleWeeklyUpdateUsesTheSelectedPublisherWithoutReusingPermission() {
+        ShadowChoreographer.setPaused(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { activity ->
+            val host = activity.get()
+            host.setContent { ReVeneraTheme { Column { ModulePackages(vm) } } }
+            waitFor("从文件安装模块")
+            selectPackage(host, "weekly-ranking-1.2.0")
+            waitFor("安装")
+            clickField("我已核对发布者指纹")
+            clickField("查询漫画源排行")
+            waitFor("暂无可用漫画源，请先安装并启用漫画源。")
+            clickField("不授权")
+            clickField("安装")
+            waitFor("community.weekly")
+            val first = runBlocking { packageStore.installed.first().single() }
+            assertTrue(first.grants.isEmpty())
+            runBlocking {
+                packageStore.configure(first, true, mapOf("community.weekly.ranking" to "source_a"), setOf("source_a"))
+            }
+            waitFor("v1.2.0 · 已启用 · 已授权 1/1")
+            clickField("community.weekly")
+            selectPackage(host, "weekly-ranking-1.3.0", "从文件更新")
+            waitFor("v1.2.0 → v1.3.0 · API 1")
+            assertFalse(SemanticsProperties.Disabled in waitFor("更新"))
+            clickField("更新")
+            waitFor("v1.3.0 · 已启用 · 已授权 0/1")
+            val updated = runBlocking { packageStore.installed.first().single() }
+            assertEquals("1.3.0", updated.manifest.pluginVersion)
+            assertTrue(updated.grants.isEmpty())
+        }
         settle()
     }
 

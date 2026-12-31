@@ -1153,6 +1153,7 @@ class BrowseNavHostTest {
         fun openModules() {
             tapAndSettle(node("设置", rail = wide))
             tapAndSettle(node("模块"))
+            node("从文件安装模块")
             if (wide) assertTrue(nav.currentBackStackEntry!!.destination.hasRoute<SettingsRoute>())
             else assertEquals(SettingsSectionRoute("modules"), nav.currentBackStackEntry!!.toRoute<SettingsSectionRoute>())
         }
