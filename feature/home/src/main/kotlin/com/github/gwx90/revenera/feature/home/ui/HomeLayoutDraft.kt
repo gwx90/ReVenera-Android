@@ -13,6 +13,11 @@ internal data class HomeLayoutDraft(
     val visibleIds: List<String> get() = order.filter { it in available && it !in hidden }
     val addableIds: List<String> get() = order.filter { it in available && it in hidden }
 
+    fun mapIds(transform: (String) -> String) = HomeLayoutDraft(
+        order.map(transform), hidden.mapTo(mutableSetOf(), transform), canSave,
+        available.mapTo(linkedSetOf(), transform), hiddenByDefault.mapTo(mutableSetOf(), transform),
+    )
+
     fun toConfig(): HomeLayoutConfig {
         check(canSave)
         return HomeLayoutConfig(orderedIds = order, hiddenIds = hidden,

@@ -99,9 +99,27 @@ internal class HomeModuleRegistry(
     fun resolveLayout(config: HomeLayoutConfig = HomeLayoutConfig.DEFAULT_B): HomeLayoutDraft =
         resolver.resolve(entries, config)
 
+    /** Keep opaque legacy module names out of the v1 resolver's ID filter. Only registered modules render. */
+    fun resolveInstances(saved: HomeLayoutConfig): HomeLayoutDraft {
+        if (!saved.isCustomized || saved.schemaVersion != HomeLayoutConfig.SCHEMA_VERSION) {
+            return resolveLayout(saved)
+        }
+        val modules = saved.orderedIds + saved.hiddenIds + entries.map { it.id }
+        val keys = modules.distinct().associateWith(HomeLayoutConfig::defaultInstanceId)
+        val bindings = keys.entries.associate { (module, instance) -> instance to module }
+        check(bindings.size == keys.size)
+        val instances = entries.map { it.copy(id = keys.getValue(it.id)) }
+        val layout = saved.copy(
+            orderedIds = saved.orderedIds.map(keys::getValue),
+            hiddenIds = saved.hiddenIds.mapTo(mutableSetOf(), keys::getValue),
+        )
+        // The editor and CAS still address the single default instance by its original module ID.
+        return resolver.resolve(instances, layout).mapIds(bindings::getValue)
+    }
+
     // Content can be empty before the first emission. Only the persisted layout owns subscriptions.
     fun requiredData(saved: HomeLayoutConfig): Set<HomeData> {
-        val visible = resolveLayout(saved).visibleIds.toSet()
+        val visible = resolveInstances(saved).visibleIds.toSet()
         return registered.filter { it.descriptor.id in visible }.flatMapTo(mutableSetOf()) { it.descriptor.data }
     }
 }

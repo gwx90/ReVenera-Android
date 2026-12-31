@@ -18,7 +18,6 @@ import com.github.gwx90.revenera.core.model.SourceKeys
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -26,17 +25,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private const val MAX_LAYOUT_BYTES = 16 * 1024
-private const val MAX_MODULES = 64
-private const val MAX_MODULE_ID_BYTES = 96
 private const val MAX_DISABLED_SOURCES = 512
 private const val MAX_SOURCE_KEY_BYTES = 128
 
@@ -44,59 +38,7 @@ private val localFollowKey = Regex("[A-Za-z0-9_]+")
 private fun validLocalFollowKey(key: String) = key.length in 1..MAX_SOURCE_KEY_BYTES &&
     key != SourceKeys.LOCAL && key != "__proto__" && localFollowKey.matches(key)
 
-private fun String.fitsUtf8(limit: Int) = length <= limit && encodeToByteArray().size <= limit
-
-private fun HomeLayoutConfig.normalized(): HomeLayoutConfig {
-    require(schemaVersion == HomeLayoutConfig.SCHEMA_VERSION)
-    require(orderedIds.size <= MAX_MODULES && hiddenIds.size <= MAX_MODULES)
-    val ids = orderedIds.toMutableSet()
-    val order = ids.toList()
-    ids.addAll(hiddenIds)
-    require(ids.size <= MAX_MODULES && ids.all { it.fitsUtf8(MAX_MODULE_ID_BYTES) && it.isNotBlank() })
-    return copy(orderedIds = order, hiddenIds = hiddenIds.toSet())
-}
-
-private fun HomeLayoutConfig.encodeLayout(): String {
-    val layout = normalized()
-    return JsonObject(mapOf(
-        "schemaVersion" to JsonPrimitive(layout.schemaVersion),
-        "orderedIds" to JsonArray(layout.orderedIds.map { JsonPrimitive(it) }),
-        "hiddenIds" to JsonArray(layout.hiddenIds.map { JsonPrimitive(it) }),
-        "isCustomized" to JsonPrimitive(layout.isCustomized),
-    )).toString().also { require(it.fitsUtf8(MAX_LAYOUT_BYTES)) }
-}
-
-private fun decodeLayout(raw: String?, forWrite: Boolean = false): HomeLayoutConfig {
-    if (raw == null) return HomeLayoutConfig.DEFAULT_B
-    // An oversized record cannot be safely inspected for a newer schema.
-    if (!raw.fitsUtf8(MAX_LAYOUT_BYTES)) {
-        check(!forWrite) { "已存首页布局超出读取上限" }
-        return HomeLayoutConfig.DEFAULT_B
-    }
-    return try {
-        val obj = Json.parseToJsonElement(raw) as? JsonObject ?: return HomeLayoutConfig.DEFAULT_B
-        val version = (obj["schemaVersion"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull
-            ?: return HomeLayoutConfig.DEFAULT_B
-        // Never interpret or replace a future payload, even if its other fields have changed.
-        check(!forWrite || version <= HomeLayoutConfig.SCHEMA_VERSION) { "首页布局来自更高版本，无法覆盖" }
-        if (version != HomeLayoutConfig.SCHEMA_VERSION) return HomeLayoutConfig.DEFAULT_B
-        fun ids(name: String): List<String> {
-            val array = requireNotNull(obj[name] as? JsonArray)
-            require(array.size <= MAX_MODULES)
-            return array.map { item ->
-                require(item is JsonPrimitive && item.isString)
-                item.content
-            }
-        }
-        val customized = (obj["isCustomized"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-            ?: return HomeLayoutConfig.DEFAULT_B
-        HomeLayoutConfig(version, ids("orderedIds"), ids("hiddenIds").toSet(), customized).normalized()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: IllegalArgumentException) {
-        HomeLayoutConfig.DEFAULT_B
-    }
-}
+internal fun String.fitsUtf8(limit: Int) = length <= limit && encodeToByteArray().size <= limit
 
 /** Last opened favorite folder memory. */
 data class FavoriteFolderMemory(
@@ -161,8 +103,7 @@ class ImplicitDataStore @Inject constructor(
         dataStore.edit { prefs -> prefs.write(transform(prefs.toImplicitData())) }
     }
 
-    val homeLayout: Flow<HomeLayoutConfig> = dataStore.data.map { decodeLayout(it[Keys.HOME_LAYOUT]) }
-        .distinctUntilChanged()
+    val homeLayout: Flow<HomeLayoutConfig> = dataStore.homeLayouts()
 
     val disabledComicSources: Flow<Set<String>> = dataStore.data.map { it[Keys.DISABLED_COMIC_SOURCES].orEmpty() }
         .distinctUntilChanged()
@@ -183,12 +124,7 @@ class ImplicitDataStore @Inject constructor(
     }
 
     suspend fun saveHomeLayout(expected: HomeLayoutConfig, next: HomeLayoutConfig) {
-        dataStore.edit { prefs ->
-            val current = decodeLayout(prefs[Keys.HOME_LAYOUT], forWrite = true)
-            check(current == expected) { "首页布局已更改，请重新编辑" }
-            prefs[Keys.HOME_LAYOUT] = next.encodeLayout()
-            currentCoroutineContext().ensureActive()
-        }
+        dataStore.saveLayout(expected, next)
     }
 
     suspend fun setComicSourceEnabled(key: String, enabled: Boolean) {
@@ -543,7 +479,6 @@ class ImplicitDataStore @Inject constructor(
     }
 
     private object Keys {
-        val HOME_LAYOUT = stringPreferencesKey("homeLayout")
         val DISABLED_LOCAL_FOLLOW_SOURCES = stringSetPreferencesKey("disabledLocalFollowSources")
         val DISABLED_COMIC_SOURCES = stringSetPreferencesKey("disabledComicSources")
         val WEBDAV_PENDING_UPLOAD = stringPreferencesKey("webdavPendingUpload")

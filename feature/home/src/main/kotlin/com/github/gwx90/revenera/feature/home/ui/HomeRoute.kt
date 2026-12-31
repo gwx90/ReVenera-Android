@@ -63,7 +63,7 @@ fun HomeRoute(
     val registry = viewModel.registry
     val modules = remember(registry) { registry.available().associateBy { it.descriptor.id } }
     val preview = layout.draft ?: remember(layout.saved, registry) {
-        layout.saved?.let(registry::resolveLayout)
+        layout.saved?.let(registry::resolveInstances)
     }
     val begin = {
         menu.close()

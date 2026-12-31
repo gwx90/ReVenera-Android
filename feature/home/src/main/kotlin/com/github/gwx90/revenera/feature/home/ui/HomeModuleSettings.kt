@@ -18,7 +18,7 @@ class HomeModuleSettings @Inject internal constructor(
     private val writes = Mutex()
 
     val options = store.homeLayout.map { saved ->
-        val layout = registry.resolveLayout(saved)
+        val layout = registry.resolveInstances(saved)
         layout.order.mapNotNull { id ->
             names[id]?.let { Option(id, it, id !in layout.hidden) }
         }
@@ -27,7 +27,7 @@ class HomeModuleSettings @Inject internal constructor(
     // Apply quick changes in order. A racing edit from another screen still has to pass the store's CAS.
     suspend fun setEnabled(id: String, enabled: Boolean) = writes.withLock {
         val saved = store.homeLayout.first()
-        val layout = registry.resolveLayout(saved)
+        val layout = registry.resolveInstances(saved)
         val next = layout.setHidden(id, !enabled)
         if (next != layout) store.saveHomeLayout(saved, next.toConfig())
     }

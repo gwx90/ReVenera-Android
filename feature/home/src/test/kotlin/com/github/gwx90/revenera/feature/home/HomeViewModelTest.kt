@@ -588,6 +588,36 @@ class HomeViewModelTest {
         assertEquals(initial.map { it.id }, viewModel.layout.state.value.draft!!.visibleIds)
     }
 
+    @Test fun fullLegacyLayoutSurvivesEditingAndNewModulesWaitForExplicitEnable() = runBlocking {
+        val key = stringPreferencesKey("homeLayout")
+        val old = List(64) { "漫".repeat(31) + it.toString().padStart(3, '0') }
+        val ids = old.joinToString { "\"" + it + "\"" }
+        val raw = """{"schemaVersion":1,"orderedIds":[$ids],"hiddenIds":[$ids],"isCustomized":true}"""
+        environment.implicitData.edit { it[key] = raw }
+        val extra = TestStatusModule()
+        openHome(extra = extra)
+        val settings = HomeModuleSettings(viewModel.registry, environment.implicit)
+        val editor = viewModel.layout
+        awaitUntil { editor.state.value.saved != null }
+        editor.begin()
+        val draft = requireNotNull(editor.state.value.draft)
+        assertEquals(old + HomeLayoutConfig.DEFAULT_ORDER + extra.descriptor.id, draft.order)
+        assertTrue(draft.visibleIds.isEmpty())
+        assertTrue(viewModel.registry.requiredData(editor.state.value.saved!!).isEmpty())
+        editor.edit { it.restoreDefaults() }
+        requireNotNull(editor.save()).join()
+        val reset = environment.implicit.homeLayout.first()
+        assertEquals(draft.order, reset.orderedIds)
+        assertEquals(old.toSet() + extra.descriptor.id, reset.hiddenIds)
+        assertFalse(settings.options.first().last().enabled)
+        settings.setEnabled(extra.descriptor.id, true)
+        val enabled = environment.implicit.homeLayout.first()
+        assertEquals(draft.order, enabled.orderedIds)
+        assertEquals(old.toSet(), enabled.hiddenIds)
+        assertTrue(settings.options.first().last().enabled)
+        assertEquals(raw, environment.implicitData.data.first()[key])
+    }
+
     @Test fun moduleSettingsCannotOverwriteConcurrentEditsOrFutureLayouts() = runBlocking {
         openHome()
         val base = HomeLayoutConfig.DEFAULT_B
@@ -598,8 +628,8 @@ class HomeViewModelTest {
         val id = HomeLayoutConfig.MODULE_DAILY
         assertTrue(runCatching { settings.setEnabled(id, false) }.exceptionOrNull() is IllegalStateException)
         assertEquals(remote, environment.implicit.homeLayout.first())
-        val key = stringPreferencesKey("homeLayout")
-        val future = """{"schemaVersion":2,"modules":[]}"""
+        val key = stringPreferencesKey("homeLayoutV2")
+        val future = """{"layoutVersion":3,"instances":[]}"""
         environment.implicitData.edit { it[key] = future }
         val fresh = HomeModuleSettings(viewModel.registry, environment.implicit)
         assertTrue(runCatching { fresh.setEnabled(id, false) }.exceptionOrNull() is IllegalStateException)

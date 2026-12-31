@@ -117,15 +117,15 @@ class ImplicitDataStoreTest {
     }
 
     @Test
-    fun layoutLimitsCountUtf8AndEscapedJsonWithoutReplacingTheLastGoodValue() = runBlocking {
+    fun instanceLimitsCountUtf8AndEscapedJsonWithoutReplacingTheLastGoodValue() = runBlocking {
         val store = env.implicit
-        val ids = List(64) { "漫".repeat(31) + it.toString().padStart(3, '0') }
+        val ids = List(128) { "漫".repeat(31) + it.toString().padStart(3, '0') }
         val full = HomeLayoutConfig(1, ids, ids.toSet(), true)
         store.saveHomeLayout(DEFAULT_B, full)
         assertEquals(full, store.homeLayout.first())
-        val escaped = List(64) { "\"".repeat(90) + it }
+        val escaped = List(128) { "\u0001".repeat(90) + it }
         for (bad in listOf(
-            full.copy(orderedIds = ids + "65"),
+            full.copy(orderedIds = ids + "129"),
             full.copy(orderedIds = listOf("漫".repeat(33)), hiddenIds = emptySet()),
             full.copy(hiddenIds = setOf("other")),
             full.copy(orderedIds = escaped, hiddenIds = escaped.toSet()),

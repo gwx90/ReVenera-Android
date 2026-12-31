@@ -63,7 +63,7 @@ internal class HomeLayoutEditor(
     fun begin() = current.update { old ->
         val saved = old.saved ?: return@update old
         if (old.phase != EditPhase.VIEWING) old
-        else old.copy(expected = saved, draft = registry.resolveLayout(saved), phase = EditPhase.EDITING, message = null)
+        else old.copy(expected = saved, draft = registry.resolveInstances(saved), phase = EditPhase.EDITING, message = null)
     }
 
     fun edit(change: (HomeLayoutDraft) -> HomeLayoutDraft) = current.update { old ->
@@ -79,7 +79,7 @@ internal class HomeLayoutEditor(
     fun resolveConflict(keepDraft: Boolean) = current.update { old ->
         val latest = old.saved ?: return@update old
         if (old.phase != EditPhase.CONFLICT || latest == old.expected) old
-        else old.copy(expected = latest, draft = if (keepDraft) old.draft else registry.resolveLayout(latest),
+        else old.copy(expected = latest, draft = if (keepDraft) old.draft else registry.resolveInstances(latest),
             phase = EditPhase.EDITING, message = null)
     }
 

@@ -138,4 +138,30 @@ class HomeModuleRegistryTest {
         assertTrue(removed.addableIds.isEmpty())
         assertEquals(saved, extended.resolveLayout(removed.toConfig()))
     }
+
+    @Test fun resolverSeesStableInstanceIdsAndNeverTreatsAnOldNameAsABuiltInKey() {
+        val extra = TestStatusModule()
+        val missing = "revenera.default.daily"
+        val saved = HomeLayoutConfig(orderedIds = listOf(missing) + defaults, hiddenIds = setOf(missing),
+            isCustomized = true)
+        val requests = mutableListOf<HomeLayoutConfig>()
+        val keys = (defaults + EXTRA).map { HomeLayoutConfig.defaultInstanceId(it) }
+        val client = HomeModuleRegistry(builtIns.toSet() + extra, HomeLayoutResolver { entries, config ->
+            assertEquals(keys, entries.map { it.id })
+            requests.add(config)
+            KotlinHomeLayoutResolver.resolve(entries, config)
+        })
+        val initial = client.resolveInstances(saved)
+        assertEquals(defaults, initial.visibleIds)
+        assertEquals(listOf(EXTRA), initial.addableIds)
+        val moved = initial.setHidden(EXTRA, false).move(EXTRA, defaults.first())
+        val unavailable = registry.resolveInstances(moved.toConfig())
+        assertEquals(defaults, unavailable.visibleIds)
+        assertEquals(moved, client.resolveInstances(unavailable.toConfig()))
+        val oldKey = HomeLayoutConfig.defaultInstanceId(missing)
+        assertNotEquals(missing, oldKey)
+        assertEquals(listOf(oldKey) + keys.dropLast(1), requests.first().orderedIds)
+        assertEquals(listOf(oldKey, keys.last()) + keys.dropLast(1), requests.last().orderedIds)
+        assertEquals(setOf(oldKey), requests.last().hiddenIds)
+    }
 }
