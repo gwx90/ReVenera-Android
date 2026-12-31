@@ -1,6 +1,6 @@
 # 首页布局对照验证
 
-Android 继续使用 [Kotlin 实现](../../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutResolver.kt)。这里的 Rust 可执行程序只在开发机上运行，不进入 APK。校验覆盖当前 Android 布局 v1。插件协议中的[多实例布局样例](../../protocol/home/v1/examples/layout.json)由后续迁移工作接入。
+Android 默认使用 [Kotlin 实现](../../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutResolver.kt)。这个命令行工具在开发机上处理对照输入，复用 [ReVenera-Core](../../ReVenera-Core/README.md) 的布局算法。Android 可通过 UniFFI 试用同一份库。校验覆盖当前 Android 布局 v1。插件协议中的[多实例布局样例](../../protocol/home/v1/examples/layout.json)由后续迁移工作接入。
 
 ## 计算边界
 
@@ -28,4 +28,4 @@ cargo run --locked --quiet --manifest-path tools/home-layout/Cargo.toml \
   < feature/home/build/reports/home-layout/minimal.json
 ```
 
-若要同时检查插件协议，请先安装[校验器依赖](../../protocol/home/v1/requirements.txt)，再运行 [scripts/verify-home.sh](../../scripts/verify-home.sh)。
+若要同时检查插件协议，请先安装[校验器依赖](../../protocol/home/v1/requirements.txt)，再运行 [scripts/verify-home.sh](../../scripts/verify-home.sh)。按[桥接说明](../../ReVenera-Core/README.md)准备两个 Android 目标后，可运行 [scripts/verify-rustbridge.sh](../../scripts/verify-rustbridge.sh)，用相同输入额外验证实际接入首页的 Kotlin 绑定与 AAR。若差异仅出现在绑定路径，测试会将复现输入与两端结果单独写到报告目录的 `uniffi/` 下。

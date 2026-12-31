@@ -78,14 +78,17 @@ class HomeLayoutContractTest {
         assertEquals(false, result.canSave)
     }
 
-    // Exercise the real registry and resolver. Trust comes from the built-in object, never a plugin flag.
-    private fun android(input: Input): Output {
+    private fun android(input: Input) = evaluate(input) { HomeModuleRegistry(it, KotlinHomeLayoutResolver) }
+    private fun client(input: Input) = evaluate(input, ::HomeModuleRegistry)
+
+    // Trust comes from the built-in object, never a plugin flag.
+    private fun evaluate(input: Input, register: (Set<HomeModule>) -> HomeModuleRegistry): Output {
         val modules = input.modules.map { spec ->
             if (spec.builtIn) builtIns.single {
                 it.descriptor.run { id == spec.id && apiVersion == spec.apiVersion && defaultOrder == spec.defaultOrder }
             } else TestStatusModule(spec.id, spec.apiVersion, spec.defaultOrder)
         }
-        val registry = HomeModuleRegistry(modules.toSet())
+        val registry = register(modules.toSet())
         val actual = registry.resolveLayout(input.config.saved())
         return actual.output(registry.available().map(modules::indexOf))
     }
@@ -93,7 +96,9 @@ class HomeLayoutContractTest {
     @Test fun sharedCasesMatchAndroidRegistryAndEditor() {
         val fixtures = cases()
         check(fixtures.isNotEmpty())
-        for ((name, input, expected) in fixtures) assertEquals(name, expected, android(input))
+        val native = java.lang.Boolean.getBoolean("home.layout.native")
+        assertEquals(native, platformHomeLayoutResolver !== KotlinHomeLayoutResolver)
+        for ((name, input, expected) in fixtures) assertEquals(name, expected, client(input))
 
         val rust = System.getProperty("home.layout.rust") ?: return
         val report = File(checkNotNull(System.getProperty("home.layout.report"))).apply { mkdirs() }
@@ -114,12 +119,20 @@ class HomeLayoutContractTest {
                 val specs = builtIns.map {
                     Module(it.descriptor.id, defaultOrder = it.descriptor.defaultOrder, builtIn = true)
                 }
-                val comparison = Comparison(report, ::android, ::resolve)
-                for (case in fixtures) comparison.compare(case.name, case.input)
-                repeat(COUNT) { index -> comparison.compare("seed=$SEED index=$index", random.input(specs)) }
+                val cli = Comparison(report, ::android, ::resolve)
+                val bridge = if (native) {
+                    Comparison(report.resolve("uniffi").apply { mkdirs() }, ::android, ::client)
+                } else null
+                fun compare(name: String, input: Input) {
+                    cli.compare(name, input)
+                    bridge?.compare(name, input)
+                }
+                for (case in fixtures) compare(case.name, case.input)
+                repeat(COUNT) { index -> compare("seed=$SEED index=$index", random.input(specs)) }
             }
             check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0)
-            val result = "Matched ${fixtures.size} fixtures and $COUNT generated inputs (seed=$SEED)"
+            val result = "Matched ${fixtures.size} fixtures and $COUNT generated inputs (seed=$SEED)" +
+                if (native) " including UniFFI" else ""
             report.resolve("result.txt").writeText(result + "\n")
             println(result)
         } finally {

@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.hilt.android)
 }
 
+val useRustLayout = providers.gradleProperty("reveneraRustLayout").orNull.toBoolean()
+
 android {
     namespace = "com.github.gwx90.revenera.feature.home"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -26,6 +28,10 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    sourceSets.getByName("main").kotlin.directories.add(
+        if (useRustLayout) "src/rust/kotlin" else "src/reference/kotlin"
+    )
 }
 
 kotlin {
@@ -43,6 +49,10 @@ tasks.withType<Test>().configureEach {
     val cases = rootProject.file("protocol/home/layout-v1-cases.json")
     inputs.file(cases)
     systemProperty("home.layout.cases", cases.absolutePath)
+    if (useRustLayout) {
+        systemProperty("home.layout.native", "true")
+        systemProperty("jna.library.path", rootProject.file("core/rustbridge/build/generated/uniffi/host").absolutePath)
+    }
     // Ordinary Android tests only need the shared cases. Opt in to a live Rust process.
     if (providers.gradleProperty("verifyRustLayout").orNull.toBoolean()) {
         systemProperty("home.layout.rust", rootProject.file("tools/home-layout").absolutePath)
@@ -52,6 +62,11 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    if (useRustLayout) {
+        implementation(project(mapOf("path" to ":core:rustbridge", "configuration" to "bridgeAar")))
+        implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
+        testRuntimeOnly(libs.jna)
+    }
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:database"))

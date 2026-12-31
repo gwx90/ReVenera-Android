@@ -1,0 +1,6 @@
+[bindings.kotlin]
+package_name = "com.github.gwx90.revenera.core.rustbridge"
+cdylib_name = "revenera_core"
+
+[bindings.swift]
+module_name = "ReVeneraCore"

@@ -1,0 +1,32 @@
+[
+  {
+    "name": "null selects built-in defaults",
+    "entries": [{"id":"home.read","hiddenByDefault":false},{"id":"demo.weekly","hiddenByDefault":true}],
+    "config": null,
+    "expected": {"order":["home.read","demo.weekly"],"hidden":["demo.weekly"],"visibleIds":["home.read"],"addableIds":["demo.weekly"],"canSave":true}
+  },
+  {
+    "name": "ordered hidden and unavailable slots",
+    "entries": [{"id":"home.read","hiddenByDefault":false},{"id":"demo.weekly","hiddenByDefault":true}],
+    "config": {"schemaVersion":1,"orderedIds":["demo.weekly","旧版.无效","old.hidden","home.read"],"hiddenIds":["old.hidden","home.read","old.hidden"],"isCustomized":true},
+    "expected": {"order":["demo.weekly","old.hidden","home.read"],"hidden":["old.hidden","home.read"],"visibleIds":["demo.weekly"],"addableIds":["home.read"],"canSave":true}
+  },
+  {
+    "name": "future version is read only",
+    "entries": [{"id":"home.read","hiddenByDefault":false}],
+    "config": {"schemaVersion":2,"orderedIds":[],"hiddenIds":["home.read"],"isCustomized":true},
+    "expected": {"order":["home.read"],"hidden":[],"visibleIds":["home.read"],"addableIds":[],"canSave":false}
+  },
+  {
+    "name": "Chinese identifier round trips in a typed error",
+    "entries": [{"id":"home.read","hiddenByDefault":false},{"id":"漫画.本周热门","hiddenByDefault":true}],
+    "config": null,
+    "error": {"kind":"InvalidId","index":1,"id":"漫画.本周热门"}
+  },
+  {
+    "name": "duplicate registration is distinct from a duplicate saved slot",
+    "entries": [{"id":"demo.weekly","hiddenByDefault":false},{"id":"demo.weekly","hiddenByDefault":true}],
+    "config": null,
+    "error": {"kind":"DuplicateId","index":1,"id":"demo.weekly"}
+  }
+]

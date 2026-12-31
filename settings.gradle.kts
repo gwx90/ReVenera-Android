@@ -21,6 +21,7 @@ rootProject.name = "ReVenera-Android"
 include(":app")
 include(
     ":core:model",
+    ":core:rustbridge",
     ":core:common",
     ":core:database",
     ":core:datastore",

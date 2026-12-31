@@ -1,9 +1,9 @@
 //! Host-side comparison only. No Android bindings or access to device storage.
+use revenera_core::{resolve_layout, valid_id, LayoutConfig, LayoutEntry};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, Write};
 
-const LAYOUT_VERSION: i32 = 1;
 const MODULE_API: i32 = 1;
 
 #[derive(Deserialize)]
@@ -41,34 +41,11 @@ struct Input {
 #[serde(rename_all = "camelCase")]
 struct Output {
     registered: Vec<usize>,
-    #[serde(flatten)]
-    layout: Layout,
-}
-
-struct Entry {
-    id: String,
-    hidden_by_default: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Layout {
     order: Vec<String>,
     hidden: BTreeSet<String>,
     visible_ids: Vec<String>,
     addable_ids: Vec<String>,
     can_save: bool,
-}
-
-// Preserve the Android v1 ID grammar, including mixed case and leading digits.
-fn valid_id(id: &str) -> bool {
-    id.contains('.')
-        && id.split('.').all(|part| {
-            !part.is_empty()
-                && part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        })
 }
 
 fn register(modules: &[Module]) -> Vec<usize> {
@@ -97,58 +74,28 @@ fn resolve(Input { modules, config }: Input) -> Output {
     let registered = register(&modules);
     let entries: Vec<_> = registered
         .iter()
-        .map(|&i| Entry {
+        .map(|&i| LayoutEntry {
             id: modules[i].id.clone(),
             hidden_by_default: !modules[i].built_in,
         })
         .collect();
+    let layout = resolve_layout(
+        entries,
+        Some(LayoutConfig {
+            schema_version: config.schema_version,
+            ordered_ids: config.ordered_ids,
+            hidden_ids: config.hidden_ids,
+            is_customized: config.is_customized,
+        }),
+    )
+    .expect("register returned an invalid catalog");
     Output {
         registered,
-        layout: resolve_layout(&entries, config),
-    }
-}
-
-// Same boundary as HomeLayoutResolver: an ordered, validated catalog and a saved record.
-fn resolve_layout(entries: &[Entry], config: Config) -> Layout {
-    let available: HashSet<_> = entries.iter().map(|e| &e.id).collect();
-    let mut order = Vec::new();
-    let mut seen = HashSet::new();
-    let mut hidden = BTreeSet::new();
-    if config.schema_version == LAYOUT_VERSION && config.is_customized {
-        // Hidden-only slots are appended in the original input order, even if unavailable.
-        for id in config.ordered_ids.iter().chain(&config.hidden_ids) {
-            if valid_id(id) && seen.insert(id) {
-                order.push(id.clone());
-            }
-        }
-        hidden.extend(
-            config
-                .hidden_ids
-                .iter()
-                .filter(|id| seen.contains(id))
-                .cloned(),
-        );
-    }
-    let defaults = order.is_empty();
-    for entry in entries {
-        if !seen.contains(&entry.id) {
-            order.push(entry.id.clone());
-            if !defaults || entry.hidden_by_default {
-                hidden.insert(entry.id.clone());
-            }
-        }
-    }
-    let (addable_ids, visible_ids) = order
-        .iter()
-        .filter(|id| available.contains(id))
-        .cloned()
-        .partition(|id| hidden.contains(id));
-    Layout {
-        order,
-        hidden,
-        visible_ids,
-        addable_ids,
-        can_save: config.schema_version <= LAYOUT_VERSION,
+        order: layout.order,
+        hidden: layout.hidden.into_iter().collect(),
+        visible_ids: layout.visible_ids,
+        addable_ids: layout.addable_ids,
+        can_save: layout.can_save,
     }
 }
 

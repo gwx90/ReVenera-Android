@@ -59,7 +59,7 @@ internal class HomeModuleRegistry(
     modules: Set<HomeModule>,
     private val resolver: HomeLayoutResolver,
 ) {
-    @Inject constructor(modules: Set<@JvmSuppressWildcards HomeModule>) : this(modules, KotlinHomeLayoutResolver)
+    @Inject constructor(modules: Set<@JvmSuppressWildcards HomeModule>) : this(modules, platformHomeLayoutResolver)
 
     val issues: List<HomeModuleRegistrationIssue>
     private val registered: List<HomeModule>

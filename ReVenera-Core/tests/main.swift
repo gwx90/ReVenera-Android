@@ -1,0 +1,54 @@
+import Foundation
+
+struct Fixture: Decodable {
+    struct Entry: Decodable {
+        let id: String
+        let hiddenByDefault: Bool
+    }
+    struct Config: Decodable {
+        let schemaVersion: Int32
+        let orderedIds, hiddenIds: [String]
+        let isCustomized: Bool
+    }
+    struct Expected: Decodable {
+        let order, hidden, visibleIds, addableIds: [String]
+        let canSave: Bool
+    }
+    struct Failure: Decodable, Equatable {
+        let kind: String
+        let index: Int32
+        let id: String
+    }
+    let name: String
+    let entries: [Entry]
+    let config: Config?
+    let expected: Expected?
+    let error: Failure?
+}
+
+let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+let cases = try JSONDecoder().decode([Fixture].self, from: data)
+precondition(!cases.isEmpty)
+for fixture in cases {
+    let entries = fixture.entries.map { LayoutEntry(id: $0.id, hiddenByDefault: $0.hiddenByDefault) }
+    let config = fixture.config.map {
+        LayoutConfig(schemaVersion: $0.schemaVersion, orderedIds: $0.orderedIds,
+                     hiddenIds: $0.hiddenIds, isCustomized: $0.isCustomized)
+    }
+    do {
+        let actual = try resolveLayout(entries: entries, config: config)
+        guard let e = fixture.expected, fixture.error == nil else { fatalError(fixture.name) }
+        precondition(actual == ResolvedLayout(order: e.order, hidden: e.hidden, visibleIds: e.visibleIds,
+                                             addableIds: e.addableIds, canSave: e.canSave), fixture.name)
+    } catch let error as LayoutError {
+        let actual: Fixture.Failure
+        switch error {
+        case .InvalidId(let index, let id):
+            actual = Fixture.Failure(kind: "InvalidId", index: index, id: id)
+        case .DuplicateId(let index, let id):
+            actual = Fixture.Failure(kind: "DuplicateId", index: index, id: id)
+        }
+        precondition(fixture.expected == nil && actual == fixture.error, fixture.name)
+    }
+}
+print("Swift: \(cases.count) shared layout cases passed")
