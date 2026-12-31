@@ -1,8 +1,6 @@
 package com.github.gwx90.revenera.feature.explore.ui
 
 import androidx.lifecycle.ViewModel
-import com.github.gwx90.revenera.core.jsengine.ComicSource
-import com.github.gwx90.revenera.feature.details.data.call
 import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
@@ -14,6 +12,8 @@ import com.github.gwx90.revenera.feature.details.data.categoryComicsHasOptionLoa
 import com.github.gwx90.revenera.feature.details.data.categoryComicsOptionGroups
 import com.github.gwx90.revenera.feature.details.data.categoryComicsOptions
 import com.github.gwx90.revenera.feature.details.data.mergeSelection
+import com.github.gwx90.revenera.feature.details.data.rankingPage
+import com.github.gwx90.revenera.feature.details.data.rankingSpec
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -23,8 +23,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-internal fun ComicSource.ranking() = (metadata["categoryComics"] as? Map<*, *>)?.get("ranking") as? Map<*, *>
 
 data class CategoryComicsUiState(
     val periods: Map<String, String> = emptyMap(),
@@ -89,13 +87,15 @@ class CategoryComicsViewModel @Inject constructor(
             }
             try {
                 if (category == RANKING_TITLE && param == RANKING_PARAM) {
-                    val rank = source.ranking() ?: error("该源不支持排行榜")
-                    val periods = ComicMapping.optionGroups(listOf(rank)).firstOrNull()?.options
-                        ?: error("没有可用的排行周期")
+                    val rank = source.rankingSpec() ?: error("该源没有可用的排行榜")
                     if (request != requestNumber) return@launch
                     pendingOptions = null
                     _state.update {
-                        it.copy(periods = periods, selection = listOf(periods.keys.first()), cursorPaging = rank["load"] == null)
+                        it.copy(
+                            periods = rank.periods,
+                            selection = listOf(rank.periods.keys.first()),
+                            cursorPaging = rank.cursorPaging,
+                        )
                     }
                     fetch(page = 1, append = false, request = request)
                     return@launch
@@ -180,9 +180,7 @@ class CategoryComicsViewModel @Inject constructor(
         val result = if (current.periods.isEmpty()) {
             source.categoryComics(category, param, current.selection, page)
         } else {
-            val method = if (current.cursorPaging) "loadWithNext" else "load"
-            val args = listOf(current.selection.single(), if (current.cursorPaging) current.next else page)
-            source.call("categoryComics.ranking.$method", args) { ComicMapping.page(it, source.key) }
+            source.rankingPage(current.selection.single(), page, current.next)
         }
         if (request != requestNumber) return
         _state.update {

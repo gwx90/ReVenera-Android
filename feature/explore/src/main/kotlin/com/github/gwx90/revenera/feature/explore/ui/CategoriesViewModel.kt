@@ -9,6 +9,7 @@ import com.github.gwx90.revenera.feature.details.data.CategoryPart
 import com.github.gwx90.revenera.feature.details.data.CategoryPartType
 import com.github.gwx90.revenera.feature.details.data.categoryData
 import com.github.gwx90.revenera.feature.details.data.categoryItems
+import com.github.gwx90.revenera.feature.details.data.rankingSpec
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -65,7 +66,7 @@ class CategoriesViewModel @Inject constructor(
             if (snapshot == installed) return@launch
             installed = snapshot
             val sources = snapshot.mapNotNull { source ->
-                val ranking = source.ranking() != null
+                val ranking = source.rankingSpec() != null
                 val data = source.categoryData()
                 if (data == null && !ranking) return@mapNotNull null
                 CategorySourceState(
