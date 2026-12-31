@@ -234,6 +234,7 @@ struct ReaderShelf: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(Text(entry.label.0))
                                 .accessibilityIdentifier("shortcut." + entry.rawValue)
                             }
                         }
@@ -252,7 +253,9 @@ struct ReaderShelf: View {
                             }
                             .padding(Space.inset).readingSurface().contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).accessibilityIdentifier("reader.resume")
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("继续阅读，\(recent.name)，第 \(reader.lastPage(recent) + 1) 页"))
+                        .accessibilityIdentifier("reader.resume")
                     }
                 }
                 if modules.isEmpty {
