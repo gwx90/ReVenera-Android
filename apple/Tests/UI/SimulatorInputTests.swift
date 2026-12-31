@@ -14,7 +14,7 @@ final class SimulatorInputTests: XCTestCase {
     private func launch() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-freshScene"]
+        app.launchArguments = ["-homeSamples", "-freshScene"]
         app.launch()
         XCTAssertTrue(app.buttons[picker].waitForExistence(timeout: 8))
         return app
@@ -231,13 +231,7 @@ final class SimulatorInputTests: XCTestCase {
         let front = try window(normal).frame
         XCTAssertTrue(try window(hidden).exists)
 
-        // Window controls belong to the simulator's SpringBoard, not the app.
-        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        point(in: app, at: CGPoint(x: front.minX + 50, y: front.minY + 53)).press(forDuration: 1.2)
-        let labels = ["左右", "Left & Right", "Left and Right", "Side by Side"]
-        let tile = system.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        tile.tap()
+        tile(in: app, front: front)
         waitUntil { shelf.allElementsBoundByIndex.filter { $0.frame.height > frame.height * 0.9 }.count == 2 }
         let left = try window(normal)
         let right = try window(hidden)
@@ -282,6 +276,162 @@ final class SimulatorInputTests: XCTestCase {
         checkSelections()
         print("C2 selections", details.allElementsBoundByIndex.map(\.frame))
         captureLandscape("Independent")
+    }
+
+
+    private func launchReader() -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-freshScene"]
+        app.launch()
+        XCTAssertTrue(app.buttons["home.import"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons[picker].exists)
+        return app
+    }
+
+    func testReaderVoiceOver() throws {
+        guard #available(iOS 27, *) else { throw XCTSkip("Requires iOS 27") }
+        let service = XCUIDevice.shared.voiceOverService
+        try XCTSkipIf(service.isEnabled, "Leave an existing VoiceOver session unchanged")
+        // Start the service before opening the scene. A fresh simulator may need a
+        // second connection before even the first focused element can be spoken.
+        defer {
+            do { if service.isEnabled { try service.disable() } }
+            catch { XCTFail("Could not turn off test VoiceOver: \(error)") }
+        }
+        func start() throws -> (XCUIApplication, String) {
+            // On iPad, focus the new window before enabling VoiceOver. Otherwise
+            // the system may keep focus on its bottom-right resize handle.
+            let window = UIDevice.current.userInterfaceIdiom == .pad ? launchReader() : nil
+            try service.enable()
+            let app = window ?? launchReader()
+            Thread.sleep(forTimeInterval: 1)
+            return (app, try service.currentSpeech().utterance)
+        }
+        let initial: (XCUIApplication, String)
+        do {
+            initial = try start()
+        } catch let error as NSError where error.code == 3 &&
+            ["com.apple.xctest.voiceoverservice", "AXVoiceOverAutomationErrorDomain"].contains(error.domain) {
+            print("No initial VoiceOver focus, reconnecting once:", error)
+            if service.isEnabled { try service.disable() }
+            initial = try start()
+        }
+        let (app, first) = initial
+        let targets = ["从一本漫画开始", "导入漫画", "本地漫画", "阅读历史", "追更", "图片收藏", "管理漫画源"]
+        var lines = [String]()
+        var next = 0
+        var speech = first
+        if speech.contains("调整ReVenera大小") || speech.localizedCaseInsensitiveContains("Resize ReVenera") {
+            for _ in 0..<18 {
+                speech = try service.moveBackward().utterance
+                if speech.contains(targets[0]) { break }
+            }
+        }
+        for index in 0..<44 {
+            print("Reader focus", index, speech)
+            lines.append(speech)
+            if speech.contains(targets[next]) { next += 1 }
+            if next == targets.count { break }
+            speech = try service.moveForward().utterance
+        }
+        let report = XCTAttachment(string: lines.joined(separator: "\n"))
+        report.name = "ReaderSpeech"
+        report.lifetime = .keepAlways
+        add(report)
+        print("Reader speech", lines)
+        capture("ReaderSpeech", app.screenshot())
+        XCTAssertFalse(lines.contains { $0.contains("切换场景") })
+        XCTAssertEqual(next, targets.count, lines.joined(separator: "\n"))
+    }
+
+    func testReaderWindowTiling() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad windowing")
+        let app = launchReader()
+        let initial = app.windows.containing(.button, identifier: "home.import").firstMatch
+        let portrait = initial.frame
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        // During rotation the accessibility frame can become wider than it is tall
+        // before the resize handle has actually reached the bottom right.
+        waitUntil {
+            let size = initial.frame.size
+            return abs(size.width - portrait.height) < 1 && abs(size.height - portrait.width) < 1
+                && app.buttons["reader.new-window"].firstMatch.isHittable
+        }
+        let frame = initial.frame
+        captureLandscape("ReaderWide")
+        drag(in: app, from: CGPoint(x: frame.maxX - 9, y: frame.maxY - 9),
+             to: CGPoint(x: frame.width * 0.59, y: frame.maxY - 10))
+        waitUntil { initial.frame.width < 744 && app.tabBars.firstMatch.exists }
+        captureLandscape("ReaderNarrow")
+        app.typeKey("n", modifierFlags: .command)
+        let windows = app.windows.containing(.button, identifier: "home.import")
+        // Two compact windows can open exactly on top of one another. The background
+        // window can also have a smaller frame while parked in the system switcher.
+        waitUntil { windows.count == 2 }
+        func visibleWindow() -> XCUIElement? {
+            windows.allElementsBoundByIndex.first {
+                $0.frame.height > frame.height / 2 && $0.buttons["home.import"].firstMatch.isHittable
+            }
+        }
+        waitUntil { visibleWindow() != nil }
+        let front = try XCTUnwrap(visibleWindow()).frame
+        print("Reader windows", windows.allElementsBoundByIndex.map(\.frame), "front", front)
+        captureLandscape("ReaderWindows")
+        tile(in: app, front: front)
+        waitUntil { windows.allElementsBoundByIndex.filter { $0.frame.height > frame.height * 0.9 }.count == 2 }
+        let halves = windows.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(halves[0].frame.width, halves[1].frame.width, accuracy: 4)
+        let divider = (halves[0].frame.maxX + halves[1].frame.minX) / 2
+        let right = halves[1].buttons["home.settings"].firstMatch
+        right.tap()
+        XCTAssertTrue(app.buttons["settings.edit"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["quick.local"].firstMatch.tap()
+        let local = app.buttons["local.import"].firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 5))
+        captureLandscape("ReaderSplit")
+        drag(in: app, from: CGPoint(x: divider, y: frame.midY),
+             to: CGPoint(x: frame.width * 0.69, y: frame.midY))
+        waitUntil { app.windows.containing(.button, identifier: "local.import").firstMatch.frame.width > 744 }
+        XCTAssertTrue(local.isHittable)
+        XCTAssertTrue(app.buttons["settings.edit"].firstMatch.isHittable)
+        XCTAssertLessThan(local.frame.midX, app.buttons["settings.edit"].firstMatch.frame.midX)
+        captureLandscape("ReaderResized")
+    }
+
+    #if C2_HARDWARE_KEYS
+    @available(iOS 18, *)
+    func testReaderHardwareKeyboard() {
+        let app = launchReader()
+        app.typeKey("l", modifierFlags: [.command, .shift])
+        let sheet = app.buttons["edit.cancel"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        print("C2-SEND Esc")
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["quick.local"].firstMatch.isHittable)
+        capture("ReaderEscape", app.screenshot())
+        enableFullKeyboardAccess()
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+    }
+
+    func testReaderKeyboardDestination() {
+        let app = XCUIApplication()
+        app.activate()
+        capture("ReaderKeyboardSelection", app.screenshot())
+        XCTAssertTrue(app.buttons["local.import"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+    #endif
+
+    private func tile(in app: XCUIApplication, front: CGRect) {
+        // Window controls belong to the simulator's SpringBoard, not the app.
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        point(in: app, at: CGPoint(x: front.minX + 50, y: front.minY + 53)).press(forDuration: 1.2)
+        let labels = ["左右", "Left & Right", "Left and Right", "Side by Side"]
+        let tile = system.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.tap()
     }
 
     private func assertLayout(in window: XCUIElement, paired: Bool) {

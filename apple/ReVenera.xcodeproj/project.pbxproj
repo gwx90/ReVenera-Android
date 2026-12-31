@@ -8,6 +8,11 @@
 /* Begin PBXBuildFile section */
 		A00000000000000000000015 /* ReVeneraApp.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000001 /* ReVeneraApp.swift */; };
 		A00000000000000000000016 /* HomeView.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000002 /* HomeView.swift */; };
+		D10000000000000000000016 /* ReaderNavigation.swift in Sources */ = { isa = PBXBuildFile; fileRef = D10000000000000000000002 /* ReaderNavigation.swift */; };
+		D20000000000000000000016 /* ReaderLibrary.swift in Sources */ = { isa = PBXBuildFile; fileRef = D20000000000000000000002 /* ReaderLibrary.swift */; };
+		D30000000000000000000016 /* ReaderWindow.swift in Sources */ = { isa = PBXBuildFile; fileRef = D30000000000000000000002 /* ReaderWindow.swift */; };
+		D40000000000000000000016 /* LibraryScreens.swift in Sources */ = { isa = PBXBuildFile; fileRef = D40000000000000000000002 /* LibraryScreens.swift */; };
+		D50000000000000000000016 /* WelcomeArt.swift in Sources */ = { isa = PBXBuildFile; fileRef = D50000000000000000000002 /* WelcomeArt.swift */; };
 		B00000000000000000000016 /* ReadingStyle.swift in Sources */ = { isa = PBXBuildFile; fileRef = B00000000000000000000002 /* ReadingStyle.swift */; };
 		A00000000000000000000017 /* HomePanel.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000003 /* HomePanel.swift */; };
 		A00000000000000000000018 /* BookView.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000004 /* BookView.swift */; };
@@ -20,6 +25,7 @@
 		A00000000000000000000020 /* Assets.xcassets in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000D /* Assets.xcassets */; };
 		A00000000000000000000023 /* ReVeneraCore.xcframework in Embed Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A00000000000000000000025 /* HomeUITests.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000008 /* HomeUITests.swift */; };
+		D10000000000000000000025 /* ReaderUITests.swift in Sources */ = { isa = PBXBuildFile; fileRef = D10000000000000000000008 /* ReaderUITests.swift */; };
 		C00000000000000000000025 /* SimulatorInputTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = C00000000000000000000008 /* SimulatorInputTests.swift */; };
 /* End PBXBuildFile section */
 
@@ -50,6 +56,11 @@
 /* Begin PBXFileReference section */
 		A00000000000000000000001 /* ReVeneraApp.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReVeneraApp.swift"; sourceTree = "<group>"; };
 		A00000000000000000000002 /* HomeView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeView.swift"; sourceTree = "<group>"; };
+		D10000000000000000000002 /* ReaderNavigation.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderNavigation.swift"; sourceTree = "<group>"; };
+		D20000000000000000000002 /* ReaderLibrary.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderLibrary.swift"; sourceTree = "<group>"; };
+		D30000000000000000000002 /* ReaderWindow.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderWindow.swift"; sourceTree = "<group>"; };
+		D40000000000000000000002 /* LibraryScreens.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryScreens.swift"; sourceTree = "<group>"; };
+		D50000000000000000000002 /* WelcomeArt.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WelcomeArt.swift"; sourceTree = "<group>"; };
 		B00000000000000000000002 /* ReadingStyle.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadingStyle.swift"; sourceTree = "<group>"; };
 		A00000000000000000000003 /* HomePanel.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomePanel.swift"; sourceTree = "<group>"; };
 		A00000000000000000000004 /* BookView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BookView.swift"; sourceTree = "<group>"; };
@@ -58,6 +69,7 @@
 		B00000000000000000000006 /* ReadingLayout.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadingLayout.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
+		D10000000000000000000008 /* ReaderUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderUITests.swift"; sourceTree = "<group>"; };
 		C00000000000000000000008 /* SimulatorInputTests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SimulatorInputTests.swift"; sourceTree = "<group>"; };
 		A00000000000000000000009 /* Info.plist */ = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info.plist"; sourceTree = "<group>"; };
 		A0000000000000000000000A /* ReVeneraCore.xcframework */ = { isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ReVeneraCore.xcframework; path = "../ReVenera-Core/target/apple/ReVeneraCore.xcframework"; sourceTree = "<group>"; };
@@ -90,6 +102,11 @@
 			children = (
 				A00000000000000000000001 /* ReVeneraApp.swift */,
 				A00000000000000000000002 /* HomeView.swift */,
+				D10000000000000000000002 /* ReaderNavigation.swift */,
+				D20000000000000000000002 /* ReaderLibrary.swift */,
+				D30000000000000000000002 /* ReaderWindow.swift */,
+				D40000000000000000000002 /* LibraryScreens.swift */,
+				D50000000000000000000002 /* WelcomeArt.swift */,
 				B00000000000000000000002 /* ReadingStyle.swift */,
 				A00000000000000000000003 /* HomePanel.swift */,
 				A00000000000000000000004 /* BookView.swift */,
@@ -113,6 +130,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000008 /* HomeUITests.swift */,
+				D10000000000000000000008 /* ReaderUITests.swift */,
 				C00000000000000000000008 /* SimulatorInputTests.swift */,
 			);
 			path = "Tests/UI";
@@ -239,6 +257,11 @@
 			files = (
 				A00000000000000000000015 /* ReVeneraApp.swift in Sources */,
 				A00000000000000000000016 /* HomeView.swift in Sources */,
+				D10000000000000000000016 /* ReaderNavigation.swift in Sources */,
+				D20000000000000000000016 /* ReaderLibrary.swift in Sources */,
+				D30000000000000000000016 /* ReaderWindow.swift in Sources */,
+				D40000000000000000000016 /* LibraryScreens.swift in Sources */,
+				D50000000000000000000016 /* WelcomeArt.swift in Sources */,
 				B00000000000000000000016 /* ReadingStyle.swift in Sources */,
 				A00000000000000000000017 /* HomePanel.swift in Sources */,
 				A00000000000000000000018 /* BookView.swift in Sources */,
@@ -254,6 +277,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00000000000000000000025 /* HomeUITests.swift in Sources */,
+				D10000000000000000000025 /* ReaderUITests.swift in Sources */,
 				C00000000000000000000025 /* SimulatorInputTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -325,6 +349,7 @@
 		A00000000000000000000031 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				EXCLUDED_SOURCE_FILE_NAMES = HomeSamples;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;

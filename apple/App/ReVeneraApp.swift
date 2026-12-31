@@ -2,9 +2,21 @@ import SwiftUI
 
 @main
 struct ReVeneraApp: App {
+    @StateObject private var library = ReaderLibrary()
+
     var body: some Scene {
         WindowGroup(id: "home") {
-            HomeWindow()
+            Group {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-homeSamples") {
+                    HomeWindow()
+                } else {
+                    ReaderWindow(demo: library.isDemo).environmentObject(library)
+                }
+                #else
+                ReaderWindow(demo: false).environmentObject(library)
+                #endif
+            }
                 #if DEBUG
                 .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-reviewDark") ? .dark : nil)
                 #endif
@@ -12,6 +24,7 @@ struct ReVeneraApp: App {
     }
 }
 
+#if DEBUG
 private struct HomeWindow: View {
     @Environment(\.readingReducedMotion) private var reduceMotion
     @SceneStorage("revenera.home.location.v1") private var saved: Data?
@@ -60,3 +73,4 @@ private struct HomeWindow: View {
         }
     }
 }
+#endif

@@ -1,0 +1,155 @@
+import XCTest
+
+/// Test normal navigation separately from C1. Book selection uses a disposable demo library.
+@MainActor
+final class ReaderUITests: XCTestCase {
+    private func launch(_ arguments: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-freshScene"] + arguments
+        app.launch()
+        XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.buttons["scene-picker"].exists)
+        return app
+    }
+
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "Reader-" + name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    private func tab(_ app: XCUIApplication, _ id: String, _ label: String) {
+        let sidebar = app.buttons["tab." + id].firstMatch
+        if sidebar.exists && sidebar.isHittable {
+            XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+            sidebar.tap()
+            return
+        }
+        let item = app.tabBars.buttons[label].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+    }
+
+    func testEmptyLibraryAndHomeEditing() {
+        let app = launch()
+        let add = app.buttons["home.import"]
+        XCTAssertTrue(add.isHittable)
+        XCTAssertFalse(app.staticTexts["远行"].exists)
+        capture(app, "Home")
+        app.buttons["home.edit"].firstMatch.tap()
+        let toggle = app.switches["edit.shortcuts"].firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        app.buttons["edit.cancel"].tap()
+        XCTAssertTrue(app.buttons["quick.local"].waitForExistence(timeout: 5))
+        app.buttons["home.edit"].firstMatch.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        app.buttons["edit.done"].tap()
+        let direct = app.buttons["home.local"]
+        XCTAssertTrue(direct.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["quick.local"].exists)
+        direct.tap()
+        XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
+        app.navigationBars["本地漫画"].buttons.firstMatch.tap()
+        app.buttons["home.edit"].firstMatch.tap()
+        app.buttons["恢复默认"].tap()
+        app.buttons["edit.done"].tap()
+        XCTAssertTrue(app.buttons["quick.local"].waitForExistence(timeout: 5))
+    }
+
+    func testLargeTextAndSourceManagement() {
+        let app = launch(["-reviewDark", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        let sources = app.buttons["home.sources"]
+        for _ in 0..<5 {
+            if sources.isHittable && sources.frame.maxY < app.frame.maxY - 100 { break }
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(sources.isHittable)
+        capture(app, "Large")
+        sources.tap()
+        XCTAssertTrue(app.staticTexts["暂无漫画源"].waitForExistence(timeout: 5))
+        app.buttons["link.local"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
+    }
+
+    func testSearchAndBackgroundReturn() {
+        let app = launch()
+        tab(app, "explore", "发现")
+        XCTAssertTrue(app.buttons["link.sources"].firstMatch.waitForExistence(timeout: 5))
+        tab(app, "search", "搜索")
+        let field = app.searchFields.firstMatch
+        if !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.tap()
+        field.typeText("abc")
+        XCTAssertTrue(app.staticTexts["没有找到漫画"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 6) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "abc")
+        capture(app, "Search")
+    }
+
+    func testLargeCatalogKeepsLastBookVisible() {
+        let app = launch(["-navigationDemo", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        tab(app, "explore", "发现")
+        let last = app.buttons["work.source_b.11"].firstMatch
+        func aboveControls() -> Bool {
+            let bar = app.tabBars.firstMatch
+            let bottom = bar.exists ? bar.frame.minY : app.frame.maxY
+            return last.exists && last.isHittable && last.frame.maxY <= bottom
+        }
+        for _ in 0..<6 {
+            if aboveControls() { break }
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(aboveControls(), app.debugDescription)
+        capture(app, "CatalogEnd")
+        tab(app, "favorites", "收藏")
+        XCTAssertTrue(app.staticTexts["还没有收藏"].waitForExistence(timeout: 5))
+        tab(app, "explore", "发现")
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertTrue(aboveControls(), app.debugDescription)
+        last.tap()
+        XCTAssertTrue(app.staticTexts["work.title"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["work.origin"].label, "漫画源 B")
+    }
+
+    func testIndependentTabsAndReader() {
+        let app = launch(["-navigationDemo"])
+        tab(app, "categories", "分类")
+        app.buttons["category.漫画源 B"].firstMatch.tap()
+        let target = app.buttons["work.source_b.42"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        let field = app.searchFields.firstMatch
+        if !field.exists { app.swipeDown() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("山")
+        XCTAssertFalse(app.buttons["work.source_b.66"].exists)
+        target.tap()
+        let name = app.staticTexts["work.title"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(name.label, "山间来信")
+        app.buttons["work.favorite"].tap()
+        tab(app, "favorites", "收藏")
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        tab(app, "categories", "分类")
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(name.label, "山间来信")
+        capture(app, "Detail")
+        app.buttons["work.open"].tap()
+        XCTAssertTrue(app.buttons["reader.close"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+        app.buttons["reader.close"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5), app.debugDescription)
+        app.navigationBars["作品详情"].buttons.firstMatch.tap()
+        XCTAssertTrue(target.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "山")
+        capture(app, "Filter")
+    }
+}

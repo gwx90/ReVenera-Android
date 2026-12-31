@@ -7,7 +7,7 @@ final class HomeUITests: XCTestCase {
     private func launch(largeText: Bool = false, reviewArguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-freshScene"] + reviewArguments
+        app.launchArguments = ["-homeSamples", "-freshScene"] + reviewArguments
         if largeText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         }
