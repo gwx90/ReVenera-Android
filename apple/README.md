@@ -54,3 +54,7 @@ Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场�
 | 后台恢复 | 在续读位置、B 源详情分别切到后台再返回，核对场景和作品。系统恢复窗口时再核对一次 | 待验 | 待验 |
 
 记录提交、Xcode 版本、系统、设备、输入方式、场景和结果，保留对应的结果包与截图。真机验收前 C2 保持未勾选。
+
+## 自动检查
+
+[GitHub Actions 工作流](../.github/workflows/ios-home.yml)在 `main` 收到 Apple 工程、共享核心、首页协议、图标或工作流的变更时运行，也可手动触发。查看 [iOS home prototype](https://github.com/gwx90/ReVenera-Android/actions/workflows/ios-home.yml) 的运行记录，下载 `ios-home-results` 查看该次生成的重放结果和模拟器测试包。结果保留 7 天。

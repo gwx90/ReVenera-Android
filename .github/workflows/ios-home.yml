@@ -1,0 +1,48 @@
+name: iOS home prototype
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apple/**'
+      - 'ReVenera-Core/**'
+      - 'protocol/home/v1/**'
+      - 'docs/images/logo.png'
+      - '.github/workflows/ios-home.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  home:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the tools
+        run: |
+          xcodebuild -version
+          rustc --version
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          python3 -m venv "$RUNNER_TEMP/protocol"
+          "$RUNNER_TEMP/protocol/bin/python3" -m pip install -r protocol/home/v1/requirements.txt
+          echo "$RUNNER_TEMP/protocol/bin" >> "$GITHUB_PATH"
+      - name: Replay C1 with the Swift host
+        run: apple/verify.sh
+      - name: Build the iOS XCFramework and prepare the bundled samples
+        run: apple/prepare.sh
+      - name: Build for iOS and test on iPhone and iPad simulators
+        run: apple/test-ios.sh
+      - name: Save test results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-home-results
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            apple/build/client-results.json
+            apple/build/Tests.*/
