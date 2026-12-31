@@ -112,17 +112,17 @@ enum MacReview {
         menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         emit("STEP shortcut \(code) enabled \(menu.items.filter(\.isEnabled).count)")
-        if code == 31 {
+        if code == 31 || code == 34 {
             for item in NSApp.mainMenu?.items ?? [] {
                 guard let file = item.submenu, file.items.contains(where: { $0.title == "打开漫画…" }) else { continue }
                 file.delegate?.menuNeedsUpdate?(file)
                 file.update()
-                for action in file.items where action.keyEquivalent.lowercased() == "o" {
+                for action in file.items where action.keyEquivalent.lowercased() == key {
                     emit("STEP file command \(action.title) key \(action.keyEquivalent) mask \(action.keyEquivalentModifierMask.rawValue) enabled \(action.isEnabled)")
                 }
             }
         }
-        if code == 31 {
+        if code == 31 || code == 34 {
             // Exercise AppKit key-equivalent dispatch, independent of the PDF canvas responder.
             let handled = NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
             emit("STEP file key equivalent \(handled)")

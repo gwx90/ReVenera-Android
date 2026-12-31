@@ -162,7 +162,7 @@ enum ReaderReview {
         try await MacReview.settle()
         window.makeKeyAndOrderFront(nil)
         try await MacReview.settle()
-        try await MacReview.shortcut("o", code: 31, in: window, modifiers: [.command, .shift])
+        try await MacReview.shortcut("i", code: 34, in: window)
         try await cancel(.json, in: reader, other: other)
         try await MacReview.settle()
         try await MacReview.shortcut("[", code: 33, in: window)

@@ -90,7 +90,7 @@ struct ShelfCommands: Commands {
                 .disabled(reader == nil || editor?.busy != false)
             Divider()
             Button("导入首页布局…") { editor?.importLayout() }
-                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .keyboardShortcut("i")
                 .disabled(editor?.canEdit != true)
             Button("导出首页布局…") { editor?.exportLayout() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
