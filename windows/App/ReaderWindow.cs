@@ -25,7 +25,7 @@ internal sealed partial class ReaderWindow : Window
     private readonly NavigationView nav = new()
     {
         IsBackButtonVisible = NavigationViewBackButtonVisible.Visible, IsSettingsVisible = true, PaneDisplayMode = NavigationViewPaneDisplayMode.Auto,
-        OpenPaneLength = 224, ExpandedModeThresholdWidth = 912, CompactModeThresholdWidth = 640,
+        PaneTitle = "ReVenera", OpenPaneLength = 224, ExpandedModeThresholdWidth = 912, CompactModeThresholdWidth = 640,
         IsTitleBarAutoPaddingEnabled = false
     };
     private readonly AutoSuggestBox search = new()
@@ -43,6 +43,7 @@ internal sealed partial class ReaderWindow : Window
     private readonly Stack<(Location Place, double Offset, string? Focus)> trail = new();
     private readonly Dictionary<string, Control> controls = [];
     private CancellationTokenSource change = new();
+    private bool restorePane;
     private bool picking;
     private bool loaded;
 
@@ -105,8 +106,13 @@ internal sealed partial class ReaderWindow : Window
         nav.Content = surface;
         nav.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Content = nav;
-        if (Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported())
-            SystemBackdrop = new MicaBackdrop();
+        var useMica = Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported();
+#if DEBUG
+        // The desktop backdrop is outside the XAML tree captured in the app review.
+        if (Review.Enabled) useMica = false;
+#endif
+        if (useMica) SystemBackdrop = new MicaBackdrop();
+        else nav.Style = (Style)Application.Current.Resources["SolidNavigation"];
         Shortcut(VirtualKey.O, VirtualKeyModifiers.Control, Pick);
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => search.Focus(FocusState.Keyboard));
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
@@ -207,6 +213,13 @@ internal sealed partial class ReaderWindow : Window
         change.Cancel();
         change.Dispose();
         change = new();
+        if (destination.Reading && !here.Reading)
+        {
+            restorePane = nav.IsPaneOpen;
+            nav.IsPaneOpen = false;
+        }
+        else if (!destination.Reading && here.Reading && restorePane && nav.DisplayMode == NavigationViewDisplayMode.Expanded)
+            nav.IsPaneOpen = true;
         here = destination;
         if (search.Text != here.Query) search.Text = here.Query;
         nav.SelectedItem = here.Section == Section.Settings ? nav.SettingsItem :

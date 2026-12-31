@@ -74,8 +74,6 @@ internal sealed partial class ReaderWindow
 {
     private async Task Capture(string name)
     {
-        // RenderTargetBitmap does not include the compositor's Mica layer.
-        nav.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
         await Task.Delay(700);
         var view = new RenderTargetBitmap();
         await view.RenderAsync(nav);
@@ -90,7 +88,12 @@ internal sealed partial class ReaderWindow
             Require(yellow > 400, "Visible second-page moon");
         }
         if (name == "NarrowSettings")
+        {
             Require(search.TransformToVisual(nav).TransformPoint(default).X >= 96, "Search clears pane buttons");
+            var background = pixels.ToArray();
+            int index = (view.PixelWidth * (view.PixelHeight - 16) + 24) * 4;
+            Require(background[index] < 128 && background[index + 3] == 255, "Dark theme has a solid dark background");
+        }
         if (view.PixelWidth < 360 || view.PixelHeight < 360) throw new InvalidOperationException("Missing window");
         using var file = File.Create(Path.Combine(Review.Results, name + ".png")).AsRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, file);
@@ -141,6 +144,46 @@ internal sealed partial class ReaderWindow
         await Task.Delay(450);
         Require(here.Book == null && here.Query == "远行", "Esc restored the filtered list");
         Require(ReferenceEquals(FocusManager.GetFocusedElement(nav.XamlRoot), controls["book.远行.pdf"]), "Focus returned to the selected title");
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ContrastState
+    {
+        internal uint Size;
+        internal uint Flags;
+        internal nint Scheme;
+    }
+
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    private static partial int Contrast(uint action, uint size, ref ContrastState state, uint notify);
+
+    private async Task CheckContrast()
+    {
+        // Never change a developer's desktop. This test is limited to ephemeral hosted CI.
+        if (Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        nav.RequestedTheme = ElementTheme.Default;
+        var state = new ContrastState { Size = (uint)Marshal.SizeOf<ContrastState>() };
+        const uint get = 0x0042, set = 0x0043, on = 1, broadcast = 2;
+        if (Contrast(get, state.Size, ref state, 0) == 0) { Review.Log("No contrast settings available"); return; }
+        var original = state.Flags;
+        state.Flags |= on;
+        state.Scheme = 0;
+        // Use the existing contrast scheme. No write to the user's profile.
+        if (Contrast(set, state.Size, ref state, broadcast) == 0) { Review.Log("Cannot switch contrast theme"); return; }
+        try
+        {
+            var settings = new Windows.UI.ViewManagement.AccessibilitySettings();
+            for (int i = 0; i < 20 && !settings.HighContrast; i++) await Task.Delay(100);
+            if (!settings.HighContrast) { Review.Log("Contrast theme unavailable in session"); return; }
+            Require(controls.ContainsKey("book.远行.pdf"), "High contrast preserves book controls");
+            await Capture("Contrast");
+        }
+        finally
+        {
+            state.Flags = original;
+            Require(Contrast(set, state.Size, ref state, broadcast) != 0, "Restored contrast settings");
+        }
     }
 
     private async void RunReview()
@@ -195,6 +238,7 @@ internal sealed partial class ReaderWindow
             Require(!controls.ContainsKey("shortcut.Local") && !controls.ContainsKey("resume"), "Hide both modules");
             Select(Section.Local);
             await Capture("Local");
+            await CheckContrast();
             library.Close(new(20, 60, 560, 680), Section.Local);
             var restart = new Library(Review.Temp);
             Require(restart.Favorites.Count() == 2 && restart.State.Pages["远行.pdf"] == 1 &&
