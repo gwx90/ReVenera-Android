@@ -5,6 +5,8 @@ cd "$(dirname "$0")"
 python3 -B -m unittest discover -s Tests
 python3 -B prepare_samples.py
 swiftc -frontend -parse App/*.swift Tests/UI/*.swift
+swiftc -swift-version 5 -warnings-as-errors Shared/ReadingLayout.swift Tests/Layout/main.swift -o build/Layout
+build/Layout
 ../ReVenera-Core/verify-swift.sh
 host="$(cd ../ReVenera-Core/target/bindings/host && pwd)"
 compile() {

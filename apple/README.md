@@ -1,6 +1,8 @@
 # ReVenera 首页原型 · iPhone 与 iPad
 
-这个 SwiftUI 工程面向 iOS / iPadOS 16 及以上版本。打开首页可点「继续阅读」或两份「本周热门」，右上角的调节按钮可以切换 [C1 的 13 个场景](../protocol/home/v1/samples/README.md)。应用只使用随包数据，详情页和续读页展示实际解析出的跳转目标。样例不含漫画正文，不连接站点，也不接受外部模块安装。
+这个 SwiftUI 工程面向 iOS / iPadOS 16 及以上版本。打开首页可点「继续阅读」或两份「本周热门」，底部的场景按钮可以切换 [C1 的 13 个场景](../protocol/home/v1/samples/README.md)。应用只使用随包数据，详情页和续读页展示实际解析出的跳转目标。样例不含漫画正文，不连接站点，也不接受外部模块安装。
+
+用 Xcode 26 或更高版本构建并在 iOS / iPadOS 26 或更高版本运行，场景按钮采用系统 Liquid Glass。旧系统、旧编译器、开启「降低透明度」或「增强对比度」时，该按钮使用实底和描边。页面共用[排版与颜色规则](./Shared/ReadingLayout.swift)和[原生样式](./App/ReadingStyle.swift)。
 
 ## 运行原型
 
@@ -42,12 +44,14 @@ apple/test-ios.sh
 
 ## 设备验收
 
-Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场景、17 次查询、68 个点击目标及其位置恢复。另测了两窗口隔离和失效目标。已用 `ReVenera-Core/build-apple.sh --rust-only` 交叉编译三种 Rust 静态库。Linux 上对 SwiftUI 和 UI 测试只执行语法解析。XCFramework 打包及设备运行以 Xcode 结果为准。
+Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场景、17 次查询、68 个点击目标及其位置恢复。另测了两窗口隔离和失效目标。已用 `ReVenera-Core/build-apple.sh --rust-only` 交叉编译三种 Rust 静态库。
+
+[Xcode 16.4 首次完整验收](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名应用构建。iOS 18.5 的 iPhone 16 Pro、iPad Pro 11 英寸（M4）模拟器各通过 4 项界面测试。以下是仍需人工核对的项目，最新自动化结果见仓库根目录的 TODO。
 
 | 项目 | 通过条件 | 模拟器 | 真机 |
 |---|---|---|---|
 | iPhone、iPad 触控 | 打开两个源的同 ID 作品与续读卡，核对来源、分组、章节 ID 和页码。切换视图后作品顺序不变 | 待验 | 待验 |
-| 窄屏、宽屏和错误提示 | 保存 `home`、`unknown-view`、`denied` 截图。宽度达到 740 pt 且字号不超过 XXL 时默认两榜并排，其余情况纵向排列 | 待验 | 待验 |
+| 窄屏、宽屏和错误提示 | 核对 `home`、`unknown-view`、`denied` 截图。可用宽度达到 744 pt 且字号不超过 XXL 时默认两榜并排，其余情况纵向排列 | 待验 | 待验 |
 | 动态字体 | 调到辅助功能大号字体，检查书名、阅读位置和错误提示能换行，仍可滚动、切换场景和返回 | 待验 | 待验 |
 | VoiceOver 与键盘 | 检查标题、来源、排名、动作及焦点顺序。`hide-one` 中隐藏的实例不可聚焦 | 待验 | 待验 |
 | iPad 多任务 | 拖动分屏边界，检查两榜重新排版。打开两个窗口，分别选不同场景，缩放或切换窗口后保留各自的选择 | 待验 | 待验 |
@@ -57,6 +61,8 @@ Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场�
 
 ## 自动检查
 
-[GitHub Actions 工作流](../.github/workflows/ios-home.yml)在 `main` 收到 Apple 工程、共享核心、首页协议、图标或工作流的变更时运行，也可手动触发。查看 [iOS home prototype](https://github.com/gwx90/ReVenera-Android/actions/workflows/ios-home.yml) 的运行记录，下载 `ios-home-results` 查看该次生成的重放结果和模拟器测试包。结果保留 7 天。
+[GitHub Actions 工作流](../.github/workflows/ios-home.yml)在 `main` 收到 Apple 工程、共享核心、首页协议、图标或工作流的变更时运行，也可手动触发。查看 [iOS home prototype](https://github.com/gwx90/ReVenera-Android/actions/workflows/ios-home.yml) 的运行记录，下载 `ios-home-results-iPhone` 或 `ios-home-results-iPad` 查看重放结果和模拟器测试包。结果保留 7 天。
 
-自动检查使用 macOS 15 的 Apple 芯片运行器。手动触发时还可选择 macOS 26 或 macOS 15 Intel。各运行器都构建三种架构。通用构建、iPhone 和 iPad 测试分步运行，单台设备测试超时不阻止另一台测试。工作流保存各自的日志，并将截图单独导出到 `*-attachments` 目录。可在 Mac 上用 `apple/test-ios.sh iPhone` 或 `apple/test-ios.sh iPad` 单独复跑。
+自动检查使用 macOS 26。手动触发时还可选择 macOS 15 的 Apple 芯片或 Intel 运行器。各运行器都构建三种架构。iPhone 和 iPad 测试在独立任务里运行，分别保存日志，截图在 `*-attachments` 目录。可在 Mac 上用 `apple/test-ios.sh iPhone` 或 `apple/test-ios.sh iPad` 单独复跑。
+
+调试版用 `-reviewDark` 检查深色外观，用 `-reviewReduced` 检查应用的实底、高对比度和减少动效分支。两者都不修改设备设置。系统辅助功能仍需在设备上手动验证。

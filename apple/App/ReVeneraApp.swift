@@ -5,12 +5,15 @@ struct ReVeneraApp: App {
     var body: some Scene {
         WindowGroup {
             HomeWindow()
-                .tint(.indigo)
+                #if DEBUG
+                .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-reviewDark") ? .dark : nil)
+                #endif
         }
     }
 }
 
 private struct HomeWindow: View {
+    @Environment(\.readingReducedMotion) private var reduceMotion
     @SceneStorage("revenera.home.location.v1") private var saved: Data?
     @State private var session: HomeSession?
     @State private var unavailable = false
@@ -20,12 +23,26 @@ private struct HomeWindow: View {
             if let binding = Binding($session) {
                 HomeView(session: binding)
             } else if unavailable {
-                Label("无法打开内置样例，请重新构建应用。", systemImage: "exclamationmark.triangle")
-                    .padding()
+                ReadingPage { _ in
+                    VStack(alignment: .leading, spacing: Space.item) {
+                        Label("无法打开内置样例", systemImage: "exclamationmark.triangle")
+                            .font(ReadingFont.heading)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("请重新准备样例资源并构建应用。").font(ReadingFont.body)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(Space.inset)
+                    .readingSurface()
+                }
             } else {
                 ProgressView("正在整理书架")
+                    .font(ReadingFont.body)
+                    .padding(Space.inset)
                     .task { load() }
             }
+        }
+        .transaction { transaction in
+            if reduceMotion { transaction.disablesAnimations = true }
         }
         .onChange(of: session?.location) { location in
             if let location { saved = try? JSONEncoder().encode(location) }

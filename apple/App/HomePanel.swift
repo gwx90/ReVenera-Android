@@ -2,8 +2,10 @@ import SwiftUI
 
 struct HomePanel: View {
     let panel: Panel
+    let layout: ReadingLayout
+    let paired: Bool
     let open: (Book) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.readingColors) private var colors
 
     private var isReading: Bool { panel.component == "ContinueReading" }
     private var heading: String {
@@ -13,43 +15,45 @@ struct HomePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.item) {
             Text(heading)
-                .font(.title2.bold())
+                .font(ReadingFont.heading)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("panel.\(panel.id).\(panel.component ?? "error")")
             if panel.items.isEmpty {
-                HStack {
-                    Image(systemName: panel.error == nil ? "tray" : "info.circle")
-                        .accessibilityHidden(true)
-                    Text(status)
-                        .accessibilityIdentifier("status.\(panel.id).\(panel.error ?? "empty")")
-                }
-                .foregroundStyle(.secondary)
-                .padding().frame(maxWidth: .infinity, alignment: .leading)
-                .background(surface)
-            } else if panel.component == "ComicGrid" {
-                let column = GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 240 : 128, maximum: 280),
-                                      spacing: 14, alignment: .topLeading)
-                LazyVGrid(columns: [column], alignment: .leading, spacing: 18) {
+                statusRow
+            } else if panel.component == "ComicGrid" && !layout.largeText {
+                let column = GridItem(.flexible(), spacing: Space.inset, alignment: .topLeading)
+                let columns = Array(repeating: column, count: layout.gridColumns(paired: paired))
+                LazyVGrid(columns: columns, alignment: .leading, spacing: Space.inset) {
                     ForEach(panel.items) { button($0) }
                 }
             } else {
                 VStack(spacing: 0) {
                     ForEach(panel.items) { book in
                         if book.id != panel.items.first?.id { Divider() }
-                        button(book).padding(.vertical, isReading ? 16 : 10)
+                        button(book)
                     }
                 }
-                .padding(.horizontal, 16)
-                .background(surface)
+                .readingSurface()
             }
         }
     }
 
-    private var surface: some View {
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+    private var statusRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.item) {
+            Image(systemName: panel.error == nil ? "tray" : "info.circle")
+                .foregroundStyle(colors.supporting)
+                .accessibilityHidden(true)
+            Text(status)
+                .font(ReadingFont.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("status.\(panel.id).\(panel.error ?? "empty")")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.inset)
+        .readingSurface()
     }
 
     private var status: String {
@@ -68,26 +72,19 @@ struct HomePanel: View {
         Button { open(book) } label: {
             Group {
                 if let progress = book.progress {
-                    reading(book, progress)
-                } else if panel.component == "ComicGrid" {
-                    VStack(alignment: .leading, spacing: 8) {
-                        cover(book)
-                        Text(book.title).font(.headline)
+                    reading(book, progress).padding(Space.inset)
+                } else if panel.component == "ComicGrid" && !layout.largeText {
+                    VStack(alignment: .leading, spacing: Space.related) {
+                        BookCover(book: book)
+                        Text(book.title).font(ReadingFont.title)
                     }
                 } else {
-                    HStack(spacing: 12) {
-                        if panel.component == "RankedList", let rank = book.rank {
-                            Text(String(format: "%02d", rank))
-                                .font(.system(.headline, design: .rounded).monospacedDigit())
-                                .foregroundStyle(.indigo)
-                        }
-                        if !typeSize.isAccessibilitySize { cover(book).frame(width: 48) }
-                        Text(book.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-                    }
-                    .frame(minHeight: 48)
+                    row(book)
+                        .padding(.horizontal, Space.inset)
+                        .padding(.vertical, Space.item)
                 }
             }
+            .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -96,40 +93,57 @@ struct HomePanel: View {
         .accessibilityIdentifier("book.\(panel.id).\(book.sourceKey).\(book.comicId)")
     }
 
-    private func reading(_ book: Book, _ progress: ReadingProgress) -> some View {
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-            : AnyLayout(HStackLayout(spacing: 18))
-        return layout {
-            cover(book).frame(width: 96)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(book.title).font(.title2.bold())
-                Text("第 \(progress.episode) 话 · \(progress.page) / \(progress.maxPage) 页")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                ProgressView(value: Double(progress.page), total: Double(progress.maxPage))
-                    .frame(maxWidth: 360)
-                Label("接着读", systemImage: "book.fill")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(.indigo)
-                    .padding(.top, 4)
+    private func row(_ book: Book) -> some View {
+        HStack(spacing: Space.item) {
+            if panel.component != "ComicList", let rank = book.rank {
+                Text(String(format: "%02d", rank))
+                    .font(ReadingFont.rank)
+                    .foregroundStyle(colors.accent)
+                    .fixedSize()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if !layout.largeText {
+                BookCover(book: book)
+                    .frame(width: paired ? Metric.wideThumbnail : Metric.thumbnail)
+            }
+            Text(book.title)
+                .font(ReadingFont.title)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.forward")
+                .font(ReadingFont.note.bold())
+                .foregroundStyle(colors.supporting)
         }
     }
-}
 
-func sourceName(_ key: String) -> String {
-    switch key {
-    case "source_a": return "漫画源 A"
-    case "source_b": return "漫画源 B"
-    default: return key
+    private func reading(_ book: Book, _ progress: ReadingProgress) -> some View {
+        let stack = layout.largeText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.item))
+            : AnyLayout(HStackLayout(spacing: Space.inset))
+        return stack {
+            BookCover(book: book)
+                .frame(width: layout.canPair ? Metric.wideReadingCover : Metric.readingCover)
+            VStack(alignment: .leading, spacing: Space.related) {
+                Text(book.title).font(ReadingFont.heading)
+                Text("第 \(progress.episode) 话 · \(progress.page) / \(progress.maxPage) 页")
+                    .font(ReadingFont.metadata).foregroundStyle(colors.supporting)
+                    .fixedSize(horizontal: false, vertical: true)
+                ProgressView(value: Double(progress.page), total: Double(progress.maxPage))
+                    .tint(colors.accent)
+                    .accessibilityHidden(true)
+                if !layout.canPair { resume }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if layout.canPair {
+                resume.padding(.horizontal, Space.inset)
+            }
+        }
     }
-}
 
-func cover(_ book: Book) -> some View {
-    Color.clear.aspectRatio(0.75, contentMode: .fit)
-        .overlay { CoverArt(sourceKey: book.sourceKey, comicID: book.comicId) }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    private var resume: some View {
+        Label("接着读", systemImage: "book.fill")
+            .font(ReadingFont.title)
+            .foregroundStyle(colors.accent)
+    }
 }
 
 private extension Book {

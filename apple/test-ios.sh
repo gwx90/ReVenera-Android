@@ -15,15 +15,19 @@ esac
 
 results=$(mktemp -d "$PWD/build/Tests.XXXXXXXX")
 xcrun simctl list runtimes
-status=0
-for model in "${models[@]}"; do
-    device=$(python3 -B simulator.py "$model")
+run_simulator_tests() {
+    local model="$1" device
+    device=$(python3 -B simulator.py "$model") || return 1
     echo "Testing on $model $device"
-    xcrun simctl bootstatus "$device" -b
+    xcrun simctl bootstatus "$device" -b || return 1
     xcodebuild "${options[@]}" -destination "platform=iOS Simulator,id=$device" \
         -parallel-testing-enabled NO -test-timeouts-enabled YES \
-        -maximum-test-execution-time-allowance 180 -resultBundlePath "$results/$model.xcresult" test \
-        2>&1 | tee "$results/$model.log" || status=1
+        -maximum-test-execution-time-allowance 180 -resultBundlePath "$results/$model.xcresult" test
+}
+
+status=0
+for model in "${models[@]}"; do
+    run_simulator_tests "$model" 2>&1 | tee "$results/$model.log" || status=1
 done
 echo "Test results: $results"
 exit "$status"

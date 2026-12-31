@@ -1,16 +1,22 @@
 import XCTest
 
 final class HomeUITests: XCTestCase {
+    private let minimumTarget: CGFloat = 44
+
     @MainActor
-    private func launch(largeText: Bool = false) -> XCUIApplication {
+    private func launch(largeText: Bool = false, reviewArguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-freshScene"]
+        app.launchArguments = ["-freshScene"] + reviewArguments
         if largeText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         }
         app.launch()
-        XCTAssertTrue(app.buttons["scene-picker"].waitForExistence(timeout: 10))
+        let picker = app.buttons["scene-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertGreaterThanOrEqual(picker.frame.width, minimumTarget)
+        XCTAssertGreaterThanOrEqual(picker.frame.height, minimumTarget)
         return app
     }
 
@@ -22,15 +28,15 @@ final class HomeUITests: XCTestCase {
         let isScenario = id.hasPrefix("scenario.")
         let viewport: XCUIElement = isScenario && list.exists ? list : app
         // isHittable can be true for a sliver of a row behind the home indicator.
-        let safe = viewport.frame.insetBy(dx: 0, dy: isScenario ? 30 : 0)
+        let safe = viewport.frame.insetBy(dx: 0, dy: isScenario ? 32 : 0)
         for _ in 0..<8 {
             if button.exists && button.isHittable {
-                if !isScenario || safe.intersection(button.frame).height >= 44 { break }
+                if !isScenario || safe.intersection(button.frame).height >= minimumTarget { break }
             }
             viewport.swipeUp(velocity: .slow)
         }
         XCTAssertTrue(button.isHittable, "Missing or unreachable button \(id)")
-        if isScenario { XCTAssertGreaterThanOrEqual(safe.intersection(button.frame).height, 44) }
+        if isScenario { XCTAssertGreaterThanOrEqual(safe.intersection(button.frame).height, minimumTarget) }
         button.tap()
     }
 
@@ -43,18 +49,23 @@ final class HomeUITests: XCTestCase {
     }
 
     @MainActor
-    func testResumeAndBackground() {
-        let app = launch()
+    private func checkWeeklyLayout(in app: XCUIApplication, largeText: Bool = false) {
         let list = app.staticTexts["panel.local.weekly_a.RankedList"]
         let grid = app.staticTexts["panel.local.weekly_b.ComicGrid"]
         XCTAssertTrue(list.waitForExistence(timeout: 5))
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
-        if app.frame.width >= 740 {
+        if app.frame.width >= 744 && !largeText {
             XCTAssertEqual(list.frame.minY, grid.frame.minY, accuracy: 2)
-            XCTAssertLessThan(list.frame.minX, grid.frame.minX)
+            XCTAssertLessThan(list.frame.maxX, grid.frame.minX)
         } else {
             XCTAssertLessThan(list.frame.maxY, grid.frame.minY)
         }
+    }
+
+    @MainActor
+    func testResumeAndBackground() {
+        let app = launch()
+        checkWeeklyLayout(in: app)
         capture("Home", app)
         tap("book.local.read.source_a.42", in: app)
         let position = app.staticTexts["reader.position"]
@@ -70,13 +81,20 @@ final class HomeUITests: XCTestCase {
 
     @MainActor
     func testUnsupportedGridFallsBackToList() {
-        let app = launch()
+        let app = launch(reviewArguments: ["-reviewReduced"])
+        tap("scene-picker", in: app)
+        tap("scenario.empty", in: app)
+        XCTAssertTrue(app.staticTexts["status.local.read.empty"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["status.local.weekly_a.empty"].exists)
+        XCTAssertFalse(app.buttons["book.local.read.source_a.42"].exists)
+        capture("Empty reduced transparency", app)
         tap("scene-picker", in: app)
         tap("scenario.unknown-view", in: app)
         let list = app.staticTexts["panel.local.weekly_b.ComicList"]
         XCTAssertTrue(list.waitForExistence(timeout: 5))
-        let first = app.buttons["book.local.weekly_b.source_b.42"]
-        if !first.isHittable { app.swipeUp() }
+        let last = app.buttons["book.local.weekly_b.source_b.11"]
+        if !last.isHittable || last.frame.maxY > app.buttons["scene-picker"].frame.minY { app.swipeUp() }
+        XCTAssertTrue(last.isHittable)
         capture("Fallback", app)
         tap("book.local.weekly_b.source_b.42", in: app)
         let name = app.staticTexts["destination.title"]
@@ -86,8 +104,13 @@ final class HomeUITests: XCTestCase {
 
     @MainActor
     func testSameIDInBothSources() {
-        let app = launch()
+        let app = launch(reviewArguments: ["-reviewDark"])
+        capture("Home dark", app)
         tap("scene-picker", in: app)
+        XCTAssertTrue(app.buttons["scenario.same-id"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["scenario.home"].isSelected)
+        XCTAssertFalse(app.buttons["scenario.same-id"].isSelected)
+        capture("Scenes dark", app)
         tap("scenario.same-id", in: app)
         for (key, title) in [("a", "远行"), ("b", "山间来信")] {
             tap("book.local.weekly_\(key).source_\(key).42", in: app)
@@ -95,6 +118,7 @@ final class HomeUITests: XCTestCase {
             XCTAssertTrue(name.waitForExistence(timeout: 5))
             XCTAssertEqual(name.label, title)
             XCTAssertEqual(app.staticTexts["detail.source"].label, "漫画源 \(key.uppercased()) · ID 42")
+            capture("Details \(key.uppercased()) dark", app)
             app.navigationBars.buttons.element(boundBy: 0).tap()
         }
     }
@@ -105,13 +129,15 @@ final class HomeUITests: XCTestCase {
         let resume = app.buttons["book.local.read.source_a.42"]
         XCTAssertTrue(resume.waitForExistence(timeout: 5))
         XCTAssertTrue(resume.label.contains("第 38 页"))
-        // The 128 pt cover stacks above the text at accessibility sizes.
+        checkWeeklyLayout(in: app, largeText: true)
+        // The artwork and enlarged text must stack vertically, not shrink to fit a row.
         XCTAssertGreaterThan(resume.frame.height, 240)
         capture("Large type", app)
         tap("scene-picker", in: app)
         tap("scenario.denied", in: app)
         XCTAssertTrue(app.staticTexts["status.local.read.denied"].waitForExistence(timeout: 5))
         XCTAssertFalse(resume.exists)
+        XCTAssertFalse(app.buttons["book.local.weekly_a.source_a.42"].exists)
         capture("Denied", app)
         tap("book.local.weekly_b.source_b.42", in: app)
         let name = app.staticTexts["destination.title"]
