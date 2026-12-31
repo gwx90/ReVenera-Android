@@ -1,5 +1,40 @@
 import SwiftUI
 
+/// Pair the two charts only when adjacent. Moving a card never changes its reading order.
+struct ShelfPanels: View {
+    let panels: [Panel]
+    let layout: ReadingLayout
+    let open: (Panel, Book) -> Void
+
+    private var rows: [[Panel]] {
+        var rows: [[Panel]] = []
+        for panel in panels {
+            if layout.canPair, panel.sourceKey != nil, let last = rows.last,
+               last.count == 1, last[0].sourceKey != nil {
+                rows[rows.count - 1].append(panel)
+            } else {
+                rows.append([panel])
+            }
+        }
+        return rows
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.section) {
+            ForEach(rows, id: \.first?.id) { row in
+                HStack(alignment: .top, spacing: Space.section) {
+                    ForEach(row) { panel in
+                        HomePanel(panel: panel, layout: layout, paired: row.count == 2) { book in
+                            open(panel, book)
+                        }
+                        .frame(width: layout.panelWidth(paired: row.count == 2), alignment: .leading)
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct HomePanel: View {
     let panel: Panel
     let layout: ReadingLayout

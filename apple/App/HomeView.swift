@@ -10,7 +10,13 @@ struct HomeView: View {
             // Keep the scroll viewport clear of the control at every scroll offset and text size.
             VStack(spacing: 0) {
                 ReadingPage { layout in
-                    modules(layout)
+                    ShelfPanels(panels: session.panels, layout: layout) { panel, book in
+                        do {
+                            try session.open(instanceId: panel.id, sourceKey: book.sourceKey, comicId: book.comicId)
+                        } catch {
+                            failed = true
+                        }
+                    }
                 }
                 .id(session.scenarioID)
                 SceneControl(scenario: session.library.scenarios.first { $0.id == session.scenarioID }) {
@@ -41,35 +47,6 @@ struct HomeView: View {
         .alert("当前场景中无法打开此内容", isPresented: $failed) {
             Button("知道了", role: .cancel) {}
         }
-    }
-
-    private func modules(_ layout: ReadingLayout) -> some View {
-        let panels = session.panels
-        // Only pair adjacent charts, leaving the resolved module order intact.
-        let paired = layout.canPair && panels.count >= 2 && panels.suffix(2).allSatisfy { $0.sourceKey != nil }
-        return VStack(alignment: .leading, spacing: Space.section) {
-            ForEach(panels.dropLast(paired ? 2 : 0)) { panel in
-                module(panel, layout, paired: false)
-            }
-            if paired {
-                HStack(alignment: .top, spacing: Space.section) {
-                    ForEach(panels.suffix(2)) { panel in
-                        module(panel, layout, paired: true)
-                    }
-                }
-            }
-        }
-    }
-
-    private func module(_ panel: Panel, _ layout: ReadingLayout, paired: Bool) -> some View {
-        HomePanel(panel: panel, layout: layout, paired: paired) { book in
-            do {
-                try session.open(instanceId: panel.id, sourceKey: book.sourceKey, comicId: book.comicId)
-            } catch {
-                failed = true
-            }
-        }
-        .frame(width: layout.panelWidth(paired: paired), alignment: .leading)
     }
 }
 

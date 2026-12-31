@@ -11,7 +11,13 @@ enum ReadingFont {
 }
 
 struct ReadingColors {
+    #if os(macOS)
+    static let page = Color(nsColor: .windowBackgroundColor)
+    static let surface = Color(nsColor: .controlBackgroundColor)
+    #else
     static let page = Color(uiColor: .systemGroupedBackground)
+    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+    #endif
     let accent, supporting: Color
 
     init(dark: Bool, strong: Bool) {
@@ -49,7 +55,7 @@ extension EnvironmentValues {
     var opaqueControls: Bool { accessibilityReduceTransparency || readingHighContrast }
 }
 
-/// Pass the window's available width to each page, including iPad multiwindow and Split View.
+/// Measure the actual content column, excluding any sidebar or other split view.
 struct ReadingPage<Content: View>: View {
     @Environment(\.dynamicTypeSize) private var type
     @ViewBuilder let content: (ReadingLayout) -> Content
@@ -74,7 +80,7 @@ private struct Paper: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Metric.radius, style: .continuous)
         return content
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+            .background(ReadingColors.surface, in: shape)
             .overlay {
                 if outline {
                     shape.strokeBorder(.primary).allowsHitTesting(false)

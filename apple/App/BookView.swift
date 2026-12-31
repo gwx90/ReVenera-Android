@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// C2 stops at the resolved destination. The offline examples contain no chapter pages.
+/// The offline examples contain no chapter pages.
 struct BookView: View {
     let destination: HomeSession.Destination
     @Environment(\.readingColors) private var colors
@@ -18,7 +18,9 @@ struct BookView: View {
             .frame(maxWidth: .infinity)
         }
         .navigationTitle(destination.command.action == "resume" ? "续读位置" : "作品详情")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 
     private var details: some View {
