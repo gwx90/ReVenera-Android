@@ -73,6 +73,7 @@ internal static class Review
 
 internal sealed partial class ReaderWindow
 {
+    private ScrollViewer? reviewViewport;
     private async Task Capture(string name)
     {
         await Task.Delay(700);
@@ -148,14 +149,8 @@ internal sealed partial class ReaderWindow
         Require(ReferenceEquals(FocusManager.GetFocusedElement(nav.XamlRoot), controls["book.远行.pdf"]), "Focus returned to the selected title");
     }
 
-    private async Task Finish(string message)
+    private void Finish(string message)
     {
-        // Release the XAML tree while the dispatcher is still running. PDF image
-        // decoding, composition and transient controls all use that dispatcher.
-        change.Cancel();
-        page.Children.Clear();
-        Content = null;
-        await Task.Delay(500);
         Close();
         Directory.Delete(Review.Temp, true);
         Review.Log(message);
@@ -172,7 +167,7 @@ internal sealed partial class ReaderWindow
         nav.IsPaneOpen = false;
         Require(controls.ContainsKey("book.远行.pdf"), "High contrast preserves book controls");
         await Capture("Contrast");
-        await Finish("PASS high contrast");
+        Finish("PASS high contrast");
     }
 
     private async void RunReview()
@@ -188,6 +183,10 @@ internal sealed partial class ReaderWindow
             AppWindow.Resize(new(1120, 860));
             await Capture("Empty");
             Require(library.Books.Length == 0, "No sample titles");
+            var invalid = Path.Combine(Review.Temp, "损坏.pdf");
+            File.WriteAllText(invalid, "invalid");
+            try { await Import(invalid); throw new InvalidOperationException("Accepted invalid PDF"); }
+            catch (InvalidDataException) { Require(library.Books.Length == 0, "Damaged PDF rejected"); }
             var a = Review.Comic("远行", false);
             var b = Review.Comic("雾港旧事", true);
             await Import(a);
@@ -196,6 +195,11 @@ internal sealed partial class ReaderWindow
             await Invoke(controls["next"]);
             await Capture("Page");
             Require(library.State.Pages["远行.pdf"] == 1, "Page two saved");
+            await Invoke(controls["zoom"]);
+            Require(reviewViewport?.ZoomFactor > 1, "Zoomed in");
+            await Invoke(controls["fit"]);
+            Require(reviewViewport?.ZoomFactor == 1, "Fit page restored");
+            reviewViewport = null;
             Back();
             await Invoke(controls["star"]);
             Require(library.Favorites.Single() == "远行.pdf", "Favorite");
@@ -245,7 +249,7 @@ internal sealed partial class ReaderWindow
                     File.Copy(library.FileFor(book), Path.Combine(snapshot, "Books", book), true);
                 File.Copy(Path.Combine(Review.Temp, "Library.json"), Path.Combine(snapshot, "Library.json"), true);
             }
-            await Finish("PASS Windows");
+            Finish("PASS Windows");
         }
         catch (Exception e) { Review.Fail(e); }
     }

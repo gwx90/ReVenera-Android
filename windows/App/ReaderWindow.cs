@@ -120,6 +120,7 @@ internal sealed partial class ReaderWindow : Window
         Closed += (_, _) =>
         {
             change.Cancel();
+            PdfSource.Close();
             var p = AppWindow.Position;
             var size = AppWindow.Size;
             if (size.Width > 0 && size.Height > 0 && !library.ReadOnly)

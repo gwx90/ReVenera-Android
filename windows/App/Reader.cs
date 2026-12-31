@@ -2,40 +2,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Data.Pdf;
-using Windows.Storage.Streams;
 
 namespace ReVenera;
-
-internal static class PdfSource
-{
-    internal static async Task<bool> Valid(string path)
-    {
-        using var file = await FileRandomAccessStream.OpenAsync(path, Windows.Storage.FileAccessMode.Read);
-        var pdf = await PdfDocument.LoadFromStreamAsync(file);
-        return pdf.PageCount > 0;
-    }
-
-    internal static async Task<(BitmapImage Image, uint Page, uint Total)> Render(
-        string path, uint requested, uint width, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        using var file = await FileRandomAccessStream.OpenAsync(path, Windows.Storage.FileAccessMode.Read);
-        var pdf = await PdfDocument.LoadFromStreamAsync(file).AsTask(token);
-        if (pdf.PageCount == 0) throw new InvalidDataException();
-        var index = Math.Min(requested, pdf.PageCount - 1);
-        using var sheet = pdf.GetPage(index);
-        using var stream = new InMemoryRandomAccessStream();
-        var ratio = sheet.Size.Width / Math.Max(1, sheet.Size.Height);
-        var limit = (uint)Math.Clamp(4096 * ratio, 1, 4096);
-        var options = new PdfPageRenderOptions { DestinationWidth = Math.Min(width, limit) };
-        await sheet.RenderToStreamAsync(stream, options).AsTask(token);
-        stream.Seek(0);
-        var image = new BitmapImage();
-        await image.SetSourceAsync(stream).AsTask(token);
-        return (image, index, pdf.PageCount);
-    }
-}
 
 internal sealed partial class ReaderWindow
 {
@@ -53,6 +21,9 @@ internal sealed partial class ReaderWindow
             Content = canvas, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
+#if DEBUG
+        if (Review.Enabled) reviewViewport = viewport;
+#endif
         // ScrollViewer measures its child unconstrained. Fit a complete page at 1x
         // before applying the user's independent zoom and pan.
         void Resize()
@@ -64,7 +35,7 @@ internal sealed partial class ReaderWindow
         {
             canvas.Width = Math.Max(1, viewport.ActualWidth);
             canvas.Height = Math.Max(1, viewport.ActualHeight);
-            if (image.Source is not BitmapImage bitmap || bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0) return;
+            if (image.Source is not WriteableBitmap bitmap || bitmap.PixelWidth == 0 || bitmap.PixelHeight == 0) return;
             double scale = Math.Min(canvas.Width / bitmap.PixelWidth, canvas.Height / bitmap.PixelHeight);
             image.Width = bitmap.PixelWidth * scale;
             image.Height = bitmap.PixelHeight * scale;

@@ -45,8 +45,8 @@ try {
     Start-Sleep -Seconds 5
     $reader.Refresh()
     if ($reader.HasExited -or $reader.MainWindowHandle -eq 0) { throw "No installed reader window" }
-    $loaded = $reader.Modules | Where-Object ModuleName -in @('revenera_windows.dll', 'coreclr.dll', 'Microsoft.UI.Xaml.dll')
-    if ($loaded.Count -ne 3) { throw "Missing installed runtime or layout engine" }
+    $loaded = $reader.Modules | Where-Object ModuleName -in @('revenera_windows.dll', 'coreclr.dll', 'Microsoft.UI.Xaml.dll', 'pdfium.dll')
+    if ($loaded.Count -ne 4) { throw "Missing installed runtime or layout engine" }
     foreach ($module in $loaded) {
         if (!$module.FileName.StartsWith($install, [StringComparison]::OrdinalIgnoreCase)) {
             throw "Unexpected global dependency $($module.ModuleName)"

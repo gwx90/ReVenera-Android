@@ -30,10 +30,25 @@ python -B ../apple/prepare_samples.py
 dotnet run --project Checks -c Release -- ../apple/build/HomeSamples out/Review/results.json
 python -B ../protocol/home/v1/acceptance.py --check out/Review/results.json
 
+# Non-V8 PDFium with its bundled third-party notices. Only extract the
+# pinned native runtime and license files for the selected architecture.
+$expected = @{
+    'win-x64' = '10b05c6add7e0cdc5d675321b794215356c3ec48bff410c673d62a83538b798b'
+    'win-arm64' = '37347f9f655fcf70ffcd2c90c1c09a929d6749c46fb6d371363f1aa82eca0a42'
+}
+$archive = "out\pdfium-$rid-8244.tgz"
+if (!(Test-Path $archive)) {
+    Invoke-WebRequest "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8244/pdfium-$rid.tgz" -OutFile $archive
+}
+if ((Get-FileHash $archive).Hash -ne $expected[$rid]) { throw 'Unexpected PDFium archive' }
+New-Item -ItemType Directory -Force out\PDFium | Out-Null
+tar.exe -xzf $archive -C out\PDFium bin/pdfium.dll LICENSE VERSION licenses
+
 function Publish-Reader([string]$Configuration) {
     $target = "out\$Configuration"
     dotnet publish App/ReVenera.csproj -c $Configuration -r $rid -p:Platform=$Platform --self-contained true -o $target
-    foreach ($file in "ReVenera.exe", "ReVenera.pri", "App.xbf", "revenera_windows.dll", "coreclr.dll", "Microsoft.ui.xaml.dll") {
+    foreach ($file in "ReVenera.exe", "ReVenera.pri", "App.xbf", "revenera_windows.dll", "pdfium.dll",
+                          "PDFium\LICENSE", "PDFium\licenses\pdfium.txt", "coreclr.dll", "Microsoft.ui.xaml.dll") {
         if (!(Test-Path "$target\$file")) { throw "Missing $file" }
     }
 }
