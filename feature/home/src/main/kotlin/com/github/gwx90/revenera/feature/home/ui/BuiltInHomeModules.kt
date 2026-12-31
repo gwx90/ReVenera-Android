@@ -83,12 +83,19 @@ internal object ShortcutsModule : HomeModule {
 
     @Composable
     override fun Content(host: HomeModuleHost, modifier: Modifier) {
+        Strip(host, modifier, null)
+    }
+
+    @Composable
+    fun Strip(host: HomeModuleHost, modifier: Modifier, module: PackageHomeModule?) {
         val state = host.state
         LibraryStrip(
             counts = remember(state.historyCount, state.localCount, state.followUnreadCount, state.imageFavoriteCount) {
                 listOf(state.historyCount, state.localCount, state.followUnreadCount, state.imageFavoriteCount)
             },
-            onClick = { host.dispatch(HomeAction.Shortcut(it)) },
+            onClick = if (module == null || "open-shortcut" in module.provider.actions) {
+                { host.dispatch(HomeAction.Shortcut(it, module)) }
+            } else null,
             modifier = modifier,
         )
     }
@@ -104,21 +111,32 @@ internal object ContinueReadingModule : HomeModule {
 
     @Composable
     override fun Content(host: HomeModuleHost, modifier: Modifier) {
+        Card(host, modifier, null)
+    }
+
+    @Composable
+    fun Card(host: HomeModuleHost, modifier: Modifier, module: PackageHomeModule?) {
         val state = host.state
         val record = state.lastRead
         if (record == null) {
-            if (host.editing) Text(
+            if (host.editing || module != null) Text(
                 "阅读后，会在这里显示最近读过的漫画。",
                 modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
             )
             return
         }
+        val details = module == null || "open-details" in module.provider.actions
+        val resume = module == null || "resume" in module.provider.actions
         val books = state.recent.map { item ->
-            val coverKey = sharedCoverKey("home.resume", item.sourceKey, item.comicId)
+            val coverKey = sharedCoverKey(module?.origin ?: "home.resume", item.sourceKey, item.comicId)
             RecentReadingBook(
                 title = item.title,
                 position = "第${item.ep}话 · ${item.page}/${item.maxPage ?: "?"}",
-                onOpen = { host.dispatch(HomeAction.OpenRecent(item.sourceKey to item.comicId)) },
+                onOpen = {
+                    val key = item.sourceKey to item.comicId
+                    if (details) host.dispatch(HomeAction.OpenRecent(key, module))
+                    else if (resume) host.dispatch(HomeAction.Resume(key, module))
+                },
                 cover = {
                     key(coverKey) {
                         ComicCover(
@@ -135,7 +153,12 @@ internal object ContinueReadingModule : HomeModule {
             position = main.position,
             progress = record.maxPage?.takeIf { it > 0 }?.let { record.page.toFloat() / it },
             onOpen = main.onOpen,
-            onResume = { host.dispatch(HomeAction.Resume(record.sourceKey to record.comicId)) },
+            onResume = if (resume) ({ host.dispatch(HomeAction.Resume(record.sourceKey to record.comicId, module)) }) else null,
+            openLabel = when {
+                details -> "打开详情"
+                resume -> "继续阅读"
+                else -> null
+            },
             recent = books.drop(1),
             cover = main.cover,
             modifier = modifier,

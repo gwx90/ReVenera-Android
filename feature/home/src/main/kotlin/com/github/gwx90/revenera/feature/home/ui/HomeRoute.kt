@@ -88,6 +88,7 @@ fun HomeRoute(
     val host = object : HomeModuleHost {
         override val state get() = uiState
         override val editing = editing
+        override val packages = viewModel.packages
 
         override fun dispatch(action: HomeAction) {
             if (editor.state.value.draft != null) return
@@ -98,24 +99,35 @@ fun HomeRoute(
                 HomeAction.ChooseSources -> menu.open()
                 is HomeAction.Filter -> viewModel.selectDaily(action.value)
                 is HomeAction.Settled -> viewModel.selectPoster(action.batch, action.key)
-                is HomeAction.Shortcut -> when (action.entry) {
-                    LibraryEntry.HISTORY -> onOpenHistory()
-                    LibraryEntry.LOCAL -> onOpenLibrary?.invoke()
-                    LibraryEntry.FOLLOW -> onOpenFollow?.invoke()
-                    LibraryEntry.IMAGES -> onOpenImageFavorites?.invoke()
+                is HomeAction.Shortcut -> {
+                    if (action.module != null && !packages.permits(action.module, "data.shortcut-counts", "open-shortcut")) return
+                    when (action.entry) {
+                        LibraryEntry.HISTORY -> onOpenHistory()
+                        LibraryEntry.LOCAL -> onOpenLibrary?.invoke()
+                        LibraryEntry.FOLLOW -> onOpenFollow?.invoke()
+                        LibraryEntry.IMAGES -> onOpenImageFavorites?.invoke()
+                    }
+                }
+                is HomeAction.OpenRanked -> {
+                    val book = packages.book(action.module, action.feed, action.key) ?: return
+                    onOpenComic(book.sourceKey, book.id, book.title, book.cover,
+                        sharedCoverKey(action.module.origin, book.sourceKey, book.id))
                 }
                 is HomeAction.OpenDaily -> {
+                    if (action.module != null && !packages.permits(action.module, "data.daily-recommendations", "open-details")) return
                     if (current.dailyBatch != action.batch) return
                     val (source, id) = action.key
                     val book = current.daily.find { it.sourceKey == source && it.id == id } ?: return
-                    onOpenComic(source, id, book.title, book.cover, sharedCoverKey("home.daily", source, id))
+                    onOpenComic(source, id, book.title, book.cover, sharedCoverKey(action.module?.origin ?: "home.daily", source, id))
                 }
                 is HomeAction.OpenRecent -> {
+                    if (action.module != null && !packages.permits(action.module, "data.recent-reading", "open-details")) return
                     val (source, id) = action.key
                     val book = current.recent.find { it.sourceKey == source && it.comicId == id } ?: return
-                    onOpenComic(source, id, book.title, book.cover, sharedCoverKey("home.resume", source, id))
+                    onOpenComic(source, id, book.title, book.cover, sharedCoverKey(action.module?.origin ?: "home.resume", source, id))
                 }
                 is HomeAction.Resume -> {
+                    if (action.module != null && !packages.permits(action.module, "data.recent-reading", "resume")) return
                     val (source, id) = action.key
                     val book = current.recent.find { it.sourceKey == source && it.comicId == id } ?: return
                     onResumeComic(source, id, book.ep, book.page, book.chapterGroup)

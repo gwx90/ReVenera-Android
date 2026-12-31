@@ -62,9 +62,10 @@ fun ContinueReadingBook(
     position: String,
     progress: Float?,
     onOpen: () -> Unit,
-    onResume: () -> Unit,
+    onResume: (() -> Unit)?,
     modifier: Modifier = Modifier,
     recent: List<RecentReadingBook> = emptyList(),
+    openLabel: String? = "打开详情",
     cover: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -86,7 +87,8 @@ fun ContinueReadingBook(
     ) {
         Row(Modifier.fillMaxWidth().then(segment).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).shortcutPress(book).clickable(null, ripple(), role = Role.Button, onClickLabel = "打开详情") {
+                Modifier.weight(1f).shortcutPress(book).clickable(null, ripple(), enabled = openLabel != null,
+                    role = Role.Button, onClickLabel = openLabel) {
                     haptics.tap()
                     onOpen()
                 }.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
@@ -115,14 +117,14 @@ fun ContinueReadingBook(
                     }
                 }
             }
-            ResumeButton(Modifier.size(if (width < 52.dp) 48.dp else 56.dp)) { haptics.tap(); onResume() }
+            if (onResume != null) ResumeButton(Modifier.size(if (width < 52.dp) 48.dp else 56.dp)) { haptics.tap(); onResume() }
         }
         if (recent.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 recent.take(2).forEach { item ->
                     Row(
                         Modifier.weight(1f).fillMaxHeight().then(segment)
-                            .clickable(null, ripple(), role = Role.Button, onClickLabel = "打开详情") {
+                            .clickable(null, ripple(), enabled = openLabel != null, role = Role.Button, onClickLabel = openLabel) {
                                 haptics.tap()
                                 item.onOpen()
                             }.padding(10.dp),

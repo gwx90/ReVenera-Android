@@ -14,6 +14,7 @@ import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.ThemeColorKey
 import com.github.gwx90.revenera.core.storage.*
 import com.github.gwx90.revenera.feature.details.data.exploreEntries
+import com.github.gwx90.revenera.feature.details.data.rankingSpec
 import com.github.gwx90.revenera.feature.home.ui.HomeModuleSettings
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -92,7 +93,9 @@ internal class SettingsViewModel @Inject constructor(
     val packageSources = flow {
         val manager = sources.get()
         manager.initialize()
-        emitAll(manager.sourceNames)
+        emitAll(manager.installedScripts.map {
+            manager.all().filter { it.rankingSpec() != null }.associate { it.key to it.name }
+        })
     }.combine(implicit.disabledComicSources) { names, disabled ->
         names - disabled
     }.flowOn(Dispatchers.IO).catch { emit(emptyMap()) }

@@ -105,6 +105,7 @@ class HomeViewModel @Inject internal constructor(
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
     internal val layout = HomeLayoutEditor(catalog, implicit, viewModelScope)
+    internal val packages = HomePackageRuntime(manager, implicit, catalog.packages, layout.state, viewModelScope)
     internal val sourceMenu = HomeSourceSelection(manager, implicit, viewModelScope) { checkDaily(settledDisabled = it) }
 
     private val requiredData = layout.state

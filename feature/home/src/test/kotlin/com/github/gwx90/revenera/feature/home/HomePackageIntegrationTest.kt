@@ -3,6 +3,7 @@ package com.github.gwx90.revenera.feature.home
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.github.gwx90.revenera.core.datastore.HomeInstanceConfig
 import com.github.gwx90.revenera.core.datastore.HomePackageStore
 import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
@@ -50,6 +51,34 @@ class HomePackageIntegrationTest {
     private suspend fun begin() {
         withTimeout(5000) { editor.state.first { it.saved != null } }
         editor.begin()
+    }
+
+    @Test fun onlyVisibleGrantedInstancesSubscribeAndDiscardingRemovalKeepsTheirChoices() = runBlocking {
+        val sample = File(checkNotNull(System.getProperty("home.package.samples")), "continue-reading-1.0.0.rvp")
+        val id = "demo.home"
+        val copy = HomeLayoutConfig.newCopySlot(2)
+        packages.install(sample.inputStream().use { packages.review(it) }, true)
+        val initial = HomeLayoutConfig.DEFAULT_B
+        val placement = initial.copy(orderedIds = defaults + id + copy, hiddenIds = defaults.toSet(),
+            copies = mapOf(copy to id), isCustomized = true)
+        store.saveHomeLayout(initial, placement)
+        suspend fun data() = catalog.registries.first().requiredData(store.homeLayout.first())
+        assertTrue(data().isEmpty())
+        val config = HomeInstanceConfig("$id.recent", "$id.card", granted = true)
+        packages.configureInstance(current(), placement.instanceId(copy), config)
+        assertEquals(setOf(HomeData.RECENT), data())
+        settings.setEnabled(copy, false)
+        assertTrue(data().isEmpty())
+        settings.setEnabled(copy, true)
+        assertEquals(setOf(HomeData.RECENT), data())
+        withTimeout(5000) { editor.state.first { state ->
+            state.saved == placement && state.registry.requiredData(placement) == setOf(HomeData.RECENT)
+        } }
+        editor.begin()
+        editor.edit { it.remove(copy) }
+        editor.discard()
+        assertEquals(config, current().configuration(placement.instanceId(copy)))
+        assertFalse(current().configuration(placement.instanceId(id)).granted)
     }
 
     @Test fun aFullLayoutCanStillHideReorderOrRemoveCopiesWithoutOverflow() = runBlocking {

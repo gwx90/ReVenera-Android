@@ -25,11 +25,13 @@ internal data class HomeLayoutState(
 ) {
     val readFailed get() = saved == null && message != null
     val navigationBlocked get() = phase == EditPhase.SAVING
+    // Recheck the current immutable state on every action without resolving the whole layout for every card.
+    val visiblePackages by lazy { registry.visiblePackages(saved) }
 }
 
 /** Owned by HomeViewModel. Store emissions update the preview baseline only on explicit user action. */
 internal class HomeLayoutEditor(
-    catalog: HomeModuleCatalog,
+    private val catalog: HomeModuleCatalog,
     private val store: ImplicitDataStore,
     private val scope: CoroutineScope,
 ) {
@@ -84,7 +86,7 @@ internal class HomeLayoutEditor(
 
     fun discard() = current.update { if (it.navigationBlocked) it else HomeLayoutState(it.registry, saved = it.saved) }
 
-    fun dismissMessage() = current.update { if (it.phase == EditPhase.EDITING) it.copy(message = null) else it }
+    fun dismissMessage() = current.update { if (it.saved != null) it.copy(message = null) else it }
 
     /** After a CAS conflict the user chooses between reloading and explicitly reapplying this draft. */
     fun resolveConflict(keepDraft: Boolean) = current.update { old ->
@@ -121,7 +123,16 @@ internal class HomeLayoutEditor(
                     return@launch
                 }
                 ensureActive()
-                current.update { HomeLayoutState(it.registry, saved = next) }
+                // Do not revoke grants for a preview, a cancelled edit or a failed layout write.
+                val warning = try {
+                    catalog.removeInstances(expected, next)
+                    null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "首页已保存，移除的实例配置未能清除，请在模块设置中停用该包以撤销授权"
+                }
+                current.update { HomeLayoutState(it.registry, saved = next, message = warning) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

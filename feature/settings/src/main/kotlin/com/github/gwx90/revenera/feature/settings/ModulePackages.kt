@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.gwx90.revenera.core.datastore.HomePackageReview
 import com.github.gwx90.revenera.core.datastore.HomeProvider
 import com.github.gwx90.revenera.core.datastore.InstalledHomePackage
+import com.github.gwx90.revenera.feature.home.ui.homeCapabilityLabel
 
 @Composable
 internal fun ModulePackages(vm: SettingsViewModel) {
@@ -59,7 +60,7 @@ internal fun ModulePackages(vm: SettingsViewModel) {
             }
         }
     }
-    Text("安装后可在上方开启显示，或在「自定义首页」中添加多份。当前版本显示模块信息，暂不加载内容。",
+    Text("安装后可在上方开启显示，或在「自定义首页」中添加多份。这里显示默认实例的授权。首页每一份都可点「配置」单独选择内容、显示方式和授权。",
         Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -144,9 +145,9 @@ private fun PackageDialog(
                     Text("首次安装请从可信渠道核对完整指纹。签名不能证明发布者的真实身份。")
                     ToggleRow("我已核对发布者指纹", trusted) { trusted = it }
                 } else Text("签名与本机记录一致")
-                Text("必需能力 · " + manifest.requiredCapabilities.joinToString("、", transform = ::capabilityLabel))
+                Text("必需能力 · " + manifest.requiredCapabilities.joinToString("、", transform = ::homeCapabilityLabel))
                 if (manifest.optionalCapabilities.isNotEmpty()) {
-                    Text("可选能力 · " + manifest.optionalCapabilities.joinToString("、", transform = ::capabilityLabel))
+                    Text("可选能力 · " + manifest.optionalCapabilities.joinToString("、", transform = ::homeCapabilityLabel))
                 }
                 if (enabled) {
                     Text("数据授权", style = MaterialTheme.typography.titleSmall)
@@ -197,7 +198,7 @@ private fun SourcePermissionDialog(vm: SettingsViewModel, cancel: () -> Unit, ch
                 val names = sources
                 when {
                     names == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    names.isEmpty() -> Text("暂无可用漫画源，请先安装并启用漫画源。", Modifier.padding(12.dp))
+                    names.isEmpty() -> Text("请先安装并启用支持排行的漫画源。", Modifier.padding(12.dp))
                     else -> names.entries.forEachIndexed { index, (key, name) ->
                         OptionRow(name, key, index, names.size) { choose(key) }
                     }
@@ -214,19 +215,6 @@ private fun permissionLabel(provider: HomeProvider) = when (provider.permission)
     "recommendations.read" -> "读取每日推荐"
     "ranking.query" -> "查询漫画源排行"
     else -> provider.permission
-}
-
-private fun capabilityLabel(name: String) = when (name) {
-    "data.recent-reading" -> "最近阅读"
-    "data.shortcut-counts" -> "快捷计数"
-    "data.daily-recommendations" -> "每日推荐"
-    "data.source-ranking" -> "漫画源排行"
-    "view.continue-reading" -> "续读卡片"
-    "view.action-group" -> "快捷入口"
-    "view.comic-carousel" -> "轮播"
-    "view.ranked-list" -> "排行列表"
-    "view.comic-grid" -> "漫画网格"
-    else -> "$name（暂不支持）"
 }
 
 private fun actionLabel(name: String) = when (name) {

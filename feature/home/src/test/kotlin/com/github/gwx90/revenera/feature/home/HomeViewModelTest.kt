@@ -1173,6 +1173,113 @@ class HomeViewModelTest {
         }
     }
 
+    private suspend fun showOnlyPackage(file: String) {
+        val sample = javaClass.getResourceAsStream("/$file.rvp")
+            ?: File(checkNotNull(System.getProperty("home.package.samples")), "$file.rvp").inputStream()
+        val review = sample.use { environment.packages.review(it) }
+        environment.packages.install(review, true)
+        val initial = HomeLayoutConfig.DEFAULT_B
+        environment.implicit.saveHomeLayout(initial, initial.copy(
+            orderedIds = initial.orderedIds + review.manifest.pluginId,
+            hiddenIds = initial.orderedIds.toSet(), isCustomized = true))
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h960dp-mdpi")
+    fun routeSignedRankingUsesTheChosenSourceAndGridAndRevokesAccess() {
+        runBlocking {
+            environment.manager.install("""
+                class Rank extends ComicSource {
+                    key = 'feed'; name = 'Rank'; version = '1.0.0';
+                    categoryComics = {ranking: {options:['hot:3-近三天'], load(period, page) {
+                        return {comics:[{id:'42', title:period + '榜首'}], maxPage:1};
+                    }}};
+                }
+            """.trimIndent(), "feed.js")
+            showOnlyPackage("weekly-ranking-1.2.0")
+        }
+        val clicks = mutableListOf<String>()
+        val allow = "允许这一份查询所选源的排行"
+        withDashboard(navigate = { clicks += it }, awaitContent = false) { root ->
+            awaitUntil { root.frame(); root.shows("v1.2.0 · 未授权") && viewModel.packages.sources.value.isNotEmpty() }
+            root.click("配置community.weekly")
+            with(root.popup()) {
+                click("漫画网格")
+                click("Rank · feed")
+                click("近三天")
+                click(allow)
+                click("保存")
+            }
+            awaitUntil { root.frame(); root.shows("hot:3榜首") }
+            assertTrue(root.shows("Rank · 近三天"))
+            root.click("hot:3榜首")
+            val id = HomeLayoutConfig.defaultInstanceId("community.weekly")
+            assertEquals(listOf("open/feed/42/" + sharedCoverKey("home.$id", "feed", "42")), clicks)
+            root.click("配置community.weekly")
+            with(root.popup()) { click(allow); click("保存") }
+            awaitUntil { root.frame(); root.shows("v1.2.0 · 未授权") && viewModel.packages.rankings.value.isEmpty() }
+            assertFalse(root.shows("hot:3榜首"))
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h960dp-mdpi")
+    fun routeSignedProviderChangeNeedsFreshConsentAndShowsOnlyItsData() {
+        // test-dashboard.rvp is signed by sign.py with an ephemeral test key. It declares two providers.
+        installDailyFeed()
+        runBlocking {
+            showOnlyPackage("test-dashboard")
+            environment.history.recordVisit(HistoryRecord("one", "历史样书", "", 1, "demo"))
+        }
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }, awaitContent = false) { root ->
+            val config = "配置test.dashboard"
+            awaitUntil { root.frame(); root.shows(config) }
+            root.click(config)
+            with(root.popup()) { click("允许这一份读取快捷入口计数"); click("保存") }
+            awaitUntil { root.frame(); root.shows("历史") && viewModel.state.value.historyCount == 1 }
+            root.click("历史")
+            assertTrue(viewModel.state.value.daily.isEmpty())
+            root.click(config)
+            with(root.popup()) {
+                click("每日推荐 · test.dashboard.daily")
+                assertTrue(shows("轮播"))
+                assertFalse(shows("快捷入口"))
+                click("保存")
+            }
+            awaitUntil { root.frame(); root.shows("v1.0.0 · 未授权") && viewModel.state.value.historyCount == 0 }
+            assertFalse(root.shows("历史"))
+            root.click(config)
+            with(root.popup()) { click("允许这一份读取每日推荐"); click("保存") }
+            awaitUntil { root.frame(); viewModel.state.value.daily.firstOrNull()?.let { root.shows(it.title) } == true }
+            val book = viewModel.state.value.daily.first()
+            root.click(book.title)
+            val id = HomeLayoutConfig.defaultInstanceId("test.dashboard")
+            val key = sharedCoverKey("home.$id", book.sourceKey, book.id)
+            assertEquals(listOf("history", "open/feed/${book.id}/$key"), clicks)
+        }
+    }
+
+    @Test
+    @Config(application = HomeCoverApp::class, qualifiers = "w420dp-h960dp-mdpi")
+    fun routeSignedReadingRequestsOnlyResumeAtTheActualPosition() {
+        runBlocking {
+            showOnlyPackage("continue-reading-1.0.0")
+            environment.history.recordVisit(HistoryRecord("one", "模块续读", "", 1, "demo",
+                ep = 3, page = 7, chapterGroup = 2, maxPage = 20))
+        }
+        val clicks = mutableListOf<String>()
+        withDashboard(navigate = { clicks += it }, awaitContent = false) { root ->
+            awaitUntil { root.frame(); root.shows("配置demo.home") }
+            assertTrue(viewModel.state.value.recent.isEmpty())
+            root.click("配置demo.home")
+            with(root.popup()) { click("允许这一份读取最近阅读"); click("保存") }
+            awaitUntil { root.frame(); root.shows("模块续读") }
+            root.click("模块续读")
+            assertEquals(listOf("resume/demo/one/3/7/2"), clicks)
+        }
+    }
+
     @Test
     @Config(qualifiers = "w420dp-h960dp-mdpi")
     fun routeSignedCopiesCanBeHiddenRemovedAndRestoredWithNoSources() {

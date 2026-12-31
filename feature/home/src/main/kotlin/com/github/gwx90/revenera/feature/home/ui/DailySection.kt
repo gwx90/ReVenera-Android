@@ -101,10 +101,11 @@ internal fun DailySection(
 }
 
 @Composable
-private fun DailyCarousel(
+internal fun DailyCarousel(
     books: List<Comic>, sources: Map<String, String>, batch: Int, selected: Pair<String, String>?,
     tagLabel: (String, String) -> String,
     loading: Boolean, editing: Boolean,
+    origin: String = "home.daily", canOpen: Boolean = true,
     onSettled: (Int, Pair<String, String>) -> Unit, open: (Comic, String) -> Unit,
 ) {
     // Reserve the same space on a cache miss. Longer text may grow beyond the minimum.
@@ -164,9 +165,9 @@ private fun DailyCarousel(
             val i = index(slot)
             val book = books[i]
             val active = slot == pager.currentPage
-            val coverKey = if (active) sharedCoverKey("home.daily", book.sourceKey, book.id) else ""
+            val coverKey = if (active) sharedCoverKey(origin, book.sourceKey, book.id) else ""
             FeaturedBook(book, sourceDisplayName(book.sourceKey, sources), coverKey, height, i, count,
-                tagLabel = { tagLabel(book.sourceKey, it) }) {
+                canOpen, tagLabel = { tagLabel(book.sourceKey, it) }) {
                 if (active && !pager.isScrollInProgress) {
                     haptics.tap()
                     if (ids[i] != currentKey) settled(batch, ids[i])
@@ -212,6 +213,7 @@ private fun DailyHeader(
 @Composable
 private fun FeaturedBook(
     book: Comic, source: String, sharedKey: String, height: Dp, page: Int, count: Int,
+    canOpen: Boolean,
     tagLabel: (String) -> String, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -226,7 +228,7 @@ private fun FeaturedBook(
     )
     Row(
         Modifier.fillMaxWidth().heightIn(min = height)
-            .clickable(role = Role.Button, onClickLabel = "打开详情", onClick = onClick)
+            .clickable(enabled = canOpen, role = Role.Button, onClickLabel = "打开详情", onClick = onClick)
             .semantics {
                 contentDescription = book.title
                 stateDescription = byline

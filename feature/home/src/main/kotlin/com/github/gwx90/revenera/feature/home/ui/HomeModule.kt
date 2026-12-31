@@ -32,15 +32,17 @@ internal interface HomeModule {
 internal interface HomeModuleHost {
     val state: HomeUiState
     val editing: Boolean
+    val packages: HomePackageRuntime
     fun dispatch(action: HomeAction)
 }
 
 /** Keys are (sourceKey, comicId). The host resolves the current book and owns navigation. */
 internal sealed interface HomeAction {
-    data class OpenDaily(val batch: Int, val key: Pair<String, String>) : HomeAction
-    data class OpenRecent(val key: Pair<String, String>) : HomeAction
-    data class Resume(val key: Pair<String, String>) : HomeAction
-    data class Shortcut(val entry: LibraryEntry) : HomeAction
+    data class OpenDaily(val batch: Int, val key: Pair<String, String>, val module: PackageHomeModule? = null) : HomeAction
+    data class OpenRecent(val key: Pair<String, String>, val module: PackageHomeModule? = null) : HomeAction
+    data class Resume(val key: Pair<String, String>, val module: PackageHomeModule? = null) : HomeAction
+    data class Shortcut(val entry: LibraryEntry, val module: PackageHomeModule? = null) : HomeAction
+    data class OpenRanked(val module: PackageHomeModule, val feed: RankingFeed, val key: Pair<String, String>) : HomeAction
     data class Filter(val value: DailySelection) : HomeAction
     data class Settled(val batch: Int, val key: Pair<String, String>) : HomeAction
     data object Refresh : HomeAction
@@ -124,9 +126,18 @@ internal class HomeModuleRegistry(
         return resolver.resolve(instances, layout).mapIds(bindings::getValue).bind(saved, packages.keys)
     }
 
-    // Content can be empty before the first emission. Only the persisted layout owns subscriptions.
-    fun requiredData(saved: HomeLayoutConfig): Set<HomeData> {
-        val visible = resolveInstances(saved).visibleIds.toSet()
-        return registered.filter { it.descriptor.id in visible }.flatMapTo(mutableSetOf()) { it.descriptor.data }
+    private fun visibleModules(saved: HomeLayoutConfig): List<HomeModule> {
+        val draft = resolveInstances(saved)
+        val modules = modulesFor(draft)
+        return draft.visibleIds.map(modules::getValue)
     }
+
+    fun visiblePackages(saved: HomeLayoutConfig?): Map<String, PackageHomeModule> {
+        if (packages.isEmpty() || saved == null || !saved.isCustomized) return emptyMap()
+        return visibleModules(saved).filterIsInstance<PackageHomeModule>().associateBy { it.slot }
+    }
+
+    // Content can be empty before the first emission. Only the persisted layout owns subscriptions.
+    fun requiredData(saved: HomeLayoutConfig): Set<HomeData> =
+        visibleModules(saved).flatMapTo(mutableSetOf()) { it.descriptor.data }
 }

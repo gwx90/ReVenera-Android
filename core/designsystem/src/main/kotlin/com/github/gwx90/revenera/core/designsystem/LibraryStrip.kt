@@ -70,7 +70,7 @@ enum class LibraryEntry(internal val title: String, glyph: String) {
 
 /** Counts follow LibraryEntry order. Keep the label and badge inside the same touch target. */
 @Composable
-fun LibraryStrip(counts: List<Int>, onClick: (LibraryEntry) -> Unit, modifier: Modifier = Modifier) {
+fun LibraryStrip(counts: List<Int>, onClick: ((LibraryEntry) -> Unit)?, modifier: Modifier = Modifier) {
     require(counts.size == LibraryEntry.entries.size)
     val minCell = with(LocalDensity.current) { maxOf(74.dp, 14.sp.toDp() * 5) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -92,7 +92,7 @@ fun LibraryStrip(counts: List<Int>, onClick: (LibraryEntry) -> Unit, modifier: M
 }
 
 @Composable
-private fun LibraryButton(entry: LibraryEntry, count: Int, onClick: (LibraryEntry) -> Unit, modifier: Modifier) {
+private fun LibraryButton(entry: LibraryEntry, count: Int, onClick: ((LibraryEntry) -> Unit)?, modifier: Modifier) {
     val updated = entry == LibraryEntry.FOLLOW && count > 0
     val colors = MaterialTheme.colorScheme
     val (paper, ink) = with(colors) {
@@ -115,7 +115,7 @@ private fun LibraryButton(entry: LibraryEntry, count: Int, onClick: (LibraryEntr
     Column(
         modifier.semantics { stateDescription = count.toString() }.shortcutPress(press)
             // The whole cell accepts taps. Its indication belongs only to the moving silhouette.
-            .clickable(rippleSource, null, role = Role.Button) { haptics.tap(); onClick(entry) },
+            .clickable(rippleSource, null, enabled = onClick != null, role = Role.Button) { haptics.tap(); onClick?.invoke(entry) },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(74.dp), contentAlignment = Alignment.Center) {

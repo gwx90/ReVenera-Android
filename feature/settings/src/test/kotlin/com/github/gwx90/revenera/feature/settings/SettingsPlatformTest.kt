@@ -283,7 +283,7 @@ class SettingsPlatformTest {
             waitFor("安装")
             clickField("我已核对发布者指纹")
             clickField("查询漫画源排行")
-            waitFor("暂无可用漫画源，请先安装并启用漫画源。")
+            waitFor("请先安装并启用支持排行的漫画源。")
             clickField("不授权")
             clickField("安装")
             waitFor("community.weekly")

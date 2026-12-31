@@ -238,17 +238,13 @@ fun ComicTabs(selected: Int, content: @Composable () -> Unit) {
 internal val ComicCoverShape = RoundedCornerShape(ReVeneraRadii.DetailedComicCover)
 
 @Composable
-fun ComicCard(comic: Comic, sharedKey: String, onClick: OpenComic, modifier: Modifier = Modifier) {
+fun ComicCard(comic: Comic, sharedKey: String, onClick: OpenComic?, modifier: Modifier = Modifier) {
     val haptics = LocalReVeneraHaptics.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .pressFeedback(pressedScale = 0.96f)
-            .clickable {
-                haptics.tap()
-                onClick(comic.sourceKey, comic.id, comic.title, comic.cover, sharedKey)
-            },
-    ) {
+    val interaction = if (onClick == null) Modifier else Modifier.pressFeedback(pressedScale = 0.96f).clickable {
+        haptics.tap()
+        onClick(comic.sourceKey, comic.id, comic.title, comic.cover, sharedKey)
+    }
+    Column(modifier.fillMaxWidth().then(interaction)) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.7f)) {
             ComicCover(
                 url = comic.cover,
