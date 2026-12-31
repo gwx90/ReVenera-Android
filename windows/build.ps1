@@ -14,7 +14,18 @@ python -c "import pathlib,struct; data=pathlib.Path('../docs/images/logo.png').r
 rustc -vV
 dotnet --version
 cargo test --locked --manifest-path native/Cargo.toml
-cargo build --locked --release --manifest-path native/Cargo.toml
+# Pass CRT linkage to the target only, leaving build scripts and proc macros alone.
+$triple = if ($Platform -eq 'x64') { 'x86_64-pc-windows-msvc' } else { 'aarch64-pc-windows-msvc' }
+$previous = $env:RUSTFLAGS
+try {
+    $env:RUSTFLAGS = "$previous -C target-feature=+crt-static".Trim()
+    cargo build --locked --release --target $triple --manifest-path native/Cargo.toml
+} finally {
+    $env:RUSTFLAGS = $previous
+}
+Copy-Item "native\target\$triple\release\revenera_windows.dll" out\revenera_windows.dll -Force
+$binary = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD\out\revenera_windows.dll"))
+if ($binary -match 'VCRUNTIME140(_1)?\.dll') { throw 'Rust DLL still needs the Visual C++ runtime' }
 python -B ../apple/prepare_samples.py
 dotnet run --project Checks -c Release -- ../apple/build/HomeSamples out/Review/results.json
 python -B ../protocol/home/v1/acceptance.py --check out/Review/results.json

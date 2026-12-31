@@ -11,7 +11,7 @@
 
 ## 构建
 
-在目标架构的 Windows 上安装 Visual Studio 的 C++ 桌面生成工具和 Windows SDK、.NET 10 SDK、Rust MSVC 1.89 或更高版本、Python 3 及 PowerShell 7.4 或更高版本。使用 x64 或 ARM64 原生工具链。从仓库根目录执行以下命令。
+在目标架构的 Windows 上安装 Visual Studio 的 C++ 桌面生成工具和 Windows SDK、.NET 10 SDK、Rust MSVC 1.89 或更高版本、Python 3 及 PowerShell 7.4 或更高版本。使用 x64 或 ARM64 原生工具链。构建会给目标架构的 Rust DLL [静态链接 C 运行库](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes)，并检查是否仍依赖 VCRUNTIME140。从仓库根目录执行以下命令。
 
 ```powershell
 python -m pip install -r protocol/home/v1/requirements.txt

@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)Core\*.cs" Link="Core\%(Filename)%(Extension)" />
-    <None Include="$(MSBuildThisFileDirectory)native\target\release\revenera_windows.dll"
+    <None Include="$(MSBuildThisFileDirectory)out\revenera_windows.dll"
           Condition="'$(OS)' == 'Windows_NT'" Link="revenera_windows.dll"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

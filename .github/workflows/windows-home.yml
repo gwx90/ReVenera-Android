@@ -44,9 +44,8 @@ jobs:
         shell: pwsh
         run: ./windows/build.ps1 -Platform ${{ matrix.platform }} -Review
       - name: Verify a per-user install and upgrade
-        if: matrix.platform == 'x64'
         shell: pwsh
-        run: ./windows/installer.ps1 -Platform x64 -Review
+        run: ./windows/installer.ps1 -Platform ${{ matrix.platform }} -Review
       - name: Collect app-only snapshots, test results and release
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

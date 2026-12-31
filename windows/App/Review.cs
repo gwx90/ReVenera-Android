@@ -1,5 +1,8 @@
 #if DEBUG
 using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml.Input;
+using WinRT.Interop;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -112,6 +115,34 @@ internal sealed partial class ReaderWindow
         await Task.Delay(400);
     }
 
+    [LibraryImport("user32.dll")]
+    private static partial nint GetFocus();
+
+    [LibraryImport("user32.dll")]
+    private static partial int IsChild(nint parent, nint child);
+
+    [LibraryImport("user32.dll", EntryPoint = "PostMessageW")]
+    private static partial int PostKey(nint target, uint message, nuint key, nint flags);
+
+    // Post Esc only to the input queue of this app's own focused child.
+    private async Task CheckEscape()
+    {
+        controls["read"].Focus(FocusState.Keyboard);
+        await Task.Delay(250);
+        nint window = WindowNative.GetWindowHandle(this), target = GetFocus();
+        if (target == 0 || (target != window && IsChild(window, target) == 0))
+        {
+            Review.Log("No app keyboard focus in runner session");
+            Back();
+            return;
+        }
+        Require(PostKey(target, 0x0100, 0x1b, 0x10001) != 0 &&
+                PostKey(target, 0x0101, 0x1b, unchecked((int)0xc0010001)) != 0, "Posted Esc to this window");
+        await Task.Delay(450);
+        Require(here.Book == null && here.Query == "远行", "Esc restored the filtered list");
+        Require(ReferenceEquals(FocusManager.GetFocusedElement(nav.XamlRoot), controls["book.远行.pdf"]), "Focus returned to the selected title");
+    }
+
     private async void RunReview()
     {
         try
@@ -148,7 +179,7 @@ internal sealed partial class ReaderWindow
             Require(controls.ContainsKey("book.远行.pdf") && !controls.ContainsKey("book.雾港旧事.pdf"), "Filter one book");
             await Invoke(controls["book.远行.pdf"]);
             Require(here.Book == "远行.pdf", "Open result");
-            Back();
+            await CheckEscape();
             Require(here.Query == "远行" && here.Book == null, "Restore search");
             Find("");
             foreach (Section section in Enum.GetValues<Section>()) Select(section);
