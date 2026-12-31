@@ -113,9 +113,11 @@ import com.github.gwx90.revenera.core.jsengine.ComicSourceParser
 import com.github.gwx90.revenera.core.jsengine.JsMessageDispatcher
 import com.github.gwx90.revenera.core.jsengine.QuickJsRuntime
 import com.github.gwx90.revenera.core.jsengine.QuickJsWorkerPool
+import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.QuickCollectImageMode
 import com.github.gwx90.revenera.core.model.ReaderMode
@@ -770,6 +772,51 @@ class ReaderContractTest {
         assertTrue(temp.inputStream().use { it.readNBytes(png.size + 1) }.contentEquals(png))
         tile.close()
         assertFalse(temp.exists())
+    }
+
+    @Test
+    fun readingMovesOnlyMatchingFavoritesOncePerEntry() = runBlocking {
+        val favorites = LocalFavoritesRepository(db.favoriteDao())
+        val book = Comic("id", "Book", "reader_test")
+        val other = book.copy(sourceKey = "other")
+        val last = book.copy(id = "last")
+        for (folder in listOf("A", "B")) {
+            for (comic in listOf(other, book, last)) favorites.addToFolder(folder, comic)
+        }
+        suspend fun order(folder: String) = favorites.folderItems(folder).map { it.sourceKey to it.comicId }
+        val original = order("A")
+        settings.update { it.copy(moveFavoriteAfterRead = MoveFavoriteAfterRead.START) }
+        install()
+        vm.start("reader_test", "id", 1, 1, 1) // The test source cannot load chapter A.
+        assertTrue(withTimeout(5000) { vm.state.first { it !is ReaderState.Loading } } is ReaderState.Error)
+        assertEquals(original, order("A"))
+
+        newEntry()
+        vm.start("reader_test", "id", 1, 1, 2)
+        val first = awaitChapter()
+        for (folder in listOf("A", "B")) assertEquals(listOf(original[1], original[0], original[2]), order(folder))
+
+        settings.update { it.copy(moveFavoriteAfterRead = MoveFavoriteAfterRead.END) }
+        vm.seek(2)
+        awaitProgress(1, 2)
+        vm.select(ReaderStateMachine.Target(first.book.resolve(2, 2)))
+        assertEquals("c", awaitChapter().chapter.id)
+        store.clear()
+        vm.start("reader_test", "id", 1, 1, 2)
+        assertEquals("c", awaitChapter().chapter.id)
+        assertEquals(original[1], order("A").first())
+
+        newEntry()
+        vm.start("reader_test", "id", 2, 1, 2)
+        awaitChapter()
+        for (folder in listOf("A", "B")) assertEquals(listOf(original[0], original[2], original[1]), order(folder))
+
+        settings.update { it.copy(moveFavoriteAfterRead = MoveFavoriteAfterRead.NONE) }
+        val before = favorites.folderItems("A")
+        newEntry()
+        vm.start("reader_test", "id", 2, 1, 2)
+        awaitChapter()
+        assertEquals(before, favorites.folderItems("A"))
     }
 
     @Test

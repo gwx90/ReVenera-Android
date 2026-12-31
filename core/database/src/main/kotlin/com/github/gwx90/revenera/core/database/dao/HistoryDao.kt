@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -31,6 +32,31 @@ abstract class HistoryDao {
 
     @Upsert
     abstract suspend fun upsert(entity: HistoryEntity)
+
+    /** Commit a reader entry and the corresponding folder order together, never on page turns. */
+    @Transaction
+    open suspend fun recordVisit(entity: HistoryEntity, move: MoveFavoriteAfterRead) {
+        upsert(entity)
+        if (move != MoveFavoriteAfterRead.NONE) {
+            moveFavorite(entity.comicId, entity.sourceKey, move == MoveFavoriteAfterRead.START)
+        }
+    }
+
+    // Each folder has its own order. Skip singletons and books already alone at the requested edge.
+    @Query("""
+        UPDATE favorite_items SET display_order = CASE WHEN :toStart THEN
+            (SELECT MIN(f.display_order) - 1 FROM favorite_items f WHERE f.folder_name = favorite_items.folder_name)
+        ELSE
+            (SELECT MAX(f.display_order) + 1 FROM favorite_items f WHERE f.folder_name = favorite_items.folder_name)
+        END
+        WHERE comic_id = :comicId AND source_key = :sourceKey AND EXISTS (
+            SELECT 1 FROM favorite_items f
+            WHERE f.folder_name = favorite_items.folder_name AND f.rowid != favorite_items.rowid
+              AND CASE WHEN :toStart THEN f.display_order <= favorite_items.display_order
+                       ELSE f.display_order >= favorite_items.display_order END
+        )
+    """)
+    internal abstract suspend fun moveFavorite(comicId: String, sourceKey: String, toStart: Boolean)
 
     @Upsert
     abstract suspend fun upsertAll(entities: List<HistoryEntity>)

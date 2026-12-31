@@ -63,6 +63,20 @@ class FavoriteDaoTest {
     }
 
     @Test
+    fun movingAfterReadBreaksTiesOnceAndKeepsFavoriteMetadata() = runBlocking {
+        val dao = db.favoriteDao()
+        dao.upsertFolder(FavoriteFolder("A").toEntity())
+        val book = item("A", "book", 4).copy(hasNewUpdate = true, lastCheckTimeEpochMs = 123L).toEntity()
+        dao.upsertItem(book)
+        dao.upsertItem(item("A", "other", 4).toEntity())
+        val history = db.historyDao()
+        repeat(2) { history.moveFavorite("book", "local", true) }
+        assertEquals(book.copy(displayOrder = 3), dao.folderItems("A").first())
+        repeat(2) { history.moveFavorite("book", "local", false) }
+        assertEquals(book.copy(displayOrder = 5), dao.folderItems("A").last())
+    }
+
+    @Test
     fun renamingFolderCascadesToItems() = runBlocking {
         val dao = db.favoriteDao()
         dao.upsertFolder(FavoriteFolder("old").toEntity())

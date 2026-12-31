@@ -4,6 +4,7 @@ import com.github.gwx90.revenera.core.database.dao.HistoryDao
 import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,7 +68,8 @@ class HistoryRepository @Inject constructor(
     )
 
     /** Opens a history entry, replacing metadata kept from an earlier visit. */
-    suspend fun recordVisit(record: HistoryRecord) = dao.upsert(record.toEntity())
+    suspend fun recordVisit(record: HistoryRecord, move: MoveFavoriteAfterRead = MoveFavoriteAfterRead.NONE) =
+        dao.recordVisit(record.toEntity(), move)
 
     /**
      * Hot path write; indices stay 1-based. When the entry does not exist yet a
