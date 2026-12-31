@@ -109,7 +109,7 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 
 - [x] **C1**　[共享测试包 v1](./protocol/home/v1/README.md#跨端验收包)固定两个样例和 13 个场景。各端可以离线核对作品顺序、同 ID 不同源的详情跳转，以及第 12 话第 38 页的续读位置。
 - [ ] **C2**　[SwiftUI 原型](./apple/README.md)复用 Rust 布局，按 [Apple 端界面规范](./docs/apple-design.md)适配动态字体和宽窄窗口，iOS 26 和 iPadOS 26 起使用原生 Liquid Glass。模拟器通过了 [8 项常规测试](https://github.com/gwx90/ReVenera-Android/actions/runs/52984777561)和 [6 项窗口、朗读与快捷键测试](./apple/README.md#模拟器专项测试)，包括 iPad [分屏](./docs/images/apple-ipad-split.png)和[双窗口独立选书](./docs/images/apple-ipad-windows.png)。[2 项键盘测试](./apple/README.md#esc-与全键盘控制)验证了 Esc 取消和全键盘控制。查看[焦点选中《花房日记》](./docs/images/apple-ipad-keyboard-focus.png)与[按空格打开详情](./docs/images/apple-ipad-keyboard-selection.png)的截图。真机验收暂缓。
-- [x] **C2.1**　[iPhone 悬浮标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类和独立搜索。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)还可进入书库与设置，缩窄窗口后改用标签栏。支持的系统使用原生 Liquid Glass。见[主导航操作与验收记录](./apple/README.md#主导航验收)。
+- [x] **C2.1**　[iPhone 悬浮标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类和独立搜索。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)还可进入书库与设置，[分屏窄窗口](./docs/images/apple-ipad-navigation-tiled.png)改用标签栏。支持的系统使用原生 Liquid Glass。见[主导航操作与验收记录](./apple/README.md#主导航验收)。
 - [x] **C3**　[Mac 首页原型](./apple/macOS/README.md)支持独立窗口、可隐藏侧栏、菜单快捷键和布局文件导入导出。两个窗口同时编辑会提示冲突。macOS 26 及以上使用原生 Liquid Glass。查看[浅色首页](./docs/images/apple-mac-home.png)、[深色首页](./docs/images/apple-mac-home-dark.png)和[冲突提示](./docs/images/apple-mac-conflict.png)。
 - [ ] **C3.1**　Mac 从样例侧栏扩展到书库、收藏、发现、分类和追更。工具栏、菜单与快捷键作用于当前窗口。
 - [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。**C4.1** 接入可折叠导航窗格和文件入口。

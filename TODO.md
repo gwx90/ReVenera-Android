@@ -123,7 +123,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
   - [ ] 真机验收暂缓。恢复时按[设备验收表](./apple/README.md#设备验收)分别记录 iPhone 和 iPad 触控、动态字体、VoiceOver、外接键盘、分屏、多窗口和系统重建后的状态。
 - [x] **C2.1 iPhone 与 iPad 主导航。** 按[Apple 端界面规范](./docs/apple-design.md#iphone-和-ipad-主导航)实现，和 C2 的真机验收分开记录。见[复跑方法与范围](./apple/README.md#主导航验收)。
   - [x] [正常启动](./apple/App/ReVeneraApp.swift)打开本机书库，提供导入、管理漫画源和设置。Release 构建和专项测试包均不含 `HomeSamples`。Debug 下的 `-homeSamples` 保留 13 个 C1 场景，`-navigationDemo` 使用独立的内存书目。两者都不读写个人书库。
-  - [x] [iPhone 原生浮动标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类与独立搜索，支持的系统使用 Liquid Glass。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)另列本地漫画、历史、追更、图片收藏、漫画源和设置。窄屏关闭快捷入口后仍有本地入口，设置保留书库各页。
+  - [x] [iPhone 原生浮动标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类与独立搜索，支持的系统使用 Liquid Glass。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)另列本地漫画、历史、追更、图片收藏、漫画源和设置。[平铺时](./docs/images/apple-ipad-navigation-tiled.png)每窗各宽 683 pt，均用标签栏。拉宽至 744 pt 且系统允许常规布局时切换到侧栏。关闭快捷入口后仍有本地入口，设置保留书库各页。
   - [x] [逐窗口保存导航](./apple/App/ReaderNavigation.swift)。在分类中筛选「山」，打开 B 源《山间来信》并收藏，切换页面后核对详情、[筛选](./docs/images/apple-ipad-filter.png)和滚动位置。全屏预览隐藏导航，关闭后返回原处。首页编辑可取消、完成或恢复默认。
   - [x] [模拟器验收](./apple/README.md#主导航验收)通过 10 项主导航与 5 项专项测试，覆盖大字号末行、搜索键盘、进入后台再返回、VoiceOver、Esc、全键盘控制、分屏和双窗口。保留[原型测试](./apple/Tests/UI/HomeUITests.swift)与[主导航测试](./apple/Tests/UI/ReaderUITests.swift)各自的截图和断言。
 - [x] **C3 macOS 首页原型。** [原生工程与构建说明](./apple/macOS/README.md)复用 Swift 宿主、Rust 布局、封面、书目、详情和续读组件。使用系统分栏、菜单与工具栏，macOS 26 及以上支持 Liquid Glass。

@@ -91,7 +91,7 @@ apple/test-ios.sh reader-keyboard
 | 列表与详情 | 发现页滚到最后一本，切换收藏再回来打开它。分类中筛选「山」，在 B 源《山间来信》上加星。进入收藏再切回分类，核对详情、筛选词和阅读预览退出位置。 |
 | 搜索 | 从独立搜索入口输入关键词，切到后台再返回，搜索词仍在。 |
 | VoiceOver | 在 iPhone、iPad 上逐项检查首页正文、导入、本地漫画、阅读历史、追更、图片收藏和管理漫画源。 |
-| 窗口 | iPad 横屏缩窄到显示标签栏，用 ⌘N 打开新窗口并平铺。分别停在本地漫画与设置，[拖动分隔条](../docs/images/apple-ipad-navigation-split.png)后仍能操作相应页面。 |
+| 窗口 | iPad 横屏缩窄到显示标签栏，用 ⌘N 打开新窗口。[左右平铺](../docs/images/apple-ipad-navigation-tiled.png)后两窗各宽 683 pt，均显示标签栏。分别停在本地漫画与设置，[拖动分隔条](../docs/images/apple-ipad-navigation-split.png)后仍能操作相应页面。 |
 | 键盘 | ⇧⌘L 打开自定义首页，Esc 取消。启用全键盘控制，用 Tab、⇧Tab、方向键移动焦点，再按空格打开本地漫画。 |
 
 ## 模拟器专项测试
