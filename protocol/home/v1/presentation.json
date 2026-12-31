@@ -1,0 +1,31 @@
+{
+  "providers": {
+    "data.recent-reading": {"fallback": "ComicList"},
+    "data.shortcut-counts": {"fallback": "ActionList"},
+    "data.daily-recommendations": {"fallback": "ComicList"},
+    "data.source-ranking": {"fallback": "ComicList"}
+  },
+  "components": {
+    "view.continue-reading": {
+      "name": "ContinueReading", "accepts": ["data.recent-reading"],
+      "columns": [1, 2, 3]
+    },
+    "view.action-group": {
+      "name": "ActionGroup", "accepts": ["data.shortcut-counts"],
+      "columns": [2, 4, 4]
+    },
+    "view.comic-carousel": {
+      "name": "ComicCarousel", "accepts": ["data.daily-recommendations", "data.source-ranking"],
+      "columns": [2, 4, 6], "pointerColumns": [3, 5, 7]
+    },
+    "view.ranked-list": {
+      "name": "RankedList", "accepts": ["data.source-ranking"],
+      "columns": [1, 1, 1]
+    },
+    "view.comic-grid": {
+      "name": "ComicGrid", "accepts": ["data.recent-reading", "data.daily-recommendations", "data.source-ranking"],
+      "columns": [2, 4, 6], "pointerColumns": [3, 5, 7]
+    }
+  },
+  "navigation": {"touch": "touch", "pointer": "pointer", "keyboard": "focus"}
+}

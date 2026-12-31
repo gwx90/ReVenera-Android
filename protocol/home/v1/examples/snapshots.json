@@ -1,0 +1,31 @@
+[
+  {
+    "instanceId": "local.read", "providerId": "demo.home.recent",
+    "kind": "data.recent-reading", "state": "ready",
+    "items": [
+      {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null,
+       "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+    ]
+  },
+  {
+    "instanceId": "local.shortcuts", "providerId": "demo.home.shortcuts",
+    "kind": "data.shortcut-counts", "state": "ready",
+    "items": [
+      {"entry": "history", "count": 4}, {"entry": "local", "count": 0},
+      {"entry": "follow", "count": 3}, {"entry": "images", "count": 8}
+    ]
+  },
+  {
+    "instanceId": "local.daily", "providerId": "demo.home.daily",
+    "kind": "data.daily-recommendations", "state": "ready",
+    "items": [
+      {"sourceKey": "source_a", "comicId": "42", "title": "远行"},
+      {"sourceKey": "source_b", "comicId": "42", "title": "山间来信"}
+    ]
+  },
+  {
+    "instanceId": "local.weekly_a", "providerId": "community.weekly.ranking",
+    "kind": "data.source-ranking", "state": "ready",
+    "items": [{"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1}]
+  }
+]

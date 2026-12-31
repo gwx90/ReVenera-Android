@@ -7,7 +7,6 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent
-EXAMPLE_HOST = frozenset({"data.source-ranking", "view.ranked-list", "view.comic-grid"})
 DECLARATIONS = (("providers", "providerId"), ("components", "componentId"))
 NO_LAYOUT = object()
 
@@ -37,6 +36,8 @@ def _schema(name):
 
 MANIFEST = _schema("manifest.schema.json")
 LAYOUT = _schema("layout.schema.json")
+PRESENTATION = read_json(ROOT / "presentation.json")
+EXAMPLE_HOST = frozenset(PRESENTATION["providers"]) | frozenset(PRESENTATION["components"])
 
 
 def _check(validator, document, label):
@@ -46,7 +47,7 @@ def _check(validator, document, label):
 
 
 def validate(manifests, layout=NO_LAYOUT, supported=EXAMPLE_HOST):
-    """Validate a complete example catalog. A capability match never grants permission."""
+    """Return each instance's (data, view) capabilities. A missing optional view resolves to None."""
     catalog = {}
     ids = set()
     for index, manifest in enumerate(manifests):
@@ -81,20 +82,26 @@ def validate(manifests, layout=NO_LAYOUT, supported=EXAMPLE_HOST):
     if layout is NO_LAYOUT:
         return
     _check(LAYOUT, layout, "layout")
-    instances = set()
+    bindings = {}
     for item in layout["instances"]:
         instance, plugin = item["instanceId"], item["pluginId"]
-        if instance in instances:
+        if instance in bindings:
             raise ContractError(f"duplicate instanceId {instance}")
-        instances.add(instance)
         if plugin not in catalog:
             raise ContractError(f"{instance}: missing pluginId {plugin}")
-        for _, key in DECLARATIONS:
-            capability = catalog[plugin][key].get(item[key])
-            if capability is None:
-                raise ContractError(f"{instance}: unknown {key} {item[key]} in {plugin}")
-            if capability not in supported:
-                raise ContractError(f"{instance}: unavailable capability {capability}")
+        try:
+            kind = catalog[plugin]["providerId"][item["providerId"]]
+            view = catalog[plugin]["componentId"][item["componentId"]]
+        except KeyError as error:
+            raise ContractError(f"{instance}: unknown declaration {error} in {plugin}") from error
+        if kind not in supported:
+            raise ContractError(f"{instance}: unavailable capability {kind}")
+        component = PRESENTATION["components"].get(view)
+        if component and kind not in component["accepts"]:
+            raise ContractError(f"{instance}: {view} cannot display {kind}")
+        # All required capabilities were checked above. Only the view can fall back.
+        bindings[instance] = (kind, view if view in supported else None)
+    return bindings
 
 
 if __name__ == "__main__":

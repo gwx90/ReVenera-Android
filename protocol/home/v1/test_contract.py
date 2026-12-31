@@ -82,13 +82,12 @@ class ContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ContractError, "data.future"):
             self.check()
 
-    def test_missing_optional_view_only_affects_instances_that_select_it(self):
+    def test_missing_optional_view_allows_generic_presentation(self):
         available = {"data.source-ranking", "view.ranked-list"}
         validate([self.plugin], supported=available)
-        with self.assertRaisesRegex(ContractError, "view.comic-grid"):
-            validate([self.plugin], self.layout, supported=available)
-        self.layout["instances"].pop()
-        validate([self.plugin], self.layout, supported=available)
+        bindings = validate([self.plugin], self.layout, supported=available)
+        self.assertEqual(("data.source-ranking", "view.ranked-list"), bindings["local.weekly_a"])
+        self.assertEqual(("data.source-ranking", None), bindings["local.weekly_b"])
 
     def test_explicit_null_layout_and_duplicate_object_keys_are_not_ignored(self):
         with tempfile.TemporaryDirectory() as directory:

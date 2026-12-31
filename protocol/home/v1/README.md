@@ -1,4 +1,4 @@
-# 首页模块协议 v1 · 身份与版本
+# 首页模块协议 v1
 
 [清单示例](./examples/manifest.json)声明「本周热门」所需的宿主能力。[布局示例](./examples/layout.json)把同一个插件放到首页两次。第一份显示 A 源的列表，第二份保留 B 源的网格设置并处于隐藏状态。修改其中一份无需改动插件包。
 
@@ -26,6 +26,37 @@
 
 `instances` 数组顺序就是首页顺序。每项保存 `sourceKey`、`filters`、`componentId`、`sort` 和 `hidden`。不需要指定漫画源时使用 `null`。筛选键对应字符串列表，排序保存字段和方向。允许空布局和全部隐藏。清单不能写入设备的实例设置。
 
+## 数据与展示
+
+提供者按实例返回[数据快照](./snapshot.schema.json)。`instanceId` 和 `providerId` 必须与布局一致，`kind` 必须匹配清单中提供者的能力。快照只描述数据和状态。宿主根据实例选中的组件、可用能力、窗口和输入设备决定展示方式。隐藏实例无需快照。
+
+| 数据能力 | `ready` 时每项内容 | 可选的原生组件 | 通用展示 |
+|---|---|---|---|
+| `data.recent-reading` | 漫画及 `progress` 阅读位置 | `ContinueReading`、`ComicGrid` | `ComicList` |
+| `data.shortcut-counts` | `entry` 入口和非负整数 `count` | `ActionGroup` | `ActionList` |
+| `data.daily-recommendations` | 漫画 | `ComicCarousel`、`ComicGrid` | `ComicList` |
+| `data.source-ranking` | 漫画及从 1 开始的 `rank` | `RankedList`、`ComicGrid`、`ComicCarousel` | `ComicList` |
+
+[四份快照](./examples/snapshots.json)中，最近阅读停在第 2 组第 12 话第 38 页。话数和页码必填，从 1 开始。已知时保留章节 ID、从 1 开始的分组和总页数。漫画包含 `sourceKey`、`comicId`、`title` 和可选的 `cover`。同一份快照按源和漫画 ID 的组合去重，不同源可以有同名 ID。指定了漫画源时，所有漫画都须来自该源。快捷入口 `history`、`local`、`follow`、`images` 分别表示历史、本地、追更未读和图片收藏，每种最多出现一次。计数为 0 也能正常展示。
+
+### 状态与重试
+
+| `state` | 附加字段 | 宿主行为 |
+|---|---|---|
+| `loading` | 无 | 在当前实例显示加载状态 |
+| `ready` | 非空 `items` | 保留提供者返回的顺序和字段 |
+| `empty` | 无 | 显示空态 |
+| `error` | `error` 含 `code`、`message`、`retryable` | 显示失败信息，仅在可重试时提供重试入口 |
+| `retrying` | 无 | 等待本次重试，禁用重复提交 |
+
+[参考实现](./presentation.py)的 `retry` 接受可重试的失败快照，保留实例和提供者身份，移除上次错误，返回 `retrying`。宿主负责请求并用新的 `ready`、`empty` 或 `error` 快照结束等待。协议校验无需网络或数据库。
+
+### 窗口、输入与回退
+
+[组件表](./presentation.json)的 `accepts` 限制数据类型。`columns` 按窄、中、宽三档给出建议列数，横向轮播取同时可见的卡片数。逻辑窗口宽度沿用 [Android 断点](../../../core/designsystem/src/main/kotlin/com/github/gwx90/revenera/core/designsystem/ReVeneraLayout.kt)，不超过 600 为窄屏，超过 1300 为宽屏。触控使用默认列数，鼠标可用 `pointerColumns`，键盘使用焦点导航。调整窗口或输入方式时复用原快照。
+
+必需能力缺失、引用未声明的组件、已知组件与数据类型不兼容时，校验失败。缺少已声明的可选组件时，宿主使用上表的通用列表，保留原始数据和实例偏好。缺少数据能力时无法用展示回退补足。通过校验不授予数据访问权限。
+
 ## 离线校验
 
 在仓库根目录运行。首次使用需准备 Python 3 和 [jsonschema](./requirements.txt)。
@@ -37,6 +68,22 @@ python3 -B protocol/home/v1/validate.py protocol/home/v1/examples/manifest.json 
 python3 -B -m unittest discover -s protocol/home/v1
 ```
 
-两个 Schema 使用 JSON Schema 2020-12，分别检查结构、版本、ID 和字段类型。[校验器](./validate.py)还检查同名声明、命名空间、跨文件引用和能力兼容性。可以传多个清单并省略 `--layout`。提供布局时，应传入它引用的所有包。缺包将得到诊断，工具不会写入或删除任何布局。
+三个 Schema 使用 JSON Schema 2020-12。[校验器](./validate.py)还检查同名声明、命名空间、跨文件引用和能力兼容性。可以传多个清单并省略 `--layout`。提供布局时，应传入它引用的所有包。每项能力只能在 `requiredCapabilities` 或 `optionalCapabilities` 中声明一次。缺包将得到诊断，工具不会写入或删除任何布局。
 
-示例宿主识别 `data.source-ranking`、`view.ranked-list`、`view.comic-grid`。每项能力只可在 `requiredCapabilities` 或 `optionalCapabilities` 中声明一次。缺少必需能力时拒绝清单。缺少可选能力时仍可接受清单，校验具体实例时会指出不可用的选择。展示回退由 P2 定义。通过校验不授予任何数据访问权限。
+在同一份周榜上试用可选网格和通用列表。下面的命令应依次输出 `ComicGrid`（5 列）和 `ComicList`（1 列）。
+
+```sh
+cd protocol/home/v1
+python3 -B - <<'PY'
+from presentation import plan
+from validate import EXAMPLE_HOST, ROOT, read_json
+examples = ROOT / "examples"
+plugin = read_json(examples / "manifest.json")
+instance = read_json(examples / "layout.json")["instances"][0]
+instance["componentId"] = "community.weekly.grid"
+ranking = read_json(examples / "snapshots.json")[-1]
+for host in (EXAMPLE_HOST, EXAMPLE_HOST - {"view.comic-grid"}):
+    result = plan([plugin], instance, ranking, 900, "pointer", host)
+    print(result["component"], result["layout"]["columns"])
+PY
+```
