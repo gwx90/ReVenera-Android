@@ -11,13 +11,13 @@
 | 顺序 | 交付物 | 启动条件 |
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
-| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | P1–P3、R1–R3 已完成，下一步交付 P4 样例 |
-| 3 | A1–A5，Android 离线安装与多实例 | H、P 完成。Rust 验收通过后再切换实现 |
+| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
+| 3 | A1–A5，Android 离线安装与多实例 | 先做 A1 布局迁移，随后扩展已有的「设置 → 模块」入口 |
 | 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 P4。** 把「继续阅读」和「本周热门」做成各端可复用的样例，固定续读位置、双实例换源和拒绝授权时的预期行为。样例通过后再做 A1 的本机布局迁移。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 A1。** 将现有三个内置模块迁移为稳定的默认实例，保留顺序、隐藏状态和暂时不可用的模块，保证旧版可以安全回退。各端也可开始复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -26,6 +26,7 @@
 - [x] [模块注册表][registry] 已检查 ID、API 版本和冲突。[三个内置模块][builtins] 按每日推荐、快捷入口、继续阅读的顺序注册。
 - [x] [布局算法][layout] 支持排序、隐藏、全部隐藏和恢复默认。测试已覆盖第四个模块移除后重新注册时恢复原位置。
 - [x] [编辑器][editor] 与 [本机存储][store] 已处理并发写入冲突和未来版本防覆盖。当前布局按设备保存，不随备份迁移。
+- [x] [设置 → 模块](./feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/SettingsScreen.kt)从[首页注册表](./feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeModuleSettings.kt)读取可用模块。开关和编辑器共用本机布局。手机和宽屏均验证了全部关闭、重新打开设置、启用快捷入口和进入编辑器。原来的「外观 → 自定义首页」仍可用。
 
 ## H · 先让模块独立启停
 
@@ -51,7 +52,8 @@
 - [x] **P1 定义身份和版本。** [插件清单](./protocol/home/v1/manifest.schema.json)和[实例布局](./protocol/home/v1/layout.schema.json)区分 `pluginId`、`instanceId`、`providerId` 和 `componentId`。清单格式、包版本、宿主 API 和布局分别版本化。[双实例样例](./protocol/home/v1/examples/layout.json)独立保存源、筛选、视图和排序。[12 项测试](./protocol/home/v1/test_contract.py)覆盖官方命名空间、重复身份、跨包引用、必需能力不兼容和可选能力缺失。多实例布局 v2 仅供协议验证，Android 现有布局 v1 的迁移留到 A1。
 - [x] **P2 拆开数据和展示。** [数据快照](./protocol/home/v1/snapshot.schema.json)覆盖[最近阅读、快捷计数、每日推荐和漫画源排行](./protocol/home/v1/examples/snapshots.json)。[组件表](./protocol/home/v1/presentation.json)声明 `ContinueReading`、`ActionGroup`、`ComicCarousel`、`RankedList`、`ComicGrid` 支持的数据类型。[8 项测试](./protocol/home/v1/test_presentation.py)验证加载、空、成功、失败与重试，检查实例和漫画源身份、窗口断点、触控、鼠标、键盘和通用列表回退。原生界面与真实数据接入留到 A4。
 - [x] **P3 约定操作和授权。** [动作登记表](./protocol/home/v1/actions.json)限定每类提供者能声明的动作。[宿主参考实现](./protocol/home/v1/actions.py)在取数、接收结果和点击时检查授权，按 `sourceKey + comicId` 重新查找，优先匹配章节 ID，保留分组、话数和页码。[10 项测试](./protocol/home/v1/test_actions.py)覆盖过期结果、撤权、越权、编辑状态、同 ID 不同源、目录重排和旧记录。[周榜请求](./protocol/home/v1/examples/actions.json)只使用指定源的查询权，无需读取历史。
-- [ ] **P4 交付两个可复用样例。** 第一个用固定历史显示续读卡，断言点击后请求第 12 话第 38 页。第二个用 `weekly-ranking.rvp` 同时展示 A 源列表和 B 源网格。附带空数据、缺源、无周榜、同 ID 不同源、未知组件、拒绝授权与未来版本样例，供各端自动化测试共用。
+- [x] **P4 交付两个可复用样例。** [继续阅读](./protocol/home/v1/samples/continue-reading.rvp)使用固定历史，点击请求第 12 话第 38 页。[本周热门](./protocol/home/v1/samples/weekly-ranking.rvp)同时展示 A 源列表和 B 源网格。两个榜首 ID 相同，点击后分别打开两本书。
+  - [13 个场景与预期结果](./protocol/home/v1/samples/cases.json)覆盖空数据、缺源、无周榜、同 ID 不同源、未知组件、拒绝授权、未来版本、隐藏、换源和换视图。[8 项测试](./protocol/home/v1/test_samples.py)检查打包、展示和动作。[离线预览](./protocol/home/v1/README.md#离线交互样例)可查看每项点击对应的指令。
 
 ## R · 用首页布局验证 Rust 共享核心
 
@@ -111,7 +113,7 @@ python3 -m pip install -r protocol/home/v1/requirements.txt
 scripts/verify-home.sh
 ```
 
-脚本依次运行[协议、展示与操作授权测试](./protocol/home/v1/README.md)、Rust 共享样例和 Kotlin/Rust 对照。结果写入 `feature/home/build/reports/home-layout/`。发现差异时保存原始输入、最小复现输入和两端结果，详见[重放步骤](./tools/home-layout/README.md)。
+脚本依次运行[协议、展示、操作授权与样例测试](./protocol/home/v1/README.md)、Rust 共享样例和 Kotlin/Rust 对照。结果写入 `feature/home/build/reports/home-layout/`。发现差异时保存原始输入、最小复现输入和两端结果，详见[重放步骤](./tools/home-layout/README.md)。
 
 若要额外验证 Android 绑定、AAR 和四个调试 APK，运行以下命令。单独复跑 Swift 样例需要安装 `swiftc`。版本和构建产物见[核心说明](./ReVenera-Core/README.md)。
 
@@ -128,13 +130,13 @@ ReVenera-Core/verify-swift.sh
 按[构建说明](./README.md#从源码构建)配置 Android SDK、NDK、CMake 和 JDK 后，在仓库根目录运行以下命令。首页测试使用模拟漫画源，无需导入个人数据。
 
 ```sh
-./gradlew :feature:home:testDebugUnitTest :core:datastore:testDebugUnitTest :verifyShiftLeft
+./gradlew :feature:home:testDebugUnitTest :feature:settings:testDebugUnitTest :core:datastore:testDebugUnitTest :verifyShiftLeft
 ```
 
 验证首页与应用导航的衔接，并构建两个调试版本。
 
 ```sh
-./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.*ome*' --tests '*HomeShortcutsTest*'
+./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.*ome*' --tests '*BrowseNavHostTest.settings*' --tests '*HomeShortcutsTest*'
 ./gradlew :app:assembleFossDebug :app:assembleFcmDebug
 ```
 
