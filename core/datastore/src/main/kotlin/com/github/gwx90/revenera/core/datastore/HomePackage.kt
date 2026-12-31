@@ -21,6 +21,16 @@ data class HomeProvider(val providerId: String, val capability: String, val acti
 @Serializable
 data class HomeComponent(val componentId: String, val capability: String)
 
+/** A device-local choice for one provider and view. A saved source alone never grants access. */
+@Serializable
+data class HomeInstanceConfig(
+    val providerId: String,
+    val componentId: String,
+    val sourceKey: String? = null,
+    val period: String? = null,
+    val granted: Boolean = false,
+)
+
 @Serializable
 data class HomeManifest(
     val manifestVersion: Int,
@@ -33,6 +43,22 @@ data class HomeManifest(
     val components: List<HomeComponent>,
 ) {
     internal val identities get() = listOf(pluginId) + providers.map { it.providerId } + components.map { it.componentId }
+
+    fun compatibleComponents(provider: HomeProvider): List<HomeComponent> =
+        if (provider !in providers) emptyList() else components.filter { provider.capability in viewRules[it.capability].orEmpty() }
+
+    internal fun accepts(config: HomeInstanceConfig): Boolean {
+        val provider = providers.find { it.providerId == config.providerId } ?: return false
+        return compatibleComponents(provider).any { it.componentId == config.componentId }
+    }
+
+    internal fun initialConfiguration(grants: Map<String, String?>): HomeInstanceConfig {
+        // Parsing guarantees at least one compatible pair. Prefer an already approved provider on A2/A3.
+        val usable = providers.filter { compatibleComponents(it).isNotEmpty() }
+        val provider = usable.firstOrNull { it.providerId in grants } ?: usable.first()
+        return HomeInstanceConfig(provider.providerId, compatibleComponents(provider).first().componentId,
+            grants[provider.providerId], granted = provider.providerId in grants)
+    }
 }
 
 // Mirror actions.json and presentation.json. Package-supplied names never become permissions.
@@ -88,7 +114,7 @@ internal fun parseHomeManifest(bytes: ByteArray): HomeManifest {
             "模块请求了不支持的数据或操作")
     }
     checkPackage(doc.components.all { it.capability in capabilities && it.capability.startsWith("view.") } &&
-        doc.components.any { view -> doc.providers.any { it.capability in viewRules[view.capability].orEmpty() } },
+        doc.providers.any { doc.compatibleComponents(it).isNotEmpty() },
         "模块缺少与数据匹配的展示组件")
     return doc
 }

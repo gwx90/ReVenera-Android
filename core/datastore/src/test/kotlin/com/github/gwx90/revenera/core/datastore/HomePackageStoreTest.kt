@@ -28,11 +28,117 @@ class HomePackageStoreTest {
     private val provider = "$weekly.ranking"
     private val grants = mapOf(provider to "source_a")
     private val sources = setOf("source_a", "source_b")
+    private val firstId = HomeLayoutConfig.defaultInstanceId(weekly)
+    private val secondId = HomeLayoutConfig.newCopySlot(2).removePrefix("@")
+    private val secondConfig = HomeInstanceConfig(provider, "$weekly.grid", "source_b", "week", granted = true)
 
     @After fun close() = env.close()
 
     private suspend fun sample(name: String) = protocol.resolve("signed/$name.rvp").inputStream().use { store.review(it) }
     private suspend fun current() = store.installed.first().single()
+
+    @Test fun instanceSourcesComponentsAndGrantsSurviveReopenButNeverCrossSlots() = runBlocking {
+        store.install(sample("weekly-ranking-1.2.0"), true, grants, sources)
+        val installed = current()
+        val first = HomeInstanceConfig(provider, "$weekly.list", "source_a", granted = true)
+        assertEquals(first, installed.configuration(firstId))
+        assertEquals(HomeInstanceConfig(provider, "$weekly.list"), installed.configuration(secondId))
+        assertEquals(listOf("$weekly.list", "$weekly.grid"),
+            installed.manifest.compatibleComponents(installed.manifest.providers.single()).map { it.componentId })
+        store.configureInstance(installed, secondId, secondConfig, sources)
+        rejected { store.configureInstance(installed, firstId, first.copy(period = "day"), sources) }
+        store.configureInstance(current(), firstId, first.copy(period = "day"), sources)
+        val reopened = TestStoreEnvironment()
+        try {
+            env.implicitFile.copyTo(reopened.implicitFile)
+            val pkg = HomePackageStore(reopened.implicitDataStore).installed.first().single()
+            assertEquals(first.copy(period = "day"), pkg.configuration(firstId))
+            assertEquals(secondConfig, pkg.configuration(secondId))
+            assertTrue(pkg.permits("1.2.0", secondId, provider, "ranking.query", "source_b"))
+            assertFalse(pkg.permits("1.2.0", secondId, provider, "ranking.query", "source_a"))
+            assertFalse(pkg.permits("1.2.0", firstId, provider, "ranking.query", "source_b"))
+            assertFalse(pkg.permits("1.3.0", secondId, provider, "ranking.query", "source_b"))
+            assertFalse(pkg.permits("1.2.0", secondId, provider, "history.read", "source_b"))
+            assertFalse(pkg.permits("1.2.0", secondId, "other.provider", "ranking.query", "source_b"))
+        } finally {
+            reopened.close()
+        }
+        store.configure(current(), true, mapOf(provider to "source_b"), sources)
+        assertEquals(first.copy(sourceKey = "source_b"), current().configuration(firstId))
+        assertEquals(secondConfig, current().configuration(secondId))
+        store.configureInstance(current(), firstId, first.copy(granted = false))
+        assertTrue(current().grants.isEmpty())
+        assertFalse(current().permits("1.2.0", firstId, provider, "ranking.query", "source_a"))
+        assertTrue(current().permits("1.2.0", secondId, provider, "ranking.query", "source_b"))
+    }
+
+    @Test fun instanceSelectionRejectsUnknownKeysWrongTypesDisabledSourcesAndOversizeValues() = runBlocking {
+        store.install(sample("weekly-ranking-1.2.0"), true)
+        val before = current()
+        for (bad in listOf("other.instance", "@$secondId", HomeLayoutConfig.defaultInstanceId("other.id"))) {
+            rejected { store.configureInstance(before, bad, secondConfig, sources) }
+        }
+        for (bad in listOf(secondConfig.copy(sourceKey = null), secondConfig.copy(sourceKey = "disabled"),
+            secondConfig.copy(sourceKey = " "), secondConfig.copy(period = "漫".repeat(129)),
+            secondConfig.copy(providerId = "other.ranking"), secondConfig.copy(componentId = "other.list"))) {
+            rejected { store.configureInstance(before, secondId, bad, sources) }
+        }
+        assertEquals(before, current())
+        store.install(sample("continue-reading-1.0.0"), true)
+        val recent = store.installed.first().single { it.manifest.pluginId == "demo.home" }
+        val ok = recent.configuration(secondId).copy(granted = true)
+        rejected { store.configureInstance(recent, secondId, ok.copy(sourceKey = "source_a"), sources) }
+        rejected { store.configureInstance(recent, secondId, ok.copy(period = "week")) }
+        store.configureInstance(recent, secondId, ok)
+        val updated = store.installed.first().single { it.manifest.pluginId == "demo.home" }
+        assertTrue(updated.permits("1.0.0", secondId, "demo.home.recent", "history.read", null))
+        assertTrue(updated.grants.isEmpty())
+    }
+
+    @Test fun removalRevokesOnlyItsBindingAndStopUpgradeUninstallCannotResurrectConsent() = runBlocking {
+        store.install(sample("weekly-ranking-1.2.0"), true, grants, sources)
+        store.configureInstance(current(), secondId, secondConfig, sources)
+        val initial = current()
+        store.removeInstances(weekly, setOf(firstId))
+        assertEquals(secondConfig, current().configuration(secondId))
+        assertTrue(current().grants.isEmpty())
+        rejected { store.configureInstance(initial, firstId, secondConfig, sources) }
+        store.removeInstances(weekly, setOf(secondId))
+        val cleared = current()
+        assertEquals(HomeInstanceConfig(provider, "$weekly.list"), cleared.configuration(secondId))
+        store.removeInstances(weekly, setOf(secondId))
+        assertEquals(cleared, current())
+        store.configureInstance(cleared, secondId, secondConfig, sources)
+        store.configure(current(), false, emptyMap())
+        rejected { store.configureInstance(current(), secondId, secondConfig, sources) }
+        store.configure(current(), true, grants, sources)
+        assertEquals(secondConfig.copy(granted = false), current().configuration(secondId))
+        store.configureInstance(current(), secondId, secondConfig, sources)
+        store.install(sample("weekly-ranking-1.3.0"), false)
+        assertEquals(secondConfig.copy(granted = false), current().configuration(secondId))
+        assertFalse(current().permits("1.3.0", secondId, provider, "ranking.query", "source_b"))
+        store.uninstall(current())
+        store.removeInstances(weekly, setOf(secondId))
+        store.install(sample("weekly-ranking-1.3.0"), false)
+        assertEquals(HomeInstanceConfig(provider, "$weekly.list"), current().configuration(secondId))
+    }
+
+    @Test fun incompatiblePairCannotBeChosenAndUpgradeCannotRecyclePermissionsWithTheSameIds() = runBlocking {
+        val old = manifest().replace("view.ranked-list", "view.comic-grid")
+        val source = old.replace("\"view.comic-grid\"]", "\"view.comic-grid\",\"view.continue-reading\"]")
+            .replace("\"components\":[", "\"components\":[{\"componentId\":\"$weekly.card\",\"capability\":\"view.continue-reading\"},")
+        store.install(store.review(pack(source).inputStream()), true)
+        val before = current()
+        assertEquals("$weekly.list", before.configuration(firstId).componentId)
+        rejected { store.configureInstance(before, secondId, secondConfig.copy(componentId = "$weekly.card"), sources) }
+        store.configureInstance(before, secondId, secondConfig.copy(componentId = "$weekly.list"), sources)
+        val changed = old.replace("2.0.0", "2.0.1").replace("data.source-ranking", "data.recent-reading")
+            .replace("query-ranking", "resume")
+        store.install(store.review(pack(changed).inputStream()), false)
+        val updated = current()
+        assertEquals(HomeInstanceConfig(provider, "$weekly.list"), updated.configuration(secondId))
+        assertFalse(updated.permits("2.0.1", secondId, provider, "history.read", null))
+    }
 
     @Test fun capabilityTablesMatchTheSharedProtocol() {
         fun rules(name: String) = Json.parseToJsonElement(protocol.resolve(name).readText()).jsonObject

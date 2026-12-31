@@ -36,14 +36,28 @@ data class InstalledHomePackage internal constructor(
     val manifest: HomeManifest,
     val fingerprint: String,
     val enabled: Boolean,
-    // Absent = denied. Only a non-source permission may have an explicit null value.
+    // Default instance only. Absent = denied. A non-source permission has an explicit null value.
     val grants: Map<String, String?>,
     internal val revision: String,
+    internal val instances: Map<String, HomeInstanceConfig>,
 ) {
-    fun permits(version: String, instanceId: String, providerId: String, permission: String, sourceKey: String?): Boolean =
-        enabled && version == manifest.pluginVersion && instanceId == HomeLayoutConfig.defaultInstanceId(manifest.pluginId) &&
-            providerId in grants && grants[providerId] == sourceKey &&
+    private val defaultId = HomeLayoutConfig.defaultInstanceId(manifest.pluginId)
+    private val unconfigured by lazy { manifest.initialConfiguration(emptyMap()) }
+    private val primary by lazy { if (grants.isEmpty()) unconfigured else manifest.initialConfiguration(grants) }
+
+    fun configuration(instanceId: String): HomeInstanceConfig {
+        val chosen = instances[instanceId] ?: return if (instanceId == defaultId) primary else unconfigured
+        // The package settings dialog remains the authority for default-instance grants.
+        if (instanceId != defaultId) return chosen
+        return chosen.copy(granted = chosen.providerId in grants && grants[chosen.providerId] == chosen.sourceKey)
+    }
+
+    fun permits(version: String, instanceId: String, providerId: String, permission: String, sourceKey: String?): Boolean {
+        if (!enabled || version != manifest.pluginVersion) return false
+        val config = configuration(instanceId)
+        return config.granted && config.providerId == providerId && config.sourceKey == sourceKey &&
             manifest.providers.any { it.providerId == providerId && it.permission == permission }
+    }
 }
 
 private val catalogKey = stringPreferencesKey("homePackages")
@@ -60,6 +74,7 @@ private data class Record(
     val archive: String?,
     val enabled: Boolean,
     val grants: Map<String, String?>,
+    val instances: Map<String, HomeInstanceConfig> = emptyMap(),
 )
 
 @Serializable
@@ -83,13 +98,46 @@ private fun validateGrants(manifest: HomeManifest, grants: Map<String, String?>,
     }
 }
 
+private fun validateInstance(
+    manifest: HomeManifest, instanceId: String, config: HomeInstanceConfig, sources: Set<String>?,
+) {
+    checkPackage(instanceId == HomeLayoutConfig.defaultInstanceId(manifest.pluginId) ||
+        HomeLayoutConfig.copyNumber("@$instanceId") != null, "模块实例标识无效")
+    checkPackage(manifest.accepts(config), "该模块不支持所选数据或视图")
+    val provider = manifest.providers.first { it.providerId == config.providerId }
+    val source = config.sourceKey
+    checkPackage(source == null || (provider.needsSource && source.isNotBlank() && source.fitsUtf8(128)),
+        "漫画源选择无效")
+    checkPackage(config.period == null || (source != null && config.period.isNotBlank() && config.period.fitsUtf8(128)),
+        "排行周期无效")
+    if (config.granted) validateGrants(manifest, mapOf(config.providerId to source), sources)
+}
+
+private fun Map<String, HomeInstanceConfig>.withApprovals(
+    id: String, grants: Map<String, String?>, revokeCopies: Boolean,
+): Map<String, HomeInstanceConfig> {
+    val defaultId = HomeLayoutConfig.defaultInstanceId(id)
+    return mapValues { (slot, config) ->
+        when {
+            slot == defaultId && config.providerId in grants -> {
+                val source = grants[config.providerId]
+                config.copy(sourceKey = source, period = config.period.takeIf { source == config.sourceKey })
+            }
+            revokeCopies -> config.copy(granted = false)
+            else -> config
+        }
+    }
+}
+
 private fun Map<String, Record>.installedPackages(): List<InstalledHomePackage> = mapNotNull { (id, row) ->
     val bytes = row.archive ?: return@mapNotNull null
     val verified = verifyPackage(Base64.getDecoder().decode(bytes))
     checkPackage(verified.manifest.pluginId == id && verified.fingerprint == row.fingerprint &&
         verified.manifest.pluginVersion == row.version && verified.digest == row.digest)
     validateGrants(verified.manifest, row.grants, null)
-    InstalledHomePackage(verified.manifest, row.fingerprint, row.enabled, row.grants, row.revision)
+    checkPackage(row.instances.size <= HomeLayoutConfig.MAX_INSTANCES)
+    row.instances.forEach { (key, config) -> validateInstance(verified.manifest, key, config, null) }
+    InstalledHomePackage(verified.manifest, row.fingerprint, row.enabled, row.grants, row.revision, row.instances)
 }.sortedBy { it.manifest.pluginId }
 
 // Valid version components have no leading zeroes. Compare by length first to avoid integer overflow.
@@ -150,8 +198,14 @@ class HomePackageStore @Inject constructor(
         update(manifest.pluginId, review.expectedRevision) { records ->
             val previous = records.checkCandidate(candidate)
             checkPackage(previous?.enabled != false || approval.isEmpty(), "停用的模块无法授权")
+            // The same local IDs can be reused for a different capability by a later version.
+            val retained = previous?.let { old ->
+                val providers = old.manifest.providers.intersect(manifest.providers.toSet()).map { it.providerId }
+                val components = old.manifest.components.intersect(manifest.components.toSet()).map { it.componentId }
+                old.instances.filterValues { it.providerId in providers && it.componentId in components }
+            }.orEmpty().withApprovals(manifest.pluginId, approval, revokeCopies = true)
             Record(UUID.randomUUID().toString(), candidate.fingerprint, manifest.pluginVersion, candidate.digest,
-                review.archive, previous?.enabled ?: true, approval)
+                review.archive, previous?.enabled ?: true, approval, retained)
         }
     }
 
@@ -165,7 +219,46 @@ class HomePackageStore @Inject constructor(
             val current = records.getValue(id)
             val verified = verifyPackage(Base64.getDecoder().decode(checkNotNull(current.archive)))
             validateGrants(verified.manifest, approval, sources)
-            current.copy(revision = UUID.randomUUID().toString(), enabled = enabled, grants = approval)
+            current.copy(revision = UUID.randomUUID().toString(), enabled = enabled, grants = approval,
+                instances = current.instances.withApprovals(id, approval, revokeCopies = !enabled))
+        }
+    }
+
+    suspend fun configureInstance(
+        expected: InstalledHomePackage, instanceId: String, config: HomeInstanceConfig, sources: Set<String> = emptySet(),
+    ) {
+        val id = expected.manifest.pluginId
+        update(id, expected.revision) { records ->
+            val current = records.getValue(id)
+            checkPackage(current.enabled, "模块已停用")
+            val verified = verifyPackage(Base64.getDecoder().decode(checkNotNull(current.archive)))
+            validateInstance(verified.manifest, instanceId, config, sources)
+            val primary = instanceId == HomeLayoutConfig.defaultInstanceId(id)
+            val grants = when {
+                !primary -> current.grants
+                config.granted -> mapOf(config.providerId to config.sourceKey)
+                else -> emptyMap()
+            }
+            // Never persist the same permission in two places.
+            val binding = if (primary) config.copy(granted = false) else config
+            val instances = current.instances + (instanceId to binding)
+            checkPackage(instances.size <= HomeLayoutConfig.MAX_INSTANCES, "模块实例数量已达上限")
+            current.copy(revision = UUID.randomUUID().toString(), grants = grants, instances = instances)
+        }
+    }
+
+    /** Called only for removals in a committed layout. Hiding an instance preserves its choices. */
+    suspend fun removeInstances(id: String, instanceIds: Set<String>) {
+        if (instanceIds.isEmpty()) return
+        data.edit { prefs ->
+            val records = prefs.catalog()
+            val current = records[id] ?: return@edit
+            val grants = if (HomeLayoutConfig.defaultInstanceId(id) in instanceIds) emptyMap() else current.grants
+            val instances = current.instances - instanceIds
+            if (instances == current.instances && grants == current.grants) return@edit
+            val next = current.copy(revision = UUID.randomUUID().toString(), instances = instances, grants = grants)
+            prefs[catalogKey] = Json.encodeToString(Catalog(FORMAT, records + (id to next)))
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -174,7 +267,7 @@ class HomePackageStore @Inject constructor(
         update(id, expected.revision) { records ->
             // Retain publisher and version continuity even across uninstall. No package data or grants survive.
             records.getValue(id).copy(revision = UUID.randomUUID().toString(), archive = null,
-                enabled = false, grants = emptyMap())
+                enabled = false, grants = emptyMap(), instances = emptyMap())
         }
     }
 
