@@ -1,0 +1,54 @@
+name: Windows reader
+
+on:
+  push:
+    branches: [main, desktop-navigation]
+    paths:
+      - 'windows/**'
+      - 'ReVenera-Core/**'
+      - 'protocol/home/v1/**'
+      - 'apple/prepare_samples.py'
+      - '.github/workflows/windows-home.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reader:
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - host: windows-2025
+            platform: x64
+          - host: windows-11-arm
+            platform: ARM64
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the shared home suite dependencies
+        run: python -m pip install -r protocol/home/v1/requirements.txt
+      - name: Build, review native windows and publish
+        shell: pwsh
+        run: ./windows/build.ps1 -Platform ${{ matrix.platform }} -Review
+      - name: Collect app-only snapshots, test results and release
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-${{ matrix.platform }}
+          path: |
+            windows/out/Review/
+            windows/out/*.zip
+          retention-days: 7
+          if-no-files-found: warn

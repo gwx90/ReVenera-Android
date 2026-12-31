@@ -1,0 +1,45 @@
+param([ValidateSet("x64", "ARM64")][string]$Platform = "x64", [switch]$Review)
+$ErrorActionPreference = "Stop"
+$PSNativeCommandUseErrorActionPreference = $true
+Set-Location $PSScriptRoot
+if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $Platform) {
+    throw "Use a native $Platform host for this review."
+}
+$rid = "win-" + $Platform.ToLowerInvariant()
+$report = Join-Path $PWD "out\Review"
+New-Item -ItemType Directory -Force $report | Out-Null
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+rustc -vV
+dotnet --version
+cargo test --locked --manifest-path native/Cargo.toml
+cargo build --locked --release --manifest-path native/Cargo.toml
+python -B ../apple/prepare_samples.py
+dotnet run --project Checks -c Release -- ../apple/build/HomeSamples out/Review/results.json
+python -B ../protocol/home/v1/acceptance.py --check out/Review/results.json
+
+function Publish-Reader([string]$Configuration) {
+    $target = "out\$Configuration"
+    dotnet publish App/ReVenera.csproj -c $Configuration -r $rid -p:Platform=$Platform --self-contained true -o $target
+    foreach ($file in "ReVenera.exe", "revenera_windows.dll", "coreclr.dll", "Microsoft.ui.xaml.dll") {
+        if (!(Test-Path "$target\$file")) { throw "Missing $file" }
+    }
+}
+
+if ($Review) {
+    Publish-Reader "Debug"
+    $env:REVENERA_REVIEW = $report
+    $process = Start-Process out\Debug\ReVenera.exe -ArgumentList "--review" -PassThru
+    if (!$process.WaitForExit(90000)) {
+        $process.Kill()
+        throw "Windows UI review timed out"
+    }
+    $log = Get-Content "$report\Review.txt"
+    $log
+    if ($process.ExitCode -ne 0 -or $log -notcontains "PASS Windows") {
+        throw "WinUI review failed ($($process.ExitCode))"
+    }
+}
+Publish-Reader "Release"
+$package = "out\ReVenera-$rid.zip"
+tar.exe -a -cf $package -C out\Release .
+Get-FileHash $package
