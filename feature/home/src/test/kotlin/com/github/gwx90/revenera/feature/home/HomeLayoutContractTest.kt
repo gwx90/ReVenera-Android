@@ -97,8 +97,16 @@ class HomeLayoutContractTest {
         val fixtures = cases()
         check(fixtures.isNotEmpty())
         val native = java.lang.Boolean.getBoolean("home.layout.native")
-        assertEquals(native, platformHomeLayoutResolver !== KotlinHomeLayoutResolver)
+        val shadow = java.lang.Boolean.getBoolean("home.layout.shadow")
+        val rollout = platformHomeLayoutResolver as? HomeLayoutRollout
+        assertEquals(native || shadow, rollout != null)
         for ((name, input, expected) in fixtures) assertEquals(name, expected, client(input))
+        if (shadow) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (rollout?.status == null && System.nanoTime() < deadline) Thread.sleep(10)
+            assertEquals(LayoutStatus.SHADOW_MATCH, rollout?.status)
+        }
+        if (native) assertEquals(LayoutStatus.RUST_ACTIVE, rollout?.status)
 
         val rust = System.getProperty("home.layout.rust") ?: return
         val report = File(checkNotNull(System.getProperty("home.layout.report"))).apply { mkdirs() }
@@ -131,6 +139,7 @@ class HomeLayoutContractTest {
                 repeat(COUNT) { index -> compare("seed=$SEED index=$index", random.input(specs)) }
             }
             check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0)
+            if (native) assertEquals(LayoutStatus.RUST_ACTIVE, rollout?.status)
             val result = "Matched ${fixtures.size} fixtures and $COUNT generated inputs (seed=$SEED)" +
                 if (native) " including UniFFI" else ""
             report.resolve("result.txt").writeText(result + "\n")

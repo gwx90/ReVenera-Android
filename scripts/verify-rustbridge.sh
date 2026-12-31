@@ -2,7 +2,17 @@
 # Opt in to the Android client and exercise the exact core used by its AAR.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 -B -m unittest discover -s scripts
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi
+checks=(
+    :feature:home:testDebugUnitTest
+    --tests '*HomeLayoutRolloutTest' --tests '*HomeLayoutContractTest' --tests '*HomeModuleRegistryTest'
+    --tests '*HomeViewModelTest.savedVisibilitySharesAndStopsSubscriptionsWithoutPreviewLoads'
+    --tests '*HomeViewModelTest.restoringDailyDuringAnOpenMenuRunsOneDeferredCheckEvenWithoutToggles'
+    --tests '*HomeViewModelTest.conflictingLayoutRequiresExplicitRebaseOrReloadBeforeRetry'
+)
+./gradlew "$@" -PreveneraRustLayout=shadow "${checks[@]}"
+./gradlew "$@" -PreveneraRustLayout=true "${checks[@]}"
 scripts/verify-home.sh "$@" -PreveneraRustLayout=true \
     :core:rustbridge:testDebugUnitTest :core:rustbridge:assembleRelease \
     :app:assembleFossDebug :app:assembleFcmDebug
@@ -27,3 +37,6 @@ for flavor in ("foss", "fcm"):
                 raise SystemExit(f"{path}: unexpected bridge libraries {found}")
             print(f"{flavor} {abi}: Rust + JNA OK")
 PY
+
+# Rebuild the same client with the bridge removed. Keep the native APKs above for inspection.
+./gradlew "$@" -PreveneraRustLayout=false "${checks[@]}"

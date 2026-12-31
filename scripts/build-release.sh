@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
-# Usage: scripts/build-release.sh [output directory]
+# Usage: scripts/build-release.sh [--rust] [output directory]
 # Unsigned by default. For signing, export REVENERA_KEYSTORE, REVENERA_STORE_PASSWORD,
 # REVENERA_KEY_ALIAS and REVENERA_KEY_PASSWORD together. Gradle reads them directly.
 set +x
 set -euo pipefail
 cd "$(dirname "$0")/.."
-out=${1:-app/build/phase5-release}
+rust=false
+default=app/build/phase5-release
+verify=()
+if [[ ${1:-} == --rust ]]; then
+    shift
+    rust=true
+    default+=-rust
+    verify+=(--rust)
+fi
+if [[ $# -gt 1 || ${1:-} == -* ]]; then
+    echo 'Usage: scripts/build-release.sh [--rust] [output directory]' >&2
+    exit 2
+fi
+out=${1:-$default}
 suffix=-unsigned
 if [[ -n ${REVENERA_KEYSTORE:-} ]]; then suffix=; fi
 mkdir -p "$out"
@@ -14,7 +27,8 @@ trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$stage"' EXIT
 for mode in default no-dragon; do
     dragon=true
     if [[ $mode == no-dragon ]]; then dragon=false; fi
-    gradle=(./gradlew --offline --no-configuration-cache --console=plain "-PreveneraDragonIcon=$dragon")
+    gradle=(./gradlew --offline --no-configuration-cache --console=plain
+            "-PreveneraDragonIcon=$dragon" "-PreveneraRustLayout=$rust")
     "${gradle[@]}" :verifyShiftLeft :app:assembleFossRelease :app:assembleFcmRelease
     for flavor in foss fcm; do
         dir="$stage/$mode/$flavor"
@@ -25,7 +39,7 @@ for mode in default no-dragon; do
     "${gradle[@]}" -q :app:dependencies --configuration fossReleaseRuntimeClasspath > "$stage/$mode/foss/runtime.txt"
 done
 (cd "$stage" && shasum -a 256 */*/*.apk */*/mapping.txt */foss/runtime.txt > SHA256SUMS)
-scripts/verify-release.py "$stage"
+scripts/verify-release.py "${verify[@]}" "$stage"
 # Only replace known release artifacts after both configurations have passed.
 for mode in default no-dragon; do
     for flavor in foss fcm; do

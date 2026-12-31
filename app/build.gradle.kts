@@ -12,7 +12,7 @@ plugins {
 val withDragonIcon = providers.gradleProperty("reveneraDragonIcon")
     .map { it.toBoolean() }
     .getOrElse(true)
-val useRustLayout = providers.gradleProperty("reveneraRustLayout").orNull.toBoolean()
+val layoutMode = providers.gradleProperty("reveneraRustLayout").getOrElse("false")
 
 android {
     namespace = "com.github.gwx90.revenera"
@@ -193,13 +193,14 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.navigation.testing)
     // Robolectric needs the host JNA dispatcher, separate from the Android AAR.
-    if (useRustLayout) testRuntimeOnly(libs.jna)
+    if (layoutMode == "true") testRuntimeOnly(libs.jna)
+    if (layoutMode == "shadow") add("testDebugRuntimeOnly", libs.jna)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
 
 tasks.withType<Test>().configureEach {
     systemProperty("reveneraDragonIcon", withDragonIcon.toString())
-    if (useRustLayout) {
+    if (layoutMode == "true" || (layoutMode == "shadow" && name.contains("Debug"))) {
         systemProperty("jna.library.path", rootProject.file("core/rustbridge/build/generated/uniffi/host").absolutePath)
         jvmArgs("--enable-native-access=ALL-UNNAMED")
     }

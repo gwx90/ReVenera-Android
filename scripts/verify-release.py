@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Offline release checks. Run in the build worktree with Android SDK command-line tools."""
+import argparse
 import hashlib
 import io
 import os
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 import zipfile
 import zlib
@@ -72,9 +72,17 @@ def check_elf(data, name):
     require(loads, f'no PT_LOAD in {name}')
 
 
-def native_libs(apk, z, flavor, abi):
+def check_bridge(libs, abi, rust):
+    names = ('librevenera_core.so', 'libjnidispatch.so')
+    found = {path for path in libs if path.endswith(names)}
+    expected = {f'lib/{abi}/{name}' for name in names} if rust else set()
+    require(found == expected, f'{abi} bridge libraries: expected {expected}, found {found}')
+
+
+def native_libs(apk, z, flavor, abi, rust):
     run(TOOLS / 'zipalign', '-c', '-P', '16', '4', apk)
     libs = {n for n in z.namelist() if n.endswith('.so')}
+    check_bridge(libs, abi, rust)
     require({n.split('/')[1] for n in libs if n.startswith('lib/')} == {abi}, f'{apk.name} ABI')
     for lib in ('librevenera_qjs.so', 'librevenera_7z.so'):
         require(f'lib/{abi}/{lib}' in libs, f'{abi} {lib}')
@@ -190,7 +198,7 @@ def dump_profile(z, apk, dex):
     return classes, hot
 
 
-def check_dex(apk, z, mapping, icons, dragon):
+def check_dex(apk, z, mapping, icons, dragon, rust):
     dex = sorted((n for n in z.namelist() if n.endswith('.dex')), key=lambda n: (len(n), n))
     require(dex and all(re.fullmatch(r'classes\d*\.dex', n) for n in dex), 'unexpected DEX layout')
     classes, hot = dump_profile(z, apk, dex)
@@ -246,6 +254,8 @@ def check_dex(apk, z, mapping, icons, dragon):
         require(key in hot, component)
         targets.add(key)
     require(not callbacks, f'missing JNI callbacks: {callbacks}')
+    for cls in (APP + '.core.rustbridge.Revenera_coreKt', 'com.sun.jna.Native'):
+        require((cls in types) == rust, f'unexpected bridge state for {cls}, rust={rust}')
     for cls in (APP + '.core.jsengine.QuickJsNative', APP + '.core.storage.SevenZipNative',
                 'org.chromium.net.impl.NativeCronetProvider',
                 'coil3.network.okhttp.internal.OkHttpNetworkFetcherServiceLoaderTarget'):
@@ -262,7 +272,7 @@ def check_dex(apk, z, mapping, icons, dragon):
           f'profile={len(app_classes)} app classes, {len(targets)} mapped hot entries')
 
 
-def verify(out):
+def verify(out, rust=False):
     native_flags()
     expected = {}
     artwork = set()
@@ -290,17 +300,22 @@ def verify(out):
                 else:
                     signature = run(TOOLS / 'apksigner', 'verify', '--print-certs', apk)
                     signing.add(re.search(r'certificate SHA-256 digest: (\w+)', signature)[1])
-                total += native_libs(apk, z, flavor, abi)
+                total += native_libs(apk, z, flavor, abi, rust)
                 check_resources(apk, z, flavor, mode == 'default', artwork)
-                check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default')
+                check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default', rust)
     require(len(signing) == 1, 'inconsistent signing')
     apks = {out / name for name in expected if name.endswith('.apk')}
     require(set(out.glob('*/*/*.apk')) == apks, 'unexpected release APK')
     sums = (out / 'SHA256SUMS').read_text().splitlines()
     require(sorted(sums) == sorted(f'{v}  {p}' for p, v in expected.items()), 'invalid SHA256SUMS')
-    print(f'PASS: {len(apks)} APKs ({signing.pop()}), {total} packaged + {total} pre-strip ELF64, '
+    print(f'PASS: {len(apks)} APKs ({signing.pop()}, rust={rust}), {total} packaged + {total} pre-strip ELF64, '
           'ZIP/ELF 16 KiB, FOSS DEX & graphs clean, stdlib 2.4.21, icons, network, profiles and SHA-256')
 
 
 if __name__ == '__main__':
-    verify(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'app/build/phase5-release')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--rust', action='store_true', help='Require Rust and JNA in every release APK')
+    parser.add_argument('out', type=Path, nargs='?')
+    args = parser.parse_args()
+    default = 'phase5-release-rust' if args.rust else 'phase5-release'
+    verify(args.out.resolve() if args.out else ROOT / 'app/build' / default, args.rust)
