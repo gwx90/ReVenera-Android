@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import PDFKit
+import UniformTypeIdentifiers
 
 struct ReaderReviewWindow: NSViewRepresentable {
     let reader: MacReader
@@ -106,6 +107,20 @@ enum ReaderReview {
         }
     }
 
+    private static func cancel(_ type: UTType, in target: MacReader, other: MacReader) async throws {
+        for _ in 0..<10 where panel == nil || !target.editor.choosingFile { try await MacReview.settle() }
+        let correct = panel?.allowedContentTypes.contains(type) == true
+        MacReview.emit("STEP File panel \(panel != nil), type \(correct), active \(target.editor.choosingFile), other \(other.editor.busy)")
+        guard let current = panel, correct, target.editor.choosingFile, !other.editor.busy else {
+            panel?.cancel(nil)
+            throw Failure(step: "File command routing")
+        }
+        current.cancel(nil)
+        for _ in 0..<10 where target.editor.choosingFile { try await MacReview.settle() }
+        try require(!target.editor.busy && !other.editor.busy, "Cancel \(type.identifier) in focused window")
+        panel = nil
+    }
+
     private static func check(_ window: NSWindow, _ reader: MacReader, _ open: () -> Void) async throws {
         window.setContentSize(NSSize(width: 1080, height: 816))
         NSApp.activate()
@@ -142,16 +157,12 @@ enum ReaderReview {
         other.show(b)
         try await MacReview.capture("LibraryNarrow", second)
         try await MacReview.shortcut("o", code: 31, in: second)
-        try require(panel?.title == "打开漫画" && other.editor.choosingFile && !reader.editor.busy, "Open in active window")
-        panel?.cancel(nil)
-        try await MacReview.settle()
+        try await cancel(.pdf, in: other, other: reader)
         try require(!other.editor.busy && other.current == b, "Cancel preserves selection")
         window.makeKeyAndOrderFront(nil)
         try await MacReview.settle()
         try await MacReview.shortcut("O", code: 31, in: window, modifiers: [.command, .shift])
-        try require(panel?.title == "导入首页布局" && reader.editor.choosingFile && !other.editor.busy,
-                    "Import layout follows focus")
-        panel?.cancel(nil)
+        try await cancel(.json, in: reader, other: other)
         try await MacReview.settle()
         try await MacReview.shortcut("[", code: 33, in: window)
         try require(reader.document == nil && reader.current == a && other.current == b, "Independent shortcut")

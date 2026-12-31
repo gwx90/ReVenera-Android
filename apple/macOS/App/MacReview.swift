@@ -112,6 +112,16 @@ enum MacReview {
         menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         emit("STEP shortcut \(code) enabled \(menu.items.filter(\.isEnabled).count)")
+        if code == 31 {
+            for item in NSApp.mainMenu?.items ?? [] {
+                guard let file = item.submenu, file.items.contains(where: { $0.title == "打开漫画…" }) else { continue }
+                file.delegate?.menuNeedsUpdate?(file)
+                file.update()
+                for action in file.items where action.keyEquivalent.lowercased() == "o" {
+                    emit("STEP file command \(action.title) enabled \(action.isEnabled)")
+                }
+            }
+        }
         NSApp.sendEvent(event)
         try await settle()
     }
