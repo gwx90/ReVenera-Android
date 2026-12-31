@@ -50,6 +50,9 @@ final class ShelfWindow {
     var problem: String?
     var editorProblem: String?
     var choosingFile = false
+    #if DEBUG
+    var reviewDark = false
+    #endif
 
     init(workspace: MacWorkspace) {
         self.workspace = workspace

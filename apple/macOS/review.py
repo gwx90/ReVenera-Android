@@ -7,7 +7,7 @@ import tempfile
 
 APP = Path(__file__).resolve().parents[1] / "build/macOS/ReVenera.app/Contents/MacOS/ReVenera"
 TARGET = APP.parents[4] / "MacReview"
-VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Denied", "Editor", "Conflict"}
+VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Empty", "Denied", "Editor", "Conflict"}
 
 
 def main():

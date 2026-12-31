@@ -3,6 +3,28 @@ import AppKit
 import ScreenCaptureKit
 import SwiftUI
 
+struct ReviewWindow: NSViewRepresentable {
+    let shelf: ShelfWindow
+    let openAnother: () -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        MacReview.emit("STEP creating window")
+        let view = NSView()
+        Task { @MainActor in
+            for _ in 0..<40 {
+                if let window = view.window {
+                    MacReview.attach(window, shelf, openAnother)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 /// Inspect this process's own windows. Never request desktop or other apps' content.
 @MainActor
 enum MacReview {
@@ -14,16 +36,6 @@ enum MacReview {
         emit("STEP startup")
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                         reason: "Review ReVenera windows")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            guard windows.isEmpty else { return }
-            emit("STEP launch \(NSApp.isActive) \(NSApp.windows.filter(\.isVisible).count) visible")
-            if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
-               let newWindow = NSApp.mainMenu?.items.flatMap({ $0.submenu?.items ?? [] })
-                .first(where: { $0.keyEquivalent == "n" && $0.keyEquivalentModifierMask == .command }),
-               let menu = newWindow.menu {
-                menu.performActionForItem(at: menu.index(of: newWindow))
-            }
-        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             guard windows.isEmpty else { return }
             emit("FAIL no ReVenera window in this login session")
@@ -66,6 +78,9 @@ enum MacReview {
         try await settle()
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        if name == "HomeDark", window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua {
+            throw Failure("Window did not adopt the dark appearance")
+        }
         guard #available(macOS 14.4, *) else { throw Failure("Window review requires macOS 14.4") }
         let ours = try await SCShareableContent.currentProcess
         guard let source = ours.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
@@ -74,6 +89,7 @@ enum MacReview {
         let configuration = SCStreamConfiguration()
         configuration.showsCursor = false
         configuration.ignoreShadowsSingleWindow = true
+        configuration.includeChildWindows = true
         configuration.width = Int(source.frame.width * window.backingScaleFactor)
         configuration.height = Int(source.frame.height * window.backingScaleFactor)
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
@@ -101,8 +117,8 @@ enum MacReview {
     }
 
     private static func check(_ window: NSWindow, _ shelf: ShelfWindow, _ open: () -> Void) async throws {
-        window.appearance = NSAppearance(named: .aqua)
-        window.setContentSize(NSSize(width: 1104, height: 800))
+        let wide = NSSize(width: 1104, height: 960)
+        window.setContentSize(wide)
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         try await settle()
@@ -117,7 +133,7 @@ enum MacReview {
         shelf.choose("same-id")
         shelf.select(.book("source_b/42"))
         guard shelf.destination?.book.title == "山间来信" else { throw Failure("Source selection") }
-        window.appearance = NSAppearance(named: .darkAqua)
+        shelf.reviewDark = true
         try await capture("Details", window)
         window.setContentSize(NSSize(width: 640, height: 620))
         try await capture("Narrow", window)
@@ -126,8 +142,10 @@ enum MacReview {
         }
         shelf.choose("denied")
         try await capture("Denied", window)
+        shelf.choose("empty")
+        try await capture("Empty", window)
         shelf.choose("home")
-        window.setContentSize(NSSize(width: 1104, height: 800))
+        window.setContentSize(wide)
         try await capture("HomeDark", window)
 
         open()
@@ -143,8 +161,8 @@ enum MacReview {
         shelf.edit()
         other.edit()
         try await settle()
-        guard let editor = second.attachedSheet else { throw Failure("Missing layout sheet") }
-        try await capture("Editor", editor)
+        guard second.attachedSheet != nil else { throw Failure("Missing layout sheet") }
+        try await capture("Editor", second)
         shelf.draft?.move("local.weekly_b", by: -2)
         other.draft?.setHidden(true, for: "local.read")
         shelf.save()
@@ -153,7 +171,7 @@ enum MacReview {
         guard other.draft != nil, other.workspace.layout.current.hidden.isEmpty else {
             throw Failure("Stale draft overwrote layout")
         }
-        try await capture("Conflict", editor)
+        try await capture("Conflict", second)
         other.reload()
         guard other.draft == shelf.workspace.layout.current else { throw Failure("Reload failed") }
         other.draft = nil
