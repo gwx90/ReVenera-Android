@@ -76,6 +76,23 @@ python3 -B -m unittest discover -s protocol/home/v1
 
 可用 `--case denied` 或 `--case grant-source` 单独检查场景。修改[续读清单](./samples/continue-reading.json)或[周榜清单](./examples/manifest.json)后，运行 `python3 -B protocol/home/v1/samples.py --pack` 重建两个包。[样例测试](./test_samples.py)会比对打包结果和场景预期。
 
+## 跨端验收包
+
+在仓库根目录运行以下命令。只需要 Python 和本目录的依赖。校验器先核对[六个文件的 SHA-256](./samples/suite.json)，再重放全部 13 个场景并逐字段比对[已保存的预期结果](./samples/expected.json)。通过后生成可离线传递的 ZIP。这里的两个 `.rvp` 仅用于测试，真机安装请用上方的 [Android 签名包](#android-签名安装包)。
+
+```sh
+python3 -m pip install -r protocol/home/v1/requirements.txt
+python3 -B protocol/home/v1/acceptance.py --pack build/home-acceptance-v1.zip
+```
+
+客户端按[包内说明](./samples/README.md)独立重放，输出 `client-results.json`。下面的命令比对完整结果，缺少场景或顺序、类型、目标有差异时返回非零退出码。例如，`$.cases.home[0].commands[0].page` 指向第一张续读卡点击后的页码。
+
+```sh
+python3 -B protocol/home/v1/acceptance.py --check client-results.json
+```
+
+打包与比对都不会重新生成预期结果。调整用例时，先审阅输入、展示与动作差异，再同步更新预期结果和校验清单。文件使用 UTF-8 和 LF，ZIP 条目的顺序、时间和权限固定。
+
 ## 身份归属
 
 | 字段 | 由谁定义 | 规则 |

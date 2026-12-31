@@ -13,11 +13,11 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
+| 4 | C1–C5，各平台原生样例 | C1 已完成，先做 iOS 和 iPadOS，再做 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 C1。** 固定 P4 两个样例的包校验值、输入数据和预期操作结果，供各端核对漫画身份、排序和续读位置。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 C2。** 在 iOS 和 iPadOS 上内置 C1 的两个样例，用 SwiftUI 验证续读和双源周榜。先核对动作与阅读位置，再验证触控、动态字体、分屏和后台恢复。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -96,7 +96,10 @@
 
 先在第二个平台验证协议能用，再扩大组件数量。各客户端可使用固定数据提前开发，真实阅读功能按 B 阶段接入。
 
-- [ ] **C1 共享测试包。** 固定 P4 的包校验值、输入、预期内容与动作。各端验证相同书籍身份、排序和续读位置，分别做原生界面截图、辅助功能和交互测试。
+- [x] **C1 共享测试包。** [校验清单](./protocol/home/v1/samples/suite.json)固定 P4 两个无签名样例、布局、模拟宿主、场景及[完整预期结果](./protocol/home/v1/samples/expected.json)。13 个场景包含 17 次查询和 68 个点击目标。
+  - [比对工具](./protocol/home/v1/acceptance.py)按显示顺序检查各实例、书目和点击指令。[回归测试](./protocol/home/v1/test_acceptance.py)覆盖文件变化、漏报场景、串源、顺序错误、续读偏移和越权展示。
+  - Android [测试数据](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/SharedHomeSample.kt)使用清单一致的签名包、Room 历史和 QuickJS 模拟源。[Compose 测试][home-tests]在 420 dp 和 840 dp 两种宽度下重放 `home`，核对列表和网格，按显示顺序触发 9 次点击。A、B 源的 `42` 分别打开《远行》和《山间来信》，续读落在第 2 组第 12 话第 38 页。
+  - 各端按[重放说明](./protocol/home/v1/samples/README.md)提交结果。截图、屏幕阅读器、键盘和触控按平台分别验收，见 C2–C5。
 - [ ] **C2 iOS / iPadOS。** 用 SwiftUI 和含 Swift 绑定的 XCFramework 跑通两个样例。模拟器与真机分别验证触控、动态字体、分屏和后台恢复。先随包内置样例，外部安装按 D3 独立验收。
 - [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
 - [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
@@ -131,7 +134,9 @@ python3 -m pip install -r protocol/home/v1/requirements.txt
 scripts/verify-home.sh
 ```
 
-脚本依次运行[协议、展示、操作授权与样例测试](./protocol/home/v1/README.md)、Rust 共享样例和 Kotlin/Rust 对照。结果写入 `feature/home/build/reports/home-layout/`。发现差异时保存原始输入、最小复现输入和两端结果，详见[重放步骤](./tools/home-layout/README.md)。
+脚本运行[协议与样例测试](./protocol/home/v1/README.md)，生成 `build/home-acceptance-v1.zip`，验证 Android 的主场景及 Kotlin/Rust 布局。只需要生成跨端测试包或比对某个客户端时，可[单独运行 C1](./protocol/home/v1/README.md#跨端验收包)，无需 Android 工具链。
+
+Android 的两张 Robolectric 截图保存在 `feature/home/build/reports/home-acceptance/testDebugUnitTest/`。布局对照结果写入 `feature/home/build/reports/home-layout/`。发现差异时保存原始输入、最小复现输入和两端结果，详见[重放步骤](./tools/home-layout/README.md)。
 
 若要额外验证 Android 绑定、AAR 和四个调试 APK，运行以下命令。单独复跑 Swift 样例需要安装 `swiftc`。版本和构建产物见[核心说明](./ReVenera-Core/README.md)。
 
