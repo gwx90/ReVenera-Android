@@ -34,10 +34,11 @@ def prepare():
     (BINDINGS / "ReVeneraCore.swift").write_text(source, encoding="utf-8")
 
 
-def compile_module(binary, stem, archive, *, flags=(), install_name=None):
+def compile_module(binary, stem, archive, *, flags=(), install_name=None, sdk=None):
     interface = f"{stem}.swiftinterface"
     link = ["-Xlinker", "-install_name", "-Xlinker", install_name] if install_name else []
-    run("swiftc", *flags, "-parse-as-library", "-enable-library-evolution", "-module-name", MODULE,
+    compiler = ["xcrun", "--sdk", sdk, "swiftc"] if sdk else ["swiftc"]
+    run(*compiler, *flags, "-parse-as-library", "-enable-library-evolution", "-module-name", MODULE,
         "-emit-library", "-emit-module", "-emit-module-path", f"{stem}.swiftmodule",
         "-emit-module-interface-path", interface,
         "-Xcc", f"-fmodule-map-file={BINDINGS}/swift/ReVeneraCoreFFI.modulemap",
@@ -87,13 +88,13 @@ def build_slice(stage, sdk, targets, version):
     for arch, target in targets.items():
         binary = stage / target
         compile_module(binary, modules / f"{arch}-apple-ios{suffix}", TARGET / target / "release" / LIBRARY,
-                       flags=["-O", "-sdk", sdkroot, "-target", f"{arch}-apple-ios{IOS}{suffix}"],
+                       sdk=sdk, flags=["-O", "-sdk", sdkroot, "-target", f"{arch}-apple-ios{IOS}{suffix}"],
                        install_name=f"@rpath/{MODULE}.framework/{MODULE}")
         binaries.append(binary)
     # Arm64 device code and arm64 simulator code must never share a fat binary.
     run("xcrun", "lipo", "-create", *binaries, "-output", framework / MODULE)
     for arch in targets:
-        run("swiftc", "-sdk", sdkroot, "-target", f"{arch}-apple-ios{IOS}{suffix}", "-F", framework.parent,
+        run("xcrun", "--sdk", sdk, "swiftc", "-sdk", sdkroot, "-target", f"{arch}-apple-ios{IOS}{suffix}", "-F", framework.parent,
             "-framework", MODULE, "tests/main.swift", "-o", stage / f"probe-{sdk}-{arch}")
     return framework
 

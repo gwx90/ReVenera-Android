@@ -35,7 +35,12 @@ jobs:
       - name: Build the iOS XCFramework and prepare the bundled samples
         run: apple/prepare.sh
       - name: Build for iOS and test on iPhone and iPad simulators
-        run: apple/test-ios.sh
+        run: |
+          major=$(xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1)
+          if ! xcrun simctl list runtimes available | grep -F "iOS $major."; then
+            xcodebuild -downloadPlatform iOS
+          fi
+          apple/test-ios.sh
       - name: Save test results and screenshots
         if: always()
         uses: actions/upload-artifact@v4
