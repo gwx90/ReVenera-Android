@@ -1,0 +1,11 @@
+{
+  "suiteVersion": 1,
+  "sha256": {
+    "cases.json": "99e4feb4525b2d95efd692d9b55ff11a7df90c1dadaf532e581848af166c2d54",
+    "continue-reading.rvp": "64bb2ce4c7fb401a2aa0a0e2da77f1cc94f6e318c07af88892bed36186fae636",
+    "expected.json": "6bd6d11c840d7759647d1ef06f53d0b5b25801709e9fb71b81aa09b39c6913ca",
+    "host.json": "26d22c7df4885bb8fb7d300abf88eb03f3f146165263336c59898c318c05b946",
+    "layout.json": "744779f3daa317ee6455ffbbc132e3c1920cf64b8ff88983201c5196802d4af8",
+    "weekly-ranking.rvp": "5a0add7ec6a7d3033b0735d049a5dd37480f548a19eb8e7f049d9459586b9b5f"
+  }
+}

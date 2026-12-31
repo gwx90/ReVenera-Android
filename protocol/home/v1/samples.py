@@ -21,13 +21,18 @@ ERRORS = {"missing-source": "未找到该漫画源", "no-week": "该源没有周
 def bundle(source):
     manifest = read_json(source)
     validate([manifest])
+    return zip_files({"manifest.json": json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n"})
+
+
+def zip_files(files):
+    """Store fixed timestamps, permissions and entry order on every host."""
     output = BytesIO()
-    # A fixed date, platform and uncompressed UTF-8 JSON give all clients the same test bytes.
-    entry = ZipInfo("manifest.json")
-    entry.create_system = 3
-    entry.external_attr = 0o100644 << 16
     with ZipFile(output, "w") as archive:
-        archive.writestr(entry, json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
+        for name, content in sorted(files.items()):
+            entry = ZipInfo(name)
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            archive.writestr(entry, content)
     return output.getvalue()
 
 
@@ -82,11 +87,11 @@ def _panel(manifests, instance, kind, data, grants, supported, request):
                 error=error, query=query, items=items, commands=commands)
 
 
-def run(case):
+def run(case, root=ROOT):
     manifests = []
     rejected = set()
     for name in PACKAGES:
-        with ZipFile(ROOT / name) as archive:
+        with ZipFile(root / name) as archive:
             manifest = json.loads(archive.read("manifest.json"))
         if name == "weekly-ranking.rvp" and "manifestVersion" in case:
             manifest["manifestVersion"] = case["manifestVersion"]
@@ -98,7 +103,7 @@ def run(case):
             rejected.add(manifest["pluginId"])
         else:
             manifests.append(manifest)
-    layout = read_json(ROOT / "layout.json")
+    layout = read_json(root / "layout.json")
     for instance in layout["instances"]:
         instance.update(case.get("instances", {}).get(instance["instanceId"], {}))
     if "layoutVersion" in case:
@@ -113,7 +118,7 @@ def run(case):
             return {"host": _rejected("future-layout")}
         raise
 
-    data = read_json(ROOT / "host.json")
+    data = read_json(root / "host.json")
     data["sources"].update(case.get("sources", {}))
     if "history" in case:
         data["history"] = case["history"]

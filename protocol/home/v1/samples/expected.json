@@ -1,0 +1,435 @@
+{
+  "suiteVersion": 1,
+  "cases": {
+    "home": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_a", "filters": {"period": ["week"], "category": ["冒险"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1},
+          {"sourceKey": "source_a", "comicId": "57", "title": "风眼", "rank": 2},
+          {"sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "rank": 3},
+          {"sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "57", "title": "风眼", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "cover": null}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "same-id": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_a", "filters": {"period": ["week"], "category": ["冒险"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null}
+        ]
+      }
+    ],
+    "swap-views": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "ComicGrid", "sourceKey": "source_a", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_a", "filters": {"period": ["week"], "category": ["冒险"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1},
+          {"sourceKey": "source_a", "comicId": "57", "title": "风眼", "rank": 2},
+          {"sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "rank": 3},
+          {"sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "57", "title": "风眼", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "cover": null}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "RankedList", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "change-source": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_b", "state": "error", "error": "denied",
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "grant-source": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "category": ["冒险"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "hide-one": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "empty": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "empty", "error": null,
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "empty", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_a", "filters": {"period": ["week"], "category": ["冒险"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "missing-source": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "error", "error": "missing-source",
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "no-week": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "error", "error": "no-week",
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "unknown-view": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_a", "filters": {"period": ["week"], "category": ["冒险"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "rank": 1},
+          {"sourceKey": "source_a", "comicId": "57", "title": "风眼", "rank": 2},
+          {"sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "rank": 3},
+          {"sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "57", "title": "风眼", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "31", "title": "雾港旧事", "cover": null},
+          {"action": "open-details", "sourceKey": "source_a", "comicId": "90", "title": "昼夜航线", "cover": null}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicList", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "denied": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "error", "error": "denied",
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_a", "component": "RankedList", "sourceKey": "source_a", "state": "error", "error": "denied",
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_b", "component": "ComicGrid", "sourceKey": "source_b", "state": "ready", "error": null,
+        "query": {"action": "query-ranking", "sourceKey": "source_b", "filters": {"period": ["week"], "language": ["中文"]}, "sort": {"key": "rank", "direction": "asc"}},
+        "items": [
+          {"sourceKey": "source_b", "comicId": "42", "title": "山间来信", "rank": 1},
+          {"sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "rank": 2},
+          {"sourceKey": "source_b", "comicId": "66", "title": "花房日记", "rank": 3},
+          {"sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "rank": 4}
+        ],
+        "commands": [
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "42", "title": "山间来信", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "18", "title": "雨停之前", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "66", "title": "花房日记", "cover": null},
+          {"action": "open-details", "sourceKey": "source_b", "comicId": "11", "title": "夏末车站", "cover": null}
+        ]
+      }
+    ],
+    "future-layout": [
+      {
+        "instanceId": "host", "state": "error", "error": "future-layout",
+        "query": null,
+        "items": [],
+        "commands": []
+      }
+    ],
+    "future-manifest": [
+      {
+        "instanceId": "local.read", "component": "ContinueReading", "sourceKey": null, "state": "ready", "error": null,
+        "query": null,
+        "items": [
+          {"sourceKey": "source_a", "comicId": "42", "title": "远行", "cover": null, "progress": {"chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38, "maxPage": 56}}
+        ],
+        "commands": [
+          {"action": "resume", "sourceKey": "source_a", "comicId": "42", "chapterId": "ep12", "chapterGroup": 2, "episode": 12, "page": 38}
+        ]
+      },
+      {
+        "instanceId": "local.weekly_a", "state": "error", "error": "future-manifest", "sourceKey": "source_a",
+        "query": null,
+        "items": [],
+        "commands": []
+      },
+      {
+        "instanceId": "local.weekly_b", "state": "error", "error": "future-manifest", "sourceKey": "source_b",
+        "query": null,
+        "items": [],
+        "commands": []
+      }
+    ]
+  }
+}
