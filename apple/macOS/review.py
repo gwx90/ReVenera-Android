@@ -11,10 +11,14 @@ VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Denied", "Editor", 
 
 def main():
     TARGET.mkdir(exist_ok=True)
-    result = subprocess.run([APP, "-reviewMac", "-ApplePersistenceIgnoreState", "YES"],
-                            capture_output=True, timeout=90)
+    try:
+        result = subprocess.run([APP, "-reviewMac", "-ApplePersistenceIgnoreState", "YES"],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        status, output = result.returncode, result.stdout
+    except subprocess.TimeoutExpired as error:
+        status, output = "timed out", error.stdout or b""
     saved = set()
-    for line in result.stdout.splitlines():
+    for line in output.splitlines():
         if line.startswith(b"IMAGE "):
             _, raw_name, payload = line.split(b" ", 2)
             name = raw_name.decode("ascii")
@@ -24,10 +28,10 @@ def main():
             (TARGET / f"{name}.png").write_bytes(image)
             saved.add(name)
             print("Captured", name, len(image))
-        elif line.startswith(b"FAIL "):
+        elif line.startswith((b"FAIL ", b"STEP ")):
             print(line.decode("utf-8", errors="replace"))
-    if result.returncode or saved != VIEWS or b"PASS macOS" not in result.stdout.splitlines():
-        sys.exit(f"Mac review failed (exit {result.returncode}, missing {sorted(VIEWS - saved)})")
+    if status or saved != VIEWS or b"PASS macOS" not in output.splitlines():
+        sys.exit(f"Mac review failed (exit {status}, missing {sorted(VIEWS - saved)})")
     print("Mac review passed: commands, resize, two windows, conflict, reload and file round trip")
 
 

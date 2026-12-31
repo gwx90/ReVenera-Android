@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import platform
 import plistlib
 import subprocess
 import sys
@@ -53,7 +54,10 @@ def verify_host():
     host = BINDINGS / "host"
     darwin = sys.platform == "darwin"
     name = "libReVeneraCore.dylib" if darwin else "libReVeneraCore.so"
+    # swiftc may default to the build Mac's version even when Cargo targets macOS 14.
+    flags = ("-target", f"{platform.machine()}-apple-macosx14.0") if darwin else ()
     compile_module(host / name, host / MODULE, TARGET / "debug" / LIBRARY,
+                   flags=flags,
                    install_name=f"@rpath/{name}" if darwin else None)
     # Compile a real consumer without any C headers, module map or Swift binding sources.
     test = BINDINGS / "verify-swift"

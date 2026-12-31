@@ -5,6 +5,9 @@ struct ReVeneraMac: App {
     private let workspace: MacWorkspace?
 
     init() {
+        #if DEBUG
+        if MacReview.enabled { MacReview.start() }
+        #endif
         do {
             guard let url = Bundle.main.url(forResource: "HomeSamples", withExtension: nil)
             else { throw HomeError.invalidSample }
@@ -16,7 +19,16 @@ struct ReVeneraMac: App {
             if MacReview.enabled { file = nil }
             #endif
             workspace = try MacWorkspace(library: library, file: file)
+            #if DEBUG
+            if MacReview.enabled { MacReview.emit("STEP samples") }
+            #endif
         } catch {
+            #if DEBUG
+            if MacReview.enabled {
+                MacReview.emit("FAIL loading samples")
+                exit(1)
+            }
+            #endif
             workspace = nil
         }
     }

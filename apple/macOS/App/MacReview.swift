@@ -8,6 +8,7 @@ struct ReviewWindow: NSViewRepresentable {
     let openAnother: () -> Void
 
     func makeNSView(context: Context) -> NSView {
+        MacReview.emit("STEP creating window")
         let view = NSView()
         Task { @MainActor in
             for _ in 0..<40 {
@@ -28,6 +29,17 @@ struct ReviewWindow: NSViewRepresentable {
 enum MacReview {
     static let enabled = CommandLine.arguments.contains("-reviewMac")
     private static var windows: [(NSWindow, ShelfWindow)] = []
+    private static var activity: NSObjectProtocol?
+
+    static func start() {
+        emit("STEP startup")
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                        reason: "Review ReVenera windows")
+        DispatchQueue.main.async {
+            emit("STEP main loop")
+            NSApp.activate()
+        }
+    }
 
     private struct Failure: Error {
         let reason: String
@@ -37,6 +49,7 @@ enum MacReview {
     static func attach(_ window: NSWindow, _ shelf: ShelfWindow, _ open: @escaping () -> Void) {
         guard enabled, !windows.contains(where: { $0.0 === window }) else { return }
         windows.append((window, shelf))
+        emit("STEP window \(windows.count)")
         guard windows.count == 1 else { return }
         Task {
             do {
@@ -50,7 +63,7 @@ enum MacReview {
         }
     }
 
-    private static func emit(_ line: String) {
+    static func emit(_ line: String) {
         FileHandle.standardOutput.write(Data((line + "\n").utf8))
     }
 
@@ -59,6 +72,7 @@ enum MacReview {
     }
 
     private static func capture(_ name: String, _ window: NSWindow) async throws {
+        emit("STEP capture \(name)")
         try await settle()
         guard let content = window.contentView else { throw Failure("No content for \(name)") }
         let frame = content.superview ?? content
