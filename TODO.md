@@ -13,11 +13,11 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。建议先做 C2.1，Mac 对应 C3.1。下一项新平台原型为 C4，C5 按需求启动 |
+| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 已完成，Mac 下一步为 C3.1。下一项新平台原型为 C4，C5 按需求启动 |
 | 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | 有主导航即可开始本地阅读。按需接入 B1–B5 共享业务。D1–D3 负责分发，内置模块和本地阅读可独立推进 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**目前可以验证什么。** [iPhone、iPad](./apple/README.md) 和 [Mac](./apple/macOS/README.md) 已能用固定数据核对首页和跳转位置。C2 的[真机验收](./apple/README.md#设备验收)暂缓，保留未勾选。C2.1 可独立开展。各页面还缺什么、如何从 Android 核对入口，见[跨端功能对照表](./docs/client-coverage.md)。
+**目前可以验证什么。** [iPhone、iPad](./apple/README.md) 可在本机书库导入 PDF、搜索、收藏和查看。开发时可与 [Mac](./apple/macOS/README.md) 共用固定数据核对首页和跳转位置。C2 的[真机验收](./apple/README.md#设备验收)暂缓，保留未勾选。C2.1 单独记录主导航和模拟器结果。各页面还缺什么、如何从 Android 核对入口，见[跨端功能对照表](./docs/client-coverage.md)。
 
 ## 已有基础
 
@@ -107,7 +107,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
   - [比对工具](./protocol/home/v1/acceptance.py)按显示顺序检查各实例、书目和点击指令。[回归测试](./protocol/home/v1/test_acceptance.py)覆盖文件变化、漏报场景、串源、顺序错误、续读偏移和越权展示。
   - Android [测试数据](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/SharedHomeSample.kt)使用清单一致的签名包、Room 历史和 QuickJS 模拟源。[Compose 测试][home-tests]在 420 dp 和 840 dp 两种宽度下重放 `home`，核对列表和网格，按显示顺序触发 9 次点击。A、B 源的 `42` 分别打开《远行》和《山间来信》，续读落在第 2 组第 12 话第 38 页。
   - 各端按[重放说明](./protocol/home/v1/samples/README.md)提交结果。截图、屏幕阅读器、键盘和触控按平台分别验收，见 C2–C5。
-- [ ] **C2 iOS / iPadOS 首页原型。** [SwiftUI 工程](./apple/README.md)随包内置两个样例，外部安装按 D3 独立验收。
+- [ ] **C2 iOS / iPadOS 首页原型。** [SwiftUI 工程](./apple/README.md)的 Debug 构建通过 `-homeSamples` 重放两个样例，外部安装按 D3 独立验收。
   - [x] 在 Linux 上用 [Swift 宿主](./apple/Shared/HomeLibrary.swift)调用独立的 `ReVeneraCore` 模块。[离线重放](./apple/verify.sh)的 13 个场景、17 次查询和 68 个点击目标与 C1 一致。验证全部目标的位置恢复、窗口隔离及过期授权拒绝。
   - [x] [构建脚本](./ReVenera-Core/README.md#ios-xcframework)已交叉编译真机 arm64、模拟器 arm64 和 x86_64 三种 Rust 静态库。
   - [x] [Xcode 16.4 构建及模拟器基线](https://github.com/gwx90/ReVenera-Android/actions/runs/52940949826)完成 XCFramework 打包和未签名 iOS 应用构建。Mac 和 Linux 的重放结果逐字节一致。iOS 18.5 的 iPhone 16 Pro 与 iPad Pro 11 英寸（M4）各通过 4 项界面测试，包括同 ID 分源、续读和后台返回、组件回退以及大字号下的授权拒绝。
@@ -121,11 +121,11 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
   - [x] [Esc 与全键盘控制](./apple/README.md#esc-与全键盘控制)。用 `apple/test-ios.sh keyboard` 在 iPadOS 27.3 模拟器上通过 2 项测试。Esc 关闭场景面板并保留选择。复查 12 张截图，Tab、⇧Tab 和方向键能前后移动，[焦点跳过隐藏的 A 榜](./docs/images/apple-ipad-keyboard-focus.png)。[按空格打开 B 源《花房日记》](./docs/images/apple-ipad-keyboard-selection.png)（ID 66）。[常规回归 8 项通过](https://github.com/gwx90/ReVenera-Android/actions/runs/52984777561)。与上次回归对比，22 张截图的应用区域均无变化。
   - [ ] 补齐[设备验收表](./apple/README.md#设备验收)里的运行中调整字号、系统重建窗口两项。分别验证字号变化后焦点仍在、重建后仍打开原作品，记录模拟器与真机各自的结果。
   - [ ] 真机验收暂缓。恢复时按[设备验收表](./apple/README.md#设备验收)分别记录 iPhone 和 iPad 触控、动态字体、VoiceOver、外接键盘、分屏、多窗口和系统重建后的状态。
-- [ ] **C2.1 iPhone 与 iPad 主导航。** 和 C2 的设备验收分开记录。沿用[Apple 端界面规范](./docs/apple-design.md)，先用可交互的测试数据走通下列路径。
-  - [ ] 分开正常启动和样例测试。默认启动不依赖 `HomeSamples`，无书无源时提供本地导入、管理漫画源和设置。测试模式保留「切换场景」与 C1 全部用例，隔离布局、历史和授权。分别测试无样例启动、样例重放和恢复上次窗口。
-  - [ ] iPhone 用原生标签栏承载首页、收藏、发现、分类，搜索独立。支持的系统使用原生 Liquid Glass 悬浮底栏，旧系统使用标准导航。iPad 根据窗口宽度在标签栏和侧栏之间切换，宽屏增加追更、设置等入口。窄屏仍能找到这些功能。
-  - [ ] 各标签和窗口独立保留选中项、返回路径和滚动位置。从分类搜书、打开详情、切到收藏再返回，检查筛选和位置。编辑首页时显示完成和取消，进入阅读时收起主导航，退出后返回原处。
-  - [ ] 在常规启动下重测大字号、末行和键盘遮挡、VoiceOver 顺序、Esc、全键盘控制、分屏与双窗口。保留[原型测试](./apple/Tests/UI/HomeUITests.swift)作独立回归，分开保存两组截图与结果。
+- [x] **C2.1 iPhone 与 iPad 主导航。** 按[Apple 端界面规范](./docs/apple-design.md#iphone-和-ipad-主导航)实现，和 C2 的真机验收分开记录。见[复跑方法与范围](./apple/README.md#主导航验收)。
+  - [x] [正常启动](./apple/App/ReVeneraApp.swift)打开本机书库，提供导入、管理漫画源和设置。Release 构建和专项测试包均不含 `HomeSamples`。Debug 下的 `-homeSamples` 保留 13 个 C1 场景，`-navigationDemo` 使用独立的内存书目。两者都不读写个人书库。
+  - [x] [iPhone 原生浮动标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类与独立搜索，支持的系统使用 Liquid Glass。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)另列本地漫画、历史、追更、图片收藏、漫画源和设置。窄屏关闭快捷入口后仍有本地入口，设置保留书库各页。
+  - [x] [逐窗口保存导航](./apple/App/ReaderNavigation.swift)。在分类中筛选「山」，打开 B 源《山间来信》并收藏，切换页面后核对详情、[筛选](./docs/images/apple-ipad-filter.png)和滚动位置。全屏预览隐藏导航，关闭后返回原处。首页编辑可取消、完成或恢复默认。
+  - [x] [模拟器验收](./apple/README.md#主导航验收)通过 10 项主导航与 5 项专项测试，覆盖大字号末行、搜索键盘、进入后台再返回、VoiceOver、Esc、全键盘控制、分屏和双窗口。保留[原型测试](./apple/Tests/UI/HomeUITests.swift)与[主导航测试](./apple/Tests/UI/ReaderUITests.swift)各自的截图和断言。
 - [x] **C3 macOS 首页原型。** [原生工程与构建说明](./apple/macOS/README.md)复用 Swift 宿主、Rust 布局、封面、书目、详情和续读组件。使用系统分栏、菜单与工具栏，macOS 26 及以上支持 Liquid Glass。
   - [x] [布局测试](./apple/Tests/MacLayout/main.swift)覆盖 13 个场景与 8 种隐藏组合、持久化、非法导入和过期草稿。[窗口测试](./apple/Tests/MacWindow/main.swift)覆盖独立选择、恢复、撤销访问及所有跳转目标。
   - [x] 在 Apple 芯片 Mac 上用 Xcode 27.3 和 macOS 27.3.1 完成 Debug、Release 构建和签名检查。[应用检查](./apple/macOS/App/MacReview.swift)通过应用菜单验证续读与返回，确认缩窄窗口后仍选中 B 源《山间来信》，第二个窗口的旧草稿被拒绝并可重载。见[界面验收截图](./docs/apple-design.md#macos-窗口和操作)。
@@ -155,8 +155,8 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 
 | 平台 | 主导航 | 本地导入与重启续读 | 真实源与离线阅读 | 可安装版本验收 |
 |---|---|---|---|---|
-| iPhone | 待做 C2.1 | 待做 | 待做 | 真机暂缓 |
-| iPad | 待做 C2.1 | 待做 | 待做 | 真机暂缓 |
+| iPhone | [C2.1](./apple/README.md#主导航验收) | 可导入和查看 PDF，F2、F3 仍需补齐归档与按页续读 | 待做 | 真机暂缓 |
+| iPad | [C2.1](./apple/README.md#主导航验收) | 可导入和查看 PDF，F2、F3 仍需补齐归档与按页续读 | 待做 | 真机暂缓 |
 | Mac | 待做 C3.1 | 待做 | 待做 | 待验 |
 | Windows | C4 原型后做 C4.1 | 待做 | 待做 | 待验 |
 | Linux | C5、C5.1 按需启动 | — | — | — |

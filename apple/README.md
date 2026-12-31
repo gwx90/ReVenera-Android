@@ -1,12 +1,35 @@
-# ReVenera 首页原型 · iPhone 与 iPad
+# ReVenera · iPhone 与 iPad
 
-Mac 用户请看[独立的 macOS 工程和操作说明](./macOS/README.md)。两个工程复用 Swift 数据、封面、首页书目组件和详情页。
+Mac 用户请看[独立的 macOS 工程和操作说明](./macOS/README.md)。两个工程的样例模式复用 Swift 数据、封面、首页书目组件和详情页。
 
-这个 SwiftUI 工程面向 iOS / iPadOS 16 及以上版本。打开首页可点「继续阅读」或两份「本周热门」，底部的场景按钮可以切换 [C1 的 13 个场景](../protocol/home/v1/samples/README.md)。应用只使用随包数据，详情页和续读页展示实际解析出的跳转目标。样例不含漫画正文，不连接站点，也不接受外部模块安装。
+这个 SwiftUI 工程面向 iOS / iPadOS 16 及以上版本。正常启动进入自己的书库。iPhone 底部提供首页、收藏、发现、分类和独立搜索，iPad 宽窗口在侧栏显示这些入口、书库、追更、漫画源和设置。缩窄窗口后可从首页和设置访问书库。iOS 和 iPadOS 26 及以上使用系统 Liquid Glass，较早版本沿用系统标签栏与分栏。
 
-用 Xcode 26 或更高版本构建并在 iOS / iPadOS 26 或更高版本运行，场景按钮采用系统 Liquid Glass。旧系统、旧编译器、开启「降低透明度」或「增强对比度」时，该按钮使用实底和描边。页面共用[排版与颜色规则](./Shared/ReadingLayout.swift)和[原生样式](./App/ReadingStyle.swift)。
+<p>
+  <a href="../docs/images/apple-iphone-navigation.png"><img src="../docs/images/apple-iphone-navigation.png" width="27%" alt="iPhone 空书库首页，底部为系统悬浮标签栏"></a>
+  <a href="../docs/images/apple-ipad-navigation.png"><img src="../docs/images/apple-ipad-navigation.png" width="44%" alt="iPad 宽窗口，书库与设置可从左侧栏直接进入"></a>
+</p>
 
-## 运行原型
+## 试用主导航
+
+1. 轻点「导入漫画」，在文件面板选择一本未加密的 PDF。应用会把文件复制到本机书库，保留原文件，拒绝覆盖同名文件。可从详情加星收藏或全屏查看。退出查看后回到作品详情。
+2. 从分类进入本地漫画，搜索书名，打开详情。切换到收藏再切回分类，核对当前作品，返回列表检查搜索条件。iPad 可以打开新窗口。不同窗口共享书库，各自保存选中的页面和路径。
+3. 在首页工具栏或「设置 → 自定义首页」隐藏快捷入口。取消会放弃修改，完成后仍能直接进入本地漫画。可从设置找到阅读历史、追更与图片收藏。
+
+当前只提供本地 PDF 的基础查看。CBZ 等归档、章节与页码续读、网络漫画源、完整模块管理和追更服务按 [F1–F8](../TODO.md#客户端功能与验收)分别接入。
+
+## 测试数据与正常启动
+
+在 Xcode 的 Run → Arguments 中选择一种启动方式，测试结束后取消勾选。两个测试参数仅限 Debug。
+
+| 启动参数 | 用途 |
+|---|---|
+| 无 | 使用本机书库。系统恢复窗口时按当前可用书目检查目标，失效的详情退回上一级 |
+| `-navigationDemo` | 在主导航内使用两份测试书目，检查同 ID 不同源的详情、收藏和分类搜索。测试数据仅留在内存 |
+| `-homeSamples` | 运行 [C1 的 13 个场景](../protocol/home/v1/samples/README.md)，保留原来的「切换场景」、续读位置和两份周榜 |
+
+下文的 C2 场景截图、场景快捷键和设备验收表对应样例模式。测试时可加 `-freshScene` 忽略窗口上次的路径。三种启动方式分别保存导航状态。页面共用[排版与颜色规则](./Shared/ReadingLayout.swift)和[原生样式](./App/ReadingStyle.swift)。
+
+## 构建并运行
 
 在装有完整 Xcode 和 iOS 模拟器运行时的 Mac 上准备 Rust 1.89 或更高版本、Cargo、Python 3 和 Xcode 命令行工具。从仓库根目录运行以下命令。
 
@@ -17,6 +40,8 @@ open apple/ReVenera.xcodeproj
 ```
 
 选择 `ReVenera` 方案，选择 iPhone 或 iPad 模拟器后运行。真机调试需在 Xcode 中选择自己的开发团队和可用的 Bundle ID。工程不含证书。首次构建需下载锁定的 Cargo 依赖，准备好以后原型可离线使用。修改核心、样例或应用图标后重新运行 [prepare.sh](./prepare.sh)。
+
+启用 `-homeSamples` 后可复查以下样例。
 
 - 点续读卡应看到 A 源《远行》的第 2 组、第 12 话（`ep12`）、第 38 页。点榜单中的同一本书应进入详情。
 - 在「同 ID 不同源」场景点两份榜单的第一本书。ID 都是 `42`，A 源打开《远行》，B 源打开《山间来信》。
@@ -34,7 +59,7 @@ apple/verify.sh
 
 [资源准备](./prepare_samples.py)逐一核对 C1 固定的六个文件，只把两个包中的清单、布局、模拟宿主和移除 `expect` 的场景写到 `apple/build/HomeSamples/`。预期结果不进应用。[Swift 宿主](./Shared/HomeLibrary.swift)将实例 ID 和隐藏状态交给 [ReVeneraCore](../ReVenera-Core/README.md#ios-xcframework) 计算显示顺序，自己处理授权、来源和动作。重放结果写入 `apple/build/client-results.json`，由 C1 独立逐字段核对。
 
-[每个窗口](./App/ReVeneraApp.swift)通过 `SceneStorage` 保存场景、实例、来源和作品 ID。[恢复时](./Shared/HomeSession.swift)按当前数据重新核对授权和阅读位置。过期目标留在首页。切换场景会清除旧的选中项。
+在样例模式下，[每个窗口](./App/ReVeneraApp.swift)通过 `SceneStorage` 保存场景、实例、来源和作品 ID。[恢复时](./Shared/HomeSession.swift)按当前数据重新核对授权和阅读位置。过期目标留在首页。切换场景会清除旧的选中项。
 
 在 Mac 上先完成 `apple/prepare.sh`，再运行以下命令。
 
@@ -42,7 +67,32 @@ apple/verify.sh
 apple/test-ios.sh
 ```
 
-脚本先构建未签名的通用 iOS 目标，随后按当前 SDK 各选择一台 iPhone 和 iPad 模拟器，运行[界面测试](./Tests/UI/HomeUITests.swift)。本机请在 Xcode 中提前创建这两类设备。结果与截图保存在 `apple/build/Tests.*/` 下的两个 `.xcresult` 包里。通用目标编译成功也需要另做真机测试。
+脚本先构建未签名的 Release 通用 iOS 目标，核对应用包中没有 `HomeSamples`。随后按当前 SDK 各选择一台 iPhone 和 iPad 模拟器，运行 [C2 原型](./Tests/UI/HomeUITests.swift)和 [C2.1 主导航](./Tests/UI/ReaderUITests.swift)两组界面测试。本机请在 Xcode 中提前创建这两类设备。结果与截图保存在 `apple/build/Tests.*/` 下的两个 `.xcresult` 包里。通用目标编译成功也需要另做真机测试。
+
+## 主导航验收
+
+[导航单元测试](./Tests/Navigation/main.swift)检查窗口独立性、返回路径、搜索条件、列表锚点和无效目标。iOS 17 及以上使用系统滚动位置绑定。Mac 上的 `apple/verify.sh` 还会在临时目录生成两页 PDF，调用[书库代码](./App/ReaderLibrary.swift)验证文件复制、损坏和重名处理、重新打开后的历史与收藏。测试结束会清理临时书库。
+
+在 Xcode 27.3 的 iPhone 18 Pro 和 iPad Pro 13 英寸（M5）模拟器上，主导航各通过 5 项常规测试。C2 原型回归各通过 4 项。iPad 的侧栏切换最初会清空分类路径。改用同一系统分栏并单独保存各页面的路径后，从收藏切回分类能保留原详情，返回时仍能看到[筛选词和对应书目](../docs/images/apple-ipad-filter.png)。
+
+无样例包的 5 项专项测试也已通过。两台设备的 VoiceOver 都依次读到七个目标。iPad 另通过双窗口平铺与缩放、Esc 取消、全键盘控制选中目标三项检查。复查 10 张焦点截图，确认[选中本地漫画](../docs/images/apple-ipad-navigation-focus.png)后按空格进入对应页面。这里记录的是模拟器结果。运行中改变系统字号、由系统重建窗口和真机操作仍保留在 C2 设备验收中。
+
+从仓库根目录运行以下命令复查主导航。后两条命令需要 Xcode 27.3 及配套的模拟器运行时。它们分别新建临时设备，核对模拟器应用包中没有样例目录，退出时删除测试设备。旧版样例测试继续使用下文的 `inputs` 和 `keyboard`。
+
+```sh
+apple/test-ios.sh
+apple/test-ios.sh reader-inputs
+apple/test-ios.sh reader-keyboard
+```
+
+| 验收路径 | 复查要点 |
+|---|---|
+| 正常启动 | 空书库显示导入、设置和管理漫画源。取消不保存首页改动，关闭快捷入口后仍可从本地入口导入。大字号下能点到最后一行。 |
+| 列表与详情 | 发现页滚到最后一本，切换收藏再回来打开它。分类中筛选「山」，在 B 源《山间来信》上加星。进入收藏再切回分类，核对详情、筛选词和阅读预览退出位置。 |
+| 搜索 | 从独立搜索入口输入关键词，切到后台再返回，搜索词仍在。 |
+| VoiceOver | 在 iPhone、iPad 上逐项检查首页正文、导入、本地漫画、阅读历史、追更、图片收藏和管理漫画源。 |
+| 窗口 | iPad 横屏缩窄到显示标签栏，用 ⌘N 打开新窗口并平铺。分别停在本地漫画与设置，[拖动分隔条](../docs/images/apple-ipad-navigation-split.png)后仍能操作相应页面。 |
+| 键盘 | ⇧⌘L 打开自定义首页，Esc 取消。启用全键盘控制，用 Tab、⇧Tab、方向键移动焦点，再按空格打开本地漫画。 |
 
 ## 模拟器专项测试
 

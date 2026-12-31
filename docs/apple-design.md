@@ -1,6 +1,19 @@
 # ReVenera Apple 端界面规范
 
-这份规范适用于 [iPhone 和 iPad](../apple/README.md) 与 [Mac](../apple/macOS/README.md) 的首页、场景选择、作品详情、续读位置，以及加载、空白、错误和权限状态。用户首先要看清作品、来源和进度，其次才是切换场景。打开详情或缩窄窗口时，应保留当前作品和场景。
+这份规范适用于 [iPhone 和 iPad](../apple/README.md) 与 [Mac](../apple/macOS/README.md)。常用页面应从主导航直接进入。用户打开作品、切换页面或缩窄窗口时，要能回到原来的列表和阅读位置。文中的场景选择器用于测试内置样例。
+
+## iPhone 和 iPad 主导航
+
+依照 Apple 的[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)、[侧栏](https://developer.apple.com/design/human-interface-guidelines/sidebars)和 [SwiftUI 标签导航示例](https://developer.apple.com/documentation/swiftui/enhancing-your-app-content-with-tab-navigation)组织[阅读窗口](../apple/App/ReaderWindow.swift)。系统决定控件位置、材质和安全区。插画和书目保持内容本身的颜色，不额外绘制玻璃背景。
+
+| 情况 | 交互规则 |
+|---|---|
+| 手机与紧凑窗口 | 首页、收藏、发现、分类保持固定顺序。搜索有独立目的地。iOS 18 起使用系统搜索角色，较早系统使用带放大镜的标签。iOS 26 及以上由系统渲染悬浮标签栏。 |
+| 宽窗口 | iPad 使用系统分栏。侧栏列出主要页面、书库、追更、漫画源与设置。用侧栏之外的实际可用宽度决定内容列数。 |
+| 首次启动 | 用一幅打开的书本插画表示空书库，以「导入漫画」为主要操作。插画不参与朗读。即使隐藏快捷入口，仍有独立路径进入本地漫画、漫画源和设置。 |
+| 编辑 | 原生表单提供取消和完成。编辑中保留草稿，取消不改动首页。 |
+| 选书与阅读 | 详情保留来源、作品名、收藏和打开操作。全屏阅读时隐藏标签栏及侧栏，关闭后回到原详情。 |
+| 窗口恢复 | 每个窗口独立保存当前页面、各页路径和搜索词。iOS 17 起额外保存书目列表的可见作品 ID。恢复时按来源和作品 ID 核对目标。书库和收藏在窗口间共享，样例不写入这些数据。 |
 
 ## 设计依据与取舍
 
@@ -28,6 +41,7 @@
 | `page` | 32 | 宽屏详情的封面与文字之间 |
 
 - 取当前窗口安全区内的宽度。小于 600 pt 时四周各留 16 pt，其他情况各留 24 pt。内容宽度上限 1024 pt，超出部分两侧平分。
+- 主导航的首页插画宽度上限为 320 pt。快捷入口使用 12 pt 的行距和列距。内容区能容纳双栏时每行放四个入口，其他窗口每行放两个。字号超过 XXL 时每行只放一个。设置与漫画源入口使用系统列表或整行按钮。
 - 默认两份周榜各需 336 pt，之间留 24 pt，加左右页边距共 744 pt。达到此宽度且动态字体不大于 XXL 时并排，其他情况纵排。双栏顶部对齐，顺序始终来自模块布局。
 - 普通网格按所在模块宽度选择能放下的 1、2 或 4 列，每列至少 128 pt，列距与行距均为 16 pt。两份周榜并排时根据各自的宽度计算。单条数据也保留网格对齐线。
 - 字号超过 XXL 时，续读和详情改为上下排列，榜单转成单列文字行。保留来源、标题、名次和操作，隐藏会挤压文字的缩略图。正文允许换行。
@@ -59,7 +73,9 @@
 
 ### Liquid Glass
 
-按 Apple 的[采用指南](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)和 [GlassButtonStyle](https://developer.apple.com/documentation/swiftui/glassbuttonstyle) 分配材质。使用 Xcode 26 及以上版本构建且运行在 iOS 或 iPadOS 26 及以上时，底部场景按钮使用 `.buttonStyle(.glass)`。导航栏、返回键和场景面板交给系统渲染。场景按钮独占滚动区下方的一行，按钮随字号增高时也不能遮住榜单标题和书目。
+按 Apple 的[采用指南](https://developer.apple.com/documentation/TechnologyOverviews/adopting-liquid-glass)和 [GlassButtonStyle](https://developer.apple.com/documentation/swiftui/glassbuttonstyle) 分配材质。使用 Xcode 26 及以上版本构建且运行在 iOS 或 iPadOS 26 及以上时，正常启动由原生 `TabView`、`NavigationSplitView` 和工具栏提供玻璃材质。浮动标签栏和搜索位置随系统版本及窗口变化。
+
+以下场景按钮仅在 Debug 的 `-homeSamples` 下出现，使用 `.buttonStyle(.glass)`。导航栏、返回键和场景面板交给系统渲染。场景按钮独占滚动区下方的一行，按钮随字号增高时也不能遮住榜单标题和书目。
 
 - 降低透明度、增强对比度或版本不支持时，场景按钮改用不透明胶囊和描边。玻璃上的文字使用系统前景色。
 - 减弱动态效果开启时，应用关闭额外动画。系统导航仍使用原生行为。
@@ -67,7 +83,7 @@
 
 ## iPad 分屏与焦点顺序
 
-在支持多窗口的 iPad 上，首页工具栏提供「新建窗口」。用 ⌘N 新建窗口后，每个窗口保留独立的场景和选书状态。按[系统窗口控件](https://support.apple.com/zh-cn/125309)左右平铺后，应依据各自窗口的可用宽度排版。测试中将窗口从 1376 pt 缩到 375 pt，两个周榜改为上下排列。平铺后两窗各宽 683 pt。把左窗扩大到 928.5 pt 后，双榜重新并排，右窗仍隐藏 A 榜。见[分屏示例和复跑方法](../apple/README.md#模拟器专项测试)。
+在支持多窗口的 iPad 上，首页工具栏提供「新建窗口」。[主导航分屏实测](./images/apple-ipad-navigation-split.png)中，左侧窗口显示宽屏侧栏和本地漫画，右侧窗口显示窄屏标签栏和设置。用 ⌘N 新建窗口后，每个窗口保留独立的选中页、返回路径和选书状态。按[系统窗口控件](https://support.apple.com/zh-cn/125309)左右平铺后，应依据各自窗口的可用宽度排版。在 `-homeSamples` 的测试中将窗口从 1376 pt 缩到 375 pt，两个周榜改为上下排列。平铺后两窗各宽 683 pt。把左窗扩大到 928.5 pt 后，双榜重新并排，右窗仍隐藏 A 榜。见[分屏示例和复跑方法](../apple/README.md#模拟器专项测试)。
 
 一次双栏测试中，VoiceOver 先读完 A、B 两个标题才开始读 A 榜作品。为此，[书目组件](../apple/App/HomePanel.swift)把每个模块的标题和条目放进同一个辅助功能容器，保留每个按钮的独立焦点。用 [VoiceOver 测试服务](https://developer.apple.com/documentation/xcuiautomation/xcuivoiceoverservice)逐项向前移动，依次检查续读标题与记录、A 榜标题与四部作品、B 榜标题与四部作品、场景按钮。隐藏 A 榜后，焦点应从续读记录直接移到 B 榜标题。
 

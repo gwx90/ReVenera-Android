@@ -75,7 +75,7 @@
 
 ## 开发路线图
 
-Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md) 与 [Mac](./apple/macOS/README.md) 的首页原型内置「继续阅读」和「本周热门」，共用[跨端测试包](./protocol/home/v1/samples/README.md)的 13 个场景。iPhone 和 iPad 的[真机验收](./apple/README.md#设备验收)暂缓。
+Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md) 默认打开本机书库，可导入 PDF、搜索、收藏并全屏查看。网络漫画源和按页续读仍在计划中，移动端[真机验收](./apple/README.md#设备验收)暂缓。[Mac 首页原型](./apple/macOS/README.md)和 iOS 的样例模式共用[跨端测试包](./protocol/home/v1/samples/README.md)的 13 个场景。
 
 勾选表示代码已合入 `main`。安装包包含哪些功能，请以 [Releases](https://github.com/gwx90/ReVenera-Android/releases) 为准。各项的依赖、测试方法和验收条件见 [完整 TODO](./TODO.md)。
 
@@ -103,13 +103,13 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 
 ### 多平台阅读
 
-各端共用模块协议，界面和交互按平台设计。当前 Apple 原型能核对样例作品和续读页码，尚未接入漫画正文、真实漫画源或外部模块安装。截图中的「切换场景」用于重放测试。正式导航和阅读功能的计划见[跨端功能对照表](./docs/client-coverage.md)。其他平台暂无发布日期。
+各端共用模块协议，界面和交互按平台设计。iPhone 和 iPad 的日常入口与原型测试分开，只有在调试时使用 `-homeSamples` 才会出现「切换场景」。Mac 目前仍使用样例。三个平台的网络漫画源、章节续读与外部模块安装进度见[跨端功能对照表](./docs/client-coverage.md)。其他平台暂无发布日期。
 
-查看 iOS 和 iPadOS 26.5 的模拟器截图，包括 [iPhone 单栏首页](./docs/images/apple-iphone-home.png)、[深色场景选择](./docs/images/apple-iphone-scenes-dark.png)和 [iPad 双栏首页](./docs/images/apple-ipad-home-dark.png)。[界面检查记录](./docs/apple-design.md#从模拟器截图发现的问题)说明了标题遮挡和深色文字对比度的修正。
+查看 C2 的样例模式截图（iOS 和 iPadOS 26.5），包括 [iPhone 单栏首页](./docs/images/apple-iphone-home.png)、[深色场景选择](./docs/images/apple-iphone-scenes-dark.png)和 [iPad 双栏首页](./docs/images/apple-ipad-home-dark.png)。[界面检查记录](./docs/apple-design.md#从模拟器截图发现的问题)说明了标题遮挡和深色文字对比度的修正。
 
 - [x] **C1**　[共享测试包 v1](./protocol/home/v1/README.md#跨端验收包)固定两个样例和 13 个场景。各端可以离线核对作品顺序、同 ID 不同源的详情跳转，以及第 12 话第 38 页的续读位置。
 - [ ] **C2**　[SwiftUI 原型](./apple/README.md)复用 Rust 布局，按 [Apple 端界面规范](./docs/apple-design.md)适配动态字体和宽窄窗口，iOS 26 和 iPadOS 26 起使用原生 Liquid Glass。模拟器通过了 [8 项常规测试](https://github.com/gwx90/ReVenera-Android/actions/runs/52984777561)和 [6 项窗口、朗读与快捷键测试](./apple/README.md#模拟器专项测试)，包括 iPad [分屏](./docs/images/apple-ipad-split.png)和[双窗口独立选书](./docs/images/apple-ipad-windows.png)。[2 项键盘测试](./apple/README.md#esc-与全键盘控制)验证了 Esc 取消和全键盘控制。查看[焦点选中《花房日记》](./docs/images/apple-ipad-keyboard-focus.png)与[按空格打开详情](./docs/images/apple-ipad-keyboard-selection.png)的截图。真机验收暂缓。
-- [ ] **C2.1**　iPhone 使用原生悬浮标签栏切换首页、收藏、发现、分类，搜索独立。iPad 随窗口宽度调整侧栏和标签栏。分开正常启动和测试场景，空书库也能找到导入、漫画源和设置。
+- [x] **C2.1**　[iPhone 悬浮标签栏](./docs/images/apple-iphone-navigation.png)提供首页、收藏、发现、分类和独立搜索。[iPad 宽屏侧栏](./docs/images/apple-ipad-navigation.png)还可进入书库与设置，缩窄窗口后改用标签栏。支持的系统使用原生 Liquid Glass。见[主导航操作与验收记录](./apple/README.md#主导航验收)。
 - [x] **C3**　[Mac 首页原型](./apple/macOS/README.md)支持独立窗口、可隐藏侧栏、菜单快捷键和布局文件导入导出。两个窗口同时编辑会提示冲突。macOS 26 及以上使用原生 Liquid Glass。查看[浅色首页](./docs/images/apple-mac-home.png)、[深色首页](./docs/images/apple-mac-home-dark.png)和[冲突提示](./docs/images/apple-mac-conflict.png)。
 - [ ] **C3.1**　Mac 从样例侧栏扩展到书库、收藏、发现、分类和追更。工具栏、菜单与快捷键作用于当前窗口。
 - [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。**C4.1** 接入可折叠导航窗格和文件入口。
