@@ -3,6 +3,7 @@ import base64
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 APP = Path(__file__).resolve().parents[1] / "build/macOS/ReVenera.app/Contents/MacOS/ReVenera"
 TARGET = APP.parents[3] / "MacReview"
@@ -11,12 +12,16 @@ VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Denied", "Editor", 
 
 def main():
     TARGET.mkdir(exist_ok=True)
-    try:
-        result = subprocess.run([APP, "-reviewMac", "-ApplePersistenceIgnoreState", "YES"],
-                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-        status, output = result.returncode, result.stdout
-    except subprocess.TimeoutExpired as error:
-        status, output = "timed out", error.stdout or b""
+    if b"-reviewMac" not in APP.read_bytes() and not (APP.parent / "ReVenera.debug.dylib").exists():
+        sys.exit("Build the Debug configuration before running the Mac review.")
+    # LaunchServices sends the standard open-application event for a windowed app.
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        report = Path(folder) / "events"
+        report.touch()
+        result = subprocess.run(["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
+                                 "--args", "-reviewMac", "-ApplePersistenceIgnoreState", "YES"],
+                                stdin=subprocess.DEVNULL, timeout=60)
+        status, output = result.returncode, report.read_bytes()
     saved = set()
     for line in output.splitlines():
         if line.startswith(b"IMAGE "):

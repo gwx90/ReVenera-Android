@@ -35,9 +35,20 @@ enum MacReview {
         emit("STEP startup")
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                         reason: "Review ReVenera windows")
-        DispatchQueue.main.async {
-            emit("STEP main loop")
-            NSApp.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            guard windows.isEmpty else { return }
+            emit("STEP launch \(NSApp.isActive) \(NSApp.windows.filter(\.isVisible).count) visible")
+            if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }),
+               let newWindow = NSApp.mainMenu?.items.flatMap({ $0.submenu?.items ?? [] })
+                .first(where: { $0.keyEquivalent == "n" && $0.keyEquivalentModifierMask == .command }),
+               let menu = newWindow.menu {
+                menu.performActionForItem(at: menu.index(of: newWindow))
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            guard windows.isEmpty else { return }
+            emit("FAIL no ReVenera window in this login session")
+            exit(1)
         }
     }
 

@@ -41,7 +41,8 @@ struct ShelfView: View {
         .onAppear {
             guard !restored else { return }
             #if DEBUG
-            if !MacReview.enabled { shelf.restore(location) }
+            if MacReview.enabled { MacReview.emit("STEP shelf appeared") }
+            else { shelf.restore(location) }
             #else
             shelf.restore(location)
             #endif
