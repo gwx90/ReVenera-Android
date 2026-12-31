@@ -77,7 +77,7 @@ enum ReaderReview {
     }
 
     // Read only the accessibility tree exposed by this process's own content view.
-    private static func inspect(_ window: NSWindow) throws {
+    private static func inspect(_ window: NSWindow) async throws {
         var seen = Set<ObjectIdentifier>(), identifiers = Set<String>(), labels = Set<String>()
         func value(_ node: NSObject, _ property: String) -> AnyObject? {
             let sel = NSSelectorFromString(property)
@@ -95,16 +95,21 @@ enum ReaderReview {
             }
             if let view = node as? NSView { view.subviews.forEach(visit) }
         }
-        visit(window)
-        if let content = window.contentView { visit(content) }
-        let count = identifiers.filter { $0.hasPrefix("shortcut.") }.count
-        let resume = labels.contains { $0.contains("继续阅读") && $0.contains("远行") }
-        MacReview.emit("STEP AX nodes \(seen.count), shortcuts \(count), named resume \(resume)")
-        if count == 0 && !resume {
-            MacReview.emit("STEP No SwiftUI AX elements exposed in this session. Manual VoiceOver review pending.")
-        } else {
-            try require((count == 4 || labels.contains("本地漫画")) && resume, "Accessible library and resume names")
+        // SwiftUI may publish the new view's accessibility children after the
+        // first rendered frame. Each attempt inspects one complete tree.
+        for attempt in 0..<6 {
+            if attempt > 0 { try await MacReview.settle() }
+            seen.removeAll()
+            identifiers.removeAll()
+            labels.removeAll()
+            if let content = window.contentView { visit(content) }
+            visit(window)
+            let count = identifiers.filter { $0.hasPrefix("shortcut.") }.count
+            let resume = labels.contains { $0.contains("继续阅读") && $0.contains("远行") && $0.contains("第 2 页") }
+            MacReview.emit("STEP AX nodes \(seen.count), shortcuts \(count), named resume \(resume)")
+            if count == 4 && resume { return }
         }
+        throw Failure(step: "Accessible shortcuts and second-page resume label")
     }
 
     private static func cancel(_ type: UTType, in target: MacReader, other: MacReader) async throws {
@@ -139,7 +144,7 @@ enum ReaderReview {
         library.toggleFavorite(a.id)
         reader.select(.home)
         try await MacReview.capture("LibraryHome", window)
-        try inspect(window)
+        try await inspect(window)
         reader.search("风")
         try await MacReview.capture("LibraryFind", window)
         reader.select(.favorites)
