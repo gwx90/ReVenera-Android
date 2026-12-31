@@ -109,12 +109,7 @@ final class MacReader {
         location.title = book.id
     }
 
-    private var positionKey: String? { current?.file.map { "pdf.page." + $0.lastPathComponent } }
-
-    func lastPage(_ book: ShelfTitle) -> Int {
-        guard let file = book.file else { return 0 }
-        return max(0, defaults.integer(forKey: "pdf.page." + file.lastPathComponent))
-    }
+    func lastPage(_ book: ShelfTitle) -> Int { library.lastPage(book) }
 
     func read(_ book: ShelfTitle) {
         guard let file = book.file, let pdf = PDFDocument(url: file), !pdf.isLocked, pdf.pageCount > 0 else {
@@ -124,15 +119,16 @@ final class MacReader {
         show(book)
         page = min(lastPage(book), pdf.pageCount - 1)
         document = pdf
+        library.rememberPage(page, count: pdf.pageCount, in: book)
         library.record(book.id)
         previousColumns = columns
         columns = .detailOnly
     }
 
     func go(to index: Int) {
-        guard let document, (0..<document.pageCount).contains(index), let positionKey else { return }
+        guard let document, (0..<document.pageCount).contains(index), let current else { return }
         page = index
-        defaults.set(index, forKey: positionKey)
+        library.rememberPage(index, count: document.pageCount, in: current)
     }
 
     private func closeReader() {

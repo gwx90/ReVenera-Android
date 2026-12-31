@@ -156,7 +156,7 @@ struct ReaderWindow: View {
                     case let .work(id):
                         if let book = library.book(id) {
                             WorkScreen(book: book) {
-                                library.record(book.id)
+                                if book.file == nil { library.record(book.id) }
                                 reading = book
                             }
                         } else {

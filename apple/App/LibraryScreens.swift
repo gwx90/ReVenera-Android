@@ -314,13 +314,16 @@ private struct KeepPosition: ViewModifier {
 
 private struct TitleRow: View {
     let book: ShelfTitle
+    @EnvironmentObject private var library: ReaderLibrary
     var body: some View {
         NavigationLink(value: ReaderRoute.work(book.id)) {
             HStack(spacing: Space.inset) {
                 TitleCover(book: book).frame(width: Metric.thumbnail)
                 VStack(alignment: .leading, spacing: Space.tight) {
                     Text(book.name).font(ReadingFont.title)
-                    Text(book.origin).foregroundStyle(.secondary).font(ReadingFont.metadata)
+                    let index = library.lastPage(book)
+                    Text(index > 0 ? "\(book.origin) · 第 \(index + 1) 页" : book.origin)
+                        .foregroundStyle(.secondary).font(ReadingFont.metadata)
                 }
                 Spacer()
                 Image(systemName: "chevron.forward").font(ReadingFont.note).foregroundStyle(.secondary)
@@ -368,7 +371,9 @@ struct WorkScreen: View {
                 TitleCover(book: book).frame(width: min(layout.contentWidth, Metric.detailCover))
                 Text(book.name).font(ReadingFont.book).accessibilityIdentifier("work.title")
                 Text(book.origin).foregroundStyle(.secondary).accessibilityIdentifier("work.origin")
-                Button(book.file == nil ? "预览封面" : "开始阅读", action: read)
+                let index = library.lastPage(book)
+                let action = index > 0 ? "继续阅读 · 第 \(index + 1) 页" : "开始阅读"
+                Button(book.file == nil ? "预览封面" : action, action: read)
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .accessibilityIdentifier("work.open")
             }
@@ -388,12 +393,13 @@ struct WorkScreen: View {
 
 struct DocumentScreen: View {
     let title: ShelfTitle
+    @EnvironmentObject private var library: ReaderLibrary
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             Group {
                 if let url = title.file {
-                    PDFPages(url: url)
+                    PDFReader(book: title, url: url, library: library)
                 } else {
                     TitleCover(book: title).padding(Space.section)
                 }
@@ -409,13 +415,104 @@ struct DocumentScreen: View {
     }
 }
 
-private struct PDFPages: UIViewRepresentable {
-    let url: URL
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.document = PDFDocument(url: url)
-        view.autoScales = true
-        return view
+private struct PDFReader: View {
+    @StateObject private var state: PDFPosition
+
+    init(book: ShelfTitle, url: URL, library: ReaderLibrary) {
+        _state = StateObject(wrappedValue: PDFPosition(book: book, url: url, library: library))
     }
+
+    var body: some View {
+        if state.count > 0 {
+            PDFPages(view: state.view)
+                .toolbar {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button { state.go(to: state.index - 1) } label: {
+                            Label("上一页", systemImage: "chevron.backward")
+                        }
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .disabled(state.index == 0)
+                        .accessibilityIdentifier("reader.previous")
+                        Spacer()
+                        Text("\(state.index + 1) / \(state.count)")
+                            .monospacedDigit()
+                            .accessibilityLabel("第 \(state.index + 1) 页，共 \(state.count) 页")
+                            .accessibilityIdentifier("reader.page")
+                        Spacer()
+                        Button { state.go(to: state.index + 1) } label: {
+                            Label("下一页", systemImage: "chevron.forward")
+                        }
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .disabled(state.index + 1 == state.count)
+                        .accessibilityIdentifier("reader.next")
+                    }
+                }
+        } else {
+            Label("无法打开漫画，请检查 PDF 文件或重新导入。", systemImage: "exclamationmark.triangle")
+                .padding(Space.section)
+        }
+    }
+}
+
+private struct PDFPages: UIViewRepresentable {
+    let view: PDFView
+    func makeUIView(context: Context) -> PDFView { view }
     func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+private final class SizedPDFView: PDFView {
+    var ready: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard window != nil, bounds.width > 0, bounds.height > 0, let ready else { return }
+        self.ready = nil
+        DispatchQueue.main.async { ready() }
+    }
+}
+
+@MainActor
+private final class PDFPosition: NSObject, ObservableObject {
+    let view = SizedPDFView()
+    private let book: ShelfTitle
+    private let library: ReaderLibrary
+    private var restored = false
+    @Published private(set) var index: Int
+    var count: Int { view.document?.pageCount ?? 0 }
+
+    init(book: ShelfTitle, url: URL, library: ReaderLibrary) {
+        self.book = book
+        self.library = library
+        let document = PDFDocument(url: url)
+        index = min(library.lastPage(book), max(0, (document?.pageCount ?? 0) - 1))
+        super.init()
+        guard let document, !document.isLocked, document.pageCount > 0 else { return }
+        view.document = document
+        view.autoScales = true
+        // PDFKit initially announces page one. Wait for a laid-out view and seek before
+        // allowing a page-change notification to overwrite the previous session.
+        view.ready = { [weak self] in
+            guard let self else { return }
+            go(to: index)
+            restored = true
+            library.record(book.id)
+            changed()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(changed),
+                                               name: .PDFViewPageChanged, object: view)
+    }
+
+    func go(to target: Int) {
+        guard (0..<count).contains(target), let page = view.document?.page(at: target) else { return }
+        view.go(to: page)
+        changed()
+    }
+
+    @objc private func changed() {
+        guard restored, let document = view.document, let page = view.currentPage else { return }
+        let number = document.index(for: page)
+        guard (0..<document.pageCount).contains(number) else { return }
+        if index != number { index = number }
+        library.rememberPage(number, count: document.pageCount, in: book)
+    }
 }

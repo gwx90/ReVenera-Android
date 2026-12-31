@@ -49,14 +49,20 @@ struct ReaderLibraryCheck {
 
         library.record(id)
         library.record(id)
+        let title = library.book(id)!
+        library.rememberPage(1, count: 2, in: title)
+        library.rememberPage(-1, count: 2, in: title)
+        library.rememberPage(NSNotFound, count: 2, in: title)
+        library.rememberPage(2, count: 2, in: title)
         library.toggleFavorite(id)
         library.configure(shortcuts: false, recent: true)
         let reopened = ReaderLibrary(directory: shelf, defaults: defaults)
         precondition(reopened.favorites.map(\.id) == [id] && reopened.recent.map(\.id) == [id])
+        precondition(reopened.lastPage(title) == 1)
         precondition(!reopened.showsShortcuts && reopened.showsRecent)
         try manager.removeItem(at: stored)
         let missing = ReaderLibrary(directory: shelf, defaults: defaults)
         precondition(missing.favorites.isEmpty && missing.recent.isEmpty)
-        print("ReaderLibrary: PDF copy, duplicates, corruption, history, favorites and preferences passed")
+        print("ReaderLibrary: PDF copy, duplicates, corruption, history, favorites, PDF positions and preferences passed")
     }
 }

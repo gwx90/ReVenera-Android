@@ -32,6 +32,39 @@ final class ReaderUITests: XCTestCase {
         item.tap()
     }
 
+    func testResumeLocalPDFPageAfterProcessRestart() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-freshScene"]
+        app.launchEnvironment["REVENERA_PDF_TEST"] = UUID().uuidString
+        func openBook() {
+            app.launch()
+            let title = app.buttons["work.local.云端.pdf"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+            title.tap()
+            let read = app.buttons["work.open"]
+            XCTAssertTrue(read.waitForExistence(timeout: 5))
+            read.tap()
+        }
+        func confirm(_ number: Int) {
+            let page = app.staticTexts["reader.page"].firstMatch
+            let matches = NSPredicate(format: "label == %@", "第 \(number) 页，共 2 页")
+            let until = XCTNSPredicateExpectation(predicate: matches, object: page)
+            XCTAssertEqual(XCTWaiter.wait(for: [until], timeout: 6), .completed, app.debugDescription)
+        }
+        openBook()
+        confirm(1)
+        app.buttons["reader.next"].tap()
+        confirm(2)
+        capture(app, "SecondPage")
+        app.terminate()
+        openBook()
+        confirm(2)
+        capture(app, "ReopenedPage")
+        app.buttons["reader.previous"].tap()
+        confirm(1)
+    }
+
     func testEmptyLibraryAndHomeEditing() {
         let app = launch()
         let add = app.buttons["home.import"]

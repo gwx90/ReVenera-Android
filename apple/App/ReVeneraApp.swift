@@ -2,7 +2,34 @@ import SwiftUI
 
 @main
 struct ReVeneraApp: App {
-    @StateObject private var library = ReaderLibrary()
+    @StateObject private var library = makeLibrary()
+
+    @MainActor private static func makeLibrary() -> ReaderLibrary {
+        #if DEBUG && targetEnvironment(simulator)
+        if let key = ProcessInfo.processInfo.environment["REVENERA_PDF_TEST"],
+           let id = UUID(uuidString: key) {
+            // An isolated two-page document survives the app restart in the UI test.
+            let suite = "PDFReview-" + id.uuidString
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            let url = directory.appendingPathComponent("云端.pdf")
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let bounds = CGRect(x: 0, y: 0, width: 360, height: 480)
+                try? UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+                    for (index, color) in [UIColor.systemIndigo, UIColor.systemTeal].enumerated() {
+                        context.beginPage()
+                        color.setFill()
+                        context.fill(bounds)
+                        ("云端 · 第 \(index + 1) 页" as NSString).draw(at: CGPoint(x: 48, y: 200),
+                            withAttributes: [.font: UIFont.boldSystemFont(ofSize: 32), .foregroundColor: UIColor.white])
+                    }
+                }
+            }
+            return ReaderLibrary(directory: directory, defaults: UserDefaults(suiteName: suite)!)
+        }
+        #endif
+        return ReaderLibrary()
+    }
 
     var body: some Scene {
         WindowGroup(id: "home") {

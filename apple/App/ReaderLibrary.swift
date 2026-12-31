@@ -93,6 +93,20 @@ final class ReaderLibrary: ObservableObject {
         preferences.history = [id] + preferences.history.filter { $0 != id }
     }
 
+    // Both Apple readers store zero-based positions separately from list order.
+    // Never persist a sample book, the original path, or a PDFKit "not found" value.
+    func lastPage(_ book: ShelfTitle) -> Int {
+        guard let file = book.file, let defaults else { return 0 }
+        return max(0, defaults.integer(forKey: "pdf.page." + file.lastPathComponent))
+    }
+
+    func rememberPage(_ index: Int, count: Int, in book: ShelfTitle) {
+        guard let file = book.file, let defaults, count > 0, (0..<count).contains(index),
+              self.book(book.id)?.file == file, lastPage(book) != index else { return }
+        defaults.set(index, forKey: "pdf.page." + file.lastPathComponent)
+        objectWillChange.send()
+    }
+
     func configure(shortcuts: Bool, recent: Bool) {
         preferences.shortcuts = shortcuts
         preferences.recent = recent
