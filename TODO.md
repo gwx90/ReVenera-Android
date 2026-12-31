@@ -12,12 +12,12 @@
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
-| 3 | A1–A5，Android 离线安装与多实例 | A1–A3 已完成，下一步做 A4 真实数据和原生组件 |
+| 3 | A1–A5，Android 离线安装与多实例 | A1–A4 已完成，下一步做 A5 首版验收 |
 | 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 A4。** 已安装的包可以在首页显示多份，目前只展示包信息。下一步为各实例接入授权、漫画源、数据和原生视图，保持相互独立。各端可继续复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 A5。** 在同一个 APK 上验证安装、双实例配置、重启、更新失败回滚、卸载重装和离线恢复。各端可继续复用 P4 样例。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -50,7 +50,7 @@
 ## P · 定义首页模块协议 v1
 
 - [x] **P1 定义身份和版本。** [插件清单](./protocol/home/v1/manifest.schema.json)和[实例布局](./protocol/home/v1/layout.schema.json)区分 `pluginId`、`instanceId`、`providerId` 和 `componentId`。清单格式、包版本、宿主 API 和布局分别版本化。[双实例样例](./protocol/home/v1/examples/layout.json)独立保存源、筛选、视图和排序。[12 项测试](./protocol/home/v1/test_contract.py)覆盖官方命名空间、重复身份、跨包引用、必需能力不兼容和可选能力缺失。外部模块的多实例布局供协议验证，Android 内置模块的本机记录见 A1。
-- [x] **P2 拆开数据和展示。** [数据快照](./protocol/home/v1/snapshot.schema.json)覆盖[最近阅读、快捷计数、每日推荐和漫画源排行](./protocol/home/v1/examples/snapshots.json)。[组件表](./protocol/home/v1/presentation.json)声明 `ContinueReading`、`ActionGroup`、`ComicCarousel`、`RankedList`、`ComicGrid` 支持的数据类型。[8 项测试](./protocol/home/v1/test_presentation.py)验证加载、空、成功、失败与重试，检查实例和漫画源身份、窗口断点、触控、鼠标、键盘和通用列表回退。原生界面与真实数据接入留到 A4。
+- [x] **P2 拆开数据和展示。** [数据快照](./protocol/home/v1/snapshot.schema.json)覆盖[最近阅读、快捷计数、每日推荐和漫画源排行](./protocol/home/v1/examples/snapshots.json)。[组件表](./protocol/home/v1/presentation.json)声明 `ContinueReading`、`ActionGroup`、`ComicCarousel`、`RankedList`、`ComicGrid` 支持的数据类型。[8 项测试](./protocol/home/v1/test_presentation.py)验证加载、空、成功、失败与重试，检查实例和漫画源身份、窗口断点、触控、鼠标、键盘和通用列表回退。Android 的原生组件和真实数据接入见 A4。
 - [x] **P3 约定操作和授权。** [动作登记表](./protocol/home/v1/actions.json)限定每类提供者能声明的动作。[宿主参考实现](./protocol/home/v1/actions.py)在取数、接收结果和点击时检查授权，按 `sourceKey + comicId` 重新查找，优先匹配章节 ID，保留分组、话数和页码。[10 项测试](./protocol/home/v1/test_actions.py)覆盖过期结果、撤权、越权、编辑状态、同 ID 不同源、目录重排和旧记录。[周榜请求](./protocol/home/v1/examples/actions.json)只使用指定源的查询权，无需读取历史。
 - [x] **P4 交付两个可复用样例。** [继续阅读](./protocol/home/v1/samples/continue-reading.rvp)使用固定历史，点击请求第 12 话第 38 页。[本周热门](./protocol/home/v1/samples/weekly-ranking.rvp)同时展示 A 源列表和 B 源网格。两个榜首 ID 相同，点击后分别打开两本书。
   - [13 个场景与预期结果](./protocol/home/v1/samples/cases.json)覆盖空数据、缺源、无周榜、同 ID 不同源、未知组件、拒绝授权、未来版本、隐藏、换源和换视图。[8 项测试](./protocol/home/v1/test_samples.py)检查打包、展示和动作。[离线预览](./protocol/home/v1/README.md#离线交互样例)可查看每项点击对应的指令。
@@ -76,12 +76,16 @@
   - [校验器][package-verifier]只在内存读取固定路径的清单、公钥和签名，限制文件大小，拒绝脚本和额外文件。[清单检查][package-manifest]校验标识、版本、能力、组件和动作。首次安装由用户核对指纹。同名更新须使用相同公钥和更高版本。
   - [本机包存储][package-store]将已核验的内容、发布者记录和本次授权一起提交。权限默认关闭，周榜需指定漫画源。更新不继承旧授权，停用和卸载会撤销授权。安装不改动首页布局或备份。
   - [存储测试][package-tests]验证损坏包、无效签名、非法路径和同名冒用会被拒绝，并模拟并发更新、磁盘写满和写入中断。[界面测试][settings-tests]覆盖文件选择、取消、指纹确认、授权、周榜升级、停用和卸载。手机和宽屏入口见[导航测试][nav-tests]。
-- [x] **A3 让注册表随安装变化。** [模块目录][catalog]将 Hilt 内置模块和本机已启用的签名包合并。首页、设置和编辑器随安装、升级、停用、启用及卸载更新，无需重启。外部模块只展示包信息，不读取漫画数据。
+- [x] **A3 让注册表随安装变化。** [模块目录][catalog]将 Hilt 内置模块和本机已启用的签名包合并。首页、设置和编辑器随安装、升级、停用、启用及卸载更新，无需重启。
   - [实例编辑][draft]支持添加多份、分别拖动、隐藏和移除。移除一份不会停用其他实例。停用保留位置，卸载删除包内容、授权和漫画源选择，可同时清除全部位置。保留位置时重装可恢复布局，权限须重新确认。
   - [布局存储][layout-store]沿用 v2，给副本分配独立 ID。默认实例的授权不会传给副本。[迁移测试][migration-tests]检查多份读写、按包清理及拒绝非法绑定。
   - [集成测试][registration-tests]覆盖编辑中安装和升级、停用与重装、128 项上限及包记录损坏时的恢复。[首页测试][home-tests]验证无源时隐藏全部内置模块、增删副本和恢复默认。[导航测试][nav-tests]从系统文件选择器走到添加、保存、返回设置核对开关。
   - 在 JVM 上让 A3 写入两份周榜，再用 [A2](https://github.com/gwx90/ReVenera-Android/commit/498c2f736951fde1b6281ae9842c252d43446241) 读取同一份测试数据。A2 显示默认布局、拒绝覆盖，仍能修改本地排序。回到 A3 后副本顺序和隐藏状态保留，`homeLayoutV2` 原文逐字节一致。
-- [ ] **A4 接入真实数据与原生组件。** 复用现有续读动画、快捷入口和 [每日推荐][daily]。提取 [探索页的排行查询][ranking]，沿用源实际提供的周期和分页能力。将品牌栏、源选择器视图做成可替换组件，设置、导航、源管理和故障恢复一直归宿主。
+- [x] **A4 接入真实数据与原生组件。** 首页每一份都有[配置入口][instance-dialog]。可选择包声明的数据和兼容视图，授权只对当前版本、实例、提供者及所选源有效。隐藏保留配置，移除保存后清除。停用和升级会撤销旧授权。
+  - [原生组件][package-content]复用[续读动画和快捷入口][builtins]、[每日推荐][daily]和漫画卡片。只为已保存、可见且获授权的实例订阅数据。[界面测试][home-tests]用签名包验证真实历史的分组、话数和页码，切换快捷计数与推荐数据需重新授权。
+  - [探索页][ranking]与[首页][package-runtime]共用[排行查询][ranking-api]，按源声明的周期和页码或游标翻页。[双实例测试][runtime-tests]覆盖同 ID 不同源、换视图保留分页、换周期丢弃旧响应、重试、重复游标和重载源脚本。
+  - [品牌栏与源选择器测试][header-tests]替换原生视图后，设置、搜索、主题和漫画源管理仍由宿主处理。打开详情和续读时，[首页][route]重新核对权限和作品身份。模块故障时仍可通过宿主恢复默认布局。
+  - 在 JVM 上用 [A3](https://github.com/gwx90/ReVenera-Android/commit/da85d2c) 安装周榜并授权 A 源，用 A4 给副本选择 B 源、网格和自定义周期。回退到 A3 时，模块包读取和更新校验会被拒绝，记录逐字节不变。回到 A4 后两份授权和副本配置仍在。
 - [ ] **A5 走通首版验收。** 在同一 APK 上完成安装、双实例、独立换源和换视图、拖动、隐藏、重启、升级失败回滚、卸载和重装。一个实例报错不影响另一个。断网且没有第三方模块时，仍能读本地漫画并编辑首页。
 
 ## C · 原生客户端与共用验收
@@ -165,6 +169,14 @@ ReVenera-Core/verify-swift.sh
 ./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.manageHomeModules*'
 ```
 
+单独复跑 A4 的实例授权、真实数据、原生交互和排行查询测试。测试使用本机数据库与 QuickJS 测试源，不依赖线上漫画站点。
+
+```sh
+./gradlew :core:datastore:testDebugUnitTest --tests '*HomePackageStoreTest'
+./gradlew :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest' --tests '*HomePackageIntegrationTest' --tests '*HomeViewModelTest.routeSigned*' --tests '*HomeHeaderSlotsTest'
+./gradlew :feature:details:testDebugUnitTest --tests '*RankingSourceTest' :feature:explore:testDebugUnitTest
+```
+
 验证首页与应用导航的衔接，并构建两个调试版本。
 
 ```sh
@@ -195,6 +207,12 @@ ReVenera-Core/verify-swift.sh
 [vm]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeViewModel.kt
 [route]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeRoute.kt
 [daily]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/DailyRecommendations.kt
+[instance-dialog]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeInstanceDialog.kt
+[package-content]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomePackageContent.kt
+[package-runtime]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomePackageRuntime.kt
+[runtime-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomePackageRuntimeTest.kt
+[header-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeHeaderSlotsTest.kt
+[ranking-api]: feature/details/src/main/kotlin/com/github/gwx90/revenera/feature/details/data/Ranking.kt
 [ranking]: feature/explore/src/main/kotlin/com/github/gwx90/revenera/feature/explore/ui/CategoryComicsViewModel.kt
 [release]: scripts/verify-release.py
 [db]: core/database/src/main/kotlin/com/github/gwx90/revenera/core/database/ReVeneraDatabase.kt
