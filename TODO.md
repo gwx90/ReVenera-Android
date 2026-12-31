@@ -1,0 +1,135 @@
+# ReVenera 首页模块化与多平台 TODO
+
+**首个插件版本的目标**是在 Android 上从文件安装一个「本周热门」模块，添加两次，分别选用不同漫画源和展示方式。隐藏其中一个，另一个仍可点击进入详情。重启后布局不变，移除所有模块后仍能进入设置、添加模块和恢复默认。
+
+**跨端验收**用同一份模块包、固定数据和操作用例验证各端。相同操作应打开同一本书的同一章节和页码。视觉、手势、窗口布局由客户端决定。Android 可以持续发版，其他端按各自进度接入。
+
+## 技术路线与开发顺序
+
+[开发路线图](./README.md#开发路线图)按里程碑汇总进度。Android 工程保留 Kotlin、Compose、Material 3 Expressive 和阅读器交互。先把可独立测试的业务规则逐项移到 Rust。插件声明数据、语义组件和动作，客户端负责原生渲染、导航及系统权限。首版插件无需自带脚本。
+
+| 顺序 | 交付物 | 启动条件 |
+|---|---|---|
+| 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
+| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 两项可以并行，协议可先用 Kotlin 验证 |
+| 3 | A1–A5，Android 离线安装与多实例 | H、P 完成。Rust 验收通过后再切换实现 |
+| 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
+| 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
+| 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
+
+**接下来先做 P1 和 R1。** 一边为模块清单定义兼容规则，一边把布局测试整理成可跨语言复用的样例。每项勾选时附上测试结果、可运行样例或构建产物。
+
+## 已有基础
+
+以 Android 提交 [`6015e34`](https://github.com/gwx90/ReVenera-Android/commit/6015e34) 为起点。当前 [Gradle 工程][modules] 有 20 个模块，尚未接入 Rust 核心或其他平台客户端。
+
+- [x] [模块注册表][registry] 已检查 ID、API 版本和冲突。[三个内置模块][builtins] 按每日推荐、快捷入口、继续阅读的顺序注册。
+- [x] [布局算法][layout] 支持排序、隐藏、全部隐藏和恢复默认。测试已覆盖第四个模块移除后重新注册时恢复原位置。
+- [x] [编辑器][editor] 与 [本机存储][store] 已处理并发写入冲突和未来版本防覆盖。当前布局按设备保存，不随备份迁移。
+
+## H · 先让模块独立启停
+
+[首页回归测试][home-tests] 使用内存中的 Room 数据库、DataStore、QuickJS 模拟漫画源和可计数的数据流。[解除整页等待](https://github.com/gwx90/ReVenera-Android/commit/659e4a1)和[按布局启停任务](https://github.com/gwx90/ReVenera-Android/commit/4bc9d97)分两次提交。验证步骤见[复跑 Android 基线](#复跑-android-基线)。
+
+- [x] **H1 固定复现步骤。** 写入一条第 12 话第 38 页的历史，安装返回 3 本书的模拟源，保存三个模块全部隐藏的布局。新建首页并触发前台检查。`hiddenHomeDoesNotLoadHistoryCountsOrRecommendationsOnResume` 检查请求和页面数据，`savedVisibilitySharesAndStopsSubscriptionsWithoutPreviewLoads` 单独统计每路订阅。
+
+  | 全隐藏冷启动 | 改动前（`6015e34`） | 改动后 |
+  |---|---:|---:|
+  | 可见模块 | 0 | 0 |
+  | 推荐源调用 | 1 | 0 |
+  | 首页持有的推荐条目 | 3 | 0 |
+  | 首页持有的最近阅读条目 | 1 | 0 |
+  | 可进入首页编辑 | 是 | 是 |
+
+- [x] **H2 解除整页等待。** [首页界面][route] 只等待布局。历史未返回、推荐尚未检查缓存或源请求未结束时，仍可使用快捷入口、进入编辑和取消。全部隐藏后仍能使用设置、管理漫画源、添加模块和恢复默认。见 `editingIsAvailableWhileBothHistoryAndRecommendationsArePending` 和 `hiddenHomeKeepsSettingsAndSourceMenuAndOnlyLoadsOnSavedReset`。
+- [x] **H3 按已保存布局管理任务。** [模块注册表][registry] 合并可见模块的数据需求，[首页状态管理][vm] 分别管理最近阅读、历史数量、本地漫画数量、图片收藏数量、追更未读数和每日推荐。全隐藏时这五路本地订阅均为 0。多个模块共享一项数据时只订阅一次。最后一个使用者隐藏后，取消任务、清空显示数据并丢弃迟到结果。见 `savedVisibilitySharesAndStopsSubscriptionsWithoutPreviewLoads` 和 `hidingDailyCancelsTheRequestAndIgnoresLateResultsAndDayChanges`。
+
+继续阅读在空历史时仍接收第一次阅读事件。编辑草稿和取消编辑不会启动隐藏模块。恢复默认并保存后，推荐只刷新一次，同日返回复用已有结果。如果此时漫画源菜单已展开，等菜单收起再检查推荐，即使没有切换源也能完成首次加载。见 `restoringDailyDuringAnOpenMenuRunsOneDeferredCheckEvenWithoutToggles`。
+
+## P · 定义首页模块协议 v1
+
+- [ ] **P1 定义身份和版本。** 用 JSON Schema 描述 `manifest.json`。区分插件包 `pluginId`、首页实例 `instanceId`、数据提供者 `providerId` 和展示组件 `componentId`。实例独立保存源、筛选、视图和排序。分别版本化插件包、宿主 API 和本地布局。保留官方命名空间，拒绝重复身份和不兼容的必需能力。
+- [ ] **P2 拆开数据和展示。** 首批提供最近阅读、快捷计数、每日推荐和漫画源排行。组件从 `ContinueReading`、`ActionGroup`、`ComicCarousel`、`RankedList`、`ComicGrid` 起步。约定加载、空、失败和重试状态。按窗口宽度和输入设备选布局，缺少可选组件时使用通用展示。
+- [ ] **P3 约定操作和授权。** 宿主只接受已登记的动作。打开详情或续读时按 `sourceKey + comicId` 重新查找，优先匹配章节 ID，保留分组、话数和页码。拒绝过期结果、越权动作和编辑中的跳转。排行只申请指定源的查询权，不需要阅读历史。
+- [ ] **P4 交付两个可复用样例。** 第一个用固定历史显示续读卡，断言点击后请求第 12 话第 38 页。第二个用 `weekly-ranking.rvp` 同时展示 A 源列表和 B 源网格。附带空数据、缺源、无周榜、同 ID 不同源、未知组件、拒绝授权与未来版本样例，供各端自动化测试共用。
+
+## R · 用首页布局验证 Rust 共享核心
+
+- [ ] **R1 先定替换边界。** 为 `resolveLayout` 提取纯计算接口，保留 Kotlin 参考实现。将 [注册与布局测试][registry-tests] 提炼为跨语言样例。固定随机种子重跑 10,000 组输入，比较顺序、隐藏集合、可见项、可添加项和保存权限。失败时保存最小复现输入。
+- [ ] **R2 接入真实客户端。** 建立可独立版本化的 `ReVenera-Core` Rust 库和 Android `:core:rustbridge`。用 [UniFFI][uniffi] 生成 Kotlin、Swift 绑定，Android 通过 AAR 引用。固定核心与绑定版本，用一组样例验证空值、中文和结构化错误。首个函数只做布局计算，不访问网络或数据库。
+- [ ] **R3 验证并灰度切换。** 在调试版并行比较纯计算，网络和持久化只执行一次。扩展 [发布检查][release]，验证 FOSS、FCM 的 ARM64 和 x86_64 包均含核心库，检查 [16 KB 对齐][android-pages]，完成设备加载、冷启动耗时和包体增量对比。差异未解决前保留 Kotlin 默认路径，演练切回。
+
+## A · Android 首个可安装模块
+
+- [ ] **A1 升级本机布局。** 为现有三个 ID 生成确定的默认实例，保留顺序、隐藏状态和暂时不可用的条目。新安装模块默认隐藏，用户主动添加后显示。覆盖旧版 64 项、ID 长 96 字节、布局 16 KiB 的边界，以及全隐藏、重复 ID、并发编辑和未来版本。保留原始记录供回退，禁止旧客户端覆盖新版布局。
+- [ ] **A2 实现本地安装。** 在「设置 → 模块」提供包信息、能力授权、安装、停用、更新和卸载。首版只解析声明式包。先校验来源签名、版本、资源大小和解包路径，再原子切换。损坏、同名冒用、磁盘写满或升级中断时，旧模块仍可用。
+- [ ] **A3 让注册表随安装变化。** 合并现有 Hilt 内置模块与已安装模块，安装后无需重启。区分移除单个实例、停用整包和卸载。重装可恢复位置，私有数据可清除，权限须重新确认。用户可移除全部官方展示模块，并离线恢复出厂布局。
+- [ ] **A4 接入真实数据与原生组件。** 复用现有续读动画、快捷入口和 [每日推荐][daily]。提取 [探索页的排行查询][ranking]，沿用源实际提供的周期和分页能力。将品牌栏、源选择器视图做成可替换组件，设置、导航、源管理和故障恢复一直归宿主。
+- [ ] **A5 走通首版验收。** 在同一 APK 上完成安装、双实例、独立换源和换视图、拖动、隐藏、重启、升级失败回滚、卸载和重装。一个实例报错不影响另一个。断网且没有第三方模块时，仍能读本地漫画并编辑首页。
+
+## C · 原生客户端与共用验收
+
+先在第二个平台验证协议能用，再扩大组件数量。各客户端可使用固定数据提前开发，真实阅读功能按 B 阶段接入。
+
+- [ ] **C1 共享测试包。** 固定 P4 的包校验值、输入、预期内容与动作。各端验证相同书籍身份、排序和续读位置，分别做原生界面截图、辅助功能和交互测试。
+- [ ] **C2 iOS / iPadOS。** 用 SwiftUI 和含 Swift 绑定的 XCFramework 跑通两个样例。模拟器与真机分别验证触控、动态字体、分屏和后台恢复。先随包内置样例，外部安装按 D3 独立验收。
+- [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
+- [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
+- [ ] **C5 Linux（可选）。** 先用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita 直接调用 Rust crate，在 x86_64 跑通样例。验证 Wayland 下的缩放、键盘、文件选择和离线阅读，再决定 Flatpak 发布范围。
+- [ ] **C6 按平台验收可用客户端。** 每端先完成本地漫画导入、阅读、关闭重启和首页续读，再完成真实漫画源搜索、详情、章节、阅读、收藏与离线下载。保存可安装产物、测试平台与已知差异。仅跑通样例的端标为原型。
+
+## D · 插件开发与分发
+
+- [ ] **D1 发布开发工具。** 提供 Schema、示例、类型定义及校验、预览、打包命令。用全新目录从模板生成周榜包，开发者无需改动宿主源码即可更换数据和视图。
+- [ ] **D2 建立签名索引与更新流程。** 从静态索引开始。验证发布者、包签名、完整性和兼容范围。新增权限须再次授权。测试撤销、坏包隔离、离线启动、安全模式和回滚到上一可用版本。
+- [ ] **D3 按分发渠道核对能力。** 在对外发布前，分别审查声明式内容、漫画源脚本与可执行扩展。对照 [Apple 审核指南 2.5.2 与 4.7][apple] 和 [Android 动态代码指引][android-code] 记录各渠道允许的能力。无法确认时保留内置模块与离线编辑路径。
+
+## B · 按业务逐步共享
+
+- [ ] **B1 纯规则。** 从每日推荐的候选去重、屏蔽词和已读过滤入手，再迁移搜索与章节定位。固定输入和随机种子，对比 Kotlin 与 Rust 的结果。网络、缓存和用户数据写入仍由原实现负责。
+- [ ] **B2 漫画源。** 为现有 QuickJS-NG 宿主定义独立接口。用模拟源验证搜索、分页、排行、详情、章节、登录状态、错误与取消。新旧客户端对相同样例返回相同书籍标识。
+- [ ] **B3 阅读、下载与存储。** 共享阅读位置计算、重试、下载状态、缓存和归档规则。各端保留手势、渲染、文件授权、后台调度和通知。验证中断续传、离线重启、撤销授权与大图内存占用。
+- [ ] **B4 持久化最后迁移。** 在验证迁移工具前由 Room 独占 Android 的 [revenera.db v3][db] 写入。区分设备设置与可同步数据。用脱敏副本演练历史、收藏、下载及同步的迁移、核对、失败恢复与回退。每个数据库同时只有一个写入和迁移负责人。
+- [ ] **B5 稳定版本。** 为核心、协议、SDK 和各端建立兼容矩阵与持续集成。验证旧包配新客户端、新包配旧客户端、断网及应用升级。跨端结果与回退方案验收后，再逐项删除重复实现。
+
+## S · 按需开放脚本
+
+- [ ] **S1 用一个真实的自定义推荐需求评估脚本。** 先验证已有数据提供者与原生组件是否足够。确需自定义计算时再引入 TypeScript 编译到 JavaScript，输出继续使用 P 阶段协议。
+- [ ] **S2 隔离脚本能力。** 为首页脚本建立独立的受限运行环境和按实例授权的接口。[现有漫画源分发器][dispatcher] 可以访问 Cookie、HTTP 和剪贴板，首页脚本不继承这些能力。验证超时、内存超限、越权、撤权、异常和单模块停用，未通过的渠道保持关闭。
+
+## 复跑 Android 基线
+
+按[构建说明](./README.md#从源码构建)配置 Android SDK、NDK、CMake 和 JDK 后，在仓库根目录运行以下命令。首页测试使用模拟漫画源，无需导入个人数据。
+
+```sh
+./gradlew :feature:home:testDebugUnitTest :core:datastore:testDebugUnitTest :verifyShiftLeft
+```
+
+验证首页与应用导航的衔接，并构建两个调试版本。
+
+```sh
+./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.*ome*' --tests '*HomeShortcutsTest*'
+./gradlew :app:assembleFossDebug :app:assembleFcmDebug
+```
+
+[modules]: settings.gradle.kts
+[registry]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeModule.kt
+[builtins]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/BuiltInHomeModules.kt
+[layout]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutDraft.kt
+[editor]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutEditor.kt
+[store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/ImplicitDataStore.kt
+[home-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeViewModelTest.kt
+[registry-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeModuleRegistryTest.kt
+[vm]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeViewModel.kt
+[route]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeRoute.kt
+[daily]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/DailyRecommendations.kt
+[ranking]: feature/explore/src/main/kotlin/com/github/gwx90/revenera/feature/explore/ui/CategoryComicsViewModel.kt
+[release]: scripts/verify-release.py
+[db]: core/database/src/main/kotlin/com/github/gwx90/revenera/core/database/ReVeneraDatabase.kt
+[dispatcher]: core/jsengine/src/main/kotlin/com/github/gwx90/revenera/core/jsengine/JsMessageDispatcher.kt
+[uniffi]: https://mozilla.github.io/uniffi-rs/latest/
+[android-pages]: https://developer.android.com/guide/practices/page-sizes
+[windows]: https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation
+[gtk]: https://gtk-rs.org/gtk4-rs/stable/latest/book/
+[apple]: https://developer.apple.com/app-store/review/guidelines/
+[android-code]: https://developer.android.com/privacy-and-security/risks/dynamic-code-loading
