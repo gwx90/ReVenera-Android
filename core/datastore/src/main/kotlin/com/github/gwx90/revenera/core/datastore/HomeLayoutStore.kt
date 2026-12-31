@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig.Companion.DEFAULT_B
+import com.github.gwx90.revenera.core.model.HomeLayoutConfig.Companion.MAX_INSTANCES
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig.Companion.defaultInstanceId
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,7 +24,6 @@ private const val ID_BYTES = 96
 
 // A full legacy layout may have no built-ins. Leave room for their slots and the instance metadata.
 private const val LAYOUT_VERSION = 2
-private const val MAX_INSTANCES = 128
 private const val MAX_BYTES = 64 * 1024
 
 @Serializable
@@ -36,12 +36,22 @@ private data class Layout(val layoutVersion: Int, val instances: List<Instance>,
         val order = linkedSetOf<String>()
         val hidden = mutableSetOf<String>()
         val keys = mutableSetOf<String>()
+        val copies = mutableMapOf<String, String>()
+        val numbers = mutableSetOf<Pair<String, Int>>()
         for ((key, id, hide) in instances) {
-            // Until the host supports extra copies, an unknown binding must never be flattened on save.
-            require(validId(id) && order.add(id) && keys.add(key) && key == defaultInstanceId(id))
-            if (hide) hidden.add(id)
+            require(validId(id) && keys.add(key))
+            val slot = if (key == defaultInstanceId(id)) id else {
+                val copy = "@$key"
+                val number = requireNotNull(HomeLayoutConfig.copyNumber(copy))
+                require(isCustomized && validExternalId(id) && numbers.add(id to number))
+                copies[copy] = id
+                copy
+            }
+            require(order.add(slot))
+            if (hide) hidden.add(slot)
         }
-        return HomeLayoutConfig(orderedIds = order.toList(), hiddenIds = hidden, isCustomized = isCustomized)
+        return HomeLayoutConfig(orderedIds = order.toList(), hiddenIds = hidden, isCustomized = isCustomized,
+            copies = copies)
     }
 }
 
@@ -52,9 +62,10 @@ private fun HomeLayoutConfig.encode(): String {
     require(orderedIds.size <= MAX_INSTANCES && hiddenIds.size <= MAX_INSTANCES)
     val ids = orderedIds.toMutableSet().apply { addAll(hiddenIds) }
     require(ids.size <= MAX_INSTANCES && ids.all(::validId))
-    val slots = ids.map { Instance(defaultInstanceId(it), it, it in hiddenIds) }
-    require(slots.distinctBy { it.instanceId }.size == slots.size)
-    return Json.encodeToString(Layout(LAYOUT_VERSION, slots, isCustomized)).also { require(it.fitsUtf8(MAX_BYTES)) }
+    val slots = ids.map { Instance(instanceId(it), copies[it] ?: it, it in hiddenIds) }
+    val layout = Layout(LAYOUT_VERSION, slots, isCustomized)
+    require(layout.config().copies == copies)
+    return Json.encodeToString(layout).also { require(it.fitsUtf8(MAX_BYTES)) }
 }
 
 private fun decode(raw: String): HomeLayoutConfig? {

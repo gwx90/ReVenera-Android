@@ -44,6 +44,44 @@ class HomeLayoutMigrationTest {
     private fun JsonObject.id() = getValue("instanceId").jsonPrimitive.content
     private fun JsonObject.module() = getValue("moduleId").jsonPrimitive.content
 
+    @Test fun packageCopiesRoundTripByInstanceAndCanBeForgottenWithoutTouchingOtherSlots() = runBlocking {
+        val pkg = "community.weekly"
+        val second = HomeLayoutConfig.newCopySlot(2)
+        val third = HomeLayoutConfig.newCopySlot(3)
+        val other = "demo.home"
+        val expected = HomeLayoutConfig(orderedIds = listOf(second, other, pkg, third) + DEFAULT_ORDER,
+            hiddenIds = setOf(pkg, other), isCustomized = true, copies = mapOf(second to pkg, third to pkg))
+        store.saveHomeLayout(DEFAULT_B, expected)
+        assertEquals(expected, store.homeLayout.first())
+        val weekly = instances().filter { it.module() == pkg }
+        assertEquals(listOf(expected.instanceId(second), HomeLayoutConfig.defaultInstanceId(pkg),
+            expected.instanceId(third)), weekly.map { it.id() })
+        assertTrue(weekly.all { it.id().startsWith("local.") })
+        store.forgetHomePackage(pkg)
+        val cleaned = store.homeLayout.first()
+        assertEquals(listOf(other) + DEFAULT_ORDER, cleaned.orderedIds)
+        assertEquals(setOf(other), cleaned.hiddenIds)
+        assertTrue(cleaned.copies.isEmpty())
+        assertTrue(runCatching { store.saveHomeLayout(expected, expected) }.isFailure)
+        store.forgetHomePackage(other)
+        assertEquals(DEFAULT_B, store.homeLayout.first())
+    }
+
+    @Test fun rejectUnknownOrBuiltinCopiesAndNeverFlattenTheirLayout() = runBlocking {
+        val second = HomeLayoutConfig.newCopySlot(2)
+        val saved = HomeLayoutConfig(orderedIds = DEFAULT_ORDER + second, isCustomized = true,
+            copies = mapOf(second to "demo.home"))
+        store.saveHomeLayout(DEFAULT_B, saved)
+        val raw = record()
+        for (invalid in listOf(raw.replace("demo.home", DEFAULT_ORDER.first()),
+            raw.replace(saved.instanceId(second), "other.instance"), raw.replace("demo.home", "demo/unsafe"))) {
+            backing.edit { it[current] = invalid }
+            assertEquals(DEFAULT_B, store.homeLayout.first())
+            assertTrue(runCatching { store.saveHomeLayout(DEFAULT_B, DEFAULT_B) }.isFailure)
+            assertEquals(invalid, record())
+        }
+    }
+
     @Test fun firstReadMigratesOnceAndDowngradeCannotReplaceTheNewLayout() = runBlocking {
         val (a, b, c) = DEFAULT_ORDER
         val order = listOf(c, "absent.slot", a, b)

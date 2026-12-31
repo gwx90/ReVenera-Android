@@ -53,6 +53,8 @@ internal val viewRules = mapOf(
 private val externalId = Regex("""[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+""")
 private val version = Regex("""(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}""")
 
+internal fun validExternalId(id: String) = id.length <= 96 && externalId.matches(id) && !id.startsWith("revenera.")
+
 internal fun parseHomeManifest(bytes: ByteArray): HomeManifest {
     val text = bytes.decodeToString(throwOnInvalidSequence = true)
     // All strings in v1 are ASCII identifiers. Reject deep nesting before building a JSON tree.
@@ -71,9 +73,8 @@ internal fun parseHomeManifest(bytes: ByteArray): HomeManifest {
         "模块格式或宿主版本不兼容")
     val doc = Json.decodeFromJsonElement(HomeManifest.serializer(), tree)
     val ids = doc.identities
-    checkPackage(ids.distinct().size == ids.size && ids.all {
-        it.length <= 96 && externalId.matches(it) && !it.startsWith("revenera.")
-    } && ids.drop(1).all { it.substringBeforeLast('.') == doc.pluginId }, "模块标识无效、重复或使用了保留名称")
+    checkPackage(ids.distinct().size == ids.size && ids.all(::validExternalId) &&
+        ids.drop(1).all { it.substringBeforeLast('.') == doc.pluginId }, "模块标识无效、重复或使用了保留名称")
     checkPackage(doc.pluginVersion.length <= 96 && version.matches(doc.pluginVersion), "模块版本号无效")
     val capabilities = doc.requiredCapabilities + doc.optionalCapabilities
     checkPackage(capabilities.distinct().size == capabilities.size &&

@@ -127,6 +127,18 @@ class ImplicitDataStore @Inject constructor(
         dataStore.saveLayout(expected, next)
     }
 
+    /** Only an explicit request to forget a package removes its slots, including hidden copies. */
+    suspend fun forgetHomePackage(id: String) {
+        require(validExternalId(id))
+        val saved = homeLayout.first()
+        val remove = saved.copies.filterValues { it == id }.keys + id
+        val order = saved.orderedIds - remove
+        if (order == saved.orderedIds) return
+        val hidden = saved.hiddenIds - remove
+        saveHomeLayout(saved, saved.copy(orderedIds = order, hiddenIds = hidden, copies = saved.copies - remove,
+            isCustomized = order != HomeLayoutConfig.DEFAULT_ORDER || hidden.isNotEmpty()))
+    }
+
     suspend fun setComicSourceEnabled(key: String, enabled: Boolean) {
         require(key.fitsUtf8(MAX_SOURCE_KEY_BYTES) && key.isNotBlank())
         updateDisabledSources { if (enabled) it - key else it + key }
