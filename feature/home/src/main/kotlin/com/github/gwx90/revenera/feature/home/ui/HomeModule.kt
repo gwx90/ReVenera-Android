@@ -54,10 +54,13 @@ internal data class HomeModuleRegistrationIssue(
     enum class Reason { INCOMPATIBLE_VERSION, INVALID_ID, DUPLICATE_ID }
 }
 
-internal val homeModuleIdPattern = Regex("""[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+""")
-
 @Singleton
-internal class HomeModuleRegistry @Inject constructor(modules: Set<@JvmSuppressWildcards HomeModule>) {
+internal class HomeModuleRegistry(
+    modules: Set<HomeModule>,
+    private val resolver: HomeLayoutResolver,
+) {
+    @Inject constructor(modules: Set<@JvmSuppressWildcards HomeModule>) : this(modules, KotlinHomeLayoutResolver)
+
     val issues: List<HomeModuleRegistrationIssue>
     private val registered: List<HomeModule>
 
@@ -88,7 +91,13 @@ internal class HomeModuleRegistry @Inject constructor(modules: Set<@JvmSuppressW
         issues = rejected.toList()
     }
 
+    private val entries = registered.map { HomeLayoutEntry(it.descriptor.id, hiddenByDefault = !it.isBuiltIn()) }
+
     fun available(): List<HomeModule> = registered
+
+    // Resolve for presentation only. CAS still uses the untouched persisted record.
+    fun resolveLayout(config: HomeLayoutConfig = HomeLayoutConfig.DEFAULT_B): HomeLayoutDraft =
+        resolver.resolve(entries, config)
 
     // Content can be empty before the first emission. Only the persisted layout owns subscriptions.
     fun requiredData(saved: HomeLayoutConfig): Set<HomeData> {

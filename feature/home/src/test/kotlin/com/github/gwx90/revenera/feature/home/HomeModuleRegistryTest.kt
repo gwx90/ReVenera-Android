@@ -19,9 +19,9 @@ private const val EXTRA = "test.reading_status"
 private val defaults = listOf("revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading")
 
 // Only this source set contributes a fourth implementation to the registry constructor.
-internal class TestStatusModule(id: String = EXTRA, api: Int = 1) : HomeModule {
+internal class TestStatusModule(id: String = EXTRA, api: Int = 1, order: Int? = null) : HomeModule {
     var instance: Any? = null
-    override val descriptor = HomeModuleDescriptor(id, android.R.string.ok, api, data = setOf(HomeData.HISTORY_COUNT))
+    override val descriptor = HomeModuleDescriptor(id, android.R.string.ok, api, order, setOf(HomeData.HISTORY_COUNT))
 
     @Composable
     override fun Content(host: HomeModuleHost, modifier: Modifier) {

@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt.android)
 }
@@ -38,6 +39,16 @@ tasks.withType<Test>().configureEach {
     dependsOn(":core:jsengine:compileHostQuickJsJni")
     systemProperty("java.library.path", rootProject.file("core/jsengine/build/host/quickjs").absolutePath)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+
+    val cases = rootProject.file("protocol/home/layout-v1-cases.json")
+    inputs.file(cases)
+    systemProperty("home.layout.cases", cases.absolutePath)
+    // Ordinary Android tests only need the shared cases. Opt in to a live Rust process.
+    if (providers.gradleProperty("verifyRustLayout").orNull.toBoolean()) {
+        systemProperty("home.layout.rust", rootProject.file("tools/home-layout").absolutePath)
+        systemProperty("home.layout.report", layout.buildDirectory.dir("reports/home-layout").get().asFile.absolutePath)
+        outputs.upToDateWhen { false }
+    }
 }
 
 dependencies {
@@ -67,6 +78,7 @@ dependencies {
     ksp(libs.hilt.compiler)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

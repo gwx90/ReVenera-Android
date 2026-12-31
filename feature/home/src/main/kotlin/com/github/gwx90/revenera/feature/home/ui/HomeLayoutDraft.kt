@@ -45,21 +45,3 @@ internal data class HomeLayoutDraft(
         )
     }
 }
-
-/** Resolve for presentation only. CAS must use the original record, including unavailable modules. */
-internal fun HomeModuleRegistry.resolveLayout(
-    config: HomeLayoutConfig = HomeLayoutConfig.DEFAULT_B,
-): HomeLayoutDraft {
-    val modules = available()
-    val ids = modules.mapTo(linkedSetOf()) { it.descriptor.id }
-    val hiddenByDefault = modules.filterNot { it.isBuiltIn() }.mapTo(mutableSetOf()) { it.descriptor.id }
-    val saved = if (config.schemaVersion == HomeLayoutConfig.SCHEMA_VERSION && config.isCustomized) {
-        (config.orderedIds + config.hiddenIds).filterTo(linkedSetOf(), homeModuleIdPattern::matches)
-    } else emptySet()
-    val canSave = config.schemaVersion <= HomeLayoutConfig.SCHEMA_VERSION
-    if (saved.isEmpty()) {
-        return HomeLayoutDraft(ids.toList(), hiddenByDefault, canSave, ids, hiddenByDefault)
-    }
-    val added = ids - saved
-    return HomeLayoutDraft(saved.toList() + added, config.hiddenIds.intersect(saved) + added, canSave, ids, hiddenByDefault)
-}

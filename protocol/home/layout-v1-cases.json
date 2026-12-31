@@ -1,0 +1,275 @@
+[
+  {
+    "name": "fresh home and one extension",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "hiddenIds": [], "isCustomized": false}
+    },
+    "expected": {
+      "registered": [0, 1, 2, 3],
+      "order": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading", "test.reading_status"],
+      "hidden": ["test.reading_status"],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": ["test.reading_status"],
+      "canSave": true
+    }
+  },
+  {
+    "name": "built-in wins even when registered last",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations"},
+        {"id": "revenera.continue_reading", "apiVersion": 2},
+        {"id": "not valid"},
+        {"id": "test.reading_status"},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": [], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [6, 5, 4, 3],
+      "order": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading", "test.reading_status"],
+      "hidden": ["test.reading_status"],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": ["test.reading_status"],
+      "canSave": true
+    }
+  },
+  {
+    "name": "extensions with conflicting identities are all rejected",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2],
+      "order": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "hidden": [],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": [],
+      "canSave": true
+    }
+  },
+  {
+    "name": "malformed saved data falls back to defaults",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["", " ", "bad id", "测试.漫画", "bad..id"], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2],
+      "order": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "hidden": [],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": [],
+      "canSave": true
+    }
+  },
+  {
+    "name": "hidden is not a reset and duplicate slots collapse",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["revenera.shortcuts", "revenera.daily_recommendations", "", "revenera.shortcuts", "revenera.continue_reading"], "hiddenIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2, 3],
+      "order": ["revenera.shortcuts", "revenera.daily_recommendations", "revenera.continue_reading", "test.reading_status"],
+      "hidden": ["revenera.continue_reading", "revenera.daily_recommendations", "revenera.shortcuts", "test.reading_status"],
+      "visibleIds": [],
+      "addableIds": ["revenera.shortcuts", "revenera.daily_recommendations", "revenera.continue_reading", "test.reading_status"],
+      "canSave": true
+    }
+  },
+  {
+    "name": "unavailable hidden slot survives reorder",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["revenera.continue_reading", "test.reading_status", "revenera.shortcuts", "revenera.daily_recommendations"], "hiddenIds": ["revenera.shortcuts", "test.reading_status"], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2],
+      "order": ["revenera.continue_reading", "test.reading_status", "revenera.shortcuts", "revenera.daily_recommendations"],
+      "hidden": ["revenera.shortcuts", "test.reading_status"],
+      "visibleIds": ["revenera.continue_reading", "revenera.daily_recommendations"],
+      "addableIds": ["revenera.shortcuts"],
+      "canSave": true
+    }
+  },
+  {
+    "name": "reinstalled extension recovers hidden slot",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["revenera.continue_reading", "test.reading_status", "revenera.shortcuts", "revenera.daily_recommendations"], "hiddenIds": ["revenera.shortcuts", "test.reading_status"], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2, 3],
+      "order": ["revenera.continue_reading", "test.reading_status", "revenera.shortcuts", "revenera.daily_recommendations"],
+      "hidden": ["revenera.shortcuts", "test.reading_status"],
+      "visibleIds": ["revenera.continue_reading", "revenera.daily_recommendations"],
+      "addableIds": ["test.reading_status", "revenera.shortcuts"],
+      "canSave": true
+    }
+  },
+  {
+    "name": "missing visible extension keeps its position",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["test.reading_status", "revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2],
+      "order": ["test.reading_status", "revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "hidden": [],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": [],
+      "canSave": true
+    }
+  },
+  {
+    "name": "reinstalled visible extension returns at the front",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["test.reading_status", "revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2, 3],
+      "order": ["test.reading_status", "revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "hidden": [],
+      "visibleIds": ["test.reading_status", "revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": [],
+      "canSave": true
+    }
+  },
+  {
+    "name": "hidden-only entries precede newly available modules",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": ["revenera.continue_reading"], "hiddenIds": ["test.reading_status", "old.item", "revenera.daily_recommendations"], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2, 3],
+      "order": ["revenera.continue_reading", "test.reading_status", "old.item", "revenera.daily_recommendations", "revenera.shortcuts"],
+      "hidden": ["old.item", "revenera.daily_recommendations", "revenera.shortcuts", "test.reading_status"],
+      "visibleIds": ["revenera.continue_reading"],
+      "addableIds": ["test.reading_status", "revenera.daily_recommendations", "revenera.shortcuts"],
+      "canSave": true
+    }
+  },
+  {
+    "name": "future record is read only",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2},
+        {"id": "test.reading_status"}
+      ],
+      "config": {"schemaVersion": 2, "orderedIds": ["revenera.continue_reading", "revenera.shortcuts", "revenera.daily_recommendations"], "hiddenIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2, 3],
+      "order": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading", "test.reading_status"],
+      "hidden": ["test.reading_status"],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": ["test.reading_status"],
+      "canSave": false
+    }
+  },
+  {
+    "name": "older version falls back but remains editable",
+    "input": {
+      "modules": [
+        {"id": "revenera.daily_recommendations", "builtIn": true, "defaultOrder": 0},
+        {"id": "revenera.shortcuts", "builtIn": true, "defaultOrder": 1},
+        {"id": "revenera.continue_reading", "builtIn": true, "defaultOrder": 2}
+      ],
+      "config": {"schemaVersion": 0, "orderedIds": ["revenera.continue_reading", "revenera.shortcuts", "revenera.daily_recommendations"], "hiddenIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [0, 1, 2],
+      "order": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "hidden": [],
+      "visibleIds": ["revenera.daily_recommendations", "revenera.shortcuts", "revenera.continue_reading"],
+      "addableIds": [],
+      "canSave": true
+    }
+  },
+  {
+    "name": "no modules installed",
+    "input": {
+      "modules": [],
+      "config": {"schemaVersion": 1, "orderedIds": ["test.reading_status"], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [],
+      "order": ["test.reading_status"],
+      "hidden": [],
+      "visibleIds": [],
+      "addableIds": [],
+      "canSave": true
+    }
+  },
+  {
+    "name": "extension order breaks ties by id",
+    "input": {
+      "modules": [
+        {"id": "test.z"},
+        {"id": "test.a"}
+      ],
+      "config": {"schemaVersion": 1, "orderedIds": [], "hiddenIds": [], "isCustomized": true}
+    },
+    "expected": {
+      "registered": [1, 0],
+      "order": ["test.a", "test.z"],
+      "hidden": ["test.a", "test.z"],
+      "visibleIds": [],
+      "addableIds": ["test.a", "test.z"],
+      "canSave": true
+    }
+  }
+]
