@@ -14,8 +14,9 @@ on:
       runner:
         description: macOS simulator host
         type: choice
-        default: macos-15-intel
+        default: macos-26
         options:
+          - macos-26
           - macos-15-intel
           - macos-15
 
@@ -24,8 +25,8 @@ permissions:
 
 jobs:
   home:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 35
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,15 +43,20 @@ jobs:
         run: apple/verify.sh
       - name: Build the iOS XCFramework and prepare the bundled samples
         run: apple/prepare.sh
-      - name: Build for iOS and test on iPhone and iPad simulators
-        run: |
-          major=$(xcrun --sdk iphonesimulator --show-sdk-version | cut -d. -f1)
-          if ! xcrun simctl list runtimes available | grep -F "iOS $major."; then
-            xcodebuild -downloadPlatform iOS
-          fi
-          apple/test-ios.sh
+      - name: Build for iOS
+        id: device
+        timeout-minutes: 8
+        run: apple/test-ios.sh build
+      - name: Test on iPhone
+        timeout-minutes: 12
+        run: apple/test-ios.sh iPhone
+      - name: Test on iPad
+        if: ${{ !cancelled() && steps.device.outcome == 'success' }}
+        timeout-minutes: 12
+        run: apple/test-ios.sh iPad
       - name: Export screenshots for review outside Xcode
         if: always()
+        timeout-minutes: 5
         run: |
           for bundle in apple/build/Tests.*/*.xcresult; do
             if [[ -d "$bundle" ]]; then

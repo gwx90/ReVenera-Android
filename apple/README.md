@@ -59,4 +59,4 @@ Linux 上已用 Swift 6.1.2 和 Rust 1.89 验证 5 组绑定用例、13 个场�
 
 [GitHub Actions 工作流](../.github/workflows/ios-home.yml)在 `main` 收到 Apple 工程、共享核心、首页协议、图标或工作流的变更时运行，也可手动触发。查看 [iOS home prototype](https://github.com/gwx90/ReVenera-Android/actions/workflows/ios-home.yml) 的运行记录，下载 `ios-home-results` 查看该次生成的重放结果和模拟器测试包。结果保留 7 天。
 
-自动检查默认在 Intel Mac 上运行，手动触发时也可以选择 Apple 芯片的 Mac。两种运行器都构建三种架构。工作流会把截图从测试包单独导出到 `*-attachments` 目录。
+自动检查使用 macOS 26。手动触发时还可选择 macOS 15 的 Apple 芯片或 Intel 运行器。各运行器都构建三种架构。通用构建、iPhone 和 iPad 测试分步运行，单台设备测试超时不阻止另一台测试。工作流保存各自的日志，并将截图单独导出到 `*-attachments` 目录。可在 Mac 上用 `apple/test-ios.sh iPhone` 或 `apple/test-ios.sh iPad` 单独复跑。
