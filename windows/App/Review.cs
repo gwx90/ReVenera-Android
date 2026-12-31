@@ -146,6 +146,20 @@ internal sealed partial class ReaderWindow
         Require(ReferenceEquals(FocusManager.GetFocusedElement(nav.XamlRoot), controls["book.远行.pdf"]), "Focus returned to the selected title");
     }
 
+    private async Task Finish(string message)
+    {
+        // Release the XAML tree while the dispatcher is still running. PDF image
+        // decoding, composition and transient controls all use that dispatcher.
+        change.Cancel();
+        page.Children.Clear();
+        Content = null;
+        await Task.Delay(500);
+        Close();
+        Directory.Delete(Review.Temp, true);
+        Review.Log(message);
+        Application.Current.Exit();
+    }
+
     private async Task ReviewContrast()
     {
         Require(new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast, "System high contrast active");
@@ -157,9 +171,7 @@ internal sealed partial class ReaderWindow
         nav.IsPaneOpen = false;
         Require(controls.ContainsKey("book.远行.pdf"), "High contrast preserves book controls");
         await Capture("Contrast");
-        Close();
-        Directory.Delete(Review.Temp, true);
-        Review.Log("PASS high contrast");
+        await Finish("PASS high contrast");
     }
 
     private async void RunReview()
@@ -232,9 +244,7 @@ internal sealed partial class ReaderWindow
                     File.Copy(library.FileFor(book), Path.Combine(snapshot, "Books", book), true);
                 File.Copy(Path.Combine(Review.Temp, "Library.json"), Path.Combine(snapshot, "Library.json"), true);
             }
-            Close();
-            Directory.Delete(Review.Temp, true);
-            Review.Log("PASS Windows");
+            await Finish("PASS Windows");
         }
         catch (Exception e) { Review.Fail(e); }
     }

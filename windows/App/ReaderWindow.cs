@@ -107,12 +107,12 @@ internal sealed partial class ReaderWindow : Window
         nav.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Content = nav;
         var useMica = Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported();
-#if DEBUG
-        // The desktop backdrop is outside the XAML tree captured in the app review.
-        if (Review.Enabled) useMica = false;
-#endif
         if (useMica) SystemBackdrop = new MicaBackdrop();
         else nav.Style = (Style)Application.Current.Resources["SolidNavigation"];
+#if DEBUG
+        // Keep the production backdrop lifecycle. XAML snapshots need their own themed fill.
+        if (Review.Enabled) nav.Style = (Style)Application.Current.Resources["SolidNavigation"];
+#endif
         Shortcut(VirtualKey.O, VirtualKeyModifiers.Control, Pick);
         Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => search.Focus(FocusState.Keyboard));
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
