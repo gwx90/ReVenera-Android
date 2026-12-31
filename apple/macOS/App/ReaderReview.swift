@@ -102,7 +102,7 @@ enum ReaderReview {
         }
         // SwiftUI may publish the new view's accessibility children after the
         // first rendered frame. Each attempt inspects one complete tree.
-        for attempt in 0..<6 {
+        for attempt in 0..<12 {
             if attempt > 0 { try await MacReview.settle() }
             seen.removeAll()
             identifiers.removeAll()
