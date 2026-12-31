@@ -140,11 +140,7 @@ internal sealed partial class ReaderWindow
         await Task.Delay(250);
         nint window = WindowNative.GetWindowHandle(this), target = GetFocus();
         if (target == 0 || (target != window && IsChild(window, target) == 0))
-        {
-            Review.Log("No app keyboard focus in runner session");
-            Back();
-            return;
-        }
+            throw new InvalidOperationException("No app keyboard focus in runner session");
         Require(PostKey(target, 0x0100, 0x1b, 0x10001) != 0 &&
                 PostKey(target, 0x0101, 0x1b, unchecked((int)0xc0010001)) != 0, "Posted Esc to this window");
         await Task.Delay(450);

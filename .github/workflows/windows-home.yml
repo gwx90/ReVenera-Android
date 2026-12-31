@@ -53,7 +53,12 @@ jobs:
           } finally {
             Remove-Item $key
             Get-ChildItem "$env:RUNNER_TEMP\ReVenera.exe*.dmp" | ForEach-Object {
-              python -B windows/trace_review.py $_.FullName
+              python -B "$env:GITHUB_WORKSPACE\windows\trace_review.py" $_.FullName
+              $tools = [Environment]::GetFolderPath('ProgramFilesX86')
+              $cdb = Join-Path $tools 'Windows Kits\10\Debuggers\x64\cdb.exe'
+              if ((Test-Path $cdb) -and $env:RUNNER_ARCH -eq 'X64') {
+                & $cdb -z $_.FullName -c '.ecxr;k;q'
+              }
               Remove-Item $_.FullName
             }
           }

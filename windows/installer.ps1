@@ -65,3 +65,14 @@ try {
         'Installed release closed normally'
     }
 }
+
+# Only remove the fixture installed under RUNNER_TEMP, never a real user install.
+$beforeRemoval = (Get-FileHash "$books\Library.json").Hash
+$uninstaller = Join-Path $install "unins000.exe"
+if (!(Test-Path $uninstaller)) { throw 'Missing test uninstaller' }
+$removed = Start-Process $uninstaller -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
+if ($removed.ExitCode -ne 0 -or (Test-Path "$install\ReVenera.exe")) { throw 'Test uninstall failed' }
+if ((Get-FileHash $book).Hash -ne $before -or (Get-FileHash "$books\Library.json").Hash -ne $beforeRemoval) {
+    throw 'Uninstall modified reader data'
+}
+'Uninstall preserved the PDF and reader metadata'
