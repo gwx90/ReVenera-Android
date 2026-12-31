@@ -99,20 +99,25 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 
 Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TODO.md#验证首页协议与布局)检查协议，或按[调试对照和回退说明](./ReVenera-Core/README.md#调试对照和回退)试用 Rust。
 
-[Android 体验优化](./TODO.md#android-体验优化)还包括改进插件图标、首页动画，以及在漫画源要求登录时给出明确提示。
+[Android 体验优化](./TODO.md#android-体验优化)还包括改进插件图标、首页动画和漫画源登录提示，以及让关闭「快捷入口」的用户也能直接进入书库。
 
 ### 多平台阅读
 
-各端共用模块协议，界面和交互按平台设计。当前 Apple 原型用于核对离线样例的作品和阅读位置，尚未接入漫画正文、真实漫画源或外部模块安装。其他平台暂无发布日期。
+各端共用模块协议，界面和交互按平台设计。当前 Apple 原型能核对样例作品和续读页码，尚未接入漫画正文、真实漫画源或外部模块安装。截图中的「切换场景」用于重放测试。正式导航和阅读功能的计划见[跨端功能对照表](./docs/client-coverage.md)。其他平台暂无发布日期。
 
 查看 iOS 和 iPadOS 26.5 的模拟器截图，包括 [iPhone 单栏首页](./docs/images/apple-iphone-home.png)、[深色场景选择](./docs/images/apple-iphone-scenes-dark.png)和 [iPad 双栏首页](./docs/images/apple-ipad-home-dark.png)。[界面检查记录](./docs/apple-design.md#从模拟器截图发现的问题)说明了标题遮挡和深色文字对比度的修正。
 
 - [x] **C1**　[共享测试包 v1](./protocol/home/v1/README.md#跨端验收包)固定两个样例和 13 个场景。各端可以离线核对作品顺序、同 ID 不同源的详情跳转，以及第 12 话第 38 页的续读位置。
 - [ ] **C2**　[SwiftUI 原型](./apple/README.md)复用 Rust 布局，按 [Apple 端界面规范](./docs/apple-design.md)适配动态字体和宽窄窗口，iOS 26 和 iPadOS 26 起使用原生 Liquid Glass。模拟器通过了 [8 项常规测试](https://github.com/gwx90/ReVenera-Android/actions/runs/52984777561)和 [6 项窗口、朗读与快捷键测试](./apple/README.md#模拟器专项测试)，包括 iPad [分屏](./docs/images/apple-ipad-split.png)和[双窗口独立选书](./docs/images/apple-ipad-windows.png)。[2 项键盘测试](./apple/README.md#esc-与全键盘控制)验证了 Esc 取消和全键盘控制。查看[焦点选中《花房日记》](./docs/images/apple-ipad-keyboard-focus.png)与[按空格打开详情](./docs/images/apple-ipad-keyboard-selection.png)的截图。真机验收暂缓。
+- [ ] **C2.1**　iPhone 使用原生悬浮标签栏切换首页、收藏、发现、分类，搜索独立。iPad 随窗口宽度调整侧栏和标签栏。分开正常启动和测试场景，空书库也能找到导入、漫画源和设置。
 - [x] **C3**　[Mac 首页原型](./apple/macOS/README.md)支持独立窗口、可隐藏侧栏、菜单快捷键和布局文件导入导出。两个窗口同时编辑会提示冲突。macOS 26 及以上使用原生 Liquid Glass。查看[浅色首页](./docs/images/apple-mac-home.png)、[深色首页](./docs/images/apple-mac-home-dark.png)和[冲突提示](./docs/images/apple-mac-conflict.png)。
-- [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。
-- [ ] **C5**　Linux 按社区需求评估 GTK 4、Wayland 和 Flatpak。
-- [ ] **C6**　各平台分别验收本地导入、重启续读、漫画源搜索、收藏和离线下载。仅跑通示例的版本标为原型。
+- [ ] **C3.1**　Mac 从样例侧栏扩展到书库、收藏、发现、分类和追更。工具栏、菜单与快捷键作用于当前窗口。
+- [ ] **C4**　Windows 用 WinUI 3 验证键鼠操作、高分屏和安装升级。**C4.1** 接入可折叠导航窗格和文件入口。
+- [ ] **C5**　Linux 按社区需求评估 GTK 4、Wayland 和 Flatpak。启动后在 **C5.1** 验证自适应侧栏、键盘与文件访问。
+- [ ] **F1–F3**　[首页、书库与阅读器](./TODO.md#客户端功能与验收)。先让用户在没有漫画源时也能管理首页、导入本地漫画、选章阅读，重启后接着读。
+- [ ] **F4–F7**　接入漫画源和登录、搜索与详情、收藏与追更、下载与离线阅读。
+- [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
+- [ ] **C6**　各平台分别用实际安装包验收本地阅读和联网阅读，公布通过范围和已知差异。仅跑通示例的版本标为原型。
 
 ### 社区开发与共享功能
 

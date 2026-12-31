@@ -1,0 +1,105 @@
+# 从 Android 到原生客户端的功能对照
+
+[开发顺序与验收](../TODO.md#客户端功能与验收)按用户操作拆分。这里记录每项工作要覆盖哪些入口、已有原型能证明什么，以及需要补测的行为。平台共用作品标识、权限与阅读结果，导航位置、手势和系统服务按平台设计。
+
+## 当前差距
+
+| 操作 | Android 基准 | iPhone 和 iPad 现状 | Mac 现状 |
+|---|---|---|---|
+| 第一次打开 | 四个常用页面，宽屏另有追更、搜索和设置 | 直接进入内置首页，底部是测试场景按钮 | 侧栏只选首页、模块和上榜作品 |
+| 管理首页 | 推荐、快捷入口和续读默认可用，可安装包、添加副本和分开授权 | 可切换预设结果，不能自行编辑布局或授权 | 可调整三个样例实例的顺序和可见性，支持冲突检查与布局文件 |
+| 找书和阅读 | 可导入本地漫画，也可通过漫画源找书、选章和阅读 | 解析出目标作品和进度，尚无章节正文 | 与移动端共用同一详情和续读位置页 |
+| 关闭后再打开 | 保存实际阅读记录、收藏与下载 | 窗口保存场景与选择，页码来自内置历史 | 另存首页布局，布局文件不含书库、历史或账号 |
+
+**Android 也有一处入口依赖。** 在默认布局中关闭「快捷入口」后，「本地」随之隐藏。[下载队列要从本地书库进入][shell]。[现有测试][tests]验证了关闭全部模块后可以进设置重新开启快捷入口。后续还要验证保持关闭时能直接导入漫画、查看下载、历史和图片收藏。
+
+最先要拆开的是**正常启动与样例重放**。[iOS 启动代码](../apple/App/ReVeneraApp.swift)和 [Mac 启动代码](../apple/macOS/App/ReVeneraMac.swift)都要求读到 `HomeSamples`。[iOS 界面测试](../apple/Tests/UI/HomeUITests.swift)启动即检查场景按钮，[键盘和朗读测试](../apple/Tests/UI/SimulatorInputTests.swift)也用它改变测试条件。C2.1 和 C3.1 要保留单独的样例测试路径，另测新用户从空书库开始，不带入样例书目、授权或进度。
+
+[窗口恢复](../apple/Shared/HomeSession.swift)会用当前数据重新查找作品。[续读位置页](../apple/App/BookView.swift)显示跳转目标。F3 验收时，使用每一页都能辨认出章节和页码的测试漫画。读到第二组中间一页，退出应用再从首页继续，核对实际图片。再从历史和收藏重复，确保三个入口落在同一页。
+
+### 从样例过渡到真实页面
+
+| 现有行为 | 实施时怎么检查 |
+|---|---|
+| [封面视图](../apple/App/ReadingStyle.swift)用来源与作品 ID 选择[内置插画](../apple/App/CoverArt.swift) | F2、F5 加载本地和远程封面。使用两本 ID 相同但封面不同的书快速滚动、断网和重试，确认缓存不串图，失败有占位，样例插画不出现在用户书库 |
+| [排行榜](../apple/Shared/HomeLibrary.swift)只接受周榜，[标题和错误提示](../apple/App/HomePanel.swift)写在组件里 | F1、F4 根据源实际提供的榜单和周期显示标题。测试只提供日榜的源。缺源能去管理，缺授权能配置，需要登录能去登录，网络错误可单独重试 |
+| [当前布局测试](../apple/Tests/UI/HomeUITests.swift)按应用总宽度判断双栏 | C2.1 用侧栏展开后剩余的内容区验证[双栏条件](../apple/Shared/ReadingLayout.swift)。在同一 iPad 窗口开合侧栏，让可用宽度跨过 744 pt，检查重排、焦点、最后一行和选书状态 |
+| [Mac 文件菜单](../apple/macOS/App/ReVeneraMac.swift)的 ⌘O 当前导入首页布局 | C3.1、F2 将打开漫画和导入布局分开。给打开漫画保留 ⌘O，布局导入用单独菜单项。验证选错文件、取消和多窗口操作，防止改动其他窗口的草稿 |
+| [Mac 布局](../apple/macOS/Model/MacLayout.swift)围绕三个预设实例保存 | F1 验证增加副本、暂时缺失、卸载和恢复后的顺序。遇到不支持的文件版本保留原件，导入不能授予历史或漫画源权限 |
+
+## 从入口逐项核对
+
+以 [Android 路由声明][routes]、[实际导航][shell]和[首页操作][home]为准。表中各项为实施计划。各端先验证入口和返回路径，具体页面随 F1–F8 交付。桌面端分别记录键鼠、文件权限和窗口行为。
+
+| 用户操作 | 工作项 | 需要核对的行为 | 源码标识 |
+|---|---|---|---|
+| 启动和切换主页面 | C2.1、C3.1、C4.1、C5.1 | 从指定启动页进入。切换标签、缩窄窗口、返回或恢复窗口后，选中项和列表位置各自保留。搜索只有一个主要入口 | `MainTabRoute` `MainTab.HOME` |
+| 管理首页 | F1 | 能选择推荐源、管理源、切换主题和打开设置。切换推荐源不改动搜索范围和每份排行的授权。关掉全部模块后仍可恢复布局，快速切换时不重复请求 | `:feature:home` |
+| 本地漫画 | F2 | 选择文件导入、打开、重新授权和移除。先用 CBZ 验证，再记录 ZIP、7z、CB7、目录、批量导入及 CBZ、EPUB、PDF 导出的支持范围 | `:feature:library` `LibraryRoute` `LibraryEntry.LOCAL` |
+| 历史 | F2、F3 | 续读、选择多条、删除或清空。取消删除后恢复，清空后首页同步更新，外部文件保留 | `HistoryRoute` `LibraryEntry.HISTORY` |
+| 读正文 | F3 | 单卷和分组章节都能跳页、跨章和恢复。章节顺序变化时优先按章节 ID 定位，缺章时提示。大图、双页、连续滚动与缩放分别验证 | `:feature:reader` `ReaderRootRoute` |
+| 添加或管理漫画源 | F4、D3 | 核对目录、添加、更新、登录、重登、退出与删除。禁用或删除后，相关权限和旧请求不再生效。没有可用源仍可本地阅读 | `:feature:sources` `SourcesRoute` `SourceCatalogRoute` `SourceDetailRoute` |
+| 发现与排行 | F5 | 分源浏览，切换榜单周期、筛选、刷新、翻页。失效登录能回到对应源，失败重试不重复上一页 | `:feature:explore` `MainTab.EXPLORE` |
+| 分类 | F5 | 从分类进入列表，保留来源、参数、排序和筛选。切换源后不混入上一次的结果 | `MainTab.CATEGORIES` `CategoryComicsRoute` |
+| 搜索 | F5 | 默认目标、单源与多源、搜索历史、标签建议、语言和过滤。一个源失败时仍可点开其他源的结果 | `:feature:search` `SearchRoute` |
+| 作品详情 | F5、F3 | 标题、封面、作者、标签、章节分组与顺序、阅读进度、收藏、下载。按源能力提供缩略图、相关推荐、评分和评论。A、B 源同 ID 分开处理 | `:feature:details` `ComicDetailsRoute` |
+| 作品收藏 | F6 | 区分本地与网络收藏，检查文件夹、搜索、排序、多选移动或复制、导入导出及同步冲突。直接阅读和打开详情分别验证 | `:feature:favorites` `MainTab.FAVORITES` |
+| 图片收藏 | F6、F3 | 从阅读器收藏，检索、预览、保存、分享或回到原章原页。原书不可用时保留可用信息 | `ImageFavoritesRoute` `LibraryEntry.IMAGES` |
+| 追更 | F6 | 手机从快捷入口进，宽屏可直接选。核对追更文件夹、手动检查、未读数和标为已读。通知冷启动与应用内返回都保留正确的上级页面 | `:feature:follow` `MainTab.FOLLOW` `FollowRoute` `LibraryEntry.FOLLOW` |
+| 下载管理 | F7 | 从详情按章或整本下载，从本地书库查看队列。调整优先级、中断、取消和重试后核对文件和进度 | `DownloadsRoute` |
+| 设置 | F8、C2.1、C3.1 | 窄屏逐层返回，宽屏保留分区和选中项。隐藏快捷入口后仍有稳定路径到本地书库、历史、图片收藏、追更、模块和漫画源 | `:feature:settings` `SettingsRoute` `SettingsSectionRoute` |
+
+## 首页能否脱离样例运行
+
+[协议组件表](../protocol/home/v1/presentation.json)给出四类数据、五种组件和兼容关系。[Swift 宿主](../apple/Shared/HomeLibrary.swift)目前识别的组合是历史配续读卡、排行配列表或网格。还要验证下列组合，以及[动作](../protocol/home/v1/actions.json)在取数、回包、点击时的授权边界。
+
+| 内容 | 工作项 | 需要核对的行为 | 源码标识 |
+|---|---|---|---|
+| 每日推荐 | F1、F5 | 切换参与推荐的漫画源、过滤已读和屏蔽项、刷新。轮播和网格都能打开正确的源与作品 | `MODULE_DAILY` `data.daily-recommendations` `view.comic-carousel` `open-details` |
+| 快捷入口 | F1 | 历史、本地、追更和图片收藏的计数与去向一致。计数加载失败时仍能导航。组件缺失时回退为可操作列表 | `MODULE_SHORTCUTS` `data.shortcut-counts` `view.action-group` `open-shortcut` |
+| 继续阅读 | F1、F3 | 历史配续读卡或网格。首次阅读后出现，清除历史后消失。详情与续读分开验证，回到正确的来源、分组、章节和页码 | `MODULE_CONTINUE` `data.recent-reading` `view.continue-reading` `resume` |
+| 排行与多实例 | F1、F4 | 同包两份使用不同源，列表、网格和轮播可切换。换源重新授权，区分未授权与未登录。撤权、隐藏、坏包或翻页失败不影响其他实例 | `data.source-ranking` `view.ranked-list` `view.comic-grid` `query-ranking` |
+
+**安装范围按渠道核对。** 支持安装的渠道另测签名包、权限说明、升级失败保留旧版、升级后重新授权、停用、卸载与重装。仅支持内置模块的渠道保留离线编辑与恢复默认，隐藏不可用的安装入口。模块包、漫画源脚本和样例布局文件各走独立流程。Mac 的[布局 JSON](../apple/macOS/README.md#布局冲突和文件授权)只交换样例位置与可见性。
+
+## 设置和系统入口
+
+参照 [Android 设置分区][settings]和[实际设置页][options]。逐项复查默认值、修改后实际生效、进程重启、重置以及是否跟随备份。按平台记录替代方式或暂缓原因。
+
+| 设置 | 工作项 | 需要核对的行为 | 源码标识 |
+|---|---|---|---|
+| 发现 | F5、F8 | 启动页、卡片和列表、发现与分类顺序、搜索范围、语言、屏蔽词、收藏与阅读标记 | `Section.DISCOVER` |
+| 阅读 | F3、F8 | 全局、设备和单本覆盖规则。方向、翻页、缩放、预载、页码、单双页、自动翻页、章末评论和图片操作 | `Section.READER` |
+| 外观 | C2.1、C3.1、F8 | 主题、字号、导航和搜索、触感与减少动画。按平台检查图标和系统材质，回到原页不能丢失选择 | `Section.APPEARANCE` |
+| 模块 | F1 | 设置与编辑器共用布局。取消编辑不落盘，支持非拖拽排序。保存失败保留草稿，其他窗口不能覆盖新布局 | `Section.MODULES` |
+| 本地收藏 | F6 | 默认文件夹、新增位置、点按行为、阅读后排序和追更文件夹。分别从详情、收藏和续读进入，核对顺序 | `Section.FAVORITES` |
+| 应用 | F8 | 语言、存储、缓存、应用锁、导入导出、WebDAV 和同步排除项。按支持的备份格式核对书名、来源、章节、页码和设置 | `Section.APP` |
+| 网络 | F4、F7、F8 | 漫画源目录、代理、DNS 和下载并发按平台核对。无效配置可恢复，离线不影响已导入的漫画 | `Section.NETWORK` |
+| 关于 | F8 | 版本、许可、更新渠道和已知差异与当前安装包相符 | `Section.ABOUT` |
+| 调试 | F8、D3 | 场景重放与日志脱敏独立检查。脚本调试、图片处理脚本按渠道单独评估 | `Section.DEBUG` `DebugEvaluatorRoute` |
+
+- [系统入口][launch]还包括分享文本、作品链接和追更通知。支持时分别测冷启动、前台、锁定与取消解锁。解锁后只处理一次，错误链接不改变当前书目。拒绝通知仍能在应用内查看更新。
+- [备份与同步][backup]用已知格式的脱敏样本核对。先确认原文件是否含有进度，再验证恢复和冲突回退。书库备份、收藏夹 JSON、布局文件与实际漫画文件分别记录可恢复内容。
+- Android 的音量键、动态取色、后台下载服务、UnifiedPush 和 FCM 等按用途核对。其他端分别记录支持方式与限制，通知或后台任务不可用时保留前台操作。
+
+## 怎样避免再次遗漏
+
+在仓库根目录运行 [入口检查](../scripts/test_client_coverage.py) `python3 -B scripts/test_client_coverage.py`，或运行包含这一步的 [首页验证脚本](../scripts/verify-home.sh)。检查会比对 Gradle 功能模块、路由、主页面、快捷入口、设置分区、内置模块和协议的数据类型、组件、动作。新增标识未分配工作项、已移除标识残留或工作项不存在时会报错。它只能核对声明。已有页面内新增的按钮、设置项和系统入口仍需检查实际操作。
+
+复查每个页面时，记录从哪里进入、无数据时能做什么、遇到失败如何恢复、完成或取消后回到哪里。按照[Apple 端界面规范](./apple-design.md)逐页检查原生控件、间距、字体、对比度、降低透明度与减少动画。各端都要核对大字号、键盘与屏幕阅读器、前后台、窗口宽度变化和重启。提交验收证据时区分样例、模拟器、真机与实际可安装版本，按平台更新 [TODO](../TODO.md#客户端功能与验收)。
+
+用以下命令复跑现有 [Android 导航回归][tests]和 Swift 离线验证。它们覆盖当前实现，新增页面还需补充对应的界面测试。
+
+```sh
+./gradlew :app:testFossDebugUnitTest --tests '*AppRoutesTest' --tests '*BrowseNavHostTest' --tests '*HomeShortcutsTest'
+apple/verify.sh
+```
+
+[routes]: ../app/src/main/kotlin/com/github/gwx90/revenera/AppRoutes.kt
+[shell]: ../app/src/main/kotlin/com/github/gwx90/revenera/ReVeneraAppShell.kt
+[home]: ../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeRoute.kt
+[launch]: ../app/src/main/kotlin/com/github/gwx90/revenera/MainActivity.kt
+[settings]: ../feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/SettingsCatalog.kt
+[options]: ../feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/SettingsScreen.kt
+[backup]: ../core/storage/src/main/kotlin/com/github/gwx90/revenera/core/storage/LibraryBackup.kt
+[tests]: ../app/src/test/kotlin/com/github/gwx90/revenera/BrowseNavHostTest.kt
