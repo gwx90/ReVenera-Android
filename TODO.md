@@ -11,17 +11,17 @@
 | 顺序 | 交付物 | 启动条件 |
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
-| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 两项可以并行，协议可先用 Kotlin 验证 |
+| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | P1 和 R1 已完成，P2 与 R2 可并行 |
 | 3 | A1–A5，Android 离线安装与多实例 | H、P 完成。Rust 验收通过后再切换实现 |
 | 4 | C1–C5，各平台原生样例 | P4 和 R2 后即可试接，先 iOS，再 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来先做 P1 和 R1。** 一边为模块清单定义兼容规则，一边把布局测试整理成可跨语言复用的样例。每项勾选时附上测试结果、可运行样例或构建产物。
+**接下来做 P2 和 R2。** 为数据和原生组件定义通用接口，同时用已验证的布局算法试接 Kotlin 和 Swift 绑定。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
-以 Android 提交 [`6015e34`](https://github.com/gwx90/ReVenera-Android/commit/6015e34) 为起点。当前 [Gradle 工程][modules] 有 20 个模块，尚未接入 Rust 核心或其他平台客户端。
+以 Android 提交 [`6015e34`](https://github.com/gwx90/ReVenera-Android/commit/6015e34) 为起点。当前 [Gradle 工程][modules] 有 20 个模块，布局仍由 Kotlin 计算。Rust 对照程序只在开发机运行。
 
 - [x] [模块注册表][registry] 已检查 ID、API 版本和冲突。[三个内置模块][builtins] 按每日推荐、快捷入口、继续阅读的顺序注册。
 - [x] [布局算法][layout] 支持排序、隐藏、全部隐藏和恢复默认。测试已覆盖第四个模块移除后重新注册时恢复原位置。
@@ -48,14 +48,14 @@
 
 ## P · 定义首页模块协议 v1
 
-- [ ] **P1 定义身份和版本。** 用 JSON Schema 描述 `manifest.json`。区分插件包 `pluginId`、首页实例 `instanceId`、数据提供者 `providerId` 和展示组件 `componentId`。实例独立保存源、筛选、视图和排序。分别版本化插件包、宿主 API 和本地布局。保留官方命名空间，拒绝重复身份和不兼容的必需能力。
+- [x] **P1 定义身份和版本。** [插件清单](./protocol/home/v1/manifest.schema.json)和[实例布局](./protocol/home/v1/layout.schema.json)区分 `pluginId`、`instanceId`、`providerId` 和 `componentId`。清单格式、包版本、宿主 API 和布局分别版本化。[双实例样例](./protocol/home/v1/examples/layout.json)独立保存源、筛选、视图和排序。[12 项测试](./protocol/home/v1/test_contract.py)覆盖官方命名空间、重复身份、跨包引用、必需能力不兼容和可选能力缺失。多实例布局 v2 仅供协议验证，Android 现有布局 v1 的迁移留到 A1。
 - [ ] **P2 拆开数据和展示。** 首批提供最近阅读、快捷计数、每日推荐和漫画源排行。组件从 `ContinueReading`、`ActionGroup`、`ComicCarousel`、`RankedList`、`ComicGrid` 起步。约定加载、空、失败和重试状态。按窗口宽度和输入设备选布局，缺少可选组件时使用通用展示。
 - [ ] **P3 约定操作和授权。** 宿主只接受已登记的动作。打开详情或续读时按 `sourceKey + comicId` 重新查找，优先匹配章节 ID，保留分组、话数和页码。拒绝过期结果、越权动作和编辑中的跳转。排行只申请指定源的查询权，不需要阅读历史。
 - [ ] **P4 交付两个可复用样例。** 第一个用固定历史显示续读卡，断言点击后请求第 12 话第 38 页。第二个用 `weekly-ranking.rvp` 同时展示 A 源列表和 B 源网格。附带空数据、缺源、无周榜、同 ID 不同源、未知组件、拒绝授权与未来版本样例，供各端自动化测试共用。
 
 ## R · 用首页布局验证 Rust 共享核心
 
-- [ ] **R1 先定替换边界。** 为 `resolveLayout` 提取纯计算接口，保留 Kotlin 参考实现。将 [注册与布局测试][registry-tests] 提炼为跨语言样例。固定随机种子重跑 10,000 组输入，比较顺序、隐藏集合、可见项、可添加项和保存权限。失败时保存最小复现输入。
+- [x] **R1 先定替换边界。** 为 `resolveLayout` 提取[纯计算接口与 Kotlin 参考实现](./feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutResolver.kt)。从[注册与布局测试][registry-tests]提炼 [14 组共享样例](./protocol/home/layout-v1-cases.json)。[对照测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutContractTest.kt)还用固定种子 `0x52455631` 生成 10,000 组输入。两端的注册结果、顺序、隐藏集合、可见项、可添加项和保存权限全部一致。故意注入保存权限差异的测试验证了缩减与重放。
 - [ ] **R2 接入真实客户端。** 建立可独立版本化的 `ReVenera-Core` Rust 库和 Android `:core:rustbridge`。用 [UniFFI][uniffi] 生成 Kotlin、Swift 绑定，Android 通过 AAR 引用。固定核心与绑定版本，用一组样例验证空值、中文和结构化错误。首个函数只做布局计算，不访问网络或数据库。
 - [ ] **R3 验证并灰度切换。** 在调试版并行比较纯计算，网络和持久化只执行一次。扩展 [发布检查][release]，验证 FOSS、FCM 的 ARM64 和 x86_64 包均含核心库，检查 [16 KB 对齐][android-pages]，完成设备加载、冷启动耗时和包体增量对比。差异未解决前保留 Kotlin 默认路径，演练切回。
 
@@ -96,6 +96,17 @@
 
 - [ ] **S1 用一个真实的自定义推荐需求评估脚本。** 先验证已有数据提供者与原生组件是否足够。确需自定义计算时再引入 TypeScript 编译到 JavaScript，输出继续使用 P 阶段协议。
 - [ ] **S2 隔离脚本能力。** 为首页脚本建立独立的受限运行环境和按实例授权的接口。[现有漫画源分发器][dispatcher] 可以访问 Cookie、HTTP 和剪贴板，首页脚本不继承这些能力。验证超时、内存超限、越权、撤权、异常和单模块停用，未通过的渠道保持关闭。
+
+## 验证首页协议与布局
+
+先按[构建说明](./README.md#从源码构建)准备 Android 工具链，再准备 Python 3、Rust 和 Cargo。在仓库根目录运行以下命令。
+
+```sh
+python3 -m pip install -r protocol/home/v1/requirements.txt
+scripts/verify-home.sh
+```
+
+脚本依次运行[清单校验](./protocol/home/v1/README.md)、Rust 共享样例和 Kotlin/Rust 对照。结果写入 `feature/home/build/reports/home-layout/`。发现差异时保存原始输入、最小复现输入和两端结果，详见[重放步骤](./tools/home-layout/README.md)。日常 Android 构建和首页单元测试无需 Rust。
 
 ## 复跑 Android 基线
 
