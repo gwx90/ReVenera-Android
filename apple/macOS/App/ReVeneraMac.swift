@@ -39,6 +39,10 @@ struct ReVeneraMac: App {
             #if DEBUG
             if let samples {
                 ShelfView(workspace: samples)
+            } else if ReaderReview.enabled {
+                // Build the SwiftUI accessibility tree for this test window even
+                // when no assistive technology is running on the host Mac.
+                reader.environment(\.accessibilityEnabled, true)
             } else {
                 reader
             }
