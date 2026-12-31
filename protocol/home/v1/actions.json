@@ -1,0 +1,18 @@
+{
+  "data.recent-reading": {
+    "permission": "history.read",
+    "actions": ["open-details", "resume"]
+  },
+  "data.shortcut-counts": {
+    "permission": "shortcuts.read",
+    "actions": ["open-shortcut"]
+  },
+  "data.daily-recommendations": {
+    "permission": "recommendations.read",
+    "actions": ["open-details"]
+  },
+  "data.source-ranking": {
+    "permission": "ranking.query",
+    "actions": ["query-ranking", "open-details"]
+  }
+}

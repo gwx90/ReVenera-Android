@@ -6,7 +6,8 @@
   "requiredCapabilities": ["data.source-ranking", "view.ranked-list"],
   "optionalCapabilities": ["view.comic-grid"],
   "providers": [
-    {"providerId": "community.weekly.ranking", "capability": "data.source-ranking"}
+    {"providerId": "community.weekly.ranking", "capability": "data.source-ranking",
+     "actions": ["query-ranking", "open-details"]}
   ],
   "components": [
     {"componentId": "community.weekly.list", "capability": "view.ranked-list"},

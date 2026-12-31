@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReVenera home action request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["action", "instanceId", "providerId", "requestId"],
+  "properties": {
+    "action": {"type": "string"},
+    "instanceId": {"$ref": "#/$defs/externalId"},
+    "providerId": {"$ref": "#/$defs/externalId"},
+    "requestId": {"$ref": "#/$defs/text"},
+    "sourceKey": {"$ref": "#/$defs/text"},
+    "comicId": {"$ref": "#/$defs/text"},
+    "entry": {"enum": ["history", "local", "follow", "images"]}
+  },
+  "oneOf": [
+    {
+      "properties": {"action": {"enum": ["open-details", "resume"]}, "entry": false},
+      "required": ["sourceKey", "comicId"]
+    },
+    {
+      "properties": {"action": {"const": "query-ranking"}, "comicId": false, "entry": false},
+      "required": ["sourceKey"]
+    },
+    {
+      "properties": {"action": {"const": "open-shortcut"}, "comicId": false, "sourceKey": false},
+      "required": ["entry"]
+    }
+  ],
+  "$defs": {
+    "externalId": {
+      "type": "string",
+      "maxLength": 96,
+      "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$",
+      "not": {"pattern": "^revenera\\.|[^a-z0-9_.-]"}
+    },
+    "text": {"type": "string", "pattern": "\\S"}
+  }
+}

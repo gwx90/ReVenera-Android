@@ -1,0 +1,12 @@
+[
+  {
+    "action": "query-ranking", "requestId": "batch-7",
+    "instanceId": "local.weekly_a", "providerId": "community.weekly.ranking",
+    "sourceKey": "source_a"
+  },
+  {
+    "action": "open-details", "requestId": "batch-7",
+    "instanceId": "local.weekly_a", "providerId": "community.weekly.ranking",
+    "sourceKey": "source_a", "comicId": "42"
+  }
+]

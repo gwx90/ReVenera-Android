@@ -2,7 +2,7 @@
 
 [清单示例](./examples/manifest.json)声明「本周热门」所需的宿主能力。[布局示例](./examples/layout.json)把同一个插件放到首页两次。第一份显示 A 源的列表，第二份保留 B 源的网格设置并处于隐藏状态。修改其中一份无需改动插件包。
 
-这些文件供协议开发和测试使用。Android 目前仍使用内置模块和原有布局。[TODO](../../../TODO.md) 的 P3 跟踪操作授权，A1 和 A2 跟踪旧布局迁移与插件安装。
+这些文件供协议开发和测试使用。Android 目前仍使用内置模块和原有布局。[TODO](../../../TODO.md) 的 P4 跟踪两份可复用样例，A1 和 A2 跟踪旧布局迁移与插件安装。
 
 ## 身份归属
 
@@ -57,6 +57,45 @@
 
 必需能力缺失、引用未声明的组件、已知组件与数据类型不兼容时，校验失败。缺少已声明的可选组件时，宿主使用上表的通用列表，保留原始数据和实例偏好。缺少数据能力时无法用展示回退补足。通过校验不授予数据访问权限。
 
+## 操作与授权
+
+宿主维护[动作登记表](./actions.json)。清单中每个提供者可在 `actions` 声明所需动作，省略时仅展示数据。声明的动作必须属于该类提供者。宿主按包 ID、包版本、实例 ID、提供者 ID、权限名称和漫画源核对授权。清单、自定义参数和点击事件均不能自行授予权限。
+
+| 数据能力 | 所需授权 | 可声明的动作 |
+|---|---|---|
+| `data.recent-reading` | `history.read` | `open-details`、`resume` |
+| `data.shortcut-counts` | `shortcuts.read` | `open-shortcut` |
+| `data.daily-recommendations` | `recommendations.read` | `open-details` |
+| `data.source-ranking` | 仅指定漫画源的 `ranking.query` | `query-ranking`、`open-details` |
+
+[动作请求](./action.schema.json)只携带登记的动作名、`instanceId`、`providerId`、宿主发出的 `requestId` 和目标键。任意网址、脚本、路由、书名、页码及额外参数都会被拒绝。以[周榜请求](./examples/actions.json)为例，A 源实例只请求 A 源的排行查询权，直接使用宿主保存的筛选和排序。打开排行中的作品无需读取历史。
+
+### 宿主处理顺序
+
+1. 每个可见实例创建一个 [ActionHost](./actions.py)。授权集合由宿主维护。查询前调用 `authorize_load`，结果返回和点击时再次核对当前授权。撤权、隐藏、卸载或切换配置后，宿主废弃旧绑定。编辑状态由宿主传入，编辑中拒绝模块操作。
+2. 每次加载、换批或重试由宿主分配新的 `requestId`，在实例生命周期内保持唯一。用 `refresh` 清空旧结果，将请求标识与任务一起保存。调用 `accept` 时带回任务启动时的标识。迟到的结果和旧卡片的点击都会被拒绝。
+3. 打开详情或续读时，按 `sourceKey + comicId` 在当前已验证的结果中重新查找。快捷入口也必须仍在当前列表内。宿主只执行返回的结构化指令，不执行插件代码。
+4. 续读位置取自当前历史。宿主可传入该书按源顺序排列的章节 ID 列表，分组目录使用列表的列表。优先匹配章节 ID，跨组同名时再用原分组消歧。已知 ID 消失或仍有歧义时拒绝跳转。旧记录缺少 ID 时按组内话数定位，未分组的旧序号按全目录计数。分组、话数和页码从 1 开始。目录尚未取得时，保留原 ID、分组、话数和页码供阅读器解析。
+
+可在仓库根目录试跑周榜的查询与详情操作。这里使用固定的测试授权和快照。
+
+```sh
+(cd protocol/home/v1 && python3 -B - <<'PY'
+from actions import ActionHost
+from validate import ROOT, read_json
+examples = ROOT / "examples"
+instance = read_json(examples / "layout.json")["instances"][0]
+query, details = read_json(examples / "actions.json")
+grants = set()
+host = ActionHost([read_json(examples / "manifest.json")], instance, "batch-7", grants)
+grants.add(host.permission)
+print(host.dispatch(query))
+host.accept("batch-7", read_json(examples / "snapshots.json")[-1])
+print(host.dispatch(details))
+PY
+)
+```
+
 ## 离线校验
 
 在仓库根目录运行。首次使用需准备 Python 3 和 [jsonschema](./requirements.txt)。
@@ -68,7 +107,7 @@ python3 -B protocol/home/v1/validate.py protocol/home/v1/examples/manifest.json 
 python3 -B -m unittest discover -s protocol/home/v1
 ```
 
-三个 Schema 使用 JSON Schema 2020-12。[校验器](./validate.py)还检查同名声明、命名空间、跨文件引用和能力兼容性。可以传多个清单并省略 `--layout`。提供布局时，应传入它引用的所有包。每项能力只能在 `requiredCapabilities` 或 `optionalCapabilities` 中声明一次。缺包将得到诊断，工具不会写入或删除任何布局。
+四个 Schema 使用 JSON Schema 2020-12。[校验器](./validate.py)还检查同名声明、命名空间、跨文件引用、动作登记和能力兼容性。可以传多个清单并省略 `--layout`。提供布局时，应传入它引用的所有包。每项能力只能在 `requiredCapabilities` 或 `optionalCapabilities` 中声明一次。缺包将得到诊断，工具不会写入或删除任何布局。
 
 在同一份周榜上试用可选网格和通用列表。下面的命令应依次输出 `ComicGrid`（5 列）和 `ComicList`（1 列）。
 

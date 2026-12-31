@@ -25,6 +25,11 @@
         "required": ["providerId", "capability"],
         "properties": {
           "providerId": {"$ref": "#/$defs/externalId"},
+          "actions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"enum": ["open-details", "resume", "open-shortcut", "query-ranking"]}
+          },
           "capability": {"$ref": "#/$defs/capability", "pattern": "^data\\."}
         }
       }

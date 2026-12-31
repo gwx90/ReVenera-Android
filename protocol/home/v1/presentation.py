@@ -45,18 +45,22 @@ def _layout(component, width, device):
             "columns": columns[index], "navigation": PRESENTATION["navigation"][device]}
 
 
-def plan(manifests, instance, snapshot, width, device, supported=EXAMPLE_HOST):
-    """Produce a native presentation plan. A hidden instance needs no snapshot."""
-    bindings = validate(manifests, {"layoutVersion": 2, "instances": [instance]}, supported)
-    if instance["hidden"]:
-        return None
-    kind, view = bindings[instance["instanceId"]]
+def check_binding(instance, kind, snapshot):
     validate_snapshot(snapshot)
     if snapshot["kind"] != kind or any(snapshot[k] != instance[k] for k in ("instanceId", "providerId")):
         raise ContractError("snapshot does not belong to this instance and provider")
     source = instance["sourceKey"]
     if source is not None and any(item.get("sourceKey") != source for item in snapshot.get("items", [])):
         raise ContractError("comic outside the selected source")
+
+
+def plan(manifests, instance, snapshot, width, device, supported=EXAMPLE_HOST):
+    """Produce a native presentation plan. A hidden instance needs no snapshot."""
+    bindings = validate(manifests, {"layoutVersion": 2, "instances": [instance]}, supported)
+    if instance["hidden"]:
+        return None
+    kind, view = bindings[instance["instanceId"]]
+    check_binding(instance, kind, snapshot)
     if view is None:
         component = {"name": PRESENTATION["providers"][kind]["fallback"]}
     elif view in PRESENTATION["components"]:

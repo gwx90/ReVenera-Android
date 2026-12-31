@@ -37,6 +37,7 @@ def _schema(name):
 MANIFEST = _schema("manifest.schema.json")
 LAYOUT = _schema("layout.schema.json")
 PRESENTATION = read_json(ROOT / "presentation.json")
+ACTIONS = read_json(ROOT / "actions.json")
 EXAMPLE_HOST = frozenset(PRESENTATION["providers"]) | frozenset(PRESENTATION["components"])
 
 
@@ -75,6 +76,9 @@ def validate(manifests, layout=NO_LAYOUT, supported=EXAMPLE_HOST):
                     raise ContractError(f"duplicate {key} {identity}")
                 if capability not in declared:
                     raise ContractError(f"{identity}: undeclared capability {capability}")
+                allowed = ACTIONS.get(capability, {}).get("actions", [])
+                if set(entry.get("actions", ())).difference(allowed):
+                    raise ContractError(f"{identity}: action not registered for {capability}")
                 ids.add(identity)
                 entries[identity] = capability
             catalog[plugin][key] = entries
