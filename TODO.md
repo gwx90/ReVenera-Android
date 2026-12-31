@@ -13,11 +13,11 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，各平台原生样例 | C1 已完成，先做 iOS 和 iPadOS，再做 macOS、Windows，Linux 按需求启动 |
+| 4 | C1–C5，各平台原生样例 | C1 已完成，C2 已有 iOS 和 iPadOS 原型，后续接入 macOS、Windows，Linux 按需求启动 |
 | 5 | D1–D3，社区分发。B1–B5，共享阅读业务 | 分发依赖 A，按需迁移业务，每端通过 C6 后再标记为可用 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**接下来做 C2。** 在 iOS 和 iPadOS 上内置 C1 的两个样例，用 SwiftUI 验证续读和双源周榜。先核对动作与阅读位置，再验证触控、动态字体、分屏和后台恢复。每项勾选时附上测试结果、可运行样例或构建产物。
+**C2 正在进行。** [SwiftUI 原型](./apple/README.md)已接入两个内置样例。Swift 宿主与 C1 预期一致，下一步按[设备验收表](./apple/README.md#设备验收)分别记录模拟器和真机结果。每项勾选时附上测试结果、可运行样例或构建产物。
 
 ## 已有基础
 
@@ -92,6 +92,12 @@
   - 再次卸载并清除位置，移除测试源。重启后从空首页添加模块、恢复默认，导入本地 CBZ 并读到第一页。
   - [首页测试][home-tests]另测翻页报错后的详情跳转和布局恢复。[存储测试][package-tests]用有效的 1.3.0 触发临时文件写入失败，重新打开磁盘文件后，1.2.0 的两份配置、授权和布局仍在。
 
+### Android 体验优化
+
+- [ ] **插件图标。** 让模块管理、添加菜单和首页中的同一个模块使用一致的图标。检查浅色和深色主题下的辨识度。
+- [ ] **首页动画。** 优化模块加载、展开收起和拖动换序时的过渡，检查快速操作时有无跳动或闪烁，尊重系统减少动画设置。
+- [ ] **漫画源登录提示。** 已确认一次排行加载失败由漫画源未登录引起。源明确要求登录时，提示登录对应漫画源并提供重试入口。网络错误、缺少授权和没有该周期的榜单应分别提示。
+
 ## C · 原生客户端与共用验收
 
 先在第二个平台验证协议能用，再扩大组件数量。各客户端可使用固定数据提前开发，真实阅读功能按 B 阶段接入。
@@ -100,7 +106,11 @@
   - [比对工具](./protocol/home/v1/acceptance.py)按显示顺序检查各实例、书目和点击指令。[回归测试](./protocol/home/v1/test_acceptance.py)覆盖文件变化、漏报场景、串源、顺序错误、续读偏移和越权展示。
   - Android [测试数据](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/SharedHomeSample.kt)使用清单一致的签名包、Room 历史和 QuickJS 模拟源。[Compose 测试][home-tests]在 420 dp 和 840 dp 两种宽度下重放 `home`，核对列表和网格，按显示顺序触发 9 次点击。A、B 源的 `42` 分别打开《远行》和《山间来信》，续读落在第 2 组第 12 话第 38 页。
   - 各端按[重放说明](./protocol/home/v1/samples/README.md)提交结果。截图、屏幕阅读器、键盘和触控按平台分别验收，见 C2–C5。
-- [ ] **C2 iOS / iPadOS。** 用 SwiftUI 和含 Swift 绑定的 XCFramework 跑通两个样例。模拟器与真机分别验证触控、动态字体、分屏和后台恢复。先随包内置样例，外部安装按 D3 独立验收。
+- [ ] **C2 iOS / iPadOS。** [SwiftUI 工程](./apple/README.md)随包内置两个样例，外部安装按 D3 独立验收。
+  - [x] 在 Linux 上用 [Swift 宿主](./apple/Shared/HomeLibrary.swift)调用独立的 `ReVeneraCore` 模块。[离线重放](./apple/verify.sh)的 13 个场景、17 次查询和 68 个点击目标与 C1 一致。验证全部目标的位置恢复、窗口隔离及过期授权拒绝。
+  - [x] [构建脚本](./ReVenera-Core/README.md#ios-xcframework)已交叉编译真机 arm64、模拟器 arm64 和 x86_64 三种 Rust 静态库。
+  - [ ] 在 Mac 打包含 Swift 绑定的 XCFramework，构建应用并在 iPhone 与 iPad 模拟器运行 [UI 测试](./apple/Tests/UI/HomeUITests.swift)。保留截图和结果包。
+  - [ ] 按[设备验收表](./apple/README.md#设备验收)分开记录模拟器和真机的触控、动态字体、辅助功能、iPad 分屏及后台恢复。
 - [ ] **C3 macOS。** 复用 Apple 侧数据与组件，SwiftUI 配合 AppKit 处理多窗口、侧栏、菜单、键盘和文件授权。缩放窗口后保持选中项，两个窗口同时改布局时提示冲突。
 - [ ] **C4 Windows。** 用 C#、WinUI 3 和 Rust DLL 试通 [窄 C 接口与 LibraryImport][windows]。明确缓冲区释放、错误和取消。先验证 x64，再验证 ARM64。测试键盘、右键、高 DPI、安装包升级和无开发工具环境启动。
 - [ ] **C5 Linux（可选）。** 先用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita 直接调用 Rust crate，在 x86_64 跑通样例。验证 Wayland 下的缩放、键盘、文件选择和离线阅读，再决定 Flatpak 发布范围。
