@@ -9,7 +9,7 @@ struct ReaderWindow: View {
     @SceneStorage private var saved: Data?
     @State private var navigation = ReaderNavigation()
     @State private var restored = false
-    @State private var columns = NavigationSplitViewVisibility.automatic
+    @State private var columns = NavigationSplitViewVisibility.all
     @State private var editing = false
     @State private var choosing = false
     @State private var importing = false
