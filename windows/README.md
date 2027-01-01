@@ -7,6 +7,14 @@
   <a href="../docs/images/windows-pdf.png"><img src="../docs/images/windows-pdf.png" width="49%" alt="阅读第二页的灯塔，工具栏提供翻页、放大和适应窗口"></a>
 </p>
 
+## 漫画源与账号
+
+- 在导航窗格或「设置 → 漫画源与账号」打开「管理漫画源」。可添加自己的 Komga 服务器或公开的 xkcd，在来源详情中测试连接。两者都没有排行榜，测试连接可以核对书名。
+- 直接分发版还支持官方、社区和自定义 HTTPS 目录、脚本网址或本地 UTF-8 JS 文件。先核对来源标识、版本和允许访问的站点。只有确认后才运行脚本。只安装信任的来源，脚本可以接触提交给它的账号信息。已提供更新地址的来源可检查更新，也可重新导入同一标识的脚本。更新后需要重新登录和授权。
+- 展开来源可启停、设为当前来源、登录、退出、移除或撤回排行榜权限。根据来源能力提供账号密码、Cookie 和[系统 WebView2](https://learn.microsoft.com/windows/apps/develop/ui/controls/webview2) 登录。网页登录使用独立的 [InPrivate 配置](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/winrt/microsoft_web_webview2_core/corewebview2controlleroptions)，只有回到初始 HTTPS 站点并确认「完成登录」，才会把当前页面地址、标题、匹配的 Cookie 和站点存储交给来源。
+- 「发现」可切换来源和榜单，读取首批书名，保留原有本地书架。遇到未登录、会话过期或缺少授权可在原处处理，成功后重试当前榜单。离开页面或切换来源、榜单会取消旧请求。在线详情和阅读列入[后续计划](../TODO.md#客户端功能与验收)。
+- 加密会话和来源配置放在本地书库旁的 `Sources` 目录。随机密钥由当前 Windows 用户的 [DataProtectionProvider](https://learn.microsoft.com/en-us/uwp/api/windows.security.cryptography.dataprotection.dataprotectionprovider) 保护。无法使用密钥时会提示，本次登录仅保存在内存中。
+
 ## 本地功能
 
 ### 首页和模块
@@ -15,7 +23,7 @@
 - 每日推荐可以从书库、收藏或阅读历史选书。书库和收藏支持「仅未读」，未读指本机没有已保存页码。推荐列表按本机日期轮换，候选超过显示数量时可点「换一批」。
 - 可添加多份阅读排行。每份单独选择来源、视图、显示数量并授权。首页最多容纳 128 个模块，包含内置模块。更换来源需要重新授权。撤销授权或移除一份排行后保存，其他排行保留原配置。按本机成功打开漫画的次数排序，翻页和缩放不计入次数。旧版没有记录的次数从零开始。
 - 推荐和排行都可选网格、列表或横向轮播。轮播采用 WinUI 的 `FlipView` 和 `PipsPager`，可以横向滑动、按左右键或点击下方圆点选书。从详情返回保留当前书目。升级时沿用每份模块原先的网格或列表设置。
-- 「设置 → 外观」可切换跟随系统、浅色和深色。追更、图片收藏和网络漫画源目前只提供入口和状态说明。网络账号、远程推荐和外部模块包见[后续计划](../TODO.md#客户端功能与验收)。
+- 「设置 → 外观」可切换跟随系统、浅色和深色。追更和图片收藏目前只提供入口和状态说明。远程推荐和外部模块包见[后续计划](../TODO.md#客户端功能与验收)。
 
 ### 书库与历史
 
@@ -41,9 +49,13 @@ python -m pip install -r protocol/home/v1/requirements.txt
 ./windows/build.ps1 -Platform x64 -Review
 ```
 
-ARM64 主机改用 `-Platform ARM64`。脚本下载目标架构的 [PDFium 8244 无 V8 版](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8244)，核对压缩包的 SHA-256，再把 DLL 和第三方许可一起放进应用目录。脚本检查 Rust DLL、C# 和 13 个 C1 场景，在 `windows/out/Release` 输出[自包含应用](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps)。解压完整 ZIP，保留同目录下的运行库。使用 Inno Setup 6.7 构建当前用户安装包时，另执行 `./windows/installer.ps1 -Platform x64`，ARM64 主机同样换用 `-Platform ARM64`。测试构建未签名。
+ARM64 主机还需安装带 `clang.exe` 的 LLVM，并改用 `-Platform ARM64`。脚本下载目标架构的 [PDFium 8244 无 V8 版](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8244)，核对压缩包的 SHA-256，再把 DLL 和第三方许可一起放进应用目录。脚本检查 Rust DLL、C# 和 13 个 C1 场景，在 `windows/out/Release` 输出[自包含应用](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps)。解压完整 ZIP，保留同目录下的运行库。使用 Inno Setup 6.7 构建当前用户安装包时，另执行 `./windows/installer.ps1 -Platform x64`，ARM64 主机同样换用 `-Platform ARM64`。测试构建未签名。
+
+以上便携包和当前用户安装版默认使用 `SourceChannel=Direct`。评估受限渠道时用 `dotnet publish` 传入 `-p:SourceChannel=Store`，只显示内置来源。该配置仍包含运行内置脚本的引擎，商店提交和审核尚未验证。
 
 ## 接口约定
+
+[漫画源桥接](./Core/SourceShelf.cs)用 `SafeHandle` 管理共享来源对象。管理、账号和排行请求在线程池调用 [Rust 接口](./native/src/sources.rs)。页面和榜单分别持有取消令牌，界面更新前再次核对。令牌取消时调用 `rv_sources_cancel_v1`，窗口关闭后释放句柄。
 
 [LibraryImport](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation) 调用 [rv_layout_v1](./native/src/lib.rs)。C# 持有并固定两块不重叠的内存。首次用空输出查询长度，第二次传入足够空间。Rust 借用数据至本次调用返回，输出不足时返回所需字节数并保持原缓冲区不变。入参只包含模块位置，UTF-8 JSON 上限 64 KiB。负值区分格式、ID、重复、内部错误和未来版本。同步计算前、两次调用间及返回后检查取消，无跨语言异步回调。
 
@@ -52,6 +64,8 @@ ARM64 主机改用 `-Platform ARM64`。脚本下载目标架构的 [PDFium 8244 
 [检查程序](./Checks/Program.cs)验证 ABI、错误、并发、取消、布局持久化、重名、权限拒绝和窗口位置校正。另用[两卷漫画](../protocol/reading/chapters.cbz)核对图片文件夹导入、章节跳转、插入新章后按图片路径续读、原页缺失、清理历史和删除副本，以及每日过滤、两份排行的授权隔离和隐藏全部模块后重启。测试使用临时文件。共享场景经 [C1 输入准备](../apple/prepare_samples.py)去掉期望结果，由 [C# 重放](./Checks/Replay.cs)后交给独立验收器比较。正式应用不带样例书目。
 
 ## 验收
+
+[来源回归](./Checks/SourceChecks.cs)使用两个离线脚本，验证安装与更新、登录和退出、授权隔离、过期、请求中途取消、重启恢复、无密钥时的会话生命周期和受限渠道。Debug 界面检查还会在「发现」操作授权和登录，检查返回的书名、当前用户密钥恢复及退出。发布脚本检查 Release 不包含这些测试脚本。真实站点、Cookie 和网页登录需用相应来源单独验收。
 
 `-Review` 额外运行 [Debug 应用检查](./App/Review.cs)，使用两卷 CBZ 和两本临时生成的两页 PDF。它只捕获本应用的 XAML 内容。检查从空书库开始，依次核对损坏文件、中文书名、第二页画面、缩放与适应窗口、星标、上下文菜单、筛选、返回、窄窗、隐藏全部模块和重建书库。CBZ 检查会暂移并还原临时书库内的副本，验证失败重试、切换章节、方向和阅读模式，核对从首页重开后卷二的绿色页面，以及连续滚动到下一页的蓝色画面。模块检查会给两份排行设置不同的数据源和视图，撤销其中一份授权并检查另一份仍可显示，再验证两个轮播互不影响和从详情返回后的选中项。测试漫画仅随检查程序和 Debug 构建分发。日志和截图保存在 `windows/out/Review`。
 

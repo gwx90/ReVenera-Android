@@ -6,6 +6,12 @@ if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne 
     throw "Use a native $Platform host for this review."
 }
 $rid = "win-" + $Platform.ToLowerInvariant()
+# The Windows ARM64 assembly in ring uses clang even with the Rust MSVC target.
+if ($Platform -eq 'ARM64' -and !(Get-Command clang.exe -ErrorAction SilentlyContinue)) {
+    $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+    if (!(Test-Path "$llvm\clang.exe")) { throw 'Install LLVM with clang on the ARM64 build machine.' }
+    $env:PATH = "$llvm;$env:PATH"
+}
 $report = Join-Path $PWD "out\Review"
 New-Item -ItemType Directory -Force $report | Out-Null
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = "1"
@@ -76,6 +82,7 @@ if ($Review) {
     }
 }
 Publish-Reader "Release"
+if (Test-Path "out\Release\SourceFixtures") { throw "Debug source fixtures leaked into Release" }
 $package = "out\ReVenera-$rid.zip"
 tar.exe -a -cf $package -C out\Release .
 Get-FileHash $package

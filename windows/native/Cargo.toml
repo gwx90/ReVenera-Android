@@ -10,6 +10,6 @@ license = "GPL-3.0-only"
 crate-type = ["cdylib"]
 
 [dependencies]
-revenera-core = { path = "../../ReVenera-Core" }
+revenera-core = { path = "../../ReVenera-Core", features = ["shelf"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

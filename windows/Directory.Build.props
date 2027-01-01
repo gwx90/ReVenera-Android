@@ -9,6 +9,10 @@
     <None Include="$(MSBuildThisFileDirectory)..\protocol\reading\chapters.cbz" Link="chapters.cbz"
           Condition="'$(MSBuildProjectName)' == 'Checks' Or '$(Configuration)' == 'Debug'"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)..\protocol\source\v1\source.js;$(MSBuildThisFileDirectory)..\protocol\source\v1\second.js"
+          Link="SourceFixtures\%(Filename)%(Extension)"
+          Condition="'$(MSBuildProjectName)' == 'Checks' Or '$(Configuration)' == 'Debug'"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="$(MSBuildThisFileDirectory)Core\*.cs" Link="Core\%(Filename)%(Extension)" />
     <None Include="$(MSBuildThisFileDirectory)out\revenera_windows.dll"
           Condition="'$(OS)' == 'Windows_NT'" Link="revenera_windows.dll"

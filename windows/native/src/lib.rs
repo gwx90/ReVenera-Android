@@ -1,5 +1,6 @@
-//! Layout and local archive operations for the WinUI host.
+//! Layout, local archive and source operations for the WinUI host.
 mod comic;
+mod sources;
 use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry, LayoutError};
 use serde::Deserialize;
 use std::panic::catch_unwind;

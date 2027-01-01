@@ -119,6 +119,7 @@ internal sealed partial class ReaderWindow : Window
         Closed += (_, _) =>
         {
             change.Cancel();
+            CloseSources();
             PdfSource.Close();
             var p = AppWindow.Position;
             var size = AppWindow.Size;
@@ -252,11 +253,14 @@ internal sealed partial class ReaderWindow : Window
                 page.Children.Add(FolderButton());
                 Books(library.Books, "还没有漫画。导入本地文件即可离线阅读。");
                 break;
-            case Section.Categories:
-            case Section.Explore: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
+            case Section.Explore:
+                ShowSources(discover: true);
+                page.Children.Add(Heading("本地书架", true));
+                goto case Section.Categories;
+            case Section.Categories: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
             case Section.Updates: Empty("本地漫画没有连载更新。", Section.Sources); break;
             case Section.Pictures: Empty("暂未支持从阅读器收藏单页。", Section.Local); break;
-            case Section.Sources: Empty("尚未接入网络漫画源，可以先导入本地漫画。", Section.Local); break;
+            case Section.Sources: ShowSources(discover: false); break;
             case Section.Settings: Settings(); break;
         }
     }

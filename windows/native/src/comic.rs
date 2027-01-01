@@ -81,7 +81,7 @@ pub unsafe extern "C" fn rv_comic_v1(input: *const u8, length: usize, output: *m
 }
 
 /// # Safety
-/// bytes and length must be an active pair from a successful rv_comic_v1.
+/// bytes and length must be an active pair from rv_comic_v1 or rv_sources_perform_v1.
 #[no_mangle]
 pub unsafe extern "C" fn rv_free_comic_v1(bytes: *mut u8, length: i32) {
     if !bytes.is_null() && length > 0 {

@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -184,6 +185,57 @@ internal sealed partial class ReaderWindow
         Require(controls.ContainsKey("book.远行.pdf"), "High contrast preserves book controls");
         await Capture("Contrast");
         Finish("PASS high contrast");
+    }
+
+    private async Task ReviewSources()
+    {
+        async Task<Control> Ready(string id)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                if (controls.TryGetValue(id, out var control) && control.IsLoaded && control.IsEnabled) return control;
+                await Task.Delay(50);
+            }
+            throw new InvalidOperationException("Missing source control " + id);
+        }
+
+        static IEnumerable<DependencyObject> Descendants(DependencyObject element)
+        {
+            yield return element;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+                foreach (var child in Descendants(VisualTreeHelper.GetChild(element, i))) yield return child;
+        }
+
+        Select(Section.Sources);
+        await Ready("sources.file");
+        var shelf = await sourceSession!;
+        var state = new { op = "state" };
+        Require(shelf.Request<ShelfState>(state) is { Persistent: true, Items.Length: 0 }, "Private Windows source vault");
+        string script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "source.js"));
+        var preview = await shelf.Run<InstallPreview>(new { op = "prepare", script }, change.Token);
+        var key = preview.Key;
+        await shelf.Run<ShelfState>(new { op = "commit", ticket = preview.Ticket }, change.Token);
+        Select(Section.Explore);
+        await Invoke(await Ready("sources.allow"));
+        await Invoke(await Ready("sources.login." + key));
+        var popup = VisualTreeHelper.GetOpenPopupsForXamlRoot(nav.XamlRoot)
+            .SelectMany(p => Descendants(p.Child)).ToArray();
+        popup.OfType<TextBox>().Single(t => t.Header as string == "账号").Text = "fixture";
+        popup.OfType<PasswordBox>().Single(t => t.Header as string == "密码").Password = "accept";
+        await Invoke(popup.OfType<Button>().Single(b => b.Content as string == "登录"));
+        await Ready("sources.refresh");
+        Require(here.Section == Section.Explore && Descendants(page).OfType<TextBlock>()
+            .Any(t => t.Text.Contains("风向")), "Granted login restored the selected ranking");
+        await Capture("SourceRanking");
+        using (var reopened = await Task.Run(() => SourceSession.Open(library.SourceRoot)))
+            Require(reopened.Request<ShelfState>(state).Items.Single().Logged, "Session restored with the user key");
+        await Invoke(await Ready("sources.manage"));
+        ((Expander)await Ready("sources.item." + key)).IsExpanded = true;
+        await Ready("sources.logout." + key);
+        await Capture("SourceAccount");
+        await Invoke(controls["sources.logout." + key]);
+        await Ready("sources.login." + key);
+        Require(!shelf.Request<ShelfState>(state).Items.Single().Logged, "Source logout");
     }
 
     private async Task ReviewLocalReading()
@@ -368,6 +420,7 @@ internal sealed partial class ReaderWindow
             await CheckEscape();
             Require(here.Query == "远行" && here.Book == null, "Restore search");
             Find("");
+            await ReviewSources();
             foreach (Section section in Enum.GetValues<Section>()) Select(section);
             nav.RequestedTheme = ElementTheme.Dark;
             AppWindow.Resize(new(560, 680));

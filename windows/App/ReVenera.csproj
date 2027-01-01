@@ -10,6 +10,9 @@
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
+    <!-- Only the direct installer/portable build opts into third-party scripts. -->
+    <SourceChannel Condition="'$(SourceChannel)' == '' And '$(WindowsPackageType)' == 'None'">Direct</SourceChannel>
+    <DefineConstants Condition="'$(SourceChannel)' == 'Direct'">$(DefineConstants);DIRECT_SOURCES</DefineConstants>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>

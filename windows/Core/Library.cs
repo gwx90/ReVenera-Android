@@ -39,6 +39,7 @@ internal sealed partial class Library
 {
     internal static readonly string[] Extensions = [".pdf", ".cbz", ".zip", ".cb7", ".7z"];
     private readonly string folder;
+    internal string SourceRoot { get; }
     private readonly string metadata;
     private Preferences state;
     internal Preferences State => state;
@@ -50,6 +51,7 @@ internal sealed partial class Library
     internal Library(string directory)
     {
         folder = Path.Combine(directory, "Books");
+        SourceRoot = Path.Combine(directory, "Sources");
         metadata = Path.Combine(directory, "Library.json");
         Directory.CreateDirectory(folder);
         Books = Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f))

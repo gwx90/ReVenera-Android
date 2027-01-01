@@ -255,6 +255,9 @@ internal sealed partial class ReaderWindow
         });
         theme.IsEnabled = !library.ReadOnly;
         page.Children.Add(theme);
+        page.Children.Add(Heading("漫画源与账号", true));
+        page.Children.Add(Card("管理漫画源", Destinations[Section.Sources].Icon,
+            () => Navigate(new(Section.Sources), "manage.sources"), "manage.sources"));
         page.Children.Add(Heading("本地书库", true));
         page.Children.Add(Text($"已导入 {library.Books.Length} 本漫画。漫画副本、收藏、历史和阅读位置保存在本机。"));
         page.Children.Add(Text("Ctrl+O 打开漫画     Ctrl+F 搜索     Alt+← 或 Esc 返回"));
