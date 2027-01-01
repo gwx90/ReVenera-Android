@@ -1,3 +1,4 @@
+import AppKit
 import PDFKit
 import SwiftUI
 
@@ -247,23 +248,23 @@ struct ReaderShelf: View {
                         LocalPanel(slot: slot, library: library, open: reader.show, edit: reader.editor.edit)
                     } else if let recent = library.recent.first {
                         heading("继续阅读")
-                        Button { reader.read(recent) } label: {
-                            HStack(spacing: Space.section) {
-                                thumbnail(recent, width: Metric.wideReadingCover)
-                                VStack(alignment: .leading, spacing: Space.related) {
-                                    Text(recent.name).font(.title.bold())
-                                    Text(library.progress(recent)).foregroundStyle(.secondary)
-                                    Label("继续阅读", systemImage: "book.fill").foregroundStyle(.tint)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.forward").foregroundStyle(.secondary)
+                        HStack(spacing: Space.section) {
+                            thumbnail(recent, width: Metric.wideReadingCover)
+                            VStack(alignment: .leading, spacing: Space.related) {
+                                Text(recent.name).font(.title.bold())
+                                Text(library.progress(recent)).foregroundStyle(.secondary)
+                                Label("继续阅读", systemImage: "book.fill").foregroundStyle(.tint)
                             }
-                            .padding(Space.inset).readingSurface().contentShape(Rectangle())
+                            Spacer()
+                            Image(systemName: "chevron.forward").foregroundStyle(.secondary)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(Text("继续阅读，\(recent.name)，\(library.progress(recent))"))
-                        .accessibilityIdentifier("reader.resume")
+                        .padding(Space.inset).readingSurface().contentShape(Rectangle())
+                        .accessibilityHidden(true)
+                        .overlay {
+                            ShelfAction(id: "reader.resume", label: "继续阅读，\(recent.name)，\(library.progress(recent))") {
+                                reader.read(recent)
+                            }
+                        }
                     }
                 }
                 if modules.isEmpty {
@@ -300,20 +301,18 @@ struct ReaderShelf: View {
 
     private func shortcut(_ entry: MacSection) -> some View {
         let count = ShelfLink(rawValue: entry.rawValue).map(library.count(for:)) ?? 0
-        return Button { reader.select(entry) } label: {
-            VStack(spacing: Space.related) {
-                Image(systemName: entry.label.1).font(.title2).foregroundStyle(.tint)
-                Text(entry.label.0).font(ReadingFont.title)
-                Text("\(count)").foregroundStyle(.secondary)
-            }
-            .padding(.vertical, Space.inset).frame(maxWidth: .infinity).readingSurface()
-            .contentShape(Rectangle())
+        return VStack(spacing: Space.related) {
+            Image(systemName: entry.label.1).font(.title2).foregroundStyle(.tint)
+            Text(entry.label.0).font(ReadingFont.title)
+            Text("\(count)").foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(entry.label.0))
-        .accessibilityValue(Text("\(count)"))
-        .accessibilityIdentifier("shortcut." + entry.rawValue)
+        .padding(.vertical, Space.inset).frame(maxWidth: .infinity).readingSurface()
+        .accessibilityHidden(true)
+        .overlay {
+            ShelfAction(id: "shortcut." + entry.rawValue, label: entry.label.0, value: String(count)) {
+                reader.select(entry)
+            }
+        }
     }
 
     private func heading(_ title: String) -> some View {
@@ -359,6 +358,43 @@ struct ReaderShelf: View {
 
     private func thumbnail(_ book: ShelfTitle, width: CGFloat?) -> some View {
         LocalCover(book: book).frame(width: width)
+    }
+}
+
+/// A native, focusable button owns activation and the accessible name. SwiftUI
+/// draws the card underneath, without exposing a second set of labels to VoiceOver.
+private struct ShelfAction: NSViewRepresentable {
+    let id: String
+    let label: String
+    var value: String?
+    let activate: () -> Void
+
+    @MainActor final class Coordinator: NSObject {
+        var activate: (() -> Void)?
+        @objc func pressed() { activate?() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.pressed))
+        button.isBordered = false
+        button.focusRingType = .exterior
+        button.setButtonType(.momentaryLight)
+        button.setAccessibilityElement(true)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.activate = activate
+        button.setAccessibilityIdentifier(id)
+        button.setAccessibilityLabel(label)
+        button.setAccessibilityValue(value)
+        button.toolTip = label
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 }
 

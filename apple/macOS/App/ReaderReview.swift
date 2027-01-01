@@ -104,19 +104,6 @@ enum ReaderReview {
             if let view = node as? NSView { view.subviews.forEach(visit) }
         }
 
-        // A hosting view can expose virtual controls through AppKit hit testing
-        // before it returns them in accessibilityChildren. Inspect only this
-        // window's own accessible elements, without sending input or changing AX settings.
-        func inspectVisibleElements(in view: NSView) {
-            let rect = window.convertToScreen(view.convert(view.visibleRect, to: nil))
-            for x in stride(from: rect.minX, to: rect.maxX, by: Metric.target) {
-                for y in stride(from: rect.minY, to: rect.maxY, by: Metric.target) {
-                    guard let hit = view.accessibilityHitTest(NSPoint(x: x, y: y)) as? NSObject else { continue }
-                    visit(hit)
-                    if let parent = value(hit, "accessibilityParent") as? NSObject { visit(parent) }
-                }
-            }
-        }
         // SwiftUI may publish the new view's accessibility children after the
         // first rendered frame. Each attempt inspects one complete tree.
         for attempt in 0..<12 {
@@ -124,15 +111,21 @@ enum ReaderReview {
             seen.removeAll()
             identifiers.removeAll()
             labels.removeAll()
-            if let content = window.contentView {
-                if attempt > 0 { inspectVisibleElements(in: content) }
-                visit(content)
-            }
+            if let content = window.contentView { visit(content) }
             visit(window)
             let count = identifiers.filter { $0.hasPrefix("shortcut.") }.count
             let resume = labels.contains { $0.contains("继续阅读") && $0.contains("远行") && $0.contains("第 2 页") }
             MacReview.emit("STEP AX nodes \(seen.count), shortcuts \(count), named resume \(resume)")
-            if count == 4 && resume { return }
+            if count == 4 && resume && identifiers.contains("reader.resume") {
+                let actions = seen.values.compactMap { $0 as? NSButton }.filter {
+                    $0.accessibilityIdentifier() == "reader.resume"
+                }
+                guard let action = actions.first, action.isEnabled, !action.isHiddenOrHasHiddenAncestor else {
+                    throw Failure(step: "Resume button must be visible and enabled")
+                }
+                action.performClick(nil)
+                return
+            }
             if attempt == 0 || attempt == 11 {
                 let sidebar = identifiers.filter { $0.hasPrefix("sidebar.") }.count
                 let named = identifiers.contains("reader.resume")
@@ -176,6 +169,9 @@ enum ReaderReview {
         reader.select(.home)
         try await MacReview.capture("LibraryHome", window)
         try await inspect(window)
+        try await MacReview.settle()
+        try require(reader.current == a && reader.page == 1 && reader.document != nil, "Activate accessible resume button")
+        reader.select(.home)
         reader.search("风")
         try await MacReview.capture("LibraryFind", window)
         reader.select(.favorites)
