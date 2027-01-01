@@ -239,3 +239,30 @@ fn folder_import_copies_only_book_members_without_overwriting_or_leaving_partial
     assert_eq!(zip.len(), 2);
     assert_eq!(fs::read(source).unwrap(), picture());
 }
+
+#[test]
+fn rejects_oversize_or_incomplete_archive_headers_and_damaged_page_streams() {
+    let file = NamedTempFile::new().unwrap();
+    let mut header = [0; 32];
+    header[..6].copy_from_slice(b"7z\xbc\xaf\x27\x1c");
+    for (length, problem) in [
+        (1u64 << 32, ComicError::Limit),
+        (1u64, ComicError::InvalidArchive),
+    ] {
+        header[20..28].copy_from_slice(&length.to_le_bytes());
+        std::fs::write(file.path(), header).unwrap();
+        assert_eq!(
+            comic_index(path(&file).into(), true, String::new(), 0),
+            Err(problem)
+        );
+    }
+
+    // Damage an actual image member while retaining the directory and its CRC.
+    let mut bytes = std::fs::read(BOOK).unwrap();
+    let start = 30
+        + u16::from_le_bytes([bytes[26], bytes[27]]) as usize
+        + u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
+    bytes[start + 10] ^= 1;
+    std::fs::write(file.path(), bytes).unwrap();
+    assert!(comic_index(path(&file).into(), true, String::new(), 0).is_err());
+}

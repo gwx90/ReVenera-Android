@@ -314,6 +314,11 @@ fn decode(bytes: Vec<u8>, output: bool) -> Result<Option<Vec<u8>>> {
 }
 
 fn scan(path: &str, request: Request<'_>) -> Result<Contents> {
+    // Contain decoder errors at the same boundary for native Rust, Swift and C callers.
+    std::panic::catch_unwind(|| read_archive(path, request)).unwrap_or(Err(InvalidArchive))
+}
+
+fn read_archive(path: &str, request: Request<'_>) -> Result<Contents> {
     let mut file = BufReader::new(File::open(path).map_err(|_| Unavailable)?);
     let stat = file.get_ref().metadata().map_err(|_| Unavailable)?;
     if !stat.is_file() || stat.len() > BOOK {
@@ -345,6 +350,23 @@ fn scan(path: &str, request: Request<'_>) -> Result<Contents> {
             }
         }
     } else if header == *b"7z\xbc\xaf\x27\x1c" {
+        // Check the 7z signature header before the decoder allocates the next header.
+        let mut signature = [0; 32];
+        file.read_exact(&mut signature)
+            .and_then(|_| file.rewind())
+            .map_err(|_| InvalidArchive)?;
+        let offset = u64::from_le_bytes(signature[12..20].try_into().unwrap());
+        let length = u64::from_le_bytes(signature[20..28].try_into().unwrap());
+        if length > INDEX as u64 {
+            return Err(Limit);
+        }
+        if length == 0
+            || offset
+                .checked_add(length)
+                .is_none_or(|end| end > stat.len().saturating_sub(32))
+        {
+            return Err(InvalidArchive);
+        }
         let password = Password::empty();
         let archive = Archive::read(&mut file, &password).map_err(|_| InvalidArchive)?;
         if archive.files.len() > ENTRIES
@@ -352,7 +374,7 @@ fn scan(path: &str, request: Request<'_>) -> Result<Contents> {
         {
             return Err(Limit);
         }
-        let mut blocks = HashSet::new();
+        let mut blocks = std::collections::BTreeSet::new();
         let mut wanted = HashSet::new();
         for (i, entry) in archive.files.iter().enumerate() {
             if entry.is_anti_item || entry.windows_attributes & 0x400 != 0 {
