@@ -159,10 +159,11 @@ final class ReaderUITests: XCTestCase {
             read.tap()
         }
         func confirm(_ number: Int) {
-            let page = app.staticTexts["reader.page"].firstMatch
-            let matches = NSPredicate(format: "label == %@", "第 \(number) 页，共 2 页")
-            let until = XCTNSPredicateExpectation(predicate: matches, object: page)
-            XCTAssertEqual(XCTWaiter.wait(for: [until], timeout: 6), .completed, app.debugDescription)
+            // A cold PDFKit hierarchy can take several seconds to become queryable on iPad.
+            let label = "第 \(number) 页，共 2 页"
+            let page = app.staticTexts.matching(identifier: "reader.page")
+                .matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(page.waitForExistence(timeout: 20), app.debugDescription)
         }
         openBook()
         confirm(1)

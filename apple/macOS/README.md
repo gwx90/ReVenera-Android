@@ -114,5 +114,6 @@ open apple/build/macOS/Debug/ReVenera.app
 在调试窗口里单独设置 [SwiftUI 的辅助功能环境](https://developer.apple.com/documentation/swiftui/environmentvalues/accessibilityenabled)，不更改 Mac 的系统偏好。检查会遍历滚动内容，要求同时找到四个快捷入口和「继续阅读，远行，第 2 页」标签。此检查不覆盖 VoiceOver 的实际朗读。
 
 - `apple/verify.sh` 在 Linux 和 Mac 上核对 Swift 与 Rust、C1 重放、窗口恢复、布局冲突、授权隔离、受限导入和文件写入失败。还会用四页 CBZ 比对插入章节前后定位的图片，并在 Mac 上运行书库导入、改名和删除测试。Mac 构建脚本还会核对签名、沙盒权限、内嵌动态库和样例文件。
-- 在已登录图形会话的 Mac 上完成 Debug 构建后，执行 `python3 apple/macOS/review.py`。应用会短暂打开自己的窗口并退出。检查用内存布局，通过应用菜单分发快捷键。截图要求 macOS 14.4 或更高版本，使用 [ScreenCaptureKit 的当前进程接口](https://developer.apple.com/documentation/screencapturekit/scshareablecontent/getcurrentprocessshareablecontent%28completionhandler%3A%29)获取指定的应用窗口，在 `apple/build/MacReview/` 中保存 PNG。
+- 在已登录图形会话的 Mac 上完成 Debug 构建后，执行 `python3 apple/macOS/review.py`。应用会短暂打开自己的窗口并退出。在有焦点的窗口通过应用菜单分发快捷键。macOS 14.4 及以上优先使用 [ScreenCaptureKit 的当前进程接口](https://developer.apple.com/documentation/screencapturekit/scshareablecontent/getcurrentprocessshareablecontent%28completionhandler%3A%29)获取指定的应用窗口，在 `apple/build/MacReview/` 中保存 PNG。系统无法捕获时，AppKit 只绘制应用自己的临时测试视图，并在日志中注明。
+- 窗口完全被遮挡且没有键盘焦点时，日志会列出 `DEFER foreground commands`。此时 `PASS macOS views` 仅覆盖应用视图与数据操作，快捷键、文件面板和焦点归属需在可交互的会话复查。分卷测试还会检查实际画面中第 3 页的绿色和第 4 页的蓝紫色。
 - 手动验证系统授权时，从「文件」菜单导出到自己选择的文件夹，重新导入并取消一次，再导入并保存。检查取消时布局不变，无效文件有明确提示。用 VoiceOver 检查侧栏选中项、书名、来源、进度和冲突提示。在系统设置中切换增强对比度、降低透明度及减少动态效果并复查。
