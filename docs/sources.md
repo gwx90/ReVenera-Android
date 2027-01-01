@@ -21,9 +21,12 @@ Apple、Windows、Linux 提供两个随包源。打开「管理漫画源」后�
 
 在管理页点「检查更新」可以一次检查所有已启用且有更新地址的外部源。逐个核对待更新的脚本和站点，再决定是否安装。也可经目录或文件重新导入。标识不匹配、低于目录下限或已装版本时拒绝更新。替换成功后清除先前会话和授权。停用会撤销排行授权，移除会删除该源及本地登录数据。登录本身不会授予排行权限。
 
-[Linux 漫画源详情](./images/linux-source-details.png)和[登录后的日榜](./images/linux-source-ranking.png)使用同一份离线样本。其他平台保留各自的原生导航与控件。
-
 源详情支持按脚本声明切换选项、开关、填写输入或点按回调按钮。编辑外部脚本时，可取消修改。保存走同一套预览和确认流程。更新时用户设置也会重置。调试控制台和首页可执行扩展不在 F4 范围内。
+
+### 操作截图
+
+- 在 [iPhone](./images/apple-iphone-source.png) 和 [iPad](./images/apple-ipad-source.png) 上打开 xkcd 的详情，可以确认来源版本、访问站点和启用状态。这个流程不需要连接真实站点。
+- 在 [Windows ARM64](./images/windows-source-ranking.png) 和 [Linux](./images/linux-source-ranking.png) 中打开离线测试源的日榜，登录后第一项都是「风向」。Linux 另有[源详情](./images/linux-source-details.png)和[自定义设置](./images/linux-source-settings.png)示例。
 
 ## 登录与恢复
 

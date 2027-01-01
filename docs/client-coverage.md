@@ -66,14 +66,26 @@
 
 ### F4 验证记录
 
+应用代码对应 [`06b79f0`](https://github.com/gwx90/ReVenera-Android/commit/06b79f05f1863e5ec83033b60e9005902ed52c67)。[共享核心流水线](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157818)在 Linux、Windows 上运行 Rust 和 QuickJS-NG 测试，另检查 Android、Swift 绑定及 iOS 设备与模拟器框架。[后续提交](https://github.com/gwx90/ReVenera-Android/commit/868ad28d373e6a4d2f5f3dbcbfa66cbc21ea0ac7)只改动 Apple 的界面测试，[共享核心复查](https://github.com/gwx90/ReVenera-Android/actions/runs/53139417383)的 5 项任务均通过。可按[操作截图](./sources.md#操作截图)对照原生界面。
+
 | 平台 | 已验证 | 后续复查 |
 |---|---|---|
-| Android | 63 项 JS 引擎、49 项漫画源、5 项首页排行测试通过，FOSS Debug Kotlin 编译成功。未登录可直达源详情 | 真机上的网络切换、第三方网页和登录过期 |
-| iPhone、iPad、Mac | [Swift 真实绑定](../apple/Tests/SourceShelf/main.swift)覆盖目录、登录方式、周期、同 ID 隔离、重启和受限模式。多个窗口共享账号，分别请求榜单 | 新页面 VoiceOver、设备钥匙串、真实站点网页登录，移动真机暂缓 |
-| Windows | [C# 通过原生桥接](../windows/Checks/SourceChecks.cs)验证授权、切换、更新、过期、取消和受限渠道 | 真实网站和 WebView2 缺失时的恢复 |
-| Linux | [Wayland 实窗](../linux/tests/wayland.py)验证安装、授权、错误密码重试、返回日榜、切换、停用与删除。临时 HTTPS 服务验证 WebKitGTK 和 Secret Service 重启恢复。KWin Wayland、X11 分别验证 xkcd 安装和无榜提示 | 完整 Plasma 会话中的文件门户和主题，Flatpak 沙盒 |
+| Android | 63 项 JS 引擎、49 项漫画源、5 项首页排行测试通过，FOSS Debug Kotlin 编译成功。[Android 回归](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157818/job/164533999672)同时通过迁移和双架构检查。未登录可直达源详情 | 真机上的网络切换、第三方网页和登录过期 |
+| iPhone、iPad、Mac | [Swift 真实绑定](../apple/Tests/SourceShelf/main.swift)覆盖目录、登录方式、周期、同 ID 隔离、重启和受限模式。[Mac](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157717/job/164533999243) 的 Debug 和 Release 均编译成功，另验证双窗口与恢复 | 新页面 VoiceOver、设备钥匙串、真实站点网页登录，移动真机暂缓 |
+| Windows | [C# 通过原生桥接](../windows/Checks/SourceChecks.cs)验证授权、切换、更新、过期、取消和受限渠道。[x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157715/job/164533999055) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157715/job/164533999352) 均验证原生登录、返回原榜、保护密钥、退出、无榜预览和安装升级 | 真实网站和 WebView2 缺失时的恢复 |
+| Linux | Release 的[完整实窗测试](../linux/tests/wayland.py)通过 100 项。漫画源相关 13 项验证安装、授权、错误密码重试、返回日榜、切换、停用与删除。临时 HTTPS 服务验证 WebKitGTK 和 Secret Service 重启恢复。KWin Wayland、X11 分别验证 xkcd 安装和无榜提示 | 完整 Plasma 会话中的文件门户和主题，Flatpak 沙盒 |
 
-共享核心已联网读取 xkcd，Komga 按公开接口用受控响应验证。目录内各第三方站点的兼容性、真实私人账号、完整联网阅读和离线重开由 C6 分别记录。以下保留从调试样例过渡到真实页面的检查点。
+**Apple 模拟器回归**
+
+[iPhone 17 Pro](https://github.com/gwx90/ReVenera-Android/actions/runs/53139417499/job/164565354478) 和 [iPad Pro 13 英寸](https://github.com/gwx90/ReVenera-Android/actions/runs/53139417499/job/164553535375) 在 iOS 和 iPadOS 26.5 上各通过 13 项，包括离线添加 xkcd、大字号下进入漫画源管理、取消文件夹导入和重启恢复首页。
+
+iPad 的[首次运行](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157717/job/164533998981)没有等到导入图片文件夹的「取消」按钮。[复跑](https://github.com/gwx90/ReVenera-Android/actions/runs/53133157717/job/164543764932)成功取消了导入，但 XCTest 在定位首页开关时多次重试，整个用例超出 3 分钟。两次均通过了漫画源测试。随后将两个流程拆成[独立用例](../apple/Tests/UI/ReaderUITests.swift)，分别检查默认快捷入口和隐藏所有模块后的入口。单项时限保持不变。首次未出现弹窗的原因仍待确认。
+
+iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/actions/runs/53139417499/job/164553534936)中，旧样例的后台状态检查失败。录屏显示已回到系统主屏幕。保留原断言，在同一提交上单独复跑通过。未确定首次失败的原因。
+
+共享核心已联网读取 xkcd，Komga 按公开接口用受控响应验证。目录内各第三方站点的兼容性、真实私人账号、完整联网阅读和离线重开由 C6 分别记录。
+
+### 后续页面检查
 
 | 现有行为 | 实施时怎么检查 |
 |---|---|
