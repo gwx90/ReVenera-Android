@@ -36,6 +36,12 @@
 
 [云帆](./browse.js)与[第二个源](./second.js)共享作品 ID `007`。前者提供游标发现、分类、按页搜索、日榜、详情和两个分卷。四张正文取自[测试漫画](../../reading/chapters.cbz)，可逐字节核对下卷的第一张图片。后者只返回搜索标题。具体步骤见[离线复查](../../../docs/browse.md#离线复查)。这组检查独立于 B2 的 38 个用例。
 
+## 收藏夹与网络收藏
+
+[云帆](./browse.js)提供两个网络收藏文件夹和两部作品。`favorites.loadFolders` 返回文件夹及指定作品已加入的文件夹编号。`loadComics(page, folder)` 使用数字页码，游标型来源可改用 `loadNext(cursor, folder)`。调用 `addOrDelFavorite(id, folder, enabled, favoriteId)` 时保留来源分配的收藏记录编号。新建和删除文件夹取决于 `addFolder` 和 `deleteFolder`。此样本的状态仅保存在测试源自己的存储中。管理接口、清缓存和按章下载见[共享核心说明](../../../ReVenera-Core/README.md#收藏与离线存储)。
+
+[收藏夹样本](./favorites.json)同时含有《风眼》和一个本地归档编号。Android 的 [FavoriteFolderJson](../../../feature/favorites/src/main/kotlin/com/github/gwx90/revenera/feature/favorites/ui/FavoriteFolderJson.kt) 和 [Rust 读写器](../../../ReVenera-Core/src/shelf/personal/exchange.rs)独立读写并逐字段对照。优先使用 `sourceKey`，旧数据缺少该字段时按已知来源和旧版类型编号解析。没有唯一匹配时拒绝导入。书目传输不含阅读进度、账号和实际漫画文件。
+
 ## 复跑
 
 从仓库根目录分别运行 [Rust 用例](../../../ReVenera-Core/tests/sources.rs)、[Swift 消费测试](../../../ReVenera-Core/tests/sources.swift) 和 Android JNI 测试。运行 Rust 用例需要 C11 编译器，绑定与 Android 工具链见[核心构建说明](../../../ReVenera-Core/README.md#验证)。
@@ -44,5 +50,5 @@
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,sources --test sources
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf --test shelf
 python3 -B ReVenera-Core/build_swift.py --sources
-./gradlew :core:jsengine:testDebugUnitTest :feature:details:testDebugUnitTest :feature:search:testDebugUnitTest
+./gradlew :core:jsengine:testDebugUnitTest :feature:details:testDebugUnitTest :feature:search:testDebugUnitTest :feature:favorites:testDebugUnitTest
 ```

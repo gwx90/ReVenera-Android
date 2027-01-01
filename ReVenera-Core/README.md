@@ -19,7 +19,7 @@ python3 -B ReVenera-Core/build_swift.py --sources
 
 用 `--features ffi,shelf` 构建库，Swift 绑定、iOS 设备和模拟器框架都使用 `--shelf`。测试和手动联网命令见 [F4 复查步骤](../docs/sources.md#复查命令)。不需要平台界面或网络时仍可单独使用 `sources`。`REVENERA_CORE_TARGET` 可为独立主机验证指定构建目录，Xcode 工程默认读取 `ReVenera-Core/target`。
 
-在后台线程为每个本地配置目录打开一个 [`SourceShelf`](./src/shelf.rs)，所有窗口共用。传入目录、渠道是否允许外部源和系统安全存储中的 32 字节随机密钥。传空密钥时只在内存保存会话。调用 `perform(request_json)` 得到 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`，不要记录原始请求。按源调用 `cancel(key)`，空键取消全部。取消会使结果立即失效，已经发出的同步网络请求可能等到网络时限才退出。
+在后台线程为每个本地配置目录打开一个 [`SourceShelf`](./src/shelf.rs)，所有窗口共用。传入目录、渠道是否允许外部源和系统安全存储中的 32 字节随机密钥。传空密钥时只在内存保存会话。调用 `perform(request_json)` 得到 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`，不要记录原始请求。按源调用 `cancel(key)`，空键取消前台查询，保留队列和追更检查。取消会使结果立即失效，已经发出的同步网络请求可能等到网络时限才退出。
 
 | 请求 | 行为 |
 |---|---|
@@ -36,9 +36,35 @@ python3 -B ReVenera-Core/build_swift.py --sources
 
 [浏览请求](./src/shelf/browse.rs)的可选 `lane` 在同一漫画源内标识一次可被替换的操作。重新使用同一值会取消前一个请求。不同窗口、查询和图片要使用不同值或省略它。界面更新前仍需核对本地请求版本。按来源、作品、分组、章节和页码恢复阅读，重开时重新获取目录和图片引用。
 
-[图片引用](./src/shelf/media.rs)只在内存中有效，退出、禁用或替换来源后失效。最多保留 16,384 项或 16 MiB，先淘汰最早的引用。网络取图限获准的 HTTPS 站点，单张图片上限 16 MiB。脚本的 GET 地址和请求头在宿主内处理。详见 [F5 验证步骤](../docs/browse.md#离线复查)。
+[在线图片引用](./src/shelf/media.rs)只在内存中有效，退出、禁用或替换来源后失效。最多保留 16,384 项或 16 MiB，先淘汰最早的引用。网络取图限获准的 HTTPS 站点，单张图片上限 16 MiB。脚本的 GET 地址和请求头在宿主内处理。详见 [F5 验证步骤](../docs/browse.md#离线复查)。
 
 [传输](./src/shelf/network.rs)按来源和 HTTPS 源站隔离 Cookie，不自动跳转，网络超时 10 秒，普通请求响应上限 4 MiB。Linux 优先使用系统 PEM 根证书，其余使用 WebPKI 根证书。[存储](./src/shelf/storage.rs)使用 ring 的 AES-256-GCM 和系统随机数，凭据和用户设置以密文保存，脚本、来源信息和授权状态保存在应用私有目录。版本未知或文件损坏时拒绝覆盖。详细输入输出可核对[管理器测试](./tests/shelf.rs)、[传输用例](./src/shelf/tests.rs)和 [Swift 调用](../apple/Tests/SourceShelf/main.swift)。
+
+## 收藏与离线存储
+
+B3、F6 和 F7 复用同一个 `SourceShelf`。每个应用数据目录只打开一个实例，多个窗口共享。接口为同步调用，在平台后台线程执行。除单独注明的操作外，成功时返回 `library` 快照。宿主按 `revision` 丢弃迟到的旧快照，避免一次缓慢的下载更新覆盖刚才的暂停或删除。
+
+| 请求 | 输入和结果 |
+|---|---|
+| `library` | 返回文件夹、收藏、图片、下载、阅读后顺序、新增位置和内存缓存字节数。`@local` 保留给宿主本地书库 |
+| `folder`、`removeFolder` | 传 `folder` 创建，另传 `name` 改名。删除时合并到「默认收藏」，不删除漫画文件 |
+| `favorite`、`unfavorite` | 添加时传 F5 的 `book`、`chapters`、`updateTime` 和目标 `folder`。指定 `from` 移动，`copy` 为真则保留原记录。移除时使用来源、作品编号和文件夹 |
+| `transfer`、`reorder` | 在一个文件夹内批量选择 `books` 的来源与编号，传 `from`、`folder` 和 `copy`。调整顺序时使用从 0 开始的文件夹内索引 |
+| `order`、`insert`、`read` | `order` 取 `first`、`last` 或 `keep`。`insert` 的 `value` 取 `first` 或 `last`。首次成功显示正文后发送一次 `read`，按来源与作品编号调整所有所属文件夹的顺序 |
+| `follow`、`checkUpdates`、`markRead` | 按来源、作品编号启停追更。可按 `folder` 检查，空字符串表示全部。记录新章节或更新日期，失败数见 `failures`。标为已读不触发重排 |
+| `remoteFolders`、`remoteList` | 返回来源实际提供的文件夹、成员状态及可用操作。按页码或游标列出作品，保留可选的 `favoriteId` |
+| `remoteFavorite`、`remoteCreate`、`remoteDelete` | 使用来源脚本回调修改服务端，宿主先确认。无相应能力时不应提供入口 |
+| `syncFolder` | 传来源、远程文件夹编号和本地 `name`，可用 `limit` 限制到 1–200 页，省略则读取全部。逐页核对关联再写入，返回 `added`。无关同名文件夹返回 `conflict` |
+| `exportFolder`、`importFolder` | 交换 `content` 字符串，参照 [Android JSON](../protocol/source/v1/favorites.json)。导入创建独立文件夹，返回 `imported`。不采用导入文件中的封面路径 |
+| `picture`、`removePicture` | 保存时传作品、分卷章节、0 起始页码和正在显示的图片引用。独立副本可在移除下载后查看 |
+| `enqueue`、`step` | 传 `book` 和选中的 `chapters` 入队。分批选章时另传 `positions`，与所选各章一一对应，值为完整目录中从 0 开始的位置。离线目录按原顺序排列。宿主选取首个 `queued` 任务，每次用 `job` 推进一步。暂停、失败和完成状态不会被自动取走 |
+| `pause`、`resume`、`prioritize`、`cancelDownload` | 按 `job` 暂停、恢复或重试、提前、取消或移除。已完成的章节只有显式删除才清理 |
+| `offlineDetail`、`offlinePages`、`image` | 使用 `key` 和 `id` 查已完成的章节。按 `chapter` 与 `group` 获取本地图片引用，读图仍校验来源。无需登录或运行脚本 |
+| `clearCache` | 清空临时图片，保留个人数据。各平台另外释放自己的解码缓存 |
+
+[队列](./src/shelf/personal/transfers.rs)先[写页文件](./src/shelf/personal/files.rs)，再原子替换 `personal/library.json`。文件名由本机随机生成。重启后清理未提交的孤立文件，缺页或读图校验失败时从受影响的页恢复。仅在内存中保存在线图片引用。若重新请求得到的图片列表摘要改变，重新下载这一章，避免新旧页面混排。个人目录包含书目、来源与章节标识和已保存的图片，按应用私有数据管理。此目录不写 Android 的 Room 数据库。
+
+空请求体的 GET 遇到断网、超时或 HTTP 502–504 时最多重试一次。不会自动重放失败的 POST。图片传输上限 16 MiB，解码尺寸单边最多 32,768 像素，面积最多 33,554,432 像素，解码器分配限额 128 MiB。引用缓存和图片缓存分别计量。图片缓存按 Base64 字节数限制为 32 MiB，最多 128 项。此限制不包括原生界面的纹理、解码缓冲和用户主动下载的文件。见[复查记录](../docs/client-coverage.md#b3f6f7-验证记录)。
 
 ## 本地漫画
 
