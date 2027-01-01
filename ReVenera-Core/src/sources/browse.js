@@ -28,6 +28,30 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
         return result;
     }
 
+    // Match Android parsePageJump, including old action maps and strings.
+    function jump(item, part, index, label) {
+        if (typeof item === 'string') {
+            const page = part.itemType ?? 'category';
+            if (page === 'search_with_namespace') return ['search', part.name + ':' + label, []];
+            if (page === 'search') return ['search', label, []];
+            return [page, label, part.groupParam ?? part.categoryParams?.[index] ?? null];
+        }
+        const target = item.target;
+        if (typeof target === 'string') {
+            if (target.startsWith('category:')) {
+                const rest = target.slice(9), at = rest.indexOf('@');
+                return at > 0 ? ['category', rest.slice(0, at), rest.slice(at + 1)] : ['category', rest, null];
+            }
+            if (target.startsWith('search:')) return ['search', target.slice(7), []];
+        }
+        const attr = target?.attributes ?? {};
+        const keyword = String(attr.category ?? attr.text ?? attr.keyword ?? target?.keyword ?? '');
+        const name = keyword.trim() ? keyword : label;
+        const page = target?.page ?? target?.action ?? 'search';
+        if (page === 'category') return [page, name, attr.param ?? target?.param ?? null];
+        return [page, name, list(attr.options ?? target?.options).map(value => String(value ?? ''))];
+    }
+
     // Carry the label and parameter together. An index into a random or
     // dynamically refreshed category list is not a stable page identity.
     async function categories(source) {
@@ -39,18 +63,11 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
             for (const [index, item] of list(values).entries()) {
                 const label = typeof item === 'string' ? item : item?.label;
                 if (!label) continue;
-                const page = item.target?.page ?? part.itemType ?? 'category';
-                const attr = item.target?.attributes ?? {};
-                const param = attr.param ?? part.groupParam ?? part.categoryParams?.[index] ?? null;
-                let id;
-                if (page === 'category' && callable(source.categoryComics?.load)) {
-                    id = JSON.stringify(['category', String(attr.category || label), param]);
-                } else if (['search', 'search_with_namespace'].includes(page) &&
-                    (callable(source.search?.load) || callable(source.search?.loadNext))) {
-                    const text = page === 'search_with_namespace' ? part.name + ':' + label : attr.text || label;
-                    id = JSON.stringify(['search', String(text), list(attr.options)]);
-                }
-                if (id && id.length <= 4096) result.set(id, String(label));
+                const [page, name, param] = jump(item, part, index, String(label));
+                if (page === 'category' ? !callable(source.categoryComics?.load) :
+                    page !== 'search' || !(callable(source.search?.load) || callable(source.search?.loadNext))) continue;
+                const id = JSON.stringify([page, name, param]);
+                if (id.length <= 4096) result.set(id, String(label));
                 if (result.size >= 1024) break;
             }
         }

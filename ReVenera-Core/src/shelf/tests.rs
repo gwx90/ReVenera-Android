@@ -328,7 +328,12 @@ fn browsing_applies_language_defaults_and_stops_repeated_cursors() {
             optionList:[{label:"Sort",options:["asc-A","desc-D"],default:"desc"}],
             loadNext:(q,opts,next)=>({comics:[{id:1,title:q+":"+opts.join()}],next:"same"})
         }
-        category={parts:[{type:"dynamic",loader:()=>[{label:"Ocean",target:{page:"category",attributes:{category:"ocean",param:"42"}}}]}]}
+        category={parts:[{type:"dynamic",loader:()=>[
+            {label:"Ocean",target:{page:"category",attributes:{category:"ocean",param:"42"}}},
+            {label:"Old",target:"category:sky@27"},
+            {label:"Archive",target:{action:"search",keyword:"air",options:["asc"]}},
+            {label:"Find",target:"search:sea"}
+        ]}]}
         categoryComics={optionLoader:(cat,param)=>[{label:cat,options:[param+"-Selected"]}],
             load:(cat,param,opts,page)=>({comics:[{id:2,title:cat+":"+opts[0]}],maxPage:1})}
         explore=[{type:"mixed",title:"Mix",load:()=>({data:[[{id:"1",title:"A"}],{comics:[{id:"1",title:"duplicate"},{id:"2",title:"B"}]}],maxPage:1})}]
@@ -352,6 +357,13 @@ fn browsing_applies_language_defaults_and_stops_repeated_cursors() {
         .execute(&json!({"op":"feed","kind":"category","key":"nhentai","channel":menu["channel"]}))
         .unwrap();
     assert_eq!(books["comics"][0]["title"], "ocean:42");
+    for (index, expected) in [(1, "sky:27"), (2, "air:asc"), (3, "sea:desc")] {
+        let books = s
+            .execute(&json!({"op":"feed","kind":"category","key":"nhentai",
+                "channel":info["categories"][index]["id"]}))
+            .unwrap();
+        assert_eq!(books["comics"][0]["title"], expected);
+    }
     let mixed = s
         .execute(&json!({"op":"feed","kind":"discover","key":"nhentai","channel":"0"}))
         .unwrap();
