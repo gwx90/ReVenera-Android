@@ -1285,7 +1285,10 @@ class HomeViewModelTest {
             root.configure(first, "alpha", "今日", "排行列表")
             root.checkBothViews()
             root.click("加载更多")
-            awaitUntil { root.frame(); root.shows("排行加载失败") }
+            awaitUntil { root.frame(); root.shows("网络不可用，请检查连接") }
+            assertTrue(root.shows("重试"))
+            assertFalse(root.shows("去登录"))
+            root.checkBothViews()
             root.click("beta-week")
             assertEquals(listOf(details), clicks)
             root.beginEdit(2L, second)
