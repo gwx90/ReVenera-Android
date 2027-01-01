@@ -1,0 +1,69 @@
+// F5 offline fixture. Embedded images are the unmodified pages of protocol/reading/chapters.cbz.
+class BrowseShelf extends ComicSource {
+    name = '云帆'
+    key = 'f5_a'
+    version = '1.0.0'
+
+    pages = [
+        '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'
+    ].map(png => 'data:image/png;base64,' + png)
+
+    books = [
+        { id: '007', title: '风眼', subtitle: '林舟', cover: this.pages[0], tags: ['冒险', '海洋'] },
+        { id: '卷/二', title: '风向', subtitle: '林舟', cover: this.pages[2], tags: ['冒险'] }
+    ]
+    order = [{ label: '排序', options: ['forward-正序', 'reverse-倒序'] }]
+    list = (keyword, options, page) => {
+        const hits = this.books.filter(b => b.title.includes(keyword) || b.tags.includes(keyword))
+        if (options.includes('reverse')) hits.reverse()
+        return { comics: hits.slice(page - 1, page), maxPage: hits.length }
+    }
+    search = {
+        optionList: this.order,
+        tags: ['冒险', '海洋'],
+        suggest: keyword => ['冒险', '海洋'].filter(t => t.includes(keyword)),
+        load: (keyword, options, page) => {
+            if (keyword === 'error') throw new Error('Source failure')
+            return this.list(keyword, options, page)
+        }
+    }
+    explore = [{
+        title: '编辑推荐', type: 'multiPageComicList',
+        loadNext: cursor => ({ comics: [this.books[cursor ? 1 : 0]], next: cursor ? null : '2:+/风' })
+    }]
+    category = {
+        title: '分类',
+        parts: [{ name: '题材', type: 'fixed', categories: ['冒险', '海洋'], groupParam: 'genre' }]
+    }
+    categoryComics = {
+        optionList: this.order,
+        load: (category, param, options, page) => {
+            if (param !== 'genre') throw new Error('Wrong category')
+            return this.list(category, options, page)
+        },
+        ranking: { options: ['day-日榜'], load: (period, page) => this.list('', [], page) }
+    }
+    comic = {
+        loadInfo: id => {
+            const book = this.books.find(b => b.id === id)
+            if (!book) throw new Error('No book')
+            return {
+                ...book, author: '林舟', description: '灯塔旁的航海故事。', stars: 4.5,
+                tags: { 题材: book.tags }, recommend: this.books.filter(b => b.id !== id),
+                thumbnails: [this.pages[1], this.pages[2]],
+                comments: [{ userName: '读者', content: '期待下次出航。' }],
+                chapters: id === '007' ? { 上卷: { '01': '启程' }, 下卷: { 'e/2': '归途' } } : null
+            }
+        },
+        loadEp: (id, chapter) => {
+            if (id === '007' && chapter === '01') return { images: this.pages.slice(1, 3) }
+            if (id === '007' && chapter === 'e/2') return { images: this.pages.slice(3, 5) }
+            if (id === '卷/二' && chapter === null) return { images: [this.pages[2]] }
+            throw new Error('Wrong episode')
+        }
+    }
+}
