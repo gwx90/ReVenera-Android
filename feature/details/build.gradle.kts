@@ -38,6 +38,7 @@ tasks.withType<Test>().configureEach {
     dependsOn(":core:jsengine:compileHostQuickJsJni")
     val fixture = rootProject.file("protocol/source/v1")
     inputs.dir(fixture)
+    inputs.file(rootProject.file("protocol/reading/chapters.cbz"))
     systemProperty("source.fixture", fixture.absolutePath)
     systemProperty("java.library.path", rootProject.file("core/jsengine/build/host/quickjs").absolutePath)
     jvmArgs("--enable-native-access=ALL-UNNAMED")

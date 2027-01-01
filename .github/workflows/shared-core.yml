@@ -98,6 +98,7 @@ jobs:
             :core:jsengine:testDebugUnitTest \
             :feature:details:testDebugUnitTest \
             :feature:sources:testDebugUnitTest \
+            :feature:explore:testDebugUnitTest \
             :feature:search:testDebugUnitTest \
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
             :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \

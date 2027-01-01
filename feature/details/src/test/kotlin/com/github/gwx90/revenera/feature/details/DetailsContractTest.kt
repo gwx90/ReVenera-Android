@@ -81,6 +81,42 @@ class DetailsContractTest {
     }
 
     @Test
+    fun browseFixtureUsesTheSameDiscoverySearchAndReadingRoutesAsNativeClients() = runBlocking {
+        val folder = java.io.File(checkNotNull(System.getProperty("source.fixture")))
+        val source = environment.manager.install(folder.resolve("browse.js").readText(), "browse.js")
+        val other = environment.manager.install(folder.resolve("second.js").readText(), "other.js")
+        val explore = source.exploreNext(source.exploreEntries().single().index, null)
+        assertEquals("2:+/风", explore.next)
+        assertEquals("卷/二", source.exploreNext(0, explore.next).comics.single().id)
+        val first = explore.comics.single()
+        assertEquals("f5_a" to "007", first.sourceKey to first.id)
+        assertEquals("风眼", first.title)
+        assertEquals("另一部", other.searchPage("风", emptyList(), 1).comics.single().title)
+        assertEquals("forward", source.searchOptionGroups().single().defaultValue)
+        assertEquals(first, source.searchPage("风", listOf("forward"), 1).comics.single())
+        assertEquals("风向", source.searchPage("风", listOf("reverse"), 1).comics.single().title)
+        assertEquals(first, source.rankingPage("day", 1, null).comics.single())
+        val category = source.categoryData()!!.parts.single().items.first()
+        assertEquals(TagJump(TagJump.Kind.CATEGORY, "冒险", "genre"), parsePageJump(category.target, category.label))
+        assertEquals(first, source.categoryComics("冒险", "genre", listOf("reverse"), 2).comics.single())
+        val details = source.loadDetails(first.id)
+        assertEquals(listOf("冒险", "海洋"), details.tags["题材"])
+        assertEquals("风向", details.recommend.single().title)
+        val chapters = details.chapters as ComicChapters.Grouped
+        assertEquals(listOf("上卷", "下卷"), chapters.groupNames)
+        val chapter = chapters.chapterIds.last()
+        assertEquals("e/2", chapter)
+        val result = source.sourceRequest("comic.loadEp", listOf(first.id, chapter)) as Map<*, *>
+        val pages = result["images"] as List<*>
+        assertEquals(2, pages.size)
+        val png = java.util.Base64.getDecoder().decode((pages[0] as String).substringAfter(','))
+        java.util.zip.ZipFile(folder.resolve("../../reading/chapters.cbz")).use { book ->
+            val original = book.getInputStream(book.getEntry("卷二/第10话/2.png")).use { it.readBytes() }
+            org.junit.Assert.assertArrayEquals(original, png)
+        }
+    }
+
+    @Test
     fun exploreShapesAreInvokedWithTheRightArguments() = runBlocking {
         val source = environment.manager.install(DEMO_SCRIPT, "demo.js")
         val entries = source.exploreEntries()
