@@ -97,17 +97,21 @@ struct ReaderWindow: View {
     }
 
     private var split: some View {
-        let tab = navigation.active
-        return NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView(columnVisibility: $columns) {
             sidebar
         } detail: {
-            stack(tab, wide: true)
+            // The sidebar is the only visible tab selector. Keep one native
+            // stack per destination so scrolling and search survive a switch
+            // even if a short list moved less than the height of one row.
+            TabView(selection: $navigation.active) {
+                ForEach(ReaderTab.allCases) { tab in
+                    stack(tab, wide: true)
+                        .toolbar(.hidden, for: .tabBar)
+                        .tag(tab)
+                }
+            }
         }
         .navigationSplitViewStyle(.balanced)
-        // On iPadOS 26 a split controller can retain the searched detail
-        // after its root changes. Scope it to the destination, while keeping
-        // column visibility and each path in the window above it.
-        .id(tab)
     }
 
     @ViewBuilder private var tabs: some View {

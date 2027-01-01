@@ -361,7 +361,7 @@ struct TitleList: View {
                     rows.scrollTargetLayout()
                 } else { rows }
             }
-            .modifier(KeepPosition(anchor: $trail.firstVisible, end: $trail.endOfList, last: filtered.last?.id))
+            .modifier(KeepPosition(anchor: $trail.firstVisible))
             .background(ReadingColors.page)
         }
     }
@@ -375,44 +375,9 @@ struct TitleList: View {
 
 private struct KeepPosition: ViewModifier {
     @Binding var anchor: TitleID?
-    @Binding var end: TitleID?
-    let last: TitleID?
-    @State private var position: TitleID?
-    @State private var startsAtEnd: Bool
-
-    init(anchor: Binding<TitleID?>, end: Binding<TitleID?>, last: TitleID?) {
-        _anchor = anchor
-        _end = end
-        self.last = last
-        let pinned = last != nil && end.wrappedValue == last
-        _startsAtEnd = State(initialValue: pinned)
-        _position = State(initialValue: pinned ? nil : anchor.wrappedValue)
-    }
-
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
-            // Pick one initial position before layout. Scrolling from onAppear
-            // races the split view's safe-area calculation on a narrow iPad.
-            content
-                .defaultScrollAnchor(startsAtEnd ? .bottom : .top, for: .initialOffset)
-                .scrollPosition(id: $position, anchor: .top)
-                .onChange(of: position) { _, current in anchor = current }
-                .onScrollPhaseChange { _, phase, context in
-                    guard phase == .idle else { return }
-                    let geometry = context.geometry
-                    let atEnd = ReaderTrail.reachedEnd(offset: geometry.contentOffset.y,
-                                                       height: geometry.contentSize.height,
-                                                       viewport: geometry.containerSize.height,
-                                                       top: geometry.contentInsets.top,
-                                                       bottom: geometry.contentInsets.bottom)
-                    end = atEnd ? last : nil
-                }
-                .onChange(of: last) { _, value in
-                    if value != end { end = nil; startsAtEnd = false }
-                }
-        } else if #available(iOS 17, *) {
-            content.scrollPosition(id: $anchor, anchor: .top)
-        } else { content }
+        if #available(iOS 17, *) { content.scrollPosition(id: $anchor, anchor: .top) }
+        else { content }
     }
 }
 

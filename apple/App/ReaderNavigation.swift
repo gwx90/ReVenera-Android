@@ -68,15 +68,6 @@ struct ReaderTrail: Equatable, Codable {
     var path: [ReaderRoute] = []
     var query = ""
     var firstVisible: TitleID?
-    // A list can scroll by less than one row. In that case firstVisible
-    // alone cannot distinguish its initial position from its lower edge.
-    var endOfList: TitleID?
-
-    static func reachedEnd(offset: CGFloat, height: CGFloat, viewport: CGFloat,
-                           top: CGFloat, bottom: CGFloat) -> Bool {
-        let travel = height + top + bottom - viewport
-        return travel > 1 && offset + top >= travel - 1
-    }
 }
 
 // SceneStorage holds only navigation. Re-resolve the book against today's library on restore.
@@ -100,7 +91,6 @@ struct ReaderNavigation: Codable, Equatable {
         guard let saved, var state = try? JSONDecoder().decode(Self.self, from: saved) else { return Self() }
         for (tab, var trail) in state.trails {
             if let first = trail.firstVisible, !valid.contains(first) { trail.firstVisible = nil }
-            if let end = trail.endOfList, !valid.contains(end) { trail.endOfList = nil }
             trail.path = Array(trail.path.prefix { route in
                 if case let .work(id) = route { return valid.contains(id) }
                 return true
