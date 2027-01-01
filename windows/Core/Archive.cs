@@ -32,7 +32,15 @@ internal static partial class Archive
         {
             int length = Read(input, (nuint)json.Length, out var data);
             if (length <= 0 || data == 0)
-                throw new InvalidDataException("无法读取漫画，请检查文件权限、归档完整性和图片格式。");
+                throw new InvalidDataException(length switch
+                {
+                    -2 => "无法读取漫画，请检查文件和访问权限。",
+                    -3 => "压缩包无法打开，请检查文件是否损坏或加密。",
+                    -5 => "页面图片已损坏或格式不受支持。",
+                    -6 => "漫画超出文件大小、页数或图像容量限制。",
+                    -7 => "找不到此页，请检查书库副本。",
+                    _ => "无法读取漫画，请检查文件后重试。"
+                });
             try
             {
                 token.ThrowIfCancellationRequested();

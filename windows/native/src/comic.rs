@@ -1,5 +1,6 @@
 //! Keep archive data on one side of the ABI until the caller copies it.
 use super::{INTERNAL, INVALID};
+use revenera_core::ComicError;
 use serde::Deserialize;
 use std::panic::catch_unwind;
 
@@ -18,6 +19,16 @@ enum Request {
     },
 }
 
+fn report(error: ComicError) -> i32 {
+    match error {
+        ComicError::Unavailable => -2,
+        ComicError::InvalidArchive => -3,
+        ComicError::InvalidImage => -5,
+        ComicError::Limit => -6,
+        ComicError::MissingPage => -7,
+    }
+}
+
 fn read(input: &[u8]) -> Result<Vec<u8>, i32> {
     match serde_json::from_slice(input).map_err(|_| INVALID)? {
         Request::Index {
@@ -27,8 +38,8 @@ fn read(input: &[u8]) -> Result<Vec<u8>, i32> {
             fallback,
         } => revenera_core::comic_index(path, verify, key, fallback)
             .map(String::into_bytes)
-            .map_err(|_| INVALID),
-        Request::Page { path, key } => revenera_core::comic_page(path, key).map_err(|_| INVALID),
+            .map_err(report),
+        Request::Page { path, key } => revenera_core::comic_page(path, key).map_err(report),
     }
 }
 

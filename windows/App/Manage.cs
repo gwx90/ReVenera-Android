@@ -59,6 +59,32 @@ internal sealed partial class ReaderWindow
         Navigate(here with { Reading = true }, "read");
     }
 
+    private async void Rename(string book)
+    {
+        if (picking) return;
+        picking = true;
+        var token = change.Token;
+        try
+        {
+            var input = Identify(new TextBox
+            {
+                Header = "显示书名，文件名保持不变", Text = library.Title(book), MaxLength = 120
+            }, "rename.title", "显示书名");
+            var dialog = new ContentDialog
+            {
+                XamlRoot = nav.XamlRoot, RequestedTheme = nav.RequestedTheme, Title = "编辑书名",
+                Content = input, DefaultButton = ContentDialogButton.Primary,
+                PrimaryButtonText = "保存", CloseButtonText = "取消"
+            };
+            input.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(input.Text);
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested) return;
+            library.Rename(book, input.Text);
+            Show(here);
+        }
+        catch (Exception e) { if (!token.IsCancellationRequested) Warn(e.Message); }
+        finally { picking = false; }
+    }
+
     private async void Confirm(string? book = null, bool remove = false, bool select = false)
     {
         if (picking) return;

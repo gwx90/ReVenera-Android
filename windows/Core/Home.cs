@@ -3,14 +3,19 @@ namespace ReVenera;
 internal enum LocalSource { Books, Favorites, History }
 
 internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Books, bool Grid = true,
-                                bool Granted = false, int Limit = 3)
+                                bool Granted = false, int Limit = 3, bool UnreadOnly = false)
 {
     internal const string Daily = "local.daily";
     internal static HomeFeed Ranking() => new("local.rank." + Guid.NewGuid().ToString("N"));
     internal bool Valid => Id != null && (Id == Daily ||
         Id.StartsWith("local.rank.", StringComparison.Ordinal) && Guid.TryParseExact(Id[11..], "N", out _))
-        && Enum.IsDefined(Source) && Limit is 1 or 3 or 6 or 9;
-    internal HomeFeed From(LocalSource source) => source == Source ? this : this with { Source = source, Granted = false };
+        && Enum.IsDefined(Source) && Limit is 1 or 3 or 6 or 9
+        && (!UnreadOnly || Id == Daily && Source != LocalSource.History);
+
+    internal HomeFeed From(LocalSource source) => source == Source ? this : this with
+    {
+        Source = source, Granted = false, UnreadOnly = UnreadOnly && source != LocalSource.History
+    };
 }
 
 internal sealed partial class Library
@@ -38,11 +43,8 @@ internal sealed partial class Library
         Save(state with { Layout = layout, Feeds = [.. feeds] });
     }
 
-    // Resolve by saved instance ID so a stale card can't use an earlier grant.
-    internal IEnumerable<string> Picks(string id, DateOnly day)
+    private IEnumerable<string> SourceBooks(HomeFeed feed)
     {
-        var feed = state.Feeds.FirstOrDefault(f => f.Id == id);
-        if (feed is not { Granted: true } || state.Layout!.HiddenIds.Contains(id)) return [];
         IEnumerable<string> books = feed.Source switch
         {
             LocalSource.Books => Books,
@@ -50,12 +52,25 @@ internal sealed partial class Library
             LocalSource.History => History,
             _ => []
         };
+        return feed.UnreadOnly ? books.Where(book => !state.Pages.ContainsKey(book)) : books;
+    }
+
+    internal bool CanShuffle(HomeFeed feed) => feed is { Id: HomeFeed.Daily, Granted: true } &&
+        state.Feeds.Contains(feed) && !state.Layout!.HiddenIds.Contains(feed.Id) &&
+        SourceBooks(feed).Skip(feed.Limit).Any();
+
+    // Resolve by saved instance ID so a stale card can't use an earlier grant.
+    internal IEnumerable<string> Picks(string id, DateOnly day, int batch = 0)
+    {
+        var feed = state.Feeds.FirstOrDefault(f => f.Id == id);
+        if (feed is not { Granted: true } || state.Layout!.HiddenIds.Contains(id)) return [];
+        var books = SourceBooks(feed);
         if (id != HomeFeed.Daily)
             return books.OrderByDescending(b => state.OpenCounts.GetValueOrDefault(b))
                         .ThenBy(b => b, StringComparer.Ordinal).Take(feed.Limit).ToArray();
         var ordered = books.Order(StringComparer.Ordinal).ToArray();
         if (ordered.Length == 0) return [];
-        int offset = day.DayNumber % ordered.Length;
+        int offset = (int)((day.DayNumber + (long)batch * feed.Limit) % ordered.Length);
         return ordered.Skip(offset).Concat(ordered.Take(offset)).Take(feed.Limit).ToArray();
     }
 }

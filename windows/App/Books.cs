@@ -152,7 +152,7 @@ internal sealed partial class ReaderWindow
 
     private Button BookButton(string book, bool resume = false, string prefix = "", int rank = 0)
     {
-        string name = Path.GetFileNameWithoutExtension(book);
+        string name = library.Title(book);
         string id = resume ? "resume" : prefix + "book." + book;
         var saved = library.Favorites.Contains(book);
         string caption = library.Position(book);
@@ -182,6 +182,9 @@ internal sealed partial class ReaderWindow
         favorite.Click += (_, _) => Toggle(book);
         menu.Items.Add(read);
         menu.Items.Add(favorite);
+        var rename = new MenuFlyoutItem { Text = "编辑书名", Icon = Icon("\uE70F") };
+        rename.Click += (_, _) => Rename(book);
+        menu.Items.Add(rename);
         menu.Items.Add(new MenuFlyoutSeparator());
         if (library.State.Pages.ContainsKey(book))
         {
@@ -204,15 +207,18 @@ internal sealed partial class ReaderWindow
 
     private void Details(string book)
     {
-        page.Children.Add(Heading(Path.GetFileNameWithoutExtension(book)));
+        page.Children.Add(Heading(library.Title(book)));
         page.Children.Add(Cover(book, 204));
         page.Children.Add(Text("本地漫画 · " + Path.GetExtension(book)[1..].ToUpperInvariant()));
         var saved = library.Favorites.Contains(book);
         page.Children.Add(ActionButton(saved ? "取消收藏" : "加入收藏", saved ? "\uE735" : "\uE734",
                                         () => Toggle(book), "star"));
-        string title = library.State.Pages.ContainsKey(book) ? "继续阅读 · " + library.Position(book) : "开始阅读";
+        bool started = library.State.Pages.ContainsKey(book);
+        if (started) page.Children.Add(Text(library.Position(book)));
+        string title = started ? "继续阅读" : "开始阅读";
         page.Children.Add(ActionButton(title, "\uE8F1", () => Navigate(here with { Reading = true }, "read"), "read", true));
-        if (library.State.Pages.ContainsKey(book))
+        page.Children.Add(ActionButton("编辑书名", "\uE70F", () => Rename(book), "rename"));
+        if (started)
             page.Children.Add(ActionButton("清除阅读记录", "\uE81C", () => Confirm(book), "clear"));
         page.Children.Add(ActionButton("从书库移除", "\uE74D", () => Confirm(book, remove: true), "remove"));
     }

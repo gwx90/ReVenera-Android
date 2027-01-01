@@ -72,11 +72,16 @@ try
     Check(Layout.Visible(Library.Modules, restart.State.Layout).Length == 2);
     var cbz = Path.Combine(root.FullName, "多卷.cbz");
     File.Copy(Path.Combine(AppContext.BaseDirectory, "chapters.cbz"), cbz);
+    using (var archive = ZipFile.Open(cbz, ZipArchiveMode.Update))
+    using (var extra = archive.CreateEntry("metadata.json").Open())
+        extra.Write("""{"title":"  晴日  "}"""u8);
     var damaged = Path.Combine(root.FullName, "损坏.zip");
     File.WriteAllText(damaged, "invalid");
     Reject<InvalidDataException>(() => restart.ImportAsync(damaged, Valid, default).GetAwaiter().GetResult());
     string book = await restart.ImportAsync(cbz, Valid, default);
     string path = restart.FileFor(book);
+    Check(restart.Title(book) == "晴日" && restart.Search("晴日").Single() == book);
+    Reject<InvalidDataException>(() => Archive.Index(path + ".missing", false, "", 0, default));
     Reject<IOException>(() => restart.ImportAsync(cbz, Valid, default).GetAwaiter().GetResult());
     var comic = restart.Index(book, default);
     Check(comic.Cover == "cover.png" && comic.Resume == 0 && !comic.Missing);
@@ -90,12 +95,28 @@ try
     var reading = new Reading(4, comic);
     Check(reading.Span(0, ReaderMode.Spread) == 2 && reading.Span(1, ReaderMode.Spread) == 1);
     Check(reading.Previous(2, ReaderMode.Spread) == 0 && reading.Previous(2, ReaderMode.Scroll) == 1);
-    restart.SetReading(ReaderMode.Scroll, true);
+    foreach (var direction in Enum.GetValues<ReaderDirection>())
+    foreach (var mode in Enum.GetValues<ReaderMode>())
+    {
+        var axis = new PageAxis(mode, direction);
+        Check(axis.Vertical == (direction == ReaderDirection.TopToBottom));
+        Check(axis.Reverse == (direction == ReaderDirection.RightToLeft));
+        Check(axis.Step(-1, 0) == (axis.Vertical ? 0 : axis.Reverse ? 1 : -1));
+        Check(axis.Step(0, 1) == (axis.Vertical ? 1 : 0));
+        double offset = axis.LogicalOffset(160, 600);
+        Check(offset == (axis.Reverse ? 440 : 160) && axis.LogicalOffset(offset, 600) == 160);
+    }
+    restart.SetTheme(ColorMode.Dark);
+    restart.SetReading(ReaderMode.Scroll, ReaderDirection.RightToLeft);
+    restart.Rename(book, "雨夜列车");
+    Reject<InvalidDataException>(() => restart.Rename(book, " \t "));
     restart.Record(book, 2, page, opened: true);
     restart.Record(book, 2, page);
     File.Move(cbz, cbz + ".away"); // The selected original is no longer accessible.
     var reopened = new Library(dir);
-    Check(reopened.State.RightToLeft && reopened.State.Mode == ReaderMode.Scroll);
+    Check(reopened.State.Theme == ColorMode.Dark);
+    Check(reopened.State.Direction == ReaderDirection.RightToLeft && reopened.State.Mode == ReaderMode.Scroll);
+    Check(reopened.Title(book) == "雨夜列车" && reopened.Search("雨夜").Single() == book && reopened.Search("多卷").Single() == book);
     Check(reopened.Index(book, default).Resume == 2 && reopened.Position(book).Contains(page.Label));
     using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
     using (var extra = archive.CreateEntry("卷一/第1话/1.png").Open())
@@ -114,9 +135,17 @@ try
     reopened.Configure(new(1, order, []), daily, rank, second);
     Check(reopened.VisibleModules().SequenceEqual(order));
     Check(reopened.Picks(daily.Id, today).Single() != reopened.Picks(daily.Id, today.AddDays(1)).Single());
+    Check(reopened.Picks(daily.Id, today, 1).Single() != reopened.Picks(daily.Id, today).Single());
     Check(reopened.Picks(second.Id, today).Single() == name && reopened.Picks(rank.Id, today).First() == book);
     Check(reopened.State.OpenCounts[book] == 1);
     Check(!rank.From(LocalSource.History).Granted);
+    Check(reopened.CanShuffle(daily));
+    var unread = daily with { UnreadOnly = true };
+    reopened.Configure(new(1, order, []), unread, rank, second);
+    Check(!reopened.Picks(unread.Id, today).Any() && !reopened.CanShuffle(unread));
+    Check(!unread.From(LocalSource.History).UnreadOnly);
+    reopened.ClearProgress([name]);
+    Check(reopened.Picks(unread.Id, today).Single() == name);
     reopened.Configure(new(1, order, []), daily, rank with { Granted = false }, second);
     var restore = new Library(dir);
     Check(!restore.Picks(rank.Id, today).Any() && restore.Picks(second.Id, today).Single() == name);
@@ -136,7 +165,7 @@ try
     restore.Toggle(book);
     Reject<FileNotFoundException>(() => restore.Remove(cbz + ".away"));
     restore.Remove(book);
-    Check(!File.Exists(path) && File.Exists(cbz + ".away"));
+    Check(!File.Exists(path) && File.Exists(cbz + ".away") && !restore.State.Titles.ContainsKey(book));
     Check(new Library(dir).Favorites.Single() == name && !new Library(dir).History.Any());
     File.Delete(library.FileFor(name));
     Check(!new Library(dir).History.Any());

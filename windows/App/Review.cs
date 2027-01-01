@@ -191,6 +191,18 @@ internal sealed partial class ReaderWindow
         }
         await Import(source);
         await WaitForPage(0);
+        // Make just the temporary imported copy unavailable between page turns.
+        var copy = library.FileFor(book);
+        File.Move(copy, copy + ".away");
+        try
+        {
+            await Invoke(controls["next"]);
+            for (int i = 0; i < 80 && !controls.ContainsKey("retry"); i++) await Task.Delay(100);
+            Require(controls.ContainsKey("retry") && library.State.Pages[book] == 0, "Failed page keeps old progress");
+        }
+        finally { File.Move(copy + ".away", copy); }
+        await Invoke(controls["retry"]);
+        await WaitForPage(1);
         ((ComboBox)controls["chapter"]).SelectedIndex = 1;
         await WaitForPage(2);
         AppWindow.Resize(new(860, 780));
@@ -208,8 +220,17 @@ internal sealed partial class ReaderWindow
         await WaitForPage(0);
         ((NumberBox)controls["jump"]).Value = 3;
         await WaitForPage(2);
-        ((ComboBox)controls["mode"]).SelectedIndex = (int)ReaderMode.Single;
-        await WaitForPage(2);
+        foreach (var mode in new[] { ReaderMode.Scroll, ReaderMode.Single })
+        {
+            ((ComboBox)controls["mode"]).SelectedIndex = (int)mode;
+            await WaitForPage(2);
+            foreach (var direction in new[] { ReaderDirection.RightToLeft, ReaderDirection.TopToBottom, ReaderDirection.LeftToRight })
+            {
+                ((ComboBox)controls["direction"]).SelectedIndex = (int)direction;
+                await WaitForPage(2);
+                Require(library.State.Mode == mode && library.State.Direction == direction, $"{mode} {direction}");
+            }
+        }
         Select(Section.Settings);
         await Invoke(controls["add.daily"]);
         await Invoke(controls["add.rank"]);

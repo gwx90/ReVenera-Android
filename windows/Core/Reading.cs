@@ -1,6 +1,18 @@
 namespace ReVenera;
 
 internal enum ReaderMode { Single, Spread, Scroll }
+internal enum ReaderDirection { LeftToRight, RightToLeft, TopToBottom }
+
+// Logical offsets increase in reading order, independently of the physical
+// direction of the scroll bar. The transform is its own inverse.
+internal readonly record struct PageAxis(ReaderMode Mode, ReaderDirection Direction)
+{
+    internal bool Continuous => Mode == ReaderMode.Scroll;
+    internal bool Vertical => Direction == ReaderDirection.TopToBottom;
+    internal bool Reverse => Direction == ReaderDirection.RightToLeft;
+    internal int Step(int x, int y) => Vertical ? y : Reverse ? -x : x;
+    internal double LogicalOffset(double physical, double range) => Reverse ? range - physical : physical;
+}
 
 internal sealed record Reading(uint Total, ComicIndex? Comic)
 {

@@ -48,6 +48,7 @@ internal sealed partial class ReaderWindow : Window
     internal ReaderWindow(Library library)
     {
         this.library = library;
+        ApplyTheme();
         Title = "ReVenera";
         foreach (var (key, (title, icon)) in Destinations)
         {
@@ -256,6 +257,11 @@ internal sealed partial class ReaderWindow : Window
             case Section.Settings: Settings(); break;
         }
     }
+
+    private void ApplyTheme() => nav.RequestedTheme = library.State.Theme switch
+    {
+        ColorMode.Light => ElementTheme.Light, ColorMode.Dark => ElementTheme.Dark, _ => ElementTheme.Default
+    };
 
     private void Warn(string message)
     {

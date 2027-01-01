@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace ReVenera;
 
+internal enum ColorMode { System, Light, Dark }
 internal enum Section { Home, Favorites, Explore, Categories, Local, History, Updates, Pictures, Sources, Settings }
 
 internal record WindowBounds(int Left, int Top, int Width, int Height)
@@ -20,13 +21,15 @@ internal record Preferences
     public int Version { get; init; } = 1;
     public string[] Favorites { get; init; } = [];
     public string[] History { get; init; } = [];
+    public Dictionary<string, string> Titles { get; init; } = [];
     public Dictionary<string, uint> Pages { get; init; } = [];
     public Dictionary<string, string> PageKeys { get; init; } = [];
     public Dictionary<string, string> Chapters { get; init; } = [];
     public Dictionary<string, int> OpenCounts { get; init; } = [];
     public HomeFeed[] Feeds { get; init; } = [];
+    public ColorMode Theme { get; init; }
     public ReaderMode Mode { get; init; }
-    public bool RightToLeft { get; init; }
+    public ReaderDirection Direction { get; init; }
     public Placement? Layout { get; init; }
     public Section Selected { get; init; }
     public WindowBounds? Bounds { get; init; }
@@ -57,9 +60,9 @@ internal sealed partial class Library
             if (!File.Exists(metadata)) return;
             var saved = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(metadata));
             if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
-                || saved is not { PageKeys: not null, Chapters: not null, OpenCounts: not null }
-                || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode)
-                || !IsLayout(saved.Layout, saved.Feeds))
+                || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
+                || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode) || !Enum.IsDefined(saved.Direction)
+                || !Enum.IsDefined(saved.Theme) || !IsLayout(saved.Layout, saved.Feeds))
                 throw new InvalidDataException();
             state = saved;
         }
@@ -79,8 +82,20 @@ internal sealed partial class Library
     internal string FileFor(string book) => Books.Contains(book)
         ? Path.Combine(folder, book) : throw new FileNotFoundException("找不到这本漫画，请重新导入。");
 
+    internal string Title(string book) => state.Titles.GetValueOrDefault(book) ?? Path.GetFileNameWithoutExtension(book);
+
+    internal void Rename(string book, string title)
+    {
+        _ = FileFor(book);
+        title = title.Trim();
+        if (title.Length is 0 or > 120 || title.Any(char.IsControl))
+            throw new InvalidDataException("请输入 1 到 120 个字符的书名。");
+        Save(state with { Titles = new(state.Titles) { [book] = title } });
+    }
+
     internal IEnumerable<string> Search(string text) => Books.Where(name =>
-        Path.GetFileNameWithoutExtension(name).Contains(text, StringComparison.CurrentCultureIgnoreCase)
+        Title(name).Contains(text, StringComparison.CurrentCultureIgnoreCase)
+        || Path.GetFileNameWithoutExtension(name).Contains(text, StringComparison.CurrentCultureIgnoreCase)
         || "本地漫画".Contains(text, StringComparison.CurrentCultureIgnoreCase));
 
     internal async Task<string> ImportAsync(string path, Func<string, Task<bool>> validate, CancellationToken token)
@@ -89,7 +104,7 @@ internal sealed partial class Library
         var name = Path.GetFileName(path);
         if (!IsBookName(name)) throw new InvalidDataException("请选择 PDF、CBZ、ZIP、CB7 或 7Z 文件。");
         if (Books.Contains(name, StringComparer.OrdinalIgnoreCase))
-            throw new IOException("已有同名漫画，请从书库打开，或更名后再导入。");
+            throw new IOException("已有同名漫画，请从书库打开，或更改外部文件名后再导入。");
         var staging = Path.Combine(folder, "." + Guid.NewGuid() + Path.GetExtension(name));
         try
         {
@@ -97,14 +112,21 @@ internal sealed partial class Library
             await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                                                      81920, FileOptions.Asynchronous))
                 await input.CopyToAsync(output, token);
+            string? title = null;
             if (IsPdf(name))
             {
                 if (!await validate(staging)) throw new InvalidDataException("无法打开，请检查 PDF 是否损坏或加密。");
             }
             else
-                await Task.Run(() => Archive.Index(staging, true, "", 0, token), token);
+                title = (await Task.Run(() => Archive.Index(staging, true, "", 0, token), token)).Title;
             token.ThrowIfCancellationRequested();
-            File.Move(staging, Path.Combine(folder, name), overwrite: false);
+            string destination = Path.Combine(folder, name);
+            File.Move(staging, destination, overwrite: false);
+            if (!ReadOnly && title is { Length: > 0 and <= 120 } && !title.Any(char.IsControl) && !state.Titles.ContainsKey(name))
+            {
+                try { Save(state with { Titles = new(state.Titles) { [name] = title } }); }
+                catch { File.Delete(destination); throw; }
+            }
             Books = [name, .. Books];
             return name;
         }
@@ -118,7 +140,9 @@ internal sealed partial class Library
             ? state.Favorites.Where(b => b != book).ToArray() : [.. state.Favorites, book] });
     }
 
-    internal void SetReading(ReaderMode mode, bool rtl) => Save(state with { Mode = mode, RightToLeft = rtl });
+    internal void SetTheme(ColorMode theme) => Save(state with { Theme = theme });
+
+    internal void SetReading(ReaderMode mode, ReaderDirection direction) => Save(state with { Mode = mode, Direction = direction });
 
     internal ComicIndex Index(string book, CancellationToken token)
     {
@@ -170,7 +194,9 @@ internal sealed partial class Library
         // copy next to the book so a failed metadata write can restore it.
         var path = FileFor(book);
         string staged = Path.Combine(folder, "." + Guid.NewGuid() + ".tmp");
-        var next = WithoutProgress([book]) with { Favorites = state.Favorites.Where(b => b != book).ToArray() };
+        var titles = new Dictionary<string, string>(state.Titles);
+        titles.Remove(book);
+        var next = WithoutProgress([book]) with { Titles = titles, Favorites = state.Favorites.Where(b => b != book).ToArray() };
         File.Move(path, staged);
         try { Save(next); }
         catch { File.Move(staged, path); throw; }

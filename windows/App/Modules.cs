@@ -6,6 +6,7 @@ namespace ReVenera;
 internal sealed partial class ReaderWindow
 {
     private static readonly string[] SourceNames = ["本地书库", "收藏", "阅读历史"];
+    private int dailyBatch;
     private static readonly int[] Limits = [1, 3, 6, 9];
 
     private ComboBox Choice(string id, string label, string[] choices, int selected, Action<int> changed)
@@ -25,21 +26,43 @@ internal sealed partial class ReaderWindow
         string kind = feed.Id == HomeFeed.Daily ? "每日推荐" : "阅读排行";
         string source = SourceNames[(int)feed.Source];
         page.Children.Add(Heading($"{kind} · {source}", true));
+        void Configure()
+        {
+            Select(Section.Settings);
+            if (controls.TryGetValue("source." + feed.Id, out var box))
+                box.Loaded += (_, _) => { box.Focus(FocusState.Keyboard); box.StartBringIntoView(); };
+        }
         if (!feed.Granted)
         {
             page.Children.Add(Text($"此模块尚未获准访问{source}。"));
-            page.Children.Add(ActionButton("配置模块", "\uE713", () => Select(Section.Settings), "edit." + feed.Id));
+            page.Children.Add(ActionButton("配置模块", "\uE713", Configure, "edit." + feed.Id));
             return;
         }
+        var titles = library.Picks(feed.Id, DateOnly.FromDateTime(DateTime.Today), dailyBatch);
+        var actions = Row(ActionButton(feed.Id == HomeFeed.Daily ? "选择来源" : "配置排行",
+            "\uE713", Configure, "edit." + feed.Id));
+        if (feed.Id == HomeFeed.Daily && library.CanShuffle(feed))
+        {
+            actions.Children.Add(ActionButton("换一批", "\uE72C", () =>
+            {
+                dailyBatch++;
+                double position = scroll.VerticalOffset;
+                Show(here);
+                scroll.UpdateLayout();
+                scroll.ChangeView(null, position, null, true);
+                controls["shuffle"].Focus(FocusState.Keyboard);
+            }, "shuffle"));
+        }
+        page.Children.Add(actions);
         var picks = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
-        foreach (var book in library.Picks(feed.Id, DateOnly.FromDateTime(DateTime.Today)))
+        foreach (var book in titles)
         {
             int rank = feed.Id == HomeFeed.Daily ? 0 : picks.Children.Count + 1;
             picks.Children.Add(BookButton(book, prefix: feed.Id + ".", rank: rank));
         }
         if (picks.Children.Count == 0)
         {
-            page.Children.Add(Text($"{source}暂时没有漫画。"));
+            page.Children.Add(Text(feed.UnreadOnly ? $"{source}暂时没有未读漫画。" : $"{source}暂时没有漫画。"));
             var section = feed.Source switch
             {
                 LocalSource.Favorites => Section.Favorites, LocalSource.History => Section.History, _ => Section.Local
@@ -122,11 +145,27 @@ internal sealed partial class ReaderWindow
                 }, "grant." + id, "允许" + label + "访问选定来源");
                 controls["grant." + id] = grant;
                 grant.Toggled += (_, _) => feeds[id] = feeds[id] with { Granted = grant.IsOn };
+                CheckBox? unread = null;
+                if (id == HomeFeed.Daily)
+                {
+                    unread = Identify(new CheckBox
+                    {
+                        Content = "仅未读", IsChecked = feed.UnreadOnly, IsEnabled = feed.Source != LocalSource.History
+                    }, "unread", "每日推荐仅显示未读漫画");
+                    controls["unread"] = unread;
+                    unread.Click += (_, _) => feeds[id] = feeds[id] with { UnreadOnly = unread.IsChecked == true };
+                    group.Children.Add(unread);
+                }
                 var fields = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
                 fields.Children.Add(Choice("source." + id, "来源", SourceNames, (int)feed.Source, selected =>
                 {
                     feeds[id] = feeds[id].From((LocalSource)selected);
                     grant.IsOn = feeds[id].Granted;
+                    if (unread != null)
+                    {
+                        unread.IsEnabled = feeds[id].Source != LocalSource.History;
+                        unread.IsChecked = feeds[id].UnreadOnly;
+                    }
                 }));
                 fields.Children.Add(Choice("view." + id, "视图", ["网格", "列表"], feed.Grid ? 0 : 1,
                     selected => feeds[id] = feeds[id] with { Grid = selected == 0 }));
@@ -145,6 +184,7 @@ internal sealed partial class ReaderWindow
             try
             {
                 library.Configure(new(1, order.ToArray(), hidden.ToArray()), feeds.Values.ToArray());
+                dailyBatch = 0;
                 Select(Section.Home);
             }
             catch (Exception e) { Warn(e.Message); }
@@ -157,6 +197,14 @@ internal sealed partial class ReaderWindow
             Refresh();
         }, "reset");
         page.Children.Add(Row(save, reset, ButtonFor("取消", "取消更改", () => Show(here), "cancel")));
+        page.Children.Add(Heading("外观", true));
+        var theme = Choice("theme", "应用主题", ["跟随系统", "浅色", "深色"], (int)library.State.Theme, selected =>
+        {
+            try { library.SetTheme((ColorMode)selected); ApplyTheme(); }
+            catch (Exception e) { Warn(e.Message); }
+        });
+        theme.IsEnabled = !library.ReadOnly;
+        page.Children.Add(theme);
         page.Children.Add(Heading("本地书库", true));
         page.Children.Add(Text($"已导入 {library.Books.Length} 本漫画。漫画副本、收藏、历史和阅读位置保存在本机。"));
         page.Children.Add(Text("Ctrl+O 打开漫画     Ctrl+F 搜索     Alt+← 或 Esc 返回"));

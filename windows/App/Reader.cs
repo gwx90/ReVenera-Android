@@ -1,8 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.System;
 
 namespace ReVenera;
 
@@ -10,13 +8,15 @@ internal sealed partial class ReaderWindow
 {
     private void Reader(string book)
     {
-        page.Children.Add(Heading(Path.GetFileNameWithoutExtension(book), true));
+        page.Children.Add(Heading(library.Title(book), true));
         var token = change.Token;
         var path = library.FileFor(book);
         var index = library.State.Pages.GetValueOrDefault(book);
         var mode = library.State.Mode;
-        bool rtl = library.State.RightToLeft, busy = false, opened = false;
+        var direction = library.State.Direction;
+        bool busy = false, opened = false;
         Reading? reading = null;
+        uint? missing = null;
         int[] starts = [];
         var strip = new PageStrip();
         var viewport = strip.View;
@@ -36,14 +36,15 @@ internal sealed partial class ReaderWindow
         NumberBox jump = null!;
         Button previous = null!, next = null!;
         ComboBox modes = null!;
-        ToggleButton direction = null!;
+        ComboBox directions = null!;
         var status = Text("正在打开…");
         var chapters = Identify(new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch,
             Visibility = Visibility.Collapsed }, "chapter", "分组与章节");
         controls["chapter"] = chapters;
         chapters.SelectionChanged += (_, _) =>
         {
-            if (!busy && chapters.SelectedIndex is int i && i >= 0 && i < starts.Length) Turn((uint)starts[i]);
+            int chapter = chapters.SelectedIndex;
+            if (!busy && chapter >= 0 && chapter < starts.Length) Turn((uint)starts[chapter]);
         };
         chapters.SizeChanged += (_, _) => { if (viewport.IsLoaded) Resize(); };
         page.Children.Add(chapters);
@@ -53,9 +54,11 @@ internal sealed partial class ReaderWindow
         controls["jump"] = jump;
         jump.ValueChanged += (_, args) =>
         {
-            if (busy || !double.IsFinite(args.NewValue)) return;
-            uint target = (uint)Math.Round(args.NewValue) - 1;
+            if (busy || reading == null) return;
+            if (!double.IsFinite(args.NewValue)) { jump.Value = index + 1; return; }
+            uint target = (uint)Math.Clamp(Math.Round(args.NewValue), 1, reading.Total) - 1;
             if (target != index) Turn(target);
+            else if (args.NewValue != index + 1) jump.Value = index + 1;
         };
         void Move(bool forward)
         {
@@ -63,12 +66,7 @@ internal sealed partial class ReaderWindow
             uint target = forward ? index + reading.Span(index, mode) : reading.Previous(index, mode);
             if (target != index && target < reading.Total) Turn(target);
         }
-        viewport.KeyDown += (_, e) =>
-        {
-            if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.PageUp or VirtualKey.PageDown)) return;
-            Move(e.Key == VirtualKey.PageDown || e.Key == (rtl ? VirtualKey.Left : VirtualKey.Right));
-            e.Handled = true;
-        };
+        strip.Turn += Move;
         Button Tool(string id, string label, string glyph, Action invoke)
         {
             var button = ButtonFor(Icon(glyph), label, invoke, id);
@@ -80,8 +78,10 @@ internal sealed partial class ReaderWindow
         var navigation = Row();
         void Direction()
         {
-            previous.Content = Icon(rtl ? "\uE76C" : "\uE76B");
-            next.Content = Icon(rtl ? "\uE76B" : "\uE76C");
+            bool rtl = direction == ReaderDirection.RightToLeft;
+            bool vertical = direction == ReaderDirection.TopToBottom;
+            previous.Content = Icon(vertical ? "\uE70E" : rtl ? "\uE76C" : "\uE76B");
+            next.Content = Icon(vertical ? "\uE70D" : rtl ? "\uE76B" : "\uE76C");
             navigation.Children.Clear();
             navigation.Children.Add(rtl ? next : previous);
             navigation.Children.Add(jump);
@@ -98,10 +98,10 @@ internal sealed partial class ReaderWindow
         void StoreReading()
         {
             if (library.ReadOnly) return;
-            try { library.SetReading(mode, rtl); }
+            try { library.SetReading(mode, direction); }
             catch (Exception e) { Warn(e.Message); }
         }
-        modes = Choice("mode", "阅读模式", ["单页", "双页", "垂直滚动"], (int)mode, selected =>
+        modes = Choice("mode", "阅读模式", ["单页", "双页", "连续"], (int)mode, selected =>
         {
             if (busy || mode == (ReaderMode)selected) return;
             mode = (ReaderMode)selected;
@@ -109,92 +109,102 @@ internal sealed partial class ReaderWindow
             Turn(index);
         });
         modes.Header = null;
-        direction = Identify(new ToggleButton { Content = "从右向左", IsChecked = rtl }, "rtl", "从右向左翻页");
-        controls["rtl"] = direction;
-        direction.Click += (_, _) =>
+        directions = Choice("direction", "阅读方向", ["从左向右", "从右向左", "从上向下"], (int)direction, selected =>
         {
-            rtl = direction.IsChecked == true;
+            if (busy || direction == (ReaderDirection)selected) return;
+            direction = (ReaderDirection)selected;
             Direction();
             StoreReading();
-            if (mode == ReaderMode.Spread) Turn(index);
-        };
+            Turn(index);
+        });
+        directions.Header = null;
         var buttons = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
         buttons.SizeChanged += (_, _) => { if (viewport.IsLoaded) Resize(); };
         buttons.Children.Add(navigation);
-        buttons.Children.Add(Row(modes, direction));
+        buttons.Children.Add(Row(modes, directions));
         buttons.Children.Add(Row(smaller, zoom, fit));
         Arrange(buttons, 264, 3);
         page.Children.Add(buttons);
         page.Children.Add(viewport);
         strip.Scrolled += (number, offset) => Turn(number, offset);
 
-        async Task<WriteableBitmap> Load(uint page)
-        {
-            if (strip.Bitmap(page) is { } cached) return cached;
-            return reading?.Entry(page) is { } entry ? await ComicSource.Render(path, entry.Key, token)
-                                                    : (await PdfSource.Render(path, page, 2048, token)).Image;
-        }
-
-        async void Turn(uint requested, double? offset = null)
+        async void Turn(uint requested, double? offset = null, bool reopen = false)
         {
             if (busy || token.IsCancellationRequested) return;
             busy = true;
             previous.IsEnabled = next.IsEnabled = jump.IsEnabled = chapters.IsEnabled =
-                modes.IsEnabled = direction.IsEnabled = false;
+                modes.IsEnabled = directions.IsEnabled = false;
             try
             {
                 var images = new Dictionary<uint, WriteableBitmap>();
-                bool first = reading == null;
-                if (reading == null)
+                var source = reading;
+                if (!library.ReadOnly) notice.IsOpen = false;
+                if (source == null || reopen)
                 {
                     if (Library.IsPdf(book))
                     {
                         var result = await PdfSource.Render(path, requested, 2048, token);
-                        reading = new(result.Total, null);
+                        source = new(result.Total, null);
                         requested = result.Page;
                         images[requested] = result.Image;
                     }
                     else
                     {
-                        var comic = await Task.Run(() => library.Index(book, token), token);
+                        // A retry can follow a repaired or reordered archive. Rebuild
+                        // the index and bypass bitmaps from the previous copy.
+                        var key = source?.Entry(requested)?.Key;
+                        var comic = await Task.Run(() => key == null ? library.Index(book, token)
+                            : Archive.Index(path, false, key, requested, token), token);
                         token.ThrowIfCancellationRequested();
                         requested = comic.Resume;
-                        reading = new((uint)comic.Pages.Length, comic);
-                        starts = comic.Chapters.ToArray();
-                        chapters.ItemsSource = starts.Select(i => comic.Pages[i].Label).ToArray();
-                        chapters.Visibility = Visibility.Visible;
+                        source = new((uint)comic.Pages.Length, comic);
+                        missing = comic.Missing ? requested : null;
                     }
                 }
-                uint span = reading.Span(requested, mode);
+                async Task<WriteableBitmap> Load(uint page)
+                {
+                    if (!reopen && strip.Bitmap(page) is { } cached) return cached;
+                    return source.Entry(page) is { } entry ? await ComicSource.Render(path, entry.Key, token)
+                                                           : (await PdfSource.Render(path, page, 2048, token)).Image;
+                }
+                uint span = source.Span(requested, mode);
                 if (!images.ContainsKey(requested)) images[requested] = await Load(requested);
                 if (span == 2) images[requested + 1] = await Load(requested + 1);
                 if (mode == ReaderMode.Scroll)
                 {
                     foreach (uint adjacent in new[] { requested - 1, requested + 1 })
                     {
-                        if (adjacent >= reading.Total) continue;
+                        if (adjacent >= source.Total) continue;
                         try { images[adjacent] = await Load(adjacent); }
                         catch (Exception e) when (e is not OperationCanceledException)
                         {
                             // A damaged neighbour must not prevent opening the requested page.
-                            Warn("相邻页面无法预载，可手动翻页重试。");
+                            if (!token.IsCancellationRequested) Warn("相邻页面无法预载，可手动翻页重试。");
                         }
                     }
                 }
                 token.ThrowIfCancellationRequested();
-                strip.Display(reading, requested, images, mode, rtl, offset);
+                if (source != reading && source.Comic is { } archive)
+                {
+                    starts = archive.Chapters.ToArray();
+                    chapters.ItemsSource = starts.Select(i => archive.Pages[i].Label).ToArray();
+                    chapters.Visibility = Visibility.Visible;
+                }
+                strip.Display(source, requested, images, new(mode, direction), offset);
+                reading = source;
                 index = requested;
                 jump.Maximum = reading.Total;
                 jump.Value = index + 1;
                 chapters.SelectedIndex = Array.FindLastIndex(starts, n => n <= index);
                 status.Text = (span == 2 ? $"–{index + 2} " : "") + $"/ {reading.Total}";
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
-                if (first && reading.Comic?.Missing == true)
+                if (missing == requested)
                     Warn("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。");
                 else if (!library.ReadOnly)
                 {
                     try
                     {
+                        missing = null;
                         library.Record(book, index, reading.Entry(index), !opened);
                         opened = true;
                     }
@@ -202,14 +212,19 @@ internal sealed partial class ReaderWindow
                 }
             }
             catch (OperationCanceledException) { }
-            catch (Exception)
+            catch (Exception error)
             {
                 if (token.IsCancellationRequested) return;
+                if (reading != null)
+                {
+                    jump.Value = index + 1;
+                    chapters.SelectedIndex = Array.FindLastIndex(starts, n => n <= index);
+                }
                 status.Text = "加载失败";
-                Warn("无法打开该页，请检查书库副本和访问权限。");
+                Warn(error is InvalidDataException ? error.Message : "无法打开该页，请检查书库副本和访问权限。");
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 page.Children.Insert(page.Children.IndexOf(viewport),
-                    ActionButton("重试", "\uE72C", () => { notice.IsOpen = library.ReadOnly; Turn(requested); }, "retry"));
+                    ActionButton("重试", "\uE72C", () => Turn(requested, reopen: true), "retry"));
             }
             finally
             {
@@ -218,7 +233,7 @@ internal sealed partial class ReaderWindow
                     previous.IsEnabled = reading != null && index > 0;
                     next.IsEnabled = reading != null && index + reading.Span(index, mode) < reading.Total;
                     jump.IsEnabled = chapters.IsEnabled = reading != null;
-                    modes.IsEnabled = direction.IsEnabled = true;
+                    modes.IsEnabled = directions.IsEnabled = true;
                 }
                 busy = false;
             }
