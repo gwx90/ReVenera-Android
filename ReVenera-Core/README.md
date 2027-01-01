@@ -13,7 +13,25 @@ cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,sour
 python3 -B ReVenera-Core/build_swift.py --sources
 ```
 
-使用 `SourceSession` 加载可信的模拟源，按源保持独立状态。调用方在后台线程传入操作名、参数 JSON 和取消令牌。默认不提供网络、Cookie 或持久化。客户端接入真实源前，还需实现受授权的传输和账号管理。Swift [测试程序](./tests/sources.swift)展示了请求、取消及反向调用宿主的流程。
+使用 `SourceSession` 加载可信的模拟源，按源保持独立状态。调用方在后台线程传入操作名、参数 JSON 和取消令牌。默认不提供网络、Cookie 或持久化。Apple、Windows 和 Linux 客户端使用下述管理器接入网络和账号。Swift [测试程序](./tests/sources.swift)展示了请求、取消及反向调用宿主的流程。
+
+## 漫画源管理器
+
+用 `--features ffi,shelf` 构建库，Swift 绑定、iOS 设备和模拟器框架都使用 `--shelf`。测试和手动联网命令见 [F4 复查步骤](../docs/sources.md#复查命令)。不需要平台界面或网络时仍可单独使用 `sources`。`REVENERA_CORE_TARGET` 可为独立主机验证指定构建目录，Xcode 工程默认读取 `ReVenera-Core/target`。
+
+在后台线程为每个本地配置目录打开一个 [`SourceShelf`](./src/shelf.rs)，所有窗口共用。传入目录、渠道是否允许外部源和系统安全存储中的 32 字节随机密钥。传空密钥时只在内存保存会话。调用 `perform(request_json)` 得到 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`，不要记录原始请求。按源调用 `cancel(key)`，空键取消全部。取消会使结果立即失效，已经发出的同步网络请求可能等到网络时限才退出。
+
+| 请求 | 行为 |
+|---|---|
+| `state`、`catalog` | 读取渠道可见的来源和授权，或读取原版、社区、HTTPS 目录 |
+| `prepare`、`commit` | 对内置源、URL 或本地脚本生成一次性预览票据。确认后在独立 VM 中检查实际标识、版本与能力。确认前不执行脚本 |
+| `script`、`updates` | 读取待编辑脚本文本，或检查已启用的外部源版本。检查更新不会修改已安装代码 |
+| `settings`、`setting` | 读取声明的选项、开关、输入和按钮。只接受已声明的字段，验证和回调在限时 VM 内执行 |
+| `select`、`enable`、`remove`、`grant` | 设置当前来源、启停、移除、授予或撤销该源的排行权限 |
+| `login`、`cookies`、`web`、`logout` | 执行源声明的账号流程。本地退出先清理账号与 Cookie，保留用户设置 |
+| `probe`、`rank` | 主动测试连接返回一部作品，排行按已授权的源和指定周期返回首屏标题与 ID |
+
+[传输](./src/shelf/network.rs)按来源和 HTTPS 源站隔离 Cookie，不自动跳转，网络超时 10 秒，响应上限 4 MiB。Linux 优先使用系统 PEM 根证书，其余使用 WebPKI 根证书。[存储](./src/shelf/storage.rs)使用 ring 的 AES-256-GCM 和系统随机数，凭据和用户设置以密文保存，脚本、来源信息和授权状态保存在应用私有目录。版本未知或文件损坏时拒绝覆盖。详细输入输出可核对[管理器测试](./tests/shelf.rs)、[传输用例](./src/shelf/tests.rs)和 [Swift 调用](../apple/Tests/SourceShelf/main.swift)。
 
 ## 本地漫画
 

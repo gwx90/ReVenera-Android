@@ -14,10 +14,10 @@
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
 | 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通。Windows C4、C4.1 自动化验收通过，物理键鼠与双屏复查暂缓。Linux 已完成 C5、C5.1 的 x86_64 Wayland 验证 |
-| 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | F1–F3 已接入本地书库和多章节归档。[B1、B2 和 B5 基础测试](#b--按业务逐步共享)已就绪。下一步在 F4 接入真实源，按 D3 逐渠道确认支持范围 |
+| 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | F1–F3 已接入本地书库和多章节归档。[B1、B2 和 B5 基础测试](#b--按业务逐步共享)已就绪。[F4](./docs/sources.md) 已接入漫画源与账号，[D3](./docs/distribution.md) 已完成渠道初评。下一步在 F5 接入找书与详情 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**目前可以验证什么。** 在 [iPhone、iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 上用自己的书库配置首页，导入 PDF 或多章节漫画，读到指定图片后从首页续读。C2 [真机验收](./apple/README.md#设备验收)暂缓。按 Android 逐项核对的入口与限制见[跨端功能对照表](./docs/client-coverage.md)。
+**目前可以验证什么。** 在 [iPhone、iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 上用自己的书库配置首页，导入 PDF 或多章节漫画，读到指定图片后从首页续读。也可添加 xkcd 测试连接，或在支持外部源的构建中用离线样本核对登录与排行。C2 [真机验收](./apple/README.md#设备验收)暂缓。按 Android 逐项核对的入口与限制见[跨端功能对照表](./docs/client-coverage.md)。
 
 ## 已有基础
 
@@ -96,7 +96,7 @@
 
 - [ ] **插件图标。** 让模块管理、添加菜单和首页中的同一个模块使用一致的图标。检查浅色和深色主题下的辨识度。
 - [ ] **首页动画。** 优化模块加载、展开收起和拖动换序时的过渡，检查快速操作时有无跳动或闪烁，尊重系统减少动画设置。
-- [ ] **漫画源登录提示。** 已确认一次排行加载失败由漫画源未登录引起。源明确要求登录时，提示登录对应漫画源并提供重试入口。网络错误、缺少授权和没有该周期的榜单应分别提示。
+- [x] **漫画源登录提示。** [排行模块](./feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomePackageContent.kt)区分未登录、会话过期和网络故障，保留未授权和无对应周期提示。点「去登录」直达该源，返回后仅重试对应实例。[回归](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomePackageRuntimeTest.kt)覆盖失败重试、切源和多实例。
 - [x] **隐藏快捷入口后的书库访问。** [首页书库菜单](./feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeModuleList.kt)可进本地漫画、阅读历史、追更和图片收藏。下载队列从本地漫画打开。保持模块关闭时不订阅计数。[手机和宽屏测试][nav-tests]覆盖导航与重新启用，[离线用例](#复跑-a5-首版验收)覆盖冷启动后导入和阅读。
 
 ## C · 原生客户端与共用验收
@@ -155,7 +155,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 
 ### 客户端功能与验收
 
-F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置和隐私控制随对应页面交付。各流程开发前先核对[样例限制和页面入口](./docs/client-coverage.md#从样例过渡到真实页面)。勾选表示本地功能已接入，C6 的安装、设备与联网验收单独记录。
+F1–F3 使用本机真实书目，F4–F7 逐步接入在线数据。F8 里的设置和隐私控制随对应页面交付。各流程开发前先核对[样例限制和页面入口](./docs/client-coverage.md#从样例过渡到真实页面)。勾选表示该项所列功能已接入，C6 的安装、设备与联网验收单独记录。
 
 | 工作项 | 用户可以完成的操作 | 如何验证 |
 |---|---|---|
@@ -171,6 +171,10 @@ F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置�
 - [x] **F1 本地模块。** 默认保留快捷入口和继续阅读。添加每日推荐和两份阅读榜，一份选收藏列表，另一份选历史网格。阅读榜按本机打开次数排序。每份单独授权，改来源会撤销原授权。换一批、仅未读、关闭全部、取消修改及恢复默认均可离线使用。Android 的在线榜单与签名安装继续走 A2–A5。
 - [x] **F2 本地书库与历史。** 可一次选多个漫画文件，也可选一个图片文件夹按子目录导入为一本 CBZ。校验副本后才入库，同名不覆盖。显示书名可改，历史与收藏按原文件标识关联。可多选或清空历史。清除记录保留文件与收藏，删除书库副本需另行确认。外部原件保留，失去原件访问权限也能继续读取已导入的副本。
 - [x] **F3 本地漫画。** 用[共用 CBZ](./protocol/reading/chapters.cbz)核对封面与 4 页正文。切换到卷二第 10 话第 1 页，应看到绿色底和三条浅色横线。若前面插入一页，原图由第 3 页移到第 4 页。删除原图时提示位置变化，按旧页码回退至有效范围。测试覆盖 [Android](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/ComicPagesTest.kt)、[Rust](./ReVenera-Core/tests/comics.rs) 和 [Swift](./apple/Tests/LocalContent/main.swift)。
+- [x] **F4 漫画源与账号。** [客户端操作与实测](./docs/sources.md)覆盖源管理、按源授权、登录、更新和退出。Android 在首页返回原榜单，其他平台从「发现」选择来源和周期，个人书库与本地模块仍可离线使用。
+  - [x] [共享管理器](./ReVenera-Core/src/shelf.rs)支持随包源、目录、HTTPS 与文件预览，确认后才执行外部脚本。支持按源设置、检查更新和编辑脚本。替换后须重新登录和授权。
+  - [x] [离线用例](./ReVenera-Core/tests/shelf.rs)验证账号密码、Cookie、网页回传、会话过期、密钥错误和渠道隔离。[传输测试](./ReVenera-Core/src/shelf/tests.rs)核对 Komga 请求、目录下限、断网与切换时丢弃旧结果。xkcd 已单独联网验证。
+  - [ ] **C6 联网复查。** 在拟发布包中使用自有 Komga 服务和受支持的外部源，检查账号恢复、网页验证与长期使用。按渠道分别记录结果，真机暂缓。
 
 [本地读取器](./ReVenera-Core/README.md#本地漫画)支持 ZIP、CBZ、7z 和 CB7，原生客户端按各自平台呈现阅读控件。当前五端支持 JPEG、PNG，GIF、WebP、BMP 按静态图读取。加密包、AVIF、HEIC 和 HEIF 暂不支持。Android 继续用系统图片解码器。存档备份恢复与跨设备同步另按 F8 验收。
 
@@ -184,11 +188,11 @@ F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置�
 
 | 平台 | 主导航 | 本地导入与重启续读 | 真实源与离线阅读 | 可安装版本验收 |
 |---|---|---|---|---|
-| iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | 待做 | 真机暂缓 |
-| iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | 待做 | 真机暂缓 |
-| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | 待做 | 本机临时签名，未公证 |
-| Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
-| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
+| iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [管理与授权](./apple/README.md#f4-漫画源与账号)，F5–F7 待做 | 真机暂缓 |
+| iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [共享账号与分窗排行](./apple/Shared/Sources/SourceDiscovery.swift)，F5–F7 待做 | 真机暂缓 |
+| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | F4 [管理与排行](./apple/macOS/README.md#f4-漫画源与账号)，F5–F7 待做 | 本机临时签名，未公证 |
+| Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | F4 [登录与授权](./windows/README.md#漫画源与账号)，F5–F7 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
+| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5–F7 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
 
 - [ ] **C6 按平台验收可用客户端。** 分别记录 iPhone、iPad、Mac、Windows 和已启动的 Linux 端，保留构建、系统版本、操作记录、已知差异和复测结果。
   - [ ] **本地阅读。** 在无网络、无漫画源、无样例的全新安装中导入一本多章漫画，读到第二章中间一页，结束进程后从首页续读，核对书、分组、章节和画面。
@@ -200,11 +204,14 @@ F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置�
 - [ ] **D1 发布开发工具。** 提供 Schema、示例、类型定义及校验、预览、打包命令。用全新目录从模板生成周榜包，开发者无需改动宿主源码即可更换数据和视图。
 - [ ] **D2 建立签名索引与更新流程。** 从静态索引开始。验证发布者、包签名、完整性和兼容范围。新增权限须再次授权。测试撤销、坏包隔离、离线启动、安全模式和回滚到上一可用版本。
 - [ ] **D3 按分发渠道核对能力。** 在对外发布前，分别审查声明式内容、漫画源脚本与可执行扩展。对照 [Apple 审核指南 2.5.2 与 4.7][apple] 和 [Android 动态代码指引][android-code] 记录各渠道允许的能力。无法确认时保留内置模块与离线编辑路径。
+  - [x] [渠道评估](./docs/distribution.md)覆盖 Android 直装、Play、F-Droid、Apple 开发与商店渠道、Mac 直接分发、Windows 双架构与 Microsoft Store、Linux 直接安装和 Flatpak / Flathub。区分随包源、外部脚本、声明式模块和可执行扩展。
+  - [x] iPhone、iPad 的 Release 构建只提供随包源。Mac、Windows、Linux 可选择受限构建。共享核心拒绝在受限模式中使用已保存的外部源。
+  - [ ] 逐个候选包复核签名、公证、权限、许可证、内容治理、升级与回退。Google Play 受限构建、商店审核和 Flatpak 沙盒实测待做。
 
 ## B · 按业务逐步共享
 
 - [x] **B1 纯规则。** [内容规则 v1](./protocol/rules/v1/README.md)覆盖每日推荐的候选去重、屏蔽词、已读和下载过滤、搜索源与选项、语言过滤、分页和分组章节定位。固定样本与 1,000 轮随机输入直接对照 Kotlin 和 Rust。Android 默认用 Kotlin，设置 `-PreveneraRustRules=true` 可启用 Rust，加载或调用失败时自动回退。该开关独立于首页布局。网络、缓存和用户数据仍由宿主负责。
-- [x] **B2 漫画源。** [Android 宿主](./core/jsengine/SOURCE-HOST.md)和[可选的跨平台宿主](./protocol/source/v1/README.md)使用同一份 QuickJS-NG 和初始化脚本。Android、Rust、Swift 通过 38 个顺序用例，覆盖搜索、页码和游标、排行、详情、章节、登录退出、错误及取消。两个源中同为 `007` 的作品与账号状态分别隔离。仅验证模拟源和本地网络响应。F4 仍需接入真实源、账号存储、网页验证和切换源后的页面恢复。
+- [x] **B2 漫画源。** [Android 宿主](./core/jsengine/SOURCE-HOST.md)和[可选的跨平台宿主](./protocol/source/v1/README.md)使用同一份 QuickJS-NG 和初始化脚本。Android、Rust、Swift 通过 38 个顺序用例，覆盖搜索、页码和游标、排行、详情、章节、登录退出、错误及取消。两个源中同为 `007` 的作品与账号状态分别隔离。B2 用例保持离线，真实数据、授权与页面恢复见 [F4](./docs/sources.md)。
 - [ ] **B3 阅读、下载与存储。** F3 已共享本地归档校验、章节排序与位置恢复。继续接入网络重试、下载状态和缓存。各端保留手势、渲染、文件授权、后台调度和通知。验证中断续传、离线重启、撤销授权与大图内存占用。
 - [ ] **B4 持久化最后迁移。** 在验证迁移工具前由 Room 独占 Android 的 [revenera.db v3][db] 写入。区分设备设置与可同步数据。用脱敏副本演练历史、收藏、下载及同步的迁移、核对、失败恢复与回退。每个数据库同时只有一个写入和迁移负责人。
 - [ ] **B5 稳定版本。** 跨端结果与回退方案验收后，再逐项删除重复实现。
