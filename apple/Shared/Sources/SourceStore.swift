@@ -7,6 +7,7 @@ final class SourceStore: ObservableObject {
     @Published private(set) var state: SourceState?
     @Published private(set) var unavailable = false
     @Published private(set) var expired = Set<String>()
+    @Published private(set) var revisions = [String: Int]()
     private var client: SourceClient?
     private let rankings = RankingRequests()
 
@@ -33,12 +34,28 @@ final class SourceStore: ObservableObject {
         }
     }
 
+    func revision(_ key: String) -> Int { revisions[key, default: 0] }
+
+    /// Detail and aggregate-search navigation must never change the source used
+    /// by Discover. Validate the origin again after crossing the async bridge.
+    func browse<T: Decodable>(_ request: SourceRequest, revision: Int) async throws -> T {
+        guard let key = request.key, let source = state?.item(key) else { throw SourceFailure("no_source") }
+        guard source.enabled else { throw SourceFailure("disabled") }
+        try Task.checkCancellation()
+        guard self.revision(key) == revision else { throw SourceFailure("stale") }
+        let result: T = try await perform(request)
+        try Task.checkCancellation()
+        guard state?.item(key) == source && self.revision(key) == revision else { throw SourceFailure("stale") }
+        return result
+    }
+
     func perform<T: Decodable>(_ request: SourceRequest) async throws -> T {
         guard let client else { throw SourceFailure("storage") }
+        var refresh = !["image", "pages", "detail", "feed", "suggest", "browseInfo"].contains(request.op)
         defer {
             // Another window may already have changed the same source. Read
             // the latest in-memory state, even if this window has gone away.
-            if let latest: SourceState = try? client.perform(SourceRequest(op: "state")), latest != state {
+            if refresh, let latest: SourceState = try? client.perform(SourceRequest(op: "state")), latest != state {
                 state = latest
             }
         }
@@ -47,14 +64,20 @@ final class SourceStore: ObservableObject {
                 try Task.checkCancellation()
                 return try client.perform(request) as T
             }.value
+            if let key = request.key, ["enable", "grant", "setting", "login", "cookies", "web", "logout", "remove"].contains(request.op) {
+                revisions[key, default: 0] += 1
+            }
             if let key = request.key, ["login", "cookies", "web", "logout", "remove"].contains(request.op) {
                 expired.remove(key)
             } else if request.op == "commit", let installed = result as? SourceState {
+                revisions[installed.selected, default: 0] += 1
                 expired.remove(installed.selected)
             }
             return result
         } catch let issue as SourceFailure {
-            if issue.code == "login_expired", let key = request.key, !Task.isCancelled {
+            if issue.code == "login_expired", let key = request.key, !expired.contains(key) {
+                refresh = true
+                revisions[key, default: 0] += 1
                 expired.insert(key)
             }
             throw issue

@@ -1,0 +1,211 @@
+import SwiftUI
+
+struct BrowseStart: Identifiable {
+    let id = UUID()
+    // A nil chapter opens the thumbnail gallery without recording a read.
+    let chapter: Int?
+    let page: Int
+}
+
+struct BrowseDetailPage: View {
+    let identity: BrowseIdentity
+    @ObservedObject private var store = SourceStore.shared
+    @State private var detail: BrowseDetail?
+    @State private var loaded: Int?
+    @State private var issue: SourceFailure?
+    @State private var lane = UUID().uuidString
+    @State private var reading: BrowseStart?
+
+    var body: some View {
+        let revision = store.revision(identity.source)
+        Group {
+            if let source = store.state?.item(identity.source), source.enabled {
+                if store.expired.contains(identity.source) {
+                    BrowseProblem(key: identity.source, problem: SourceFailure("login_expired"), retry: retry)
+                } else if loaded == revision, let detail {
+                    BrowseDetailContent(detail: detail, source: source, revision: revision, reading: $reading)
+                } else if loaded == revision, let issue {
+                    BrowseProblem(key: identity.source, problem: issue, retry: retry)
+                } else {
+                    ProgressView("正在加载详情")
+                        .task(id: revision) { await fetch(revision) }
+                }
+            } else {
+                Text("漫画源已停用或删除。")
+            }
+        }
+        .navigationTitle("作品详情")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(item: $reading) { start in
+            if let detail { BrowseReader(detail: detail, start: start) }
+        }
+        #else
+        .sheet(item: $reading) { start in
+            if let detail {
+                BrowseReader(detail: detail, start: start)
+                    .frame(minWidth: 480, idealWidth: 920, minHeight: 420, idealHeight: 720)
+            }
+        }
+        #endif
+    }
+
+    private func retry() { loaded = nil }
+
+    private func fetch(_ revision: Int) async {
+        do {
+            let request = SourceRequest(op: "detail", key: identity.source, id: identity.comic, lane: lane)
+            let result: BrowseDetail = try await store.browse(request, revision: revision)
+            guard result.book.identity == identity else { throw SourceFailure("wrong_source") }
+            detail = result
+            issue = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            detail = nil
+            issue = error as? SourceFailure ?? SourceFailure("source_error")
+        }
+        loaded = revision
+    }
+}
+
+private struct BrowseDetailContent: View {
+    let detail: BrowseDetail
+    let source: ManagedSource
+    let revision: Int
+    @Binding var reading: BrowseStart?
+    @ObservedObject private var history = BrowseHistory.shared
+    @State private var group: String?
+    @State private var reverse = false
+    @Environment(\.dynamicTypeSize) private var type
+
+    private var book: BrowseBook { detail.book }
+    private var last: BrowseProgress? { history.value.last(in: detail) }
+
+    var body: some View {
+        List {
+            Section {
+                if type.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: Space.item) { cover; metadata }
+                } else {
+                    HStack(alignment: .top, spacing: Space.inset) { cover; metadata }
+                }
+                if !detail.description.isEmpty {
+                    Text(detail.description).textSelection(.enabled)
+                }
+                if !book.tags.isEmpty { tags }
+                if !detail.chapters.isEmpty {
+                    let index = detail.chapters.firstIndex { last?.matches(book.identity, $0) == true } ?? 0
+                    if let last {
+                        Text("上次读到 \(detail.chapters[index].label) · 第 \(last.page + 1) 页")
+                            .font(ReadingFont.metadata).foregroundStyle(.secondary)
+                    }
+                    SourcePrimary(title: last == nil ? "开始阅读" : "继续阅读", symbol: "book") { read(index) }
+                        .accessibilityIdentifier("browse.read")
+                }
+            }
+            if detail.chapters.count > 1 { chapters }
+            if !detail.thumbnails.isEmpty { thumbnails }
+            if !detail.comments.isEmpty {
+                Section("评论") {
+                    ForEach(detail.comments.indices, id: \.self) { index in
+                        Text(detail.comments[index]).textSelection(.enabled)
+                    }
+                }
+            }
+            let related = detail.related.filter { $0.key == source.key && $0.id != book.id }
+            if !related.isEmpty {
+                Section("相关推荐") {
+                    ForEach(related, id: \.identity) { item in
+                        BrowseBookRow(book: item, revision: revision)
+                    }
+                }
+            }
+        }
+    }
+
+    private var cover: some View {
+        BrowsePicture(key: source.key, reference: book.cover, revision: revision)
+            .frame(width: Metric.wideReadingCover, height: Metric.wideReadingCover / Metric.coverRatio)
+            .clipShape(RoundedRectangle(cornerRadius: Metric.coverRadius))
+            .accessibilityLabel(book.title + "封面")
+    }
+
+    private var metadata: some View {
+        VStack(alignment: .leading, spacing: Space.related) {
+            Text(book.title).font(ReadingFont.heading).accessibilityAddTraits(.isHeader).textSelection(.enabled)
+            Text(source.name).font(ReadingFont.metadata).foregroundStyle(.secondary)
+            if !detail.author.isEmpty { Text(detail.author).textSelection(.enabled) }
+            if !book.subtitle.isEmpty && book.subtitle != detail.author { Text(book.subtitle) }
+            if !detail.rating.isEmpty {
+                Label(detail.rating, systemImage: "star.fill").accessibilityLabel("评分 " + detail.rating)
+            }
+        }
+    }
+
+    private var tags: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: Space.related) {
+                ForEach(book.tags.indices, id: \.self) { index in
+                    let tag = book.tags[index]
+                    if source.search {
+                        NavigationLink {
+                            BrowseTagResults(key: source.key, tag: tag)
+                        } label: { Text(tag) }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("搜索标签 " + tag)
+                    } else {
+                        Text(tag).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var chapters: some View {
+        let current = group ?? last?.group ?? detail.groups.first ?? ""
+        let indices = detail.chapters.indices.filter { detail.chapters[$0].group == current }
+        return Section("章节") {
+            if detail.groups.count > 1 {
+                Picker("分组", selection: Binding(get: { current }, set: { group = $0 })) {
+                    ForEach(detail.groups, id: \.self) { group in
+                        Text(group.isEmpty ? "未分组" : group).tag(group)
+                    }
+                }.pickerStyle(.menu).accessibilityIdentifier("browse.group")
+            }
+            Toggle("倒序显示", isOn: $reverse)
+            ForEach(reverse ? Array(indices.reversed()) : indices, id: \.self) { index in
+                let chapter = detail.chapters[index]
+                Button { read(index) } label: {
+                    HStack(spacing: Space.item) {
+                        Text(chapter.title.isEmpty ? "第 \(index + 1) 话" : chapter.title)
+                        if last?.matches(book.identity, chapter) == true {
+                            Label("上次阅读", systemImage: "bookmark.fill").font(ReadingFont.metadata)
+                        }
+                    }
+                }.accessibilityIdentifier("browse.chapter.\(index)")
+            }
+        }
+    }
+
+    private var thumbnails: some View {
+        Section("预览") {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: Space.related) {
+                    ForEach(detail.thumbnails.indices, id: \.self) { index in
+                        Button { reading = BrowseStart(chapter: nil, page: index) } label: {
+                            BrowsePicture(key: source.key, reference: detail.thumbnails[index], revision: revision)
+                                .frame(width: Metric.wideThumbnail, height: Metric.readingCover)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("预览图 \(index + 1)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func read(_ index: Int) {
+        let page = history.value.page(book.identity, chapter: detail.chapters[index])
+        reading = BrowseStart(chapter: index, page: page)
+    }
+}

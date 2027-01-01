@@ -182,6 +182,45 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
     }
 
+    func testBrowseAndResumeAcrossVolumes() {
+        let app = launch(["-browseReview"], isolated: true)
+        func tap(_ id: String) {
+            let item = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 12), id)
+            if !item.isHittable { app.swipeUp() }
+            item.tap()
+        }
+        func checkPage(_ volume: String, _ page: Int) {
+            let image = app.images["browse.page"].firstMatch
+            let ready = NSPredicate(format: "exists == true AND label CONTAINS %@ AND label CONTAINS %@",
+                                    volume, "第 " + String(page) + " / 2 页")
+            let wait = XCTNSPredicateExpectation(predicate: ready, object: image)
+            XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 12), .completed, image.debugDescription)
+        }
+        func openBook() {
+            tab(app, "explore", "发现")
+            tap("browse.book.f5_a.007")
+            tap("browse.read")
+        }
+        openBook()
+        checkPage("上卷", 1)
+        tap("browse.next")
+        checkPage("上卷", 2)
+        tap("browse.next")
+        checkPage("下卷", 1)
+        tap("browse.next")
+        checkPage("下卷", 2)
+        capture(app, "OnlinePage")
+        tap("browse.close")
+        XCTAssertTrue(app.buttons["browse.read"].firstMatch.waitForExistence(timeout: 5))
+        capture(app, "OnlineDetail")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 10))
+        openBook()
+        checkPage("下卷", 2)
+    }
+
     func testInstallBuiltinWithoutNetwork() {
         let app = launch(isolated: true)
         tab(app, "explore", "发现")

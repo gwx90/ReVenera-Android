@@ -1,0 +1,221 @@
+import SwiftUI
+
+/// Only the displayed page advances progress. A failed or superseded image
+/// leaves the user's last successfully opened page untouched.
+struct BrowseReader: View {
+    let detail: BrowseDetail
+    @ObservedObject private var store = SourceStore.shared
+    @ObservedObject private var history = BrowseHistory.shared
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.opaqueControls) private var opaque
+    @State private var chapter: Int?
+    @State private var page: Int
+    @State private var references = [String]()
+    @State private var completed: Request?
+    @State private var problem: SourceFailure?
+    @State private var retry = 0
+    @State private var zoom: CGFloat = 1
+    @GestureState private var magnification: CGFloat = 1
+    @State private var lane = UUID().uuidString
+    @State private var jumping = false
+    @State private var jumpTarget = 0
+    @State private var openLastPage = false
+    @State private var hidden = false
+
+    private struct Request: Equatable {
+        let revision, attempt: Int
+        let chapter: Int?
+    }
+
+    init(detail: BrowseDetail, start: BrowseStart) {
+        self.detail = detail
+        _chapter = State(initialValue: start.chapter)
+        _page = State(initialValue: start.page)
+    }
+
+    private var scale: CGFloat { min(6, max(1, zoom * magnification)) }
+    private var book: BrowseBook { detail.book }
+    private var heading: String {
+        guard let chapter else { return "预览" }
+        let label = detail.chapters[chapter].label
+        return label.isEmpty ? book.title : label
+    }
+
+    var body: some View {
+        let request = Request(revision: store.revision(book.key), attempt: retry, chapter: chapter)
+        NavigationStack {
+            Group {
+                if store.state?.item(book.key)?.enabled != true {
+                    Text("漫画源已停用或删除。")
+                } else if store.expired.contains(book.key) {
+                    BrowseProblem(key: book.key, problem: SourceFailure("login_expired")) { retry += 1 }
+                } else if completed != request {
+                    ProgressView("正在加载章节").task(id: request) { await load(request) }
+                } else if let problem {
+                    BrowseProblem(key: book.key, problem: problem) { retry += 1 }
+                } else if references.indices.contains(page) {
+                    pageImage(request)
+                        .safeAreaInset(edge: .bottom) {
+                            if !hidden {
+                                controls.padding(.horizontal, Space.item).padding(.vertical, Space.related)
+                            }
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ReadingColors.page)
+            .navigationTitle(heading)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(hidden ? .hidden : .visible, for: .navigationBar)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("browse.close")
+                }
+            }
+        }
+        .onChange(of: request) { _ in hidden = false; jumping = false }
+        .sheet(isPresented: $jumping) {
+            SourceSheet(title: "章节和页码") { chooser }
+        }
+    }
+
+    private func pageImage(_ request: Request) -> some View {
+        let index = page
+        let label = "\(heading) · 第 \(index + 1) / \(references.count) 页"
+        return GeometryReader { size in
+            ScrollView([.horizontal, .vertical]) {
+                BrowsePicture(key: book.key, reference: references[index], revision: request.revision,
+                              page: true, label: label) {
+                    guard let episode = request.chapter, completed == request, page == index,
+                          store.revision(book.key) == request.revision else { return }
+                    history.value.record(BrowseProgress(book: book.identity,
+                                                        chapter: detail.chapters[episode], page: index))
+                }
+                .id(index)
+                .frame(width: size.size.width * scale, height: size.size.height * scale)
+            }
+            .simultaneousGesture(MagnificationGesture()
+                .updating($magnification) { value, state, _ in state = value }
+                .onEnded { zoom = min(6, max(1, zoom * $0)) })
+            .simultaneousGesture(DragGesture(minimumDistance: 48).onEnded { gesture in
+                guard scale == 1, abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
+                move(gesture.translation.width < 0 ? 1 : -1)
+            })
+            .onTapGesture { hidden.toggle() }
+        }
+    }
+
+    @ViewBuilder private var controls: some View {
+        let bar = HStack(spacing: Space.related) {
+            Button { move(-1) } label: { Label("上一页", systemImage: "chevron.left") }
+                .disabled(page == 0 && (chapter ?? 0) == 0)
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                .accessibilityIdentifier("browse.previous")
+            Button { jumpTarget = page; jumping = true } label: {
+                Text("\(page + 1) / \(references.count)").monospacedDigit()
+            }
+            .accessibilityLabel("第 \(page + 1) 页，共 \(references.count) 页")
+            .accessibilityHint("选择章节或页码")
+            Button { move(1) } label: { Label("下一页", systemImage: "chevron.right") }
+                .disabled(page + 1 == references.count && !canChangeChapter(1))
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                .accessibilityIdentifier("browse.next")
+            Menu {
+                if detail.chapters.count > 1 && chapter != nil {
+                    Button("上一话") { changeChapter(-1) }.disabled(!canChangeChapter(-1))
+                    Button("下一话") { changeChapter(1) }.disabled(!canChangeChapter(1))
+                }
+                Button("章节和页码") { jumpTarget = page; jumping = true }
+                Section("缩放 \(Int(zoom * 100))%") {
+                    Button("放大") { zoom = min(6, zoom + 0.5) }.disabled(zoom >= 6)
+                    Button("缩小") { zoom = max(1, zoom - 0.5) }.disabled(zoom <= 1)
+                    Button("还原大小") { zoom = 1 }
+                }
+            } label: { Label("阅读设置", systemImage: "textformat.size") }
+        }
+        .buttonStyle(.borderless).labelStyle(.iconOnly)
+        .padding(.horizontal, Space.inset).frame(minHeight: Metric.target)
+        #if compiler(>=6.2)
+        if #available(iOS 26, macOS 26, *), !opaque {
+            bar.glassEffect(.regular, in: Capsule())
+        } else { bar.readingSurface() }
+        #else
+        bar.readingSurface()
+        #endif
+    }
+
+    private var chooser: some View {
+        List {
+            if !references.isEmpty {
+                Section("页码") {
+                    Stepper("第 \(jumpTarget + 1) 页", value: $jumpTarget, in: 0...(references.count - 1))
+                    Button("前往所选页") { page = jumpTarget; zoom = 1; jumping = false }
+                }
+            }
+            if chapter != nil {
+                Section("章节") {
+                    ForEach(detail.chapters.indices, id: \.self) { index in
+                        Button(detail.chapters[index].label.isEmpty ? book.title : detail.chapters[index].label) {
+                            chapter = index
+                            page = history.value.page(book.identity, chapter: detail.chapters[index])
+                            zoom = 1
+                            jumping = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func load(_ request: Request) async {
+        do {
+            let urls: [String]
+            if let index = request.chapter {
+                guard detail.chapters.indices.contains(index) else { throw SourceFailure("stale") }
+                let episode = detail.chapters[index]
+                let query = SourceRequest(op: "pages", key: book.key, id: book.id, chapter: episode.id,
+                                          group: episode.group, lane: lane)
+                let pages: BrowsePages = try await store.browse(query, revision: request.revision)
+                urls = pages.images
+            } else {
+                urls = detail.thumbnails
+            }
+            guard !urls.isEmpty else { throw SourceFailure("source_error") }
+            guard !Task.isCancelled else { return }
+            page = openLastPage ? urls.count - 1 : min(urls.count - 1, max(0, page))
+            openLastPage = false
+            references = urls
+            problem = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            problem = error as? SourceFailure ?? SourceFailure("source_error")
+        }
+        completed = request
+        hidden = false
+    }
+
+    private func canChangeChapter(_ distance: Int) -> Bool {
+        guard let chapter else { return false }
+        return detail.chapters.indices.contains(chapter + distance)
+    }
+
+    private func changeChapter(_ distance: Int) {
+        guard let chapter, canChangeChapter(distance) else { return }
+        self.chapter = chapter + distance
+        openLastPage = distance < 0
+        page = 0
+        zoom = 1
+    }
+
+    private func move(_ distance: Int) {
+        if references.indices.contains(page + distance) {
+            page += distance
+            zoom = 1
+        } else {
+            changeChapter(distance)
+        }
+    }
+}

@@ -30,6 +30,12 @@
 		F45000000000000000000000 /* SourceProtocol.swift in Sources */ = { isa = PBXBuildFile; fileRef = F45000000000000000000001 /* SourceProtocol.swift */; };
 		F46000000000000000000000 /* SourceStore.swift in Sources */ = { isa = PBXBuildFile; fileRef = F46000000000000000000001 /* SourceStore.swift */; };
 		F47000000000000000000000 /* SourceTools.swift in Sources */ = { isa = PBXBuildFile; fileRef = F47000000000000000000001 /* SourceTools.swift */; };
+		F51000000000000000000000 /* BrowseDetail.swift in Sources */ = { isa = PBXBuildFile; fileRef = F51000000000000000000001 /* BrowseDetail.swift */; };
+		F52000000000000000000000 /* BrowseFeed.swift in Sources */ = { isa = PBXBuildFile; fileRef = F52000000000000000000001 /* BrowseFeed.swift */; };
+		F53000000000000000000000 /* BrowseModels.swift in Sources */ = { isa = PBXBuildFile; fileRef = F53000000000000000000001 /* BrowseModels.swift */; };
+		F54000000000000000000000 /* BrowseReader.swift in Sources */ = { isa = PBXBuildFile; fileRef = F54000000000000000000001 /* BrowseReader.swift */; };
+		F55000000000000000000000 /* BrowseSearch.swift in Sources */ = { isa = PBXBuildFile; fileRef = F55000000000000000000001 /* BrowseSearch.swift */; };
+		F56000000000000000000000 /* BrowseSupport.swift in Sources */ = { isa = PBXBuildFile; fileRef = F56000000000000000000001 /* BrowseSupport.swift */; };
 		A0000000000000000000001B /* HomeSession.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000007 /* HomeSession.swift */; };
 		A0000000000000000000001D /* ReVeneraCore.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; };
 		A0000000000000000000001F /* HomeSamples in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000C /* HomeSamples */; };
@@ -89,6 +95,12 @@
 		F45000000000000000000001 /* SourceProtocol.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceProtocol.swift"; path = "Sources/SourceProtocol.swift"; sourceTree = "<group>"; };
 		F46000000000000000000001 /* SourceStore.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceStore.swift"; path = "Sources/SourceStore.swift"; sourceTree = "<group>"; };
 		F47000000000000000000001 /* SourceTools.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceTools.swift"; path = "Sources/SourceTools.swift"; sourceTree = "<group>"; };
+		F51000000000000000000001 /* BrowseDetail.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseDetail.swift"; path = "Sources/BrowseDetail.swift"; sourceTree = "<group>"; };
+		F52000000000000000000001 /* BrowseFeed.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseFeed.swift"; path = "Sources/BrowseFeed.swift"; sourceTree = "<group>"; };
+		F53000000000000000000001 /* BrowseModels.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseModels.swift"; path = "Sources/BrowseModels.swift"; sourceTree = "<group>"; };
+		F54000000000000000000001 /* BrowseReader.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseReader.swift"; path = "Sources/BrowseReader.swift"; sourceTree = "<group>"; };
+		F55000000000000000000001 /* BrowseSearch.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseSearch.swift"; path = "Sources/BrowseSearch.swift"; sourceTree = "<group>"; };
+		F56000000000000000000001 /* BrowseSupport.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseSupport.swift"; path = "Sources/BrowseSupport.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
 		D10000000000000000000008 /* ReaderUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderUITests.swift"; sourceTree = "<group>"; };
@@ -153,6 +165,12 @@
 				F45000000000000000000001 /* SourceProtocol.swift */,
 				F46000000000000000000001 /* SourceStore.swift */,
 				F47000000000000000000001 /* SourceTools.swift */,
+				F51000000000000000000001 /* BrowseDetail.swift */,
+				F52000000000000000000001 /* BrowseFeed.swift */,
+				F53000000000000000000001 /* BrowseModels.swift */,
+				F54000000000000000000001 /* BrowseReader.swift */,
+				F55000000000000000000001 /* BrowseSearch.swift */,
+				F56000000000000000000001 /* BrowseSupport.swift */,
 				A00000000000000000000007 /* HomeSession.swift */,
 			);
 			path = Shared;
@@ -313,6 +331,12 @@
 				F45000000000000000000000 /* SourceProtocol.swift in Sources */,
 				F46000000000000000000000 /* SourceStore.swift in Sources */,
 				F47000000000000000000000 /* SourceTools.swift in Sources */,
+				F51000000000000000000000 /* BrowseDetail.swift in Sources */,
+				F52000000000000000000000 /* BrowseFeed.swift in Sources */,
+				F53000000000000000000000 /* BrowseModels.swift in Sources */,
+				F54000000000000000000000 /* BrowseReader.swift in Sources */,
+				F55000000000000000000000 /* BrowseSearch.swift in Sources */,
+				F56000000000000000000000 /* BrowseSupport.swift in Sources */,
 				A0000000000000000000001B /* HomeSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

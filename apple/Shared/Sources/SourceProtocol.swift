@@ -24,6 +24,17 @@ struct SourceRequest: Encodable {
     var period: String?
     var field: String?
     var input: String?
+    var kind: String?
+    var keyword: String?
+    var channel: String?
+    var options: [String]?
+    var language: String?
+    var page: Int?
+    var cursor: String?
+    var id: String?
+    var chapter: String?
+    var group: String?
+    var lane: String?
 
     func json() throws -> String { String(decoding: try JSONEncoder().encode(self), as: UTF8.self) }
 

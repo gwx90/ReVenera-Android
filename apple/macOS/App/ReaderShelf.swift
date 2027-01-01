@@ -104,7 +104,13 @@ struct ReaderShelf: View {
             }
         } else if reader.archive == nil {
             if reader.location.section == .explore, reader.current == nil, !library.isDemo, !library.visible.isEmpty {
-                ToolbarItem { SourceRankingButton() }
+                ToolbarItem { BrowseButton(destination: .discover) }
+            }
+            if reader.current == nil && !library.isDemo {
+                if reader.location.section == .categories {
+                    ToolbarItem { BrowseButton(destination: .categories) }
+                }
+                ToolbarItem { BrowseButton(destination: .search, keyword: reader.location.query) }
             }
             if reader.location.section == .history, reader.current == nil, !library.recent.isEmpty {
                 ToolbarItem { Button("管理阅读历史", systemImage: "checklist") { cleaning = true } }
@@ -185,7 +191,7 @@ struct ReaderShelf: View {
             if library.recent.isEmpty { empty("还没有阅读记录", "clock", "开始阅读后，可以从这里继续。") }
             else { books(library.recent) }
         case .explore:
-            if library.visible.isEmpty { SourceDiscovery() }
+            if library.visible.isEmpty { NavigationStack { SourceDiscovery() } }
             else { books(library.visible) }
         case .local:
             if library.visible.isEmpty { welcome }

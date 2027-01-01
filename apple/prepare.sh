@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 -B prepare_samples.py
+# Debug-only offline UI fixtures. Release excludes the entire HomeSamples folder.
+cp ../protocol/source/v1/{browse,second}.js build/HomeSamples/
 ../ReVenera-Core/build-apple.sh --shelf
 ./test-sources.sh
 

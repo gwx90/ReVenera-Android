@@ -165,3 +165,81 @@ do {
     precondition(restored.map { $0.value } == ["true", "two", "123", ""])
 }
 print("Source settings, script identity, updates, login methods, expiry, ranking, restart and store channel passed.")
+
+do {
+    let shelf = try SourceClient(directory: directory.appendingPathComponent("browse"), external: true, vaultKey: key)
+    for file in ["second.js", "browse.js"] {
+        let item: SourcePreview = try shelf.perform(SourceRequest.read(fixtures.appendingPathComponent(file)))
+        let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: item.ticket))
+    }
+    let source = "f5_a"
+    let menu: BrowseInfo = try shelf.perform(SourceRequest(op: "browseInfo", key: source))
+    precondition(menu.search && menu.details && menu.read && menu.suggest)
+    precondition(menu.filters.first?.options.map(\.id) == ["forward", "reverse"])
+    let suggested: BrowseTags = try shelf.perform(SourceRequest(op: "suggest", key: source, keyword: "冒"))
+    precondition(suggested.tags.contains("冒险"))
+
+    let search = BrowseQuery(key: source, revision: 0, kind: .search, keyword: "风", options: ["forward"])
+    var listing = BrowseListing()
+    let start = listing.begin(search, lane: "search")
+    let firstPage: BrowsePage = try shelf.perform(start.request)
+    precondition(listing.accept(firstPage, for: start))
+    precondition(listing.books.first?.title == "风眼" && listing.more)
+    let second = listing.begin(search, lane: "search")
+    let next: BrowsePage = try shelf.perform(second.request)
+    precondition(listing.accept(next, for: second))
+    precondition(listing.books.map(\.title) == ["风眼", "风向"] && !listing.more)
+    let secondSource: BrowsePage = try shelf.perform(
+        SourceRequest(op: "feed", key: other, kind: "search", keyword: "风", options: [], page: 1))
+    let book = listing.books[0]
+    let alternate = secondSource.comics[0]
+    precondition(book.id == alternate.id && alternate.identity != book.identity)
+    precondition(book.details && !alternate.details && alternate.title == "另一部")
+    let selected: SourceState = try shelf.perform(SourceRequest(op: "state"))
+    precondition(selected.selected == source)
+    try expect("source_error", SourceRequest(op: "feed", key: source, kind: "search",
+                                             keyword: "error", options: ["forward"]), on: shelf)
+
+    let discovery = BrowseQuery(key: source, revision: 0, kind: .discover, channel: menu.discover[0].id)
+    let initial = listing.begin(discovery, lane: "discover")
+    let channel: BrowsePage = try shelf.perform(initial.request)
+    precondition(listing.accept(channel, for: initial) && listing.more)
+    let append = listing.begin(discovery, lane: "discover")
+    precondition(append.request.cursor == "2:+/风")
+    let end: BrowsePage = try shelf.perform(append.request)
+    precondition(listing.accept(end, for: append) && listing.books.count == 2 && !listing.more)
+    let category = menu.categories.first { $0.title.contains("冒险") }!
+    let categoryInfo: BrowseInfo = try shelf.perform(
+        SourceRequest(op: "browseInfo", key: source, channel: category.id))
+    precondition(categoryInfo.categoryFilters.first?.options.last?.id == "reverse")
+    let reverse: BrowsePage = try shelf.perform(
+        SourceRequest(op: "feed", key: source, kind: "category", channel: category.id, options: ["reverse"]))
+    precondition(reverse.comics.first?.title == "风向")
+    let ranking = SourceRequest(op: "feed", key: source, kind: "rank", channel: "day", page: 1)
+    try expect("denied", ranking, on: shelf)
+    let _: SourceState = try shelf.perform(SourceRequest(op: "grant", key: source, value: true))
+    let feed: BrowsePage = try shelf.perform(ranking)
+    precondition(feed.comics.first?.identity == book.identity)
+
+    let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: source, id: book.id))
+    precondition(detail.author == "林舟" && detail.book.tags.contains("冒险"))
+    precondition(detail.groups == ["上卷", "下卷"] && detail.rating == "4.5")
+    precondition(detail.comments.count == 1 && detail.related.first?.title == "风向" && detail.thumbnails.count == 2)
+    var seen = Set<Data>()
+    for episode in detail.chapters {
+        let chapter: BrowsePages = try shelf.perform(
+            SourceRequest(op: "pages", key: source, id: book.id, chapter: episode.id, group: episode.group))
+        precondition(chapter.images.count == 2)
+        for reference in chapter.images {
+            precondition(!reference.hasPrefix("data:"))
+            let response: BrowseImage = try shelf.perform(SourceRequest(op: "image", key: source, url: reference))
+            let bytes = Data(base64Encoded: response.bytes)!
+            precondition(bytes.starts(with: [137, 80, 78, 71]))
+            seen.insert(bytes)
+        }
+    }
+    precondition(seen.count == 4)
+    let _: SourceState = try shelf.perform(SourceRequest(op: "enable", key: source, value: false))
+    try expect("disabled", ranking, on: shelf)
+}
+print("Browse bridge: simultaneous scopes, filters, cursor, rankings, details and four image pages passed.")

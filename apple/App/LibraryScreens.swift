@@ -58,12 +58,13 @@ struct LibraryScreens: View {
                 TitleList(books: library.visible, trail: $trail)
                     .toolbar {
                         if !library.isDemo {
-                            ToolbarItem(placement: .primaryAction) { SourceRankingButton() }
+                            ToolbarItem(placement: .primaryAction) { BrowseButton(destination: .discover) }
                         }
                     }
             }
         case .categories:
             List {
+                if !library.isDemo { BrowseButton(destination: .categories) }
                 Section("按来源浏览") {
                     let origins = Set(library.visible.map(\.origin)).union(["本地漫画"]).sorted()
                     ForEach(origins, id: \.self) { origin in
@@ -77,6 +78,13 @@ struct LibraryScreens: View {
         case .search:
             TitleList(books: library.visible, trail: $trail)
                 .searchable(text: $trail.query, prompt: "搜索漫画或来源")
+                .toolbar {
+                    if !library.isDemo {
+                        ToolbarItem(placement: .primaryAction) {
+                            BrowseButton(destination: .search, keyword: trail.query)
+                        }
+                    }
+                }
         }
     }
 

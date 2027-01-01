@@ -29,7 +29,22 @@ struct SourceClient {
         if let key = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"],
            let id = UUID(uuidString: key) {
             let url = files.temporaryDirectory.appendingPathComponent("SourcesReview-" + id.uuidString)
-            return try Self(directory: url, external: external, vaultKey: Data())
+            let client = try Self(directory: url, external: external, vaultKey: Data())
+            if ProcessInfo.processInfo.arguments.contains("-browseReview") {
+                let state: SourceState = try client.perform(SourceRequest(op: "state"))
+                if state.items.isEmpty {
+                    // Only bundled, reviewed fixtures in a disposable simulator profile.
+                    for name in ["second", "browse"] {
+                        guard let fixture = Bundle.main.url(forResource: name, withExtension: "js",
+                                                            subdirectory: "HomeSamples") else {
+                            throw SourceFailure("storage")
+                        }
+                        let preview: SourcePreview = try client.perform(SourceRequest.read(fixture))
+                        let _: SourceState = try client.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+                    }
+                }
+            }
+            return client
         }
         #endif
         let parent = try files.url(for: .applicationSupportDirectory, in: .userDomainMask,
