@@ -117,8 +117,11 @@ Apple 客户端采用 SwiftUI，支持的系统使用原生 Liquid Glass。Windo
 - [x] **C5**　[Linux 客户端](./linux/README.md)使用 GTK 4、Libadwaita 和 Rust。在 Debian 13 x86_64 的独立 Wayland 会话中验证了原生文件选择、[PDF 离线续读](./docs/images/linux-reader.png)、[沉浸阅读](./docs/images/linux-immersive.png)、缩放与[深色高对比度](./docs/images/linux-contrast.png)。已复查 [KWin Wayland 和 X11](./linux/README.md#kde-窗口管理器复查)，暂缓 Flatpak 发布。
 - [x] **C5.1**　[Linux 首页](./docs/images/linux-home.png)提供[自适应书架](./docs/images/linux-library.png)、[窄窗](./docs/images/linux-narrow.png)与[折叠侧栏](./docs/images/linux-sidebar.png)，可搜索、收藏和[管理首页模块](./docs/images/linux-settings.png)。[主导航验收](./linux/README.md#验收)覆盖键盘返回、焦点恢复、取消选取与失去权限后重试。
 - [x] **F1**　[本地首页与模块](./TODO.md#客户端功能与验收)。从书库、收藏或历史选取每日推荐和阅读榜。可以添加多份榜单，分别选择来源、切换视图或撤销授权。关闭全部模块后仍能进入书库、设置和编辑器。
-- [x] **F2**　管理书库和历史。用系统文件面板导入副本，修改显示书名、批量清除历史或移除副本，保留所选原件。
+- [x] **F2**　管理书库和历史。通过系统文件面板一次导入多本漫画，修改显示书名、批量清除历史或移除副本，保留所选原件。
 - [x] **F3**　多章节漫画可从目录跳转，支持单页、双页和连续阅读、方向切换、缩放与重试。续读优先按原图在压缩包中的路径定位，前面插入新章节也能回到同一页。PDF 继续按页码恢复。
+
+  用同一本四页漫画对照 [iPhone](./docs/images/apple-iphone-comic-resume.png)、[iPad](./docs/images/apple-ipad-comic-resume.png) 和 [Windows](./docs/images/windows-comic-resume.png) 的卷二第 10 话。在 [Linux 双页模式](./docs/images/linux-comic-spread.png)下从右向左读，绿页在右，蓝紫页在左。[Mac 首页](./docs/images/apple-mac-local-home.png)展示从个人书库续读 PDF 的入口。详见[各端实测范围和已知差异](./docs/client-coverage.md#f1f3-本地功能)。
+
 - [ ] **F4–F7**　接入漫画源和登录、搜索与详情、收藏与追更、下载与离线阅读。
 - [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
 - [ ] **C6**　各平台分别用实际安装包验收本地阅读和联网阅读，公布通过范围和已知差异。仅跑通示例的版本标为原型。

@@ -39,10 +39,19 @@
 [iPhone 和 iPad](../apple/README.md#f1f3-本地阅读)、[Mac](../apple/macOS/README.md#本地书库与阅读器)、[Windows](../windows/README.md#验收) 和 [Linux](../linux/README.md#验收) 使用平台原生界面。首页支持 128 个模块实例，包含已隐藏的实例。以下用例只需要本地书目。
 
 1. **F1** 在模块设置添加每日推荐和两份本地阅读榜，分别选择收藏列表和历史网格。为两份榜单授权后撤销其中一份，确认另一份仍能打开作品。再改来源，确认原授权不会沿用。关闭全部模块并重启，从书库进入漫画，再回设置恢复默认。
-2. **F2** 取消系统面板，再分别选择损坏文件、[测试书](../protocol/reading/chapters.cbz)和同名文件。检查只有一份有效副本。改显示书名、收藏、移走外部原件，确认仍可阅读。恢复书名时优先用 `metadata.json` 的标题，其次用文件名。多选清除部分历史，检查未选记录的进度不变，保留所有书和收藏。单独确认删除书库副本，检查原件仍在。
+2. **F2** 取消系统面板，再分别选择损坏文件、[测试书](../protocol/reading/chapters.cbz)和同名文件。检查只有一份有效副本。同时选择有效书、同名书和损坏的压缩包，核对成功项、失败项和外部原件。改显示书名、收藏、移走外部原件，确认仍可阅读。恢复书名时优先用 `metadata.json` 的标题，其次用文件名。多选清除部分历史，检查未选记录的进度不变，保留所有书和收藏。单独确认删除书库副本，检查原件仍在。
 3. **F3** 从目录打开卷二第 10 话。第一张是三条浅色横线的绿页，第二张是四条横线的蓝紫页。分别按向左、向右、向下切换分页和连续模式。横向双页检查阅读顺序与章末单页。放大后改变窗口尺寸，重开并从首页、收藏、历史逐一对照图片。前面插入一页后检查稳定页键。让副本暂时不可读再恢复权限，重试后核对进度。
 
-[共享读取器](../ReVenera-Core/README.md#本地漫画)按包内路径找回图片，支持 ZIP、CBZ、7z、CB7 和单本图片目录。PDF 继续使用各端原有阅读器。Android 支持的目录批量重建、旧版数据库导入、CBZ、EPUB、PDF 导出和部分图像编码仍有差异。真实源与登录留给 F4，本地推荐与阅读榜使用个人书库。下载、备份和跨设备同步分别按 F7 和 F8 验收。
+[共享读取器](../ReVenera-Core/README.md#本地漫画)按包内路径找回图片，支持 ZIP、CBZ、7z、CB7 和单本图片目录。PDF 继续使用各端原有阅读器。这五个客户端暂未接入 Android 的整库重建、旧版数据库导入和 CBZ、EPUB、PDF 导出。GIF 与 WebP 仅读取首帧，暂不支持 AVIF、HEIC、HEIF 和加密包。真实源与登录留给 F4，本地推荐与阅读榜使用个人书库。下载、备份和跨设备同步分别按 F7 和 F8 验收。
+
+#### 复查记录
+
+| 平台 | 已复查的流程 | 复查范围 |
+|---|---|---|
+| iPhone 和 iPad | [iPhone 测试](https://github.com/gwx90/ReVenera-Android/actions/runs/53112769215/job/164470195158)和 [iPad 测试](https://github.com/gwx90/ReVenera-Android/actions/runs/53112769215/job/164470195068)各通过 11 项。退出应用并重启，从首页打开卷二第 10 话。比较 [iPhone](./images/apple-iphone-comic-resume.png) 和 [iPad](./images/apple-ipad-comic-resume.png) 各自重启前后的正文，绿底与三条浅色横线相同，正文内差异为 0 像素 | [重启用例](../apple/Tests/UI/ReaderUITests.swift)将测试书预放进独立书库。导入另由[书库测试](../apple/Tests/ReaderLibrary/main.swift)覆盖。比较截图附件 `Reader-ThirdComicPage` 和 `Reader-ReopenedComicPage`，只比较漫画区域。状态栏和控件未计入。真机暂缓 |
+| Mac | [原生窗口](./images/apple-mac-local-home.png)检查 4 个快捷入口、续读按钮的可访问名称，点击后验证打开 PDF 第 2 页。Debug 与 Release 构建通过 | [实窗测试](../apple/macOS/App/ReaderReview.swift)另覆盖双窗口、文件面板取消和布局冲突。多卷图片、调序和缺页由共享 Swift 测试核对 |
+| Windows | [x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211495) 均通过模块视图迁移、独立授权、轮播和续读验证。比较[章首绿页](./images/windows-comic-resume.png)和[滚动后的蓝紫页](./images/windows-comic-scroll.png) | 实窗使用隔离书库，另验高对比度、安装和升级。物理键鼠及跨屏缩放暂缓 |
+| Linux | [原生文件面板、章节与书目管理](../linux/README.md#验收)通过 87 项 Wayland 窗口检查，另通过 12 项 Rust 单元测试和 13 个协议场景 | 另用 KWin Wayland 和 X11 复查显示、隐藏、唤回和退出，各通过 6 项检查。使用 GTK 文件面板，完整 Plasma 的文件门户待验 |
 
 **Android 关闭快捷入口时**，[书库菜单](../feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeModuleList.kt)仍能打开本地漫画、阅读历史、追更与图片收藏。[下载队列从本地漫画进入][shell]。使用[手机和宽屏测试][tests]检查关闭期间的导航，使用[离线模拟器](../TODO.md#复跑-a5-首版验收)验证冷启动后导入。
 

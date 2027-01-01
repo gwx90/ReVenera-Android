@@ -169,12 +169,14 @@ F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置�
 | **F8** 设置、隐私与数据 | 管理启动页、显示、阅读偏好、语言、网络、应用锁、备份与同步。按 B4 核对数据边界 | 验证全局、设备和单本设置的继承与重置。恢复后实际打开原章节和页码。失败可回退，换设备不沿用本机权限。锁定时遮蔽内容 |
 
 - [x] **F1 本地模块。** 默认保留快捷入口和继续阅读。添加每日推荐和两份阅读榜，一份选收藏列表，另一份选历史网格。阅读榜按本机打开次数排序。每份单独授权，改来源会撤销原授权。换一批、仅未读、关闭全部、取消修改及恢复默认均可离线使用。Android 的在线榜单与签名安装继续走 A2–A5。
-- [x] **F2 本地书库与历史。** 选一个图片文件夹可按子目录导入为一本 CBZ。校验副本后才入库，同名不覆盖。显示书名可改，历史与收藏按原文件标识关联。可多选或清空历史。清除记录保留文件与收藏，删除书库副本需另行确认。外部原件保留，失去原件访问权限也能继续读取已导入的副本。
+- [x] **F2 本地书库与历史。** 可一次选多个漫画文件，也可选一个图片文件夹按子目录导入为一本 CBZ。校验副本后才入库，同名不覆盖。显示书名可改，历史与收藏按原文件标识关联。可多选或清空历史。清除记录保留文件与收藏，删除书库副本需另行确认。外部原件保留，失去原件访问权限也能继续读取已导入的副本。
 - [x] **F3 本地漫画。** 用[共用 CBZ](./protocol/reading/chapters.cbz)核对封面与 4 页正文。切换到卷二第 10 话第 1 页，应看到绿色底和三条浅色横线。若前面插入一页，原图由第 3 页移到第 4 页。删除原图时提示位置变化，按旧页码回退至有效范围。测试覆盖 [Android](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/ComicPagesTest.kt)、[Rust](./ReVenera-Core/tests/comics.rs) 和 [Swift](./apple/Tests/LocalContent/main.swift)。
 
 [本地读取器](./ReVenera-Core/README.md#本地漫画)支持 ZIP、CBZ、7z 和 CB7，原生客户端按各自平台呈现阅读控件。当前五端支持 JPEG、PNG，GIF、WebP、BMP 按静态图读取。加密包、AVIF、HEIC 和 HEIF 暂不支持。Android 继续用系统图片解码器。存档备份恢复与跨设备同步另按 F8 验收。
 
 **阅读方向。** 向左、向右、向下均可分页或连续滚动。横向分页可开启双页，同一组画面不会跨章节。书库内副本暂时不可读时保留进度，恢复权限后可重试。
+
+**[漫画回归](./docs/client-coverage.md#复查记录)。** [iPhone](./docs/images/apple-iphone-comic-resume.png) 与 [iPad](./docs/images/apple-ipad-comic-resume.png) 模拟器结束进程后，从首页打开同一页，重启前后的正文像素一致。[Windows x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211495) 验证了读取失败后重试、从首页恢复[第 3 页](./docs/images/windows-comic-resume.png)、连续滚动至[第 4 页](./docs/images/windows-comic-scroll.png)和两份独立轮播。[Linux](./linux/README.md#验收) 实窗检查包括混合多选导入、章节重排、[双页顺序](./docs/images/linux-comic-spread.png)和权限恢复。
 
 **PDF 回归。** [iPhone](./docs/images/apple-iphone-pdf-resume.png) 和 [iPad](./docs/images/apple-ipad-pdf-resume.png) 模拟器重开第二页时，前后截图逐像素一致。Mac 和 Windows 重新创建书库对象后核对页码与收藏。Windows ARM64 另验证安装包升级后从第二页续读。
 
