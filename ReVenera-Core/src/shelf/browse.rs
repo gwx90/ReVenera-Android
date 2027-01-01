@@ -230,7 +230,10 @@ impl Browser<'_> {
             } else {
                 page < scalar(&result["maxPage"]).parse().unwrap_or(1)
             };
-        Ok(json!({"comics":comics,"more":more,"cursor":next}))
+        Ok(
+            json!({"comics":comics,"more":more,"cursor":next,"cursorPaged":by_cursor,
+            "oldestFirst":result["oldestFirst"],"maxPage":scalar(&result["maxPage"]).parse::<u64>().unwrap_or(1)}),
+        )
     }
 
     fn detail(&mut self, req: &Value) -> Result<Value> {

@@ -1,6 +1,7 @@
 //! B3/F6/F7. One store per source profile. The profile holds only the
 //! information the user saved, never a script, HTTP header or image URL.
 //! No network request runs while the file or source registry lock is held.
+mod exchange;
 mod files;
 mod transfers;
 
@@ -19,6 +20,12 @@ pub(super) fn handles(op: &str) -> bool {
     matches!(
         op,
         "library"
+            | "importFolder"
+            | "exportFolder"
+            | "syncFolder"
+            | "insert"
+            | "transfer"
+            | "markRead"
             | "folder"
             | "removeFolder"
             | "favorite"
@@ -120,6 +127,19 @@ struct Favorite {
     revision: u64,
 }
 impl Favorite {
+    fn new(book: Book, folder: &str, revision: u64, follow: bool) -> Self {
+        Self {
+            cover: None,
+            folder: folder.into(),
+            following: follow && book.key != "@local" && book.details,
+            book,
+            updated: false,
+            latest: String::new(),
+            known: vec![],
+            stamp: String::new(),
+            revision,
+        }
+    }
     fn observe(&mut self, chapters: &[Chapter], stamp: &str, baseline: bool) {
         let known: Vec<_> = chapters
             .iter()
@@ -163,9 +183,16 @@ struct Library {
     revision: u64,
     folders: Vec<String>,
     order: String,
+    #[serde(default = "append")]
+    insert: String,
+    #[serde(default)]
+    links: HashMap<String, exchange::Link>,
     favorites: Vec<Favorite>,
     pictures: Vec<Picture>,
     downloads: Vec<Job>,
+}
+fn append() -> String {
+    "last".into()
 }
 impl Default for Library {
     fn default() -> Self {
@@ -174,6 +201,8 @@ impl Default for Library {
             revision: 0,
             folders: vec![DEFAULT.into()],
             order: "keep".into(),
+            insert: append(),
+            links: HashMap::new(),
             favorites: vec![],
             pictures: vec![],
             downloads: vec![],
@@ -189,7 +218,7 @@ impl Library {
         }).collect();
         let pictures:Vec<_>=self.pictures.iter().map(|p|json!({"book":p.book.view(),"chapter":p.chapter,"page":p.page,"cover":p.blob.reference()})).collect();
         let downloads: Vec<_> = self.downloads.iter().map(Job::view).collect();
-        json!({"revision":self.revision,"folders":self.folders,"order":self.order,"favorites":favorites,"pictures":pictures,"downloads":downloads,"cacheBytes":cache})
+        json!({"revision":self.revision,"folders":self.folders,"order":self.order,"insert":self.insert,"favorites":favorites,"pictures":pictures,"downloads":downloads,"cacheBytes":cache})
     }
     fn folder(&mut self, req: &Value) -> Result<()> {
         let name = text(req, "folder").trim();
@@ -219,6 +248,11 @@ impl Library {
                 .iter()
                 .position(|n| n == name)
                 .ok_or("missing_folder")?;
+            if let Some(link) = self.links.remove(name) {
+                if !remove {
+                    self.links.insert(target.into(), link);
+                }
+            }
             if remove {
                 self.folders.remove(i);
             } else {
@@ -272,24 +306,18 @@ impl Library {
             entry.book = book;
             entry
         } else {
-            let mut new = Favorite {
-                cover: None,
-                folder: folder.into(),
-                following: book.key != "@local" && book.details,
-                book,
-                updated: false,
-                latest: String::new(),
-                known: vec![],
-                stamp: String::new(),
-                revision: 0,
-            };
+            let mut new = Favorite::new(book, folder, self.revision + 1, true);
             if req["chapters"].is_array() {
                 new.observe(&chapters(&req["chapters"])?, text(req, "updateTime"), true);
             }
             new
         };
         f.revision = self.revision + 1;
-        self.favorites.push(f);
+        if self.insert == "first" {
+            self.favorites.insert(0, f)
+        } else {
+            self.favorites.push(f)
+        }
         Ok(())
     }
     fn change(&mut self, req: &Value) -> Result<()> {
@@ -299,6 +327,23 @@ impl Library {
         match text(req, "op") {
             "folder" | "removeFolder" => self.folder(req)?,
             "favorite" => self.favorite(req)?,
+            "transfer" => self.transfer(req)?,
+            "insert" => match text(req, "value") {
+                s @ ("first" | "last") => self.insert = s.into(),
+                _ => return Err("invalid_arguments"),
+            },
+            "markRead" => {
+                if (key.is_empty() || id.is_empty()) && !req["folder"].is_string() {
+                    return Err("invalid_arguments");
+                }
+                for f in self.favorites.iter_mut().filter(|f| {
+                    (key.is_empty() || f.book.matches(key, id))
+                        && (folder.is_empty() || f.folder == folder)
+                }) {
+                    f.updated = false;
+                    f.revision = self.revision + 1;
+                }
+            }
             "unfavorite" => self.favorites.retain(|f| !matches(f)),
             "order" => match text(req, "order") {
                 v @ ("first" | "last" | "keep") => self.order = v.into(),
@@ -380,8 +425,9 @@ impl SourceShelf {
         self.browse(inner, ix, req, true)
     }
 
-    fn check_updates(&self) -> Result<usize> {
-        let entries = self.personal.lock()?.library().favorites.clone();
+    fn check_updates(&self, folder: &str) -> Result<usize> {
+        let mut entries = self.personal.lock()?.library().favorites.clone();
+        entries.retain(|f| folder.is_empty() || f.folder == folder);
         let mut seen = HashSet::new();
         let mut failures = 0;
         for f in &entries {
@@ -430,7 +476,8 @@ impl SourceShelf {
             "offlineDetail" | "offlinePages" | "image" => return self.personal.offline(req),
             "library" => {}
             "clearCache" => self.inner.lock().map_err(|_| "storage")?.media.clear(),
-            "checkUpdates" => failures = self.check_updates()?,
+            "checkUpdates" => failures = self.check_updates(text(req, "folder"))?,
+            "importFolder" | "exportFolder" | "syncFolder" => return self.exchange_folder(req),
             "picture" => self.save_picture(req)?,
             "step" => self.step(id)?,
             _ => {

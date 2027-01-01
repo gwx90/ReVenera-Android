@@ -185,12 +185,18 @@ impl SourceShelf {
 
     /// All errors are stable codes. Never propagate credentials, URLs or script diagnostics.
     pub fn perform(&self, request_json: String) -> String {
-        let result = if request_json.len() > 2 * MAX_SCRIPT {
+        // A 16 MiB folder can expand when escaped inside the transport envelope.
+        let result = if request_json.len() > 40 << 20 {
             Err("limit")
         } else {
             serde_json::from_str(&request_json)
                 .map_err(|_| "invalid_arguments")
-                .and_then(|req| self.execute(&req))
+                .and_then(|req| {
+                    if request_json.len() > 2 * MAX_SCRIPT && text(&req, "op") != "importFolder" {
+                        return Err("limit");
+                    }
+                    self.execute(&req)
+                })
         };
         match result {
             Ok(value) => json!({"ok":true, "data":value}),

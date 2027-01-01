@@ -131,7 +131,7 @@
             const numeric = typeof f.loadComics === 'function';
             const data = await call(numeric ? "loadComics" : "loadNext",
                 numeric ? page : (cursor || null), multi ? folder : null);
-            return {comics:data.comics, maxPage:data.maxPage, next:data.next, cursorPaged:!numeric};
+            return {comics:data.comics, maxPage:data.maxPage, next:data.next, cursorPaged:!numeric, oldestFirst:f.isOldToNewSort === true};
         }
         let result;
         if (operation === "remoteCreate" && multi && name) result = await call("addFolder", name);
