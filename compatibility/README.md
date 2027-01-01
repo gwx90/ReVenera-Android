@@ -1,0 +1,43 @@
+# B5 兼容性回归
+
+[matrix.json](./matrix.json) 记录本仓库当前的构建目标、协议版本和回归样本。版本变化时，先核对构建文件和协议声明，再更新矩阵与对应测试。
+
+| 范围 | 检查内容 |
+| --- | --- |
+| 共享核心 | Cargo 声明与四份锁文件、Gradle 版本目录、UniFFI 版本、Rust 与 Kotlin 的布局输入版本。布局输入和首页实例布局分别版本化。 |
+| 协议与工具 | 首页清单、宿主 API、实例布局、RVP 和 C1 样本，B1 规则与 B2 漫画源的样本版本，QuickJS-NG 源码版本。独立模块 SDK 尚未发布，版本留空。工具清单指向 [v1 开发脚本](../protocol/home/v1/)。 |
+| 客户端 | Android 的 FOSS、FCM 和目标 ABI，iOS、iPadOS 和 macOS 的构建号、部署目标及本地测试签名方式，Windows 安装包默认版本和目标架构，Linux 的 GTK、Libadwaita 需求和 Debian 预览包版本。 |
+
+`sourceAppVersion` 单独记录漫画源脚本看到的兼容版本，同时核对 Android 的 `DEFAULT_APP_VERSION` 和 Rust 宿主注入的 `globalThis.appVersion`。它与客户端安装包版本独立。
+
+`signedModules` 表示能否在应用内从文件安装签名声明式模块。目前仅 Android 启用。各平台的构建配置不能代替商店渠道审查、发布签名或实际安装验收。
+
+## 本地复跑
+
+在仓库根目录运行。Python 3.11 及以上可使用首页协议的现有依赖。
+
+```sh
+python3 -m pip install -r protocol/home/v1/requirements.txt
+python3 -B -m unittest discover -s compatibility -v
+```
+
+[矩阵测试](./test_matrix.py)读取两份周榜签名包中的清单，用协议校验器核对正常展示、缺少可选网格时回退、缺少必需能力时拒绝，以及未来宿主 API 的处理。C1 离线重放期间禁止 Python 发起 DNS 查询或套接字连接，并逐项比对固定结果。B1、B2 的实际引擎对照由各自的测试运行。
+
+Android 脚本需要 Bash、完整 Git 历史和[安卓构建环境](../README.md#从源码构建)。CI 检出设置 `fetch-depth: 0`。缺少历史基线时脚本会报错退出。Gradle 依赖已缓存时可追加 `--offline`。
+
+```sh
+compatibility/android.sh --max-workers=2
+```
+
+[脚本](./android.sh)从矩阵指定的 A3 提交读取 Android 的包校验、清单、布局和存储实现，临时改包名后与当前实现一起编译进 JVM 测试。两份实现都使用当前 Gradle 依赖。测试用临时 DataStore 文件，切换实现前关闭并重新打开文件。模块编译输出与日常单元测试隔离，报告保存在 `core/datastore/build/reports/compatibility/`。
+
+[跨版本用例](./HomeCompatibilityTest.kt)使用仓库已有的周榜签名样例，其中新旧指包版本号的高低。
+
+| 操作 | 必须观察到的结果 |
+| --- | --- |
+| 当前实现直接安装 1.2.0，A3 直接安装 1.3.0 | 两端都能验签、安装并重新打开，各自保留用户选择的授权范围。 |
+| A3 安装 1.2.0，当前实现接管后升级到 1.3.0 | 原有授权可读取，升级后旧授权清空，新实例只获得本次批准的权限。 |
+| 当前实现写入分实例配置，再由 A3 尝试读取和覆盖 | **A3 无法解析这份新配置**。读写报错后文件内容保持不变，切回当前实现可以恢复并拒绝安装低版本包。 |
+| 未来清单或宿主 API | 两版解析器均拒绝。 |
+
+同时运行 Android 现有的包存储和布局迁移测试，检查安装失败、权限隔离、写入中断和旧布局迁移。以上回归覆盖存储和协议层。完整 APK 覆盖安装、设备断网与降级体验、其他平台的安装迁移和跨端发布兼容性仍需单独验收。

@@ -1,0 +1,182 @@
+"""B5 repository checks. No device, network, user data or publisher private key is needed."""
+
+import json
+import re
+import socket
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+HOME = ROOT / "protocol/home/v1"
+sys.path.insert(0, str(HOME))
+import acceptance
+from validate import ContractError, read_json, validate
+
+MATRIX = read_json(ROOT / "compatibility/matrix.json")
+CLIENTS = MATRIX["clients"]
+PROTOCOLS = MATRIX["protocols"]
+
+
+def toml(name):
+    return tomllib.loads((ROOT / name).read_text(encoding="utf-8"))
+
+
+VERSIONS = toml("gradle/libs.versions.toml")["versions"]
+
+
+class Compatibility(unittest.TestCase):
+    def check_values(self, path, pattern, expected):
+        # All configurations must match, not just the first Debug entry in an Xcode project.
+        matches = re.findall(pattern, (ROOT / path).read_text(encoding="utf-8"), re.MULTILINE)
+        self.assertEqual({str(expected)}, set(matches), f"{path}: {pattern}")
+
+    def test_core_and_bindings(self):
+        core = MATRIX["core"]
+        version = core["version"]
+        crate = toml("ReVenera-Core/Cargo.toml")
+        self.assertEqual(version, crate["package"]["version"])
+        self.assertEqual(version, VERSIONS["reveneraCore"])
+        self.assertEqual("=" + core["uniffi"], crate["dependencies"]["uniffi"]["version"])
+        self.check_values("ReVenera-Core/src/lib.rs", r"^const LAYOUT_VERSION: i32 = (\d+);", core["layoutInput"])
+        self.check_values("core/model/src/main/kotlin/com/github/gwx90/revenera/core/model/HomeLayoutConfig.kt",
+                          r"const val SCHEMA_VERSION = (\d+)", core["layoutInput"])
+        for directory in ("ReVenera-Core", "linux", "windows/native", "tools/home-layout"):
+            with self.subTest(directory=directory):
+                locked = toml(f"{directory}/Cargo.lock")["package"]
+                self.assertEqual([version], [p["version"] for p in locked if p["name"] == "revenera-core"])
+                if directory == "ReVenera-Core":
+                    self.assertEqual([core["uniffi"]], [p["version"] for p in locked if p["name"] == "uniffi"])
+                else:
+                    dep = toml(f"{directory}/Cargo.toml")["dependencies"]["revenera-core"]
+                    self.assertEqual(ROOT / "ReVenera-Core", (ROOT / directory / dep["path"]).resolve())
+                    if directory == "tools/home-layout":
+                        self.assertEqual("=" + version, dep["version"])
+
+    def test_native_versions_and_deployment_targets(self):
+        self.assertEqual({"android", "iOS", "iPadOS", "macOS", "windows", "linux"}, CLIENTS.keys())
+        android = CLIENTS["android"]
+        app = "app/build.gradle.kts"
+        self.check_values(app, r'versionName\s*=\s*"([^"]+)"', android["version"])
+        self.check_values(app, r"versionCode\s*=\s*(\d+)", android["build"])
+        self.assertEqual(str(android["minApi"]), VERSIONS["minSdk"])
+        gradle = (ROOT / app).read_text(encoding="utf-8")
+        for field, pattern in (("editions", r"for \(edition in listOf\(([^)]+)\)"),
+                               ("abis", r"\binclude\(([^)]+)\)")):
+            values = re.search(pattern, gradle)
+            self.assertIsNotNone(values, f"{field} not defined in {app}")
+            self.assertEqual(android[field], re.findall(r'"([^"]+)"', values[1]))
+        ios = "apple/ReVenera.xcodeproj/project.pbxproj"
+        self.check_values(ios, r'TARGETED_DEVICE_FAMILY = "([\d,]+)"', "1,2")
+        self.assertEqual(CLIENTS["iOS"], CLIENTS["iPadOS"])
+        self.assertEqual(CLIENTS["iOS"]["releaseTestSigning"], "unsigned")
+        self.check_values("apple/test-ios.sh", r'CODE_SIGNING_ALLOWED=(\w+)', "NO")
+        self.assertEqual(CLIENTS["macOS"]["releaseTestSigning"], "ad-hoc")
+        self.check_values("apple/macOS/ReVeneraMac.xcconfig", r"^CODE_SIGN_IDENTITY = (.+)", "-")
+        for platform, path, target in (("iOS", ios, "IPHONEOS"),
+                                       ("macOS", "apple/macOS/ReVeneraMac.xcconfig", "MACOSX")):
+            self.check_values(path, r'MARKETING_VERSION = "?([\d.]+)', CLIENTS[platform]["version"])
+            self.check_values(path, r"CURRENT_PROJECT_VERSION = (\d+)", CLIENTS[platform]["build"])
+            self.check_values(path, target + r"_DEPLOYMENT_TARGET = ([\d.]+)", CLIENTS[platform]["minOS"])
+        windows = CLIENTS["windows"]
+        self.check_values("windows/installer.iss", r'#define AppVersion "([\d.]+)"', windows["version"])
+        self.check_values("windows/installer.iss", r"^MinVersion=([\d.]+)", windows["minOS"])
+        project = "windows/App/ReVenera.csproj"
+        self.check_values(project, r"<TargetPlatformMinVersion>([\d.]+)<", windows["minOS"] + ".0")
+        self.check_values(project, r"<Platforms>([^<]+)<", ";".join(windows["platforms"]))
+        self.check_values(project, r"<WindowsPackageType>(\w+)<", windows["packageType"])
+        linux = toml("linux/Cargo.toml")
+        version = linux["package"]["version"]
+        self.assertEqual(CLIENTS["linux"]["version"], version)
+        deb = CLIENTS["linux"]["debVersion"]
+        self.assertTrue(deb.startswith(version))
+        self.check_values("linux/package.sh", r"^Version: \$version(.*)", deb[len(version):])
+        self.check_values("linux/package.sh", r"^Architecture: (\w+)", CLIENTS["linux"]["debArchitecture"])
+        for name, field in (("gtk", "gtk"), ("adw", "adwaita")):
+            feature = "v" + CLIENTS["linux"][field].replace(".", "_")
+            self.assertIn(feature, linux["dependencies"][name]["features"])
+        self.check_values("linux/package.sh", r"libadwaita-1-0 \(>= ([\d.]+)\)", CLIENTS["linux"]["adwaita"])
+        self.check_values("linux/package.sh", r"libgtk-4-1 \(>= ([\d.]+)\)", CLIENTS["linux"]["gtk"])
+
+    def test_module_distribution_scope(self):
+        self.assertEqual(MATRIX["matrixVersion"], 1)
+        for platform, client in CLIENTS.items():
+            self.assertIs(client["signedModules"], platform == "android")
+        sdk = MATRIX["moduleSdk"]
+        self.assertEqual(sdk["status"], "unreleased")
+        self.assertIsNone(sdk["version"])
+        self.assertEqual(set(sdk["tools"]), {"validate.py", "sign.py", "acceptance.py"})
+        for tool in sdk["tools"]:
+            self.assertTrue((HOME / tool).is_file())
+
+    def test_contract_versions(self):
+        home = PROTOCOLS["home"]
+        manifest = read_json(HOME / "manifest.schema.json")["properties"]
+        layout = read_json(HOME / "layout.schema.json")["properties"]
+        self.assertEqual(manifest["manifestVersion"]["const"], home["manifest"])
+        self.assertEqual(manifest["hostApiVersion"]["const"], home["hostApi"])
+        self.assertEqual(layout["layoutVersion"]["const"], home["layout"])
+        self.assertEqual(acceptance.VERSION, home["suite"])
+        android = "core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomePackage.kt"
+        for field, key in (("manifestVersion", "manifest"), ("hostApiVersion", "hostApi")):
+            self.check_values(android, rf'tree\["{field}"\] == JsonPrimitive\((\d+)\)', home[key])
+        self.check_values("core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/RvpArchive.kt",
+                          r"ReVenera RVP v(\d+)", home["rvp"])
+        self.check_values(HOME / "sign.py", r"ReVenera RVP v(\d+)", home["rvp"])
+        engine = ROOT / "core/jsengine/src/main/cpp/third_party/quickjs-ng"
+        self.check_values("ReVenera-Core/build.rs", r'let qjs = "([^"]+)";', "../" + engine.relative_to(ROOT).as_posix())
+        self.check_values(engine.parents[1] / "CMakeLists.txt", r'set\(QJS "[^"]+\}/([^"]+)"\)', "third_party/quickjs-ng")
+        self.check_values(engine / "QUICKJS-NG-VERSION.txt", r"^Version: v([\d.]+)", MATRIX["quickJsNg"])
+        for name, number in zip(("MAJOR", "MINOR", "PATCH"), MATRIX["quickJsNg"].split("."), strict=True):
+            self.check_values(engine / "quickjs.h", rf"^#define QJS_VERSION_{name} (\d+)", number)
+        parser = "core/jsengine/src/main/kotlin/com/github/gwx90/revenera/core/jsengine/ComicSourceParser.kt"
+        self.check_values(parser, r'const val DEFAULT_APP_VERSION\s*=\s*"([^"]+)"', MATRIX["sourceAppVersion"])
+        self.check_values("ReVenera-Core/src/sources/native.rs",
+                          r"globalThis\.appVersion\s*=\s*'([^']+)'", MATRIX["sourceAppVersion"])
+        for suite, rust_test, module in (("rules", "rules", "model"), ("source", "sources", "jsengine")):
+            with self.subTest(suite=suite):
+                version = PROTOCOLS[suite]
+                self.check_values(f"ReVenera-Core/tests/{rust_test}.rs",
+                                  rf'protocol/{suite}/v(\d+)/cases\.json', version)
+                self.check_values(f"core/{module}/build.gradle.kts", rf'protocol/{suite}/v(\d+)', version)
+                cases = read_json(ROOT / f"protocol/{suite}/v{version}/cases.json")
+                self.assertIs(type(cases["version"]), int)
+                self.assertEqual(cases["version"], version)
+
+    def test_weekly_archives_on_full_and_reduced_host(self):
+        # Capability negotiation only. Android's real package verifier checks the signatures.
+        upgrade = MATRIX["androidUpgrade"]
+        self.assertRegex(upgrade["baseline"], r"^[0-9a-f]{40}$")
+        old, new = upgrade["versions"]
+        self.assertLess(tuple(map(int, old.split("."))), tuple(map(int, new.split("."))))
+        layout = read_json(HOME / "examples/layout.json")
+        limited = {"data.source-ranking", "view.ranked-list"}
+        for version in (old, new):
+            with self.subTest(version=version):
+                with ZipFile(HOME / f"signed/weekly-ranking-{version}.rvp") as package:
+                    manifest = json.loads(package.read("manifest.json"))
+                self.assertEqual(manifest["pluginId"], upgrade["pluginId"])
+                self.assertEqual(manifest["pluginVersion"], version)
+                current = validate([manifest], layout)
+                self.assertEqual(current["local.weekly_b"], ("data.source-ranking", "view.comic-grid"))
+                reduced = validate([manifest], layout, supported=limited)
+                self.assertEqual(reduced["local.weekly_b"], ("data.source-ranking", None))
+                self.assertEqual(reduced["local.weekly_a"], current["local.weekly_a"])
+                with self.assertRaises(ContractError):
+                    validate([manifest], layout, supported={"view.ranked-list"})
+                with self.assertRaises(ContractError):
+                    validate([dict(manifest, hostApiVersion=manifest["hostApiVersion"] + 1)], layout)
+
+    def test_offline_reference_host(self):
+        # No remote catalog or data source may be required to replay the pinned packages.
+        with patch.object(socket.socket, "connect", side_effect=AssertionError("outbound connection")), \
+                patch.object(socket, "getaddrinfo", side_effect=AssertionError("DNS lookup")):
+            cases = acceptance.verify()["cases"]
+        self.assertTrue({"future-layout", "future-manifest", "unknown-view", "denied", "same-id"} <= cases.keys())
+
+
+if __name__ == "__main__":
+    unittest.main()

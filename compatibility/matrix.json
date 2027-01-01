@@ -1,0 +1,34 @@
+{
+  "matrixVersion": 1,
+  "core": {"version": "0.1.0", "uniffi": "0.29.5", "layoutInput": 1},
+  "protocols": {
+    "home": {"manifest": 1, "hostApi": 1, "layout": 2, "rvp": 1, "suite": 1},
+    "rules": 1,
+    "source": 1
+  },
+  "quickJsNg": "0.18.0",
+  "sourceAppVersion": "1.6.5",
+  "moduleSdk": {"version": null, "status": "unreleased", "tools": ["validate.py", "sign.py", "acceptance.py"]},
+  "clients": {
+    "android": {
+      "version": "0.2.0", "build": 2, "minApi": 33, "signedModules": true,
+      "editions": ["foss", "fcm"], "abis": ["arm64-v8a", "x86_64"]
+    },
+    "iOS": {"version": "0.1.0", "build": 1, "minOS": "16.0", "signedModules": false, "releaseTestSigning": "unsigned"},
+    "iPadOS": {"version": "0.1.0", "build": 1, "minOS": "16.0", "signedModules": false, "releaseTestSigning": "unsigned"},
+    "macOS": {"version": "0.1.0", "build": 1, "minOS": "14.0", "signedModules": false, "releaseTestSigning": "ad-hoc"},
+    "windows": {
+      "version": "0.1.0", "minOS": "10.0.19041", "signedModules": false,
+      "platforms": ["x64", "ARM64"], "packageType": "None"
+    },
+    "linux": {
+      "version": "0.1.0", "gtk": "4.12", "adwaita": "1.5", "signedModules": false,
+      "debVersion": "0.1.0~preview2", "debArchitecture": "amd64"
+    }
+  },
+  "androidUpgrade": {
+    "baseline": "da85d2c44f42dae112ad4356f513ca3e7538f10a",
+    "pluginId": "community.weekly",
+    "versions": ["1.2.0", "1.3.0"]
+  }
+}
