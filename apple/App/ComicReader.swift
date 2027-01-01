@@ -57,6 +57,17 @@ private struct ComicPages: View {
     @State private var centered: Int?
     @GestureState private var magnification: CGFloat = 1
     private var scale: CGFloat { min(3, max(1, zoom * magnification)) }
+    @AppStorage("comic.paired") private var paired = false
+    private var showsPair: Bool { paired && !flow.strip && !flow.vertical }
+    private var visiblePages: [Int] {
+        showsPair ? catalog.spread(at: page, mirrored: flow.mirrored) : [page]
+    }
+
+    private func targetPage(forward: Bool) -> Int {
+        if !showsPair { return page + (forward ? 1 : -1) }
+        return forward ? page + visiblePages.count : catalog.previousSpread(before: page, chapters: chapters)
+    }
+
     @AppStorage("comic.readingFlow") private var flow = ReadingFlow.forward
     @Environment(\.opaqueControls) private var opaque
 
@@ -95,8 +106,13 @@ private struct ComicPages: View {
 
     private func single(in size: CGSize, scroll: ScrollViewProxy) -> some View {
         ScrollView([.horizontal, .vertical]) {
-            image(page)
-                .frame(width: size.width * scale, height: size.height * scale)
+            HStack(spacing: 0) {
+                ForEach(visiblePages, id: \.self) { index in
+                    image(index)
+                        .frame(width: size.width * scale / CGFloat(visiblePages.count), height: size.height * scale)
+                }
+            }
+            .environment(\.layoutDirection, .leftToRight)
         }
         .id(page)
         .coordinateSpace(name: "comicStrip")
@@ -104,7 +120,7 @@ private struct ComicPages: View {
         .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
             guard scale == 1 else { return }
             let delta = flow.swipe(x: value.translation.width, y: value.translation.height)
-            if delta != 0 { seek(page + delta, scroll) }
+            if delta != 0 { seek(targetPage(forward: delta > 0), scroll) }
         })
         .onPreferenceChange(PageCenters.self) { centers in
             if centers[page]?.loaded == true { remember(page) }
@@ -194,6 +210,9 @@ private struct ComicPages: View {
                 Picker("阅读方向", selection: $flow) {
                     ForEach(ReadingFlow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                if !flow.strip && !flow.vertical {
+                    Toggle("双页显示", isOn: $paired)
+                }
                 Section("缩放 \(Int(zoom * 100))%") {
                     Button("放大") { zoom = min(3, zoom + 0.25) }.disabled(zoom == 3)
                     Button("缩小") { zoom = max(1, zoom - 0.25) }.disabled(zoom == 1)
@@ -218,7 +237,7 @@ private struct ComicPages: View {
         let forward = left == flow.mirrored
         let icon = flow.vertical ? (left ? "chevron.up" : "chevron.down") : (left ? "chevron.left" : "chevron.right")
         let key: KeyEquivalent = flow.vertical ? (left ? .upArrow : .downArrow) : (left ? .leftArrow : .rightArrow)
-        let target = page + (forward ? 1 : -1)
+        let target = targetPage(forward: forward)
         return Button { seek(target, scroll) } label: {
             Label(forward ? "下一页" : "上一页", systemImage: icon)
                 .frame(minWidth: Metric.target, minHeight: Metric.target)

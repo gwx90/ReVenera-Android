@@ -73,6 +73,16 @@ let shiftedPage = try ComicFile.bytes(inserted, key: shifted.pages[shifted.resum
 precondition(shiftedPage == page)
 print("Reader position: same image bytes after inserting a chapter before the saved page")
 
+precondition(catalog.spread(at: 0, mirrored: false) == [0, 1])
+precondition(catalog.spread(at: 2, mirrored: true) == [3, 2])
+precondition(catalog.spread(at: 1, mirrored: false) == [1])
+precondition(catalog.previousSpread(before: 2, chapters: catalog.chapters) == 0)
+precondition(shifted.spread(at: 0, mirrored: true) == [0])
+precondition(shifted.previousSpread(before: 1, chapters: shifted.chapters) == 0)
+precondition(shifted.previousSpread(before: 3, chapters: shifted.chapters) == 1)
+precondition(shifted.previousSpread(before: 0, chapters: shifted.chapters) == -1)
+print("Facing pages: reading order, odd chapters, explicit jumps and backward navigation passed")
+
 let manager = FileManager.default
 let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? manager.removeItem(at: directory) }
