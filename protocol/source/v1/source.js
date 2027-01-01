@@ -56,6 +56,14 @@ class ProtocolShelf extends ComicSource {
                 return { title: '风眼', chapters: { '上卷': { '01': '启程' }, '下卷': { 'e/2': '归途' } } }
             }
             if (id === '卷/二') return { title: '风向' }
+            if (id === 'extras') {
+                return {
+                    title: '附录',
+                    onProbe() { return true },
+                    bytes: new Uint8Array([1]),
+                    extras: [() => 1, new Uint8Array([2])]
+                }
+            }
             throw new Error('Source failure')
         },
         loadEp(id, chapter) {
@@ -70,6 +78,7 @@ class ProtocolShelf extends ComicSource {
     account = {
         async login(reader, answer) {
             await Promise.resolve()
+            if (reader === 'fixture' && answer === 'object') return { accepted: true }
             return reader === 'fixture' && answer === 'accept'
         },
         logout() {}

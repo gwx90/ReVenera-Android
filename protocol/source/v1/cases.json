@@ -35,6 +35,10 @@
     {"name":"logout","operation":"account.logout","args":[],"result":null},
     {"name":"logged-out","operation":"isLogged","args":[],"result":false},
     {"name":"rank-after-logout","operation":"categoryComics.ranking.loadWithNext","args":["day",null],"error":"login_required"},
+    {"name":"data-only-details","operation":"comic.loadInfo","args":["extras"],"result":{"title":"附录","extras":[null,null]}},
+    {"name":"object-login","operation":"account.login","args":["fixture","object"],"result":true},
+    {"name":"object-status","operation":"isLogged","args":[],"result":true},
+    {"name":"object-logout","operation":"account.logout","args":[],"result":null},
     {"name":"read-after-cancel","operation":"search.load","args":["风",[],1],"result":{"comics":[{"id":"007","title":"风眼"}],"maxPage":2}}
   ]
 }
