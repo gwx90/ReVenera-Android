@@ -1,0 +1,71 @@
+name: Android library acceptance
+
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PREVIOUS: b2a8baa382742b718c0965949da825dee166db7b
+      SERIAL: emulator-5556
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Prepare SDK and hardware acceleration
+        run: |
+          set -euo pipefail
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1' \
+            'emulator' 'system-images;android-33;default;x86_64'
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+      - name: Build the prior application and today's instrumentation with the same debug key
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
+          (cd "$RUNNER_TEMP/previous" && ./gradlew --max-workers=1 :app:assembleFossDebug)
+          cp "$RUNNER_TEMP/previous/app/build/outputs/apk/foss/debug/app-foss-x86_64-debug.apk" "$RUNNER_TEMP/prior.apk"
+          git worktree remove "$RUNNER_TEMP/previous"
+          ./gradlew --max-workers=1 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+      - name: Start a fresh, offline Android 13 device
+        run: |
+          set -euo pipefail
+          echo no | avdmanager create avd --name library --package 'system-images;android-33;default;x86_64' --device pixel_6
+          emulator -avd library -port 5556 -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -accel on \
+            >"$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
+          trap 'tail -30 "$RUNNER_TEMP/emulator.log"' ERR
+          timeout 200 adb -s "$SERIAL" wait-for-device
+          for i in {1..120}; do
+            if [[ $(adb -s "$SERIAL" shell getprop sys.boot_completed) == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ $(adb -s "$SERIAL" shell getprop sys.boot_completed) == 1 ]]
+          adb -s "$SERIAL" shell cmd connectivity airplane-mode enable
+          adb -s "$SERIAL" shell svc wifi disable
+          adb -s "$SERIAL" shell svc data disable
+          adb -s "$SERIAL" shell wm dismiss-keyguard
+          sleep 5
+      - name: Verify certificate, installed bytes and UID across signed upgrades
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: compatibility/android-releases.sh "$SERIAL"
+      - name: Read, restore, restart, roll back and reopen in a separate debug app
+        if: ${{ !cancelled() && steps.released.outcome != 'skipped' }}
+        run: compatibility/library-emulator.sh "$SERIAL" "$RUNNER_TEMP/prior.apk"
+      - name: Show application diagnostics and stop the disposable emulator
+        if: always()
+        run: |
+          adb -s "$SERIAL" logcat -d -s HomeAcceptance:I AndroidRuntime:E | tail -80 || true
+          adb -s "$SERIAL" emu kill || true
