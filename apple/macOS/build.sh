@@ -11,7 +11,7 @@ esac
 export MACOSX_DEPLOYMENT_TARGET=14.0
 python3 -B ../../ReVenera-Core/build_swift.py --shelf
 ../test-sources.sh
-python3 -B ../prepare_samples.py
+python3 -B ../prepare_samples.py --browse
 python3 -B - <<'PY'
 import json
 from pathlib import Path
@@ -55,7 +55,7 @@ if [[ "$configuration" == Release ]]; then
     test ! -e "$app/Contents/Resources/HomeSamples"
     test ! -e "$app/Contents/MacOS/ReVenera.debug.dylib"
 else
-    for sample in ../build/HomeSamples/*.json; do
+    for sample in ../build/HomeSamples/*.{json,js}; do
         cmp "$sample" "$app/Contents/Resources/HomeSamples/${sample##*/}"
     done
 fi

@@ -18,30 +18,35 @@ struct SourceClient {
     }
 
     #if canImport(Security)
-    static func open() throws -> Self {
+    static func open(reviewDirectory: URL? = nil) throws -> Self {
         #if REVENERA_STORE || (os(iOS) && !DEBUG)
         let external = false
         #else
         let external = true
         #endif
         let files = FileManager.default
-        #if DEBUG && targetEnvironment(simulator)
-        if let key = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"],
-           let id = UUID(uuidString: key) {
-            let url = files.temporaryDirectory.appendingPathComponent("SourcesReview-" + id.uuidString)
-            let client = try Self(directory: url, external: external, vaultKey: Data())
-            if ProcessInfo.processInfo.arguments.contains("-browseReview") {
-                let state: SourceState = try client.perform(SourceRequest(op: "state"))
-                if state.items.isEmpty {
-                    // Only bundled, reviewed fixtures in a disposable simulator profile.
-                    for name in ["second", "browse"] {
-                        guard let fixture = Bundle.main.url(forResource: name, withExtension: "js",
-                                                            subdirectory: "HomeSamples") else {
-                            throw SourceFailure("storage")
-                        }
-                        let preview: SourcePreview = try client.perform(SourceRequest.read(fixture))
-                        let _: SourceState = try client.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+        #if DEBUG
+        #if targetEnvironment(simulator)
+        let profile = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"]
+            .flatMap { UUID(uuidString: $0) }
+            .map { files.temporaryDirectory.appendingPathComponent("SourcesReview-" + $0.uuidString) }
+        let loadSamples = ProcessInfo.processInfo.arguments.contains("-browseReview")
+        #else
+        let profile = reviewDirectory
+        let loadSamples = profile != nil
+        #endif
+        if let profile {
+            let client = try Self(directory: profile, external: external, vaultKey: Data())
+            let state: SourceState = try client.perform(SourceRequest(op: "state"))
+            if loadSamples && state.items.isEmpty {
+                // Only bundled, reviewed fixtures in a disposable profile.
+                for name in ["second", "browse"] {
+                    guard let fixture = Bundle.main.url(forResource: name, withExtension: "js",
+                                                        subdirectory: "HomeSamples") else {
+                        throw SourceFailure("storage")
                     }
+                    let preview: SourcePreview = try client.perform(SourceRequest.read(fixture))
+                    let _: SourceState = try client.perform(SourceRequest(op: "commit", ticket: preview.ticket))
                 }
             }
             return client

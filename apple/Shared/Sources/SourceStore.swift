@@ -17,7 +17,12 @@ final class SourceStore: ObservableObject {
         unavailable = false
         Task {
             do {
-                let client = try await Task.detached { try SourceClient.open() }.value
+                #if DEBUG && os(macOS)
+                let profile = ReaderReview.enabled ? ReaderReview.directory.appendingPathComponent("Sources") : nil
+                #else
+                let profile: URL? = nil
+                #endif
+                let client = try await Task.detached { try SourceClient.open(reviewDirectory: profile) }.value
                 let loaded: SourceState = try client.perform(SourceRequest(op: "state"))
                 self.client = client
                 state = loaded

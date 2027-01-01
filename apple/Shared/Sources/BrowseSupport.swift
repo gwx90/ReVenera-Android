@@ -14,7 +14,9 @@ final class BrowseHistory: ObservableObject {
 
     private init() {
         var storage = UserDefaults.standard
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG && os(macOS)
+        if ReaderReview.enabled { storage = ReaderReview.defaults }
+        #elseif DEBUG && targetEnvironment(simulator)
         if let raw = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"], let id = UUID(uuidString: raw),
            let temporary = UserDefaults(suiteName: "OnlineReview-" + id.uuidString) {
             storage = temporary

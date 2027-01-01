@@ -1,7 +1,8 @@
-"""Build the offline app resources from the repository's pinned C1 fixtures only."""
+"""Prepare the pinned C1 suite and optional debug-only source fixtures."""
 
 from hashlib import sha256
 from io import BytesIO
+import argparse
 import json
 from pathlib import Path
 from zipfile import ZipFile
@@ -36,12 +37,23 @@ def inputs(folder):
     return result
 
 
-if __name__ == "__main__":
+def prepare(output, browse=False):
     resources = inputs(SAMPLES)
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    extra = {p.name for p in OUTPUT.iterdir()} - resources.keys()
+    output.mkdir(parents=True, exist_ok=True)
+    # Re-running verify or a build after preparing an Apple app must not
+    # reject the same known files. Unknown resources remain a hard error.
+    for name in ("browse.js", "second.js"):
+        if browse or (output / name).exists():
+            resources[name] = (ROOT.parent / "protocol/source/v1" / name).read_bytes()
+    extra = {p.name for p in output.iterdir()} - resources.keys()
     if extra:
-        raise SystemExit(f"Unexpected files in {OUTPUT}: {sorted(extra)}")
+        raise SystemExit(f"Unexpected files in {output}: {sorted(extra)}")
     for name, data in resources.items():
-        (OUTPUT / name).write_bytes(data)
-    print(f"Prepared {len(resources)} home inputs in {OUTPUT}")
+        (output / name).write_bytes(data)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--browse", action="store_true", help="include the Apple debug source fixtures")
+    prepare(OUTPUT, parser.parse_args().browse)
+    print(f"Prepared offline samples in {OUTPUT}")

@@ -10,7 +10,8 @@ TARGET = APP.parents[5] / "MacReview"
 VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Empty", "Denied", "Editor", "Conflict"}
 
 
-READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryStars", "LibraryNarrow"}
+READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryStars", "LibraryNarrow",
+          "OnlineDiscover", "OnlineDetail"}
 
 
 def check(flag, expected):

@@ -77,7 +77,7 @@ enum ReaderReview {
     }
 
     // Read only the accessibility tree exposed by this process's own content view.
-    private static func inspect(_ window: NSWindow) async throws {
+    private static func inspect(_ window: NSWindow, expecting element: String? = nil) async throws {
         // Virtual SwiftUI elements can be short-lived. Retain them throughout
         // a traversal so unrelated nodes cannot reuse the same object identity.
         var seen = [ObjectIdentifier: NSObject]()
@@ -113,6 +113,13 @@ enum ReaderReview {
             labels.removeAll()
             if let content = window.contentView { visit(content) }
             visit(window)
+            if let element {
+                if identifiers.contains(element) {
+                    MacReview.emit("STEP AX found " + element)
+                    return
+                }
+                continue
+            }
             let count = identifiers.filter { $0.hasPrefix("shortcut.") }.count
             let resume = labels.contains { $0.contains("继续阅读") && $0.contains("远行") && $0.contains("第 2 页") }
             MacReview.emit("STEP AX nodes \(seen.count), shortcuts \(count), named resume \(resume)")
@@ -133,7 +140,7 @@ enum ReaderReview {
                 MacReview.emit("STEP AX identifiers \(identifiers.sorted())")
             }
         }
-        throw Failure(step: "Accessible shortcuts and second-page resume label")
+        throw Failure(step: element ?? "Accessible shortcuts and second-page resume label")
     }
 
     private static func cancel(_ type: UTType, in target: MacReader, other: MacReader) async throws {
@@ -150,6 +157,31 @@ enum ReaderReview {
         panel = nil
     }
 
+    private static func checkBrowse(_ window: NSWindow, _ reader: MacReader) async throws {
+        reader.select(.explore)
+        try await inspect(window, expecting: "browse.book.f5_a.007")
+        try await MacReview.capture("OnlineDiscover", window)
+        let store = SourceStore.shared
+        let query = SourceRequest(op: "feed", key: "f5_a", kind: "search", keyword: "风")
+        let page: BrowsePage = try await store.browse(query, revision: store.revision("f5_a"))
+        guard let book = page.comics.first, book.id == "007", book.title == "风眼", book.details else {
+            throw Failure(step: "Discover and search must agree on the first book")
+        }
+        // Present the same detail component with the real source identity.
+        let host = NSHostingController(rootView: SourceSheet(title: "作品详情") {
+            BrowseDetailPage(identity: book.identity)
+        })
+        let sheet = NSWindow(contentViewController: host)
+        sheet.setContentSize(NSSize(width: 620, height: 690))
+        window.beginSheet(sheet, completionHandler: nil)
+        defer {
+            window.endSheet(sheet)
+            reader.select(.home)
+        }
+        try await inspect(sheet, expecting: "browse.read")
+        try await MacReview.capture("OnlineDetail", sheet)
+    }
+
     private static func check(_ window: NSWindow, _ reader: MacReader, _ open: () -> Void) async throws {
         window.setContentSize(NSSize(width: 1080, height: 816))
         NSApp.activate()
@@ -157,6 +189,8 @@ enum ReaderReview {
         let library = reader.library
         try require(library.visible.isEmpty, "No samples on first launch")
         try await MacReview.capture("LibraryEmpty", window)
+        try await checkBrowse(window, reader)
+        try await MacReview.settle()
         let a = try await add("远行", ["42", "90"], library: library)
         let b = try await add("风眼", ["57", "31"], library: library)
         reader.read(a)
