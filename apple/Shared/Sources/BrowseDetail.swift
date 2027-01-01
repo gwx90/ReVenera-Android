@@ -79,9 +79,9 @@ private struct BrowseDetailContent: View {
     @Environment(\.dynamicTypeSize) private var type
 
     private var book: BrowseBook { detail.book }
-    private var last: BrowseProgress? { history.value.last(in: detail) }
 
     var body: some View {
+        let last = history.value.last(in: detail)
         List {
             Section {
                 if type.isAccessibilitySize {
@@ -94,7 +94,7 @@ private struct BrowseDetailContent: View {
                 }
                 if !book.tags.isEmpty { tags }
                 if !detail.chapters.isEmpty {
-                    let index = detail.chapters.firstIndex { last?.matches(book.identity, $0) == true } ?? 0
+                    let index = last?.index ?? 0
                     if let last {
                         Text("上次读到 \(detail.chapters[index].label) · 第 \(last.page + 1) 页")
                             .font(ReadingFont.metadata).foregroundStyle(.secondary)
@@ -103,7 +103,7 @@ private struct BrowseDetailContent: View {
                         .accessibilityIdentifier("browse.read")
                 }
             }
-            if detail.chapters.count > 1 { chapters }
+            if detail.chapters.count > 1 { chapters(last: last?.index) }
             if !detail.thumbnails.isEmpty { thumbnails }
             if !detail.comments.isEmpty {
                 Section("评论") {
@@ -161,8 +161,8 @@ private struct BrowseDetailContent: View {
         }
     }
 
-    private var chapters: some View {
-        let current = group ?? last?.group ?? detail.groups.first ?? ""
+    private func chapters(last: Int?) -> some View {
+        let current = group ?? last.map { detail.chapters[$0].group } ?? detail.groups.first ?? ""
         let indices = detail.chapters.indices.filter { detail.chapters[$0].group == current }
         return Section("章节") {
             if detail.groups.count > 1 {
@@ -178,7 +178,7 @@ private struct BrowseDetailContent: View {
                 Button { read(index) } label: {
                     HStack(spacing: Space.item) {
                         Text(chapter.title.isEmpty ? "第 \(index + 1) 话" : chapter.title)
-                        if last?.matches(book.identity, chapter) == true {
+                        if last == index {
                             Label("上次阅读", systemImage: "bookmark.fill").font(ReadingFont.metadata)
                         }
                     }

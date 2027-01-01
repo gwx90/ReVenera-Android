@@ -8,7 +8,7 @@ final class BrowseHistory: ObservableObject {
     private let name = "reader.online.v1"
     @Published var value: BrowsePreferences {
         didSet {
-            if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: name) }
+            if let data = value.encoded { defaults.set(data, forKey: name) }
         }
     }
 
@@ -21,9 +21,10 @@ final class BrowseHistory: ObservableObject {
         }
         #endif
         defaults = storage
-        value = storage.data(forKey: "reader.online.v1").flatMap {
-            try? JSONDecoder().decode(BrowsePreferences.self, from: $0)
-        } ?? BrowsePreferences()
+        let saved = storage.data(forKey: "reader.online.v1")
+        value = BrowsePreferences(saved: saved, digest: BrowsePreferences.fingerprint)
+        // Replace any URL-based IDs from earlier previews as soon as they are read.
+        if saved != nil, let data = value.encoded { storage.set(data, forKey: name) }
     }
 }
 

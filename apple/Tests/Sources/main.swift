@@ -144,20 +144,67 @@ precondition(reset.request.page == 1 && reset.request.cursor == "" && listing.bo
 precondition(!listing.accept(BrowsePage(comics: [alternative], more: false, cursor: ""), for: reset))
 let one = BrowseChapter(id: "01", title: "启程", group: "上卷")
 let two = BrowseChapter(id: "01", title: "归途", group: "下卷")
-var preferences = BrowsePreferences()
-preferences.record(BrowseProgress(book: cloud.identity, chapter: one, page: 3))
-preferences.record(BrowseProgress(book: cloud.identity, chapter: two, page: 7))
+#if canImport(CryptoKit)
+let fingerprint = BrowsePreferences.fingerprint
+#else
+// Linux Swift ships without CryptoKit. Assign opaque IDs to distinct inputs
+// so the same host tests exercise the model without an extra dependency.
+var testIDs = [Data: Data]()
+func fingerprint(_ input: Data) -> Data {
+    if let id = testIDs[input] { return id }
+    let id = Data(String(testIDs.count).utf8)
+    testIDs[input] = id
+    return id
+}
+#endif
+var preferences = BrowsePreferences(digest: fingerprint)
+precondition(preferences.active(in: [cloud.key, alternative.key], defaultKey: alternative.key) == [alternative.key])
+preferences.record(cloud.identity, chapter: one, page: 3)
+preferences.record(cloud.identity, chapter: two, page: 7)
 preferences.choose([cloud.key, alternative.key])
 preferences.remember(" 风 ")
 preferences.remember("风")
 preferences.remember("https://example.invalid/private")
-let saved = try JSONEncoder().encode(preferences)
-precondition(!String(decoding: saved, as: UTF8.self).contains("opaque"))
-var restored = try JSONDecoder().decode(BrowsePreferences.self, from: saved)
+let urlBook = BrowseIdentity(source: "cloud", comic: "https://example.invalid?id=token1")
+let urlChapter = BrowseChapter(id: "https://example.invalid/chapter?id=token2", title: "", group: "token3")
+preferences.record(urlBook, chapter: urlChapter, page: 6)
+let previous = Data("""
+{"searches":["风"],"targets":["source_2"],"progress":[
+{"book":{"source":"cloud","comic":"https://example.invalid?id=token1"},
+"chapter":"https://example.invalid/chapter?id=token2","group":"token3","page":9}]}
+""".utf8)
+let migrated = BrowsePreferences(saved: previous, digest: fingerprint)
+precondition(migrated.page(urlBook, chapter: urlChapter) == 9)
+precondition(migrated.active(in: [cloud.key], defaultKey: cloud.key).isEmpty)
+precondition(!String(decoding: migrated.encoded!, as: UTF8.self).contains("token"))
+let saved = preferences.encoded!
+let text = String(decoding: saved, as: UTF8.self)
+precondition(!text.contains("opaque") && !text.contains("token") && !text.contains("example.invalid"))
+var restored = BrowsePreferences(saved: saved, digest: fingerprint)
 precondition(restored.searches == ["风"])
-precondition(restored.active(in: [cloud.key], defaultKey: "") == [cloud.key])
+precondition(restored.active(in: [cloud.key, "new"], defaultKey: "new") == [cloud.key])
+precondition(restored.active(in: ["new"], defaultKey: "new").isEmpty)
+precondition(restored.active(in: ["new"], defaultKey: "").isEmpty)
+restored.choose([])
+let deselected = BrowsePreferences(saved: restored.encoded, digest: fingerprint)
+precondition(deselected.active(in: [cloud.key], defaultKey: cloud.key).isEmpty)
 precondition(restored.page(cloud.identity, chapter: one) == 3 && restored.page(cloud.identity, chapter: two) == 7)
 precondition(restored.page(alternative.identity, chapter: two) == 0)
+precondition(restored.page(urlBook, chapter: urlChapter) == 6)
+let detail = BrowseDetail(book: cloud, author: "", description: "", rating: "", chapters: [one, two],
+                          related: [], thumbnails: [], comments: [])
+restored.record(cloud.identity, chapter: urlChapter, page: 10)
+precondition(restored.last(in: detail)?.index == 1 && restored.last(in: detail)?.page == 7)
+restored.record(cloud.identity, chapter: one, page: 8)
+precondition(restored.last(in: detail)?.index == 0 && restored.page(cloud.identity, chapter: one) == 8)
 restored.forget(nil)
 precondition(restored.searches.isEmpty)
-print("Browse filters, stale results, cursor retries, history and grouped progress passed.")
+for number in 0...2048 {
+    let item = BrowseChapter(id: String(number), title: "", group: "")
+    restored.record(cloud.identity, chapter: item, page: 1)
+    restored.record(cloud.identity, chapter: item, page: 2)
+}
+let bounded = BrowsePreferences(saved: restored.encoded, digest: fingerprint)
+precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "0", title: "", group: "")) == 0)
+precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "1", title: "", group: "")) == 2)
+print("Browse filters, stale results, cursor retries, explicit search scope and bounded opaque progress passed.")

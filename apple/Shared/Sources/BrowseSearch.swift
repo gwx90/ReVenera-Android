@@ -33,7 +33,10 @@ struct BrowseSearch: View {
                 Button("管理漫画源") { managing = true }
             } else {
                 Section {
-                    scope
+                    scope.onAppear {
+                        if selection == nil { selection = active.map(\.key) }
+                        if active.isEmpty { searchingAll = true }
+                    }
                     if active.contains(where: { $0.builtin == "xkcd" }) {
                         Text("搜索 xkcd 可输入期号，例如 614。关键词仅匹配最新一期的标题与简介。")
                             .font(ReadingFont.metadata).foregroundStyle(.secondary)

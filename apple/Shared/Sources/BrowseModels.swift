@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 struct BrowseChoice: Decodable, Identifiable, Equatable {
     let id, title: String
@@ -128,63 +131,112 @@ struct BrowseDetail: Decodable {
 struct BrowsePages: Decodable { let images: [String] }
 struct BrowseImage: Decodable { let bytes: String }
 
-/// Only stable IDs and a zero-based page survive restart. Opaque image
-/// references and network responses stay in the originating session.
-struct BrowseProgress: Codable, Equatable {
-    let book: BrowseIdentity
-    let chapter, group: String
-    let page: Int
-
-    init(book: BrowseIdentity, chapter: BrowseChapter, page: Int) {
-        self.book = book
-        self.chapter = chapter.id
-        group = chapter.group
-        self.page = max(0, page)
+struct BrowsePreferences {
+    private struct Position: Codable, Equatable {
+        let book, chapter: Data
+        let page: Int
     }
 
-    func matches(_ identity: BrowseIdentity, _ item: BrowseChapter) -> Bool {
-        book == identity && item.id == chapter && item.group == group
+    private struct LegacyPosition: Codable {
+        let book: BrowseIdentity
+        let chapter, group: String
+        let page: Int
     }
-}
 
-struct BrowsePreferences: Codable {
-    private(set) var searches = [String]()
-    private(set) var targets = [String]()
-    private(set) var progress = [BrowseProgress]()
+    private struct Archive<Entry: Codable>: Codable {
+        var searches = [String]()
+        var targets: [String]?
+        var progress = [Entry]()
+    }
+
+    private static let limit = 2048
+    private let digest: (Data) -> Data
+    private var storage = Archive<Position>()
+
+    #if canImport(CryptoKit)
+    static func fingerprint(_ input: Data) -> Data { Data(SHA256.hash(data: input)) }
+    #endif
+
+    init(saved: Data? = nil, digest: @escaping (Data) -> Data) {
+        self.digest = digest
+        guard let saved else { return }
+        let decoder = JSONDecoder()
+        if let archive = try? decoder.decode(Archive<Position>.self, from: saved) {
+            storage = archive
+            storage.progress = archive.progress.prefix(Self.limit).filter { (0..<Int.max).contains($0.page) }
+        } else if let legacy = try? decoder.decode(Archive<LegacyPosition>.self, from: saved) {
+            storage.searches = legacy.searches
+            storage.targets = legacy.targets
+            for mark in legacy.progress.prefix(Self.limit).reversed() {
+                record(mark.book, chapter: BrowseChapter(id: mark.chapter, title: "", group: mark.group), page: mark.page)
+            }
+        } else {
+            // An unreadable selection cannot authorize a different search target.
+            storage.targets = []
+        }
+    }
+
+    var encoded: Data? { try? JSONEncoder().encode(storage) }
+    var searches: [String] { storage.searches }
 
     mutating func remember(_ text: String) {
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty, term.count <= 256, !term.contains("://") else { return }
-        searches.removeAll { $0 == term }
-        searches.insert(term, at: 0)
-        searches = Array(searches.prefix(50))
+        storage.searches.removeAll { $0 == term }
+        storage.searches.insert(term, at: 0)
+        storage.searches = Array(storage.searches.prefix(50))
     }
 
     mutating func forget(_ text: String?) {
-        if let text { searches.removeAll { $0 == text } } else { searches.removeAll() }
+        if let text { storage.searches.removeAll { $0 == text } } else { storage.searches.removeAll() }
     }
 
-    mutating func choose(_ keys: [String]) { targets = keys }
+    mutating func choose(_ keys: [String]) { storage.targets = keys }
 
     func active(in keys: [String], defaultKey: String) -> [String] {
-        let valid = keys.filter { targets.contains($0) }
-        if !valid.isEmpty { return valid }
+        if let targets = storage.targets { return keys.filter { targets.contains($0) } }
         if keys.contains(defaultKey) { return [defaultKey] }
         return Array(keys.prefix(1))
     }
 
-    mutating func record(_ point: BrowseProgress) {
-        progress.removeAll { $0.book == point.book && $0.group == point.group && $0.chapter == point.chapter }
-        progress.insert(point, at: 0)
+    // Source IDs can be URLs. Hash length-prefixed pairs so neither the
+    // signed URLs nor ambiguous joins of group and chapter reach disk.
+    private func key(_ first: String, _ second: String) -> Data {
+        var data = Data("\(first.utf8.count):".utf8)
+        data.append(contentsOf: first.utf8)
+        data.append(contentsOf: second.utf8)
+        return digest(data)
     }
 
-    func last(in detail: BrowseDetail) -> BrowseProgress? {
-        progress.first { entry in
-            entry.book == detail.book.identity && detail.chapters.contains { entry.matches(detail.book.identity, $0) }
+    mutating func record(_ identity: BrowseIdentity, chapter: BrowseChapter, page: Int) {
+        let point = Position(book: key(identity.source, identity.comic), chapter: key(chapter.group, chapter.id),
+                             page: min(Int.max - 1, max(0, page)))
+        guard storage.progress.first != point else { return }
+        storage.progress.removeAll { $0.book == point.book && $0.chapter == point.chapter }
+        storage.progress.insert(point, at: 0)
+        if storage.progress.count > Self.limit { storage.progress.removeLast() }
+    }
+
+    func last(in detail: BrowseDetail) -> (index: Int, page: Int)? {
+        let book = key(detail.book.key, detail.book.id)
+        let saved = storage.progress.filter { $0.book == book }
+        guard let latest = saved.first else { return nil }
+        var indices = [Data: Int]()
+        for (index, chapter) in detail.chapters.enumerated() {
+            let id = key(chapter.group, chapter.id)
+            if id == latest.chapter { return (index, latest.page) }
+            indices[id] = index
         }
+        // A source can remove a chapter between visits.
+        for point in saved.dropFirst() {
+            if let index = indices[point.chapter] { return (index, point.page) }
+        }
+        return nil
     }
 
     func page(_ identity: BrowseIdentity, chapter: BrowseChapter) -> Int {
-        progress.first { $0.matches(identity, chapter) }?.page ?? 0
+        let book = key(identity.source, identity.comic)
+        let id = key(chapter.group, chapter.id)
+        return storage.progress.first { $0.book == book && $0.chapter == id }?.page ?? 0
     }
 }

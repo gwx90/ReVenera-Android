@@ -91,8 +91,7 @@ struct BrowseReader: View {
                               page: true, label: label) {
                     guard let episode = request.chapter, completed == request, page == index,
                           store.revision(book.key) == request.revision else { return }
-                    history.value.record(BrowseProgress(book: book.identity,
-                                                        chapter: detail.chapters[episode], page: index))
+                    history.value.record(book.identity, chapter: detail.chapters[episode], page: index)
                 }
                 .id(index)
                 .frame(width: size.size.width * scale, height: size.size.height * scale)
