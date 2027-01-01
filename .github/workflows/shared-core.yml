@@ -1,0 +1,108 @@
+name: Shared core compatibility
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/images/**']
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/images/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  contracts:
+    name: Versions and offline compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install -r protocol/home/v1/requirements.txt
+      - run: python3 -B -m unittest discover -s compatibility -v
+
+  rust:
+    name: Rust and QuickJS-NG on ${{ matrix.host }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: ReVenera-Core
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the minimum Rust version
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --component clippy,rustfmt
+          rustup override set 1.89.0
+      - run: cargo test --locked --features ffi,sources
+      - if: runner.os == 'Linux'
+        run: |
+          cargo test --locked --no-default-features --features ffi
+          cargo fmt --check
+          cargo clippy --locked --all-features --all-targets -- -D warnings
+
+  swift:
+    name: Swift consumer and iOS slices
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+      - name: Run source fixtures on macOS and link device and simulator frameworks
+        run: python3 -B ReVenera-Core/build_swift.py --sources --apple
+
+  android:
+    name: Android hosts, bindings and A3 migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Prepare Android and native targets
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Compare A3 and current package stores
+        run: compatibility/android.sh --max-workers=2
+      - name: Exercise Kotlin rules, real QuickJS JNI and their callers
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
+        run: |
+          ./gradlew --max-workers=2 \
+            :core:model:testDebugUnitTest --tests '*ContentRulesTest*' \
+            :core:jsengine:testDebugUnitTest \
+            :feature:details:testDebugUnitTest \
+            :feature:search:testDebugUnitTest \
+            :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
+            :feature:home:testDebugUnitTest --tests '*HomeViewModelTest*daily*' \
+            --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*'
+      - name: Compare Kotlin with the Rust binding and compile both ABIs
+        run: |
+          ./gradlew --max-workers=2 -PreveneraRustRules=true \
+            :core:rustbridge:testDebugUnitTest \
+            :core:model:testDebugUnitTest --tests '*ContentRulesTest*'
