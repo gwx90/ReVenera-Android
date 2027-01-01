@@ -188,6 +188,10 @@ final class ReaderUITests: XCTestCase {
             let item = app.descendants(matching: .any).matching(identifier: id).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 12), id)
             if !item.isHittable { app.swipeUp() }
+            if id == "browse.next" {
+                XCTAssertGreaterThanOrEqual(item.frame.width, 44, "Next page target is too narrow")
+                XCTAssertGreaterThanOrEqual(item.frame.height, 44, "Next page target is too short")
+            }
             item.tap()
         }
         func checkPage(_ volume: String, _ page: Int) {
@@ -219,6 +223,7 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 10))
         openBook()
         checkPage("下卷", 2)
+        capture(app, "OnlineReopened")
     }
 
     func testInstallBuiltinWithoutNetwork() {

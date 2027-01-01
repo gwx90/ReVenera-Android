@@ -54,12 +54,16 @@ struct BrowseReader: View {
                 } else if let problem {
                     BrowseProblem(key: book.key, problem: problem) { retry += 1 }
                 } else if references.indices.contains(page) {
-                    pageImage(request)
-                        .safeAreaInset(edge: .bottom) {
-                            if !hidden {
-                                controls.padding(.horizontal, Space.item).padding(.vertical, Space.related)
-                            }
+                    // The scroll view can extend underneath a safe-area inset.
+                    // Give the content gesture and the controls separate hit regions.
+                    VStack(spacing: 0) {
+                        pageImage(request)
+                            .clipped()
+                            .contentShape(Rectangle())
+                        if !hidden {
+                            controls.padding(.horizontal, Space.item).padding(.vertical, Space.related)
                         }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,6 +100,7 @@ struct BrowseReader: View {
                 .id(index)
                 .frame(width: size.size.width * scale, height: size.size.height * scale)
             }
+            .contentShape(Rectangle())
             .simultaneousGesture(MagnificationGesture()
                 .updating($magnification) { value, state, _ in state = value }
                 .onEnded { zoom = min(6, max(1, zoom * $0)) })
@@ -109,16 +114,26 @@ struct BrowseReader: View {
 
     @ViewBuilder private var controls: some View {
         let bar = HStack(spacing: Space.related) {
-            Button { move(-1) } label: { Label("上一页", systemImage: "chevron.left") }
+            Button { move(-1) } label: {
+                Label("上一页", systemImage: "chevron.left")
+                    .frame(minWidth: Metric.target, minHeight: Metric.target)
+                    .contentShape(Rectangle())
+            }
                 .disabled(page == 0 && (chapter ?? 0) == 0)
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .accessibilityIdentifier("browse.previous")
             Button { jumpTarget = page; jumping = true } label: {
                 Text("\(page + 1) / \(references.count)").monospacedDigit()
+                    .frame(minWidth: Metric.target, minHeight: Metric.target)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("第 \(page + 1) 页，共 \(references.count) 页")
             .accessibilityHint("选择章节或页码")
-            Button { move(1) } label: { Label("下一页", systemImage: "chevron.right") }
+            Button { move(1) } label: {
+                Label("下一页", systemImage: "chevron.right")
+                    .frame(minWidth: Metric.target, minHeight: Metric.target)
+                    .contentShape(Rectangle())
+            }
                 .disabled(page + 1 == references.count && !canChangeChapter(1))
                 .keyboardShortcut(.rightArrow, modifiers: [])
                 .accessibilityIdentifier("browse.next")
@@ -133,10 +148,14 @@ struct BrowseReader: View {
                     Button("缩小") { zoom = max(1, zoom - 0.5) }.disabled(zoom <= 1)
                     Button("还原大小") { zoom = 1 }
                 }
-            } label: { Label("阅读设置", systemImage: "textformat.size") }
+            } label: {
+                Label("阅读设置", systemImage: "textformat.size")
+                    .frame(minWidth: Metric.target, minHeight: Metric.target)
+                    .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.borderless).labelStyle(.iconOnly)
-        .padding(.horizontal, Space.inset).frame(minHeight: Metric.target)
+        .padding(.horizontal, Space.related).frame(minHeight: Metric.target)
         #if compiler(>=6.2)
         if #available(iOS 26, macOS 26, *), !opaque {
             bar.glassEffect(.regular, in: Capsule())
