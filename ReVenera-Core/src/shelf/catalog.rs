@@ -289,3 +289,34 @@ pub(super) fn metadata(item: &mut Item, encoded: &str) -> Result<()> {
     }
     Ok(())
 }
+
+// Checking for updates is explicitly requested. Inspect the advertised versions
+// without running third-party code, and never grant permissions during a check.
+pub(super) fn updates(
+    backend: &dyn Backend,
+    installed: Vec<(String, String, String)>,
+    token: &SourceCancellation,
+) -> Result<Value> {
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    for (key, url, version) in installed {
+        if token.is_cancelled() {
+            return Err("cancelled");
+        }
+        let check = prepare(backend, &json!({"key":key,"url":url}), token).and_then(|candidate| {
+            let newer = parse(&candidate.version)?
+                .cmp_precedence(&parse(&version)?)
+                .is_gt();
+            if newer {
+                items.push(
+                    json!({"key":key,"name":candidate.name,"version":candidate.version,"url":url}),
+                );
+            }
+            Ok(())
+        });
+        if check.is_err() {
+            failed.push(key);
+        }
+    }
+    Ok(json!({"items":items,"failed":failed}))
+}

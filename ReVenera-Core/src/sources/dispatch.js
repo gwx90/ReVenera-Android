@@ -33,7 +33,11 @@
 
         switch (message.method) {
             case "isLogged": return data.get("account") != null;
-            case "load_setting": return source.settings?.[message.setting_key]?.default;
+            case "load_setting": {
+                const saved = data.get("settings");
+                return saved && Object.hasOwn(saved, message.setting_key)
+                    ? saved[message.setting_key] : source.settings?.[message.setting_key]?.default;
+            }
             case "save_data": data.set(message.data_key, message.data); return;
             case "delete_data": data.delete(message.data_key); return;
             case "load_data": return data.get(message.data_key) ?? null;
@@ -88,9 +92,57 @@
         };
     }
 
+    // Mirror SourceSettingSpecs. Only scalar values and option labels cross
+    // the boundary. Validation and callbacks run inside the timed VM.
+    function preferences() {
+        const fields = [];
+        for (const [key, spec] of Object.entries(source.settings ?? {})) {
+            if (!spec || !key || key.length > 256 || fields.length >= 128) continue;
+            const type = spec.type;
+            const current = source.loadSetting(key);
+            const field = { key, type, title: String(spec.title || key), value: "",
+                buttonText: String(spec.buttonText || "执行"), options: [] };
+            if (type === "select") {
+                if (!Array.isArray(spec.options)) continue;
+                field.options = spec.options.filter(o => o?.value != null).slice(0, 256)
+                    .map(o => ({ value: String(o.value), text: String(o.text ?? o.value) }));
+                if (!field.options.length) continue;
+                field.value = String(current ?? field.options[0].value);
+            } else if (type === "switch") field.value = String(current === true);
+            else if (type === "input") field.value = String(current ?? "");
+            else if (type !== "callback" || typeof spec.callback !== "function") continue;
+            fields.push(field);
+        }
+        return fields;
+    }
+
+    async function changePreference(key, input) {
+        const field = preferences().find(f => f.key === key);
+        if (!field) return null;
+        const spec = source.settings[key];
+        let value = input;
+        if (field.type === "callback") {
+            await spec.callback();
+            return preferences();
+        }
+        if (field.type === "switch") {
+            if (input !== "true" && input !== "false") return null;
+            value = input === "true";
+        } else if (field.type === "select") {
+            if (!field.options.some(o => o.value === input)) return null;
+        } else if (field.type === "input" && spec.validator) {
+            try { if (!new RegExp(spec.validator).test(input)) return null; }
+            catch { return null; }
+        }
+        data.set("settings", { ...data.get("settings"), [key]: value });
+        return preferences();
+    }
+
     // The native API validates each allowed path and its arguments before
     // dispatch. Never hand the client raw VM handles or arbitrary callbacks.
     async function invoke(operation, args) {
+        if (operation === "#settings") return preferences();
+        if (operation === "#setting") return changePreference(...args);
         if (operation === "#snapshot") return Object.fromEntries(data);
         if (operation === "#cookies") {
             const login = source.account?.loginWithCookies;

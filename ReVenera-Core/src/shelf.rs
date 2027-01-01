@@ -47,6 +47,20 @@ struct Item {
 struct Session {
     data: Value,
     cookies: HashMap<String, String>,
+    #[serde(default)]
+    preferences: HashMap<String, Value>,
+}
+
+impl Session {
+    // Only preferences explicitly saved by the user survive a logout.
+    fn reset(&mut self) {
+        self.cookies.clear();
+        self.data = if self.preferences.is_empty() {
+            Value::Null
+        } else {
+            json!({"settings":self.preferences})
+        };
+    }
 }
 
 impl Item {
@@ -204,6 +218,23 @@ impl SourceShelf {
         let mut inner = self.inner.lock().map_err(|_| "storage")?;
         match op {
             "state" => return Ok(self.summary(&inner.registry)),
+            "updates" => {
+                if !self.external {
+                    return Err("denied");
+                }
+                let installed: Vec<_> = inner
+                    .registry
+                    .items
+                    .iter()
+                    .filter(|i| i.enabled && i.builtin.is_empty() && !i.url.is_empty())
+                    .map(|i| (i.key.clone(), i.url.clone(), i.version.clone()))
+                    .collect();
+                let token = inner.begin("@updates");
+                drop(inner);
+                let result = catalog::updates(self.backend.as_ref(), installed, &token);
+                self.finish("@updates", &token).map(drop)?;
+                return result;
+            }
             "prepare" | "catalog" => {
                 if !self.external && (op == "catalog" || text(req, "builtin").is_empty()) {
                     return Err("denied");
@@ -226,7 +257,18 @@ impl SourceShelf {
             }
             _ => {}
         }
+        if !self.external && matches!(op, "script" | "settings" | "setting") {
+            return Err("denied");
+        }
         let index = inner.registry.lookup(key, self.external)?;
+        if matches!(op, "script" | "settings" | "setting")
+            && !inner.registry.items[index].builtin.is_empty()
+        {
+            return Err("unsupported");
+        }
+        if op == "script" {
+            return Ok(json!({"script":inner.registry.items[index].script}));
+        }
         let mut registry = inner.registry.clone();
         let item = &mut registry.items[index];
         if !item.enabled && !matches!(op, "enable" | "remove" | "logout") {
@@ -249,12 +291,14 @@ impl SourceShelf {
                     item.granted = value;
                 }
                 if !value {
+                    inner.cancel("@updates");
                     inner.cancel(key);
                     item.granted = false;
                     inner.pending.retain(|_, i| i.key != key);
                 }
             }
             "remove" => {
+                inner.cancel("@updates");
                 inner.cancel(key);
                 inner.pending.retain(|_, i| i.key != key);
                 registry.items.remove(index);
@@ -262,8 +306,8 @@ impl SourceShelf {
             "logout" => {
                 inner.cancel(key);
                 let mut old = item.clone();
-                item.session = Session::default();
-                item.sealed.clear();
+                item.session.reset();
+                self.vault.seal(item)?;
                 let state = self.save(&mut inner, registry)?;
                 drop(inner);
                 // Invalidate local data first, even if the service is down.
@@ -272,7 +316,7 @@ impl SourceShelf {
                 }
                 return Ok(state);
             }
-            "probe" | "rank" | "login" | "cookies" | "web" => {
+            "probe" | "rank" | "login" | "cookies" | "web" | "settings" | "setting" => {
                 if op == "rank" && !item.granted {
                     return Err("denied");
                 }
@@ -333,6 +377,7 @@ impl SourceShelf {
             inner.cancel(&registry.selected)
         }
         inner.pending.retain(|_, i| i.key != item.key);
+        inner.cancel("@updates");
         registry.selected = item.key.clone();
         if let Ok(index) = registry.lookup(&item.key, self.external) {
             registry.items[index] = item;
@@ -378,16 +423,19 @@ impl SourceShelf {
             return Err("stale");
         }
         if matches!(result, Err("login_expired")) {
-            current.session = Session::default();
-            current.sealed.clear();
+            current.session.reset();
+            self.vault.seal(current)?;
             self.save(&mut inner, registry)?;
             return result;
         }
         let response = result?;
+        if text(req, "op") == "settings" {
+            return Ok(response);
+        }
         current.session = std::mem::take(&mut item.session);
         self.vault.seal(current)?;
         let state = self.save(&mut inner, registry)?;
-        if matches!(text(req, "op"), "probe" | "rank") {
+        if matches!(text(req, "op"), "probe" | "rank" | "setting") {
             Ok(response)
         } else {
             Ok(state)
@@ -402,7 +450,7 @@ impl SourceShelf {
         let login = matches!(op, "login" | "cookies" | "web");
         let logged = item.logged();
         if login {
-            item.session = Session::default()
+            item.session.reset()
         }
         if item.builtin == "komga" {
             if op == "login" {
@@ -428,6 +476,29 @@ impl SourceShelf {
             serde_json::from_str(&raw).map_err(|_| "source_error")
         };
         let result = match op {
+            "settings" => return invoke("#settings", json!([])),
+            "setting" => {
+                let field = text(req, "field");
+                let input = req["input"].as_str().ok_or("invalid_arguments")?;
+                if field.is_empty() || input.len() > 16384 {
+                    return Err("invalid_arguments");
+                }
+                let updated = invoke("#setting", json!([field, input]))?;
+                let spec = updated
+                    .as_array()
+                    .and_then(|v| v.iter().find(|v| text(v, "key") == field))
+                    .ok_or("invalid_arguments")?;
+                let value = match text(spec, "type") {
+                    "callback" => None,
+                    "switch" => Some(json!(input == "true")),
+                    "select" | "input" => Some(json!(input)),
+                    _ => return Err("invalid_arguments"),
+                };
+                if let Some(value) = value {
+                    item.session.preferences.insert(field.into(), value);
+                }
+                updated
+            }
             "login" if item.login => {
                 let (user, password) = (text(req, "username"), text(req, "password"));
                 if user.trim().is_empty() || password.is_empty() {
@@ -515,10 +586,8 @@ impl SourceShelf {
         if login && result != true {
             return Err("login_failed");
         }
-        item.session = Session {
-            data: invoke("#snapshot", json!([]))?,
-            cookies: transport.snapshot()?,
-        };
+        item.session.data = invoke("#snapshot", json!([]))?;
+        item.session.cookies = transport.snapshot()?;
         Ok(result)
     }
 }
