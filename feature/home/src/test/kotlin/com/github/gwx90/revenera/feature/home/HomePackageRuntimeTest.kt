@@ -138,6 +138,41 @@ class HomePackageRuntimeTest {
         assertSame(sibling, runtime.rankings.value[copy])
     }
 
+    @Test fun accountReturnRetriesOnlyTheFailedPeriodAndClassifiesOtherFailures() = runBlocking {
+        env.manager.install("""
+            class Account extends ComicSource {
+                key = 'account'; name = 'Account'; version = '1.0.0';
+                account = {login: () => true};
+                categoryComics = {ranking: {
+                    options:['day-今日','week-本周','month-本月'],
+                    load: (period,page) => {
+                        if (period === 'month') throw Error('Unable to resolve host private.invalid');
+                        if (period === 'day') throw Error('Login expired');
+                        if (!this.isLogged) throw Error('Login required');
+                        return {comics:[{id:'42',title:period}],maxPage:1};
+                    }
+                }};
+            }
+        """.trimIndent(), "account.js")
+        install()
+        configure(copy, "account", "month")
+        val offline = feed(copy) { it.failed }
+        assertEquals(RankingFailure.OFFLINE, offline.failure)
+        assertNull(runtime.accountFor(offline))
+        configure(weekly, "account", "week")
+        val first = feed(weekly) { it.failed }
+        assertEquals(RankingFailure.LOGIN, first.failure)
+        assertEquals("account", runtime.accountFor(first))
+        requireNotNull(env.manager.find("account")).login("fixture", "accept")
+        runtime.resumeAccount()
+        val result = feed(weekly) { it.page == 1 }
+        assertEquals("week", result.items.single().title)
+        assertSame(offline, runtime.rankings.value[copy])
+        assertNull(runtime.accountFor(first))
+        configure(weekly, "account", "day")
+        assertEquals(RankingFailure.EXPIRED, feed(weekly) { it.failed }.failure)
+    }
+
     @Test fun reloadingTheSameScriptKeepsNavigationAndPagingUsable() = runBlocking {
         addSource("reloaded", """
             options:['day-今日'],load(period,page) {

@@ -42,6 +42,7 @@ internal sealed interface HomeAction {
     data class OpenRecent(val key: Pair<String, String>, val module: PackageHomeModule? = null) : HomeAction
     data class Resume(val key: Pair<String, String>, val module: PackageHomeModule? = null) : HomeAction
     data class Shortcut(val entry: LibraryEntry, val module: PackageHomeModule? = null) : HomeAction
+    data class SourceAccount(val feed: RankingFeed) : HomeAction
     data class OpenRanked(val module: PackageHomeModule, val feed: RankingFeed, val key: Pair<String, String>) : HomeAction
     data class Filter(val value: DailySelection) : HomeAction
     data class Settled(val batch: Int, val key: Pair<String, String>) : HomeAction

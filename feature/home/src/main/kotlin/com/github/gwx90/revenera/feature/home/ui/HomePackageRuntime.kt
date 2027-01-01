@@ -33,6 +33,26 @@ internal fun PackageHomeModule.query(active: Map<String, RankingSource>): Rankin
     return RankingQuery(slot, version, provider.providerId, source, period)
 }
 
+internal enum class RankingFailure(val label: String, val account: Boolean = false) {
+    LOGIN("请先登录漫画源", true),
+    EXPIRED("登录已过期", true),
+    OFFLINE("网络不可用，请检查连接"),
+    OTHER("排行加载失败"),
+}
+
+// Android's ranking adapter preserves original script exceptions. Only classify
+// known markers here. Never display the raw exception or its request URL.
+private fun rankingFailure(error: Exception): RankingFailure {
+    val message = error.message.orEmpty()
+    return when {
+        message.contains("Login expired", true) -> RankingFailure.EXPIRED
+        message.contains("Login required", true) -> RankingFailure.LOGIN
+        error is java.io.IOException || listOf("Unable to resolve host", "Failed to connect", "Network is unreachable",
+            "No address associated", "网络请求失败", "offline").any { message.contains(it, true) } -> RankingFailure.OFFLINE
+        else -> RankingFailure.OTHER
+    }
+}
+
 internal data class RankingFeed(
     val query: RankingQuery,
     val items: List<Comic> = emptyList(),
@@ -42,8 +62,10 @@ internal data class RankingFeed(
     val cursors: Set<String> = emptySet(),
     val hasMore: Boolean = true,
     val loading: Boolean = false,
-    val failed: Boolean = false,
-)
+    val failure: RankingFailure? = null,
+) {
+    val failed: Boolean get() = failure != null
+}
 
 /** Scope is HomeViewModel's main scope. Jobs live across lazy-list disposal, never across removal or revocation. */
 internal class HomePackageRuntime(
@@ -117,6 +139,30 @@ internal class HomePackageRuntime(
         return feed.items.firstOrNull { it.sourceKey == key.first && it.id == key.second }
     }
 
+    private var awaitingAccount: RankingFeed? = null
+
+    fun accountFor(feed: RankingFeed): String? {
+        if (feed.failure?.account != true || layout.value.draft != null ||
+            current.value[feed.query.slot] !== feed || resolve(feed.query) == null) return null
+        awaitingAccount = feed
+        return feed.query.origin.key
+    }
+
+    suspend fun resumeAccount() {
+        val feed = awaitingAccount ?: return
+        awaitingAccount = null
+        val source = resolve(feed.query) ?: return
+        val logged = try {
+            source.isLogged()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        // loadMore rechecks the instance, including revocations and source changes.
+        if (logged) loadMore(feed)
+    }
+
     fun loadMore(feed: RankingFeed) = scope.launch {
         if (layout.value.draft == null && feed.hasMore && !feed.loading &&
             current.value[feed.query.slot] === feed) request(feed)
@@ -130,7 +176,7 @@ internal class HomePackageRuntime(
     private fun request(before: RankingFeed) {
         val query = before.query
         val slot = query.slot
-        val pending = before.copy(loading = true, failed = false)
+        val pending = before.copy(loading = true, failure = null)
         current.update { it + (slot to pending) }
         jobs[slot] = scope.launch {
             val source = resolve(query) ?: return@launch
@@ -149,11 +195,11 @@ internal class HomePackageRuntime(
                     else -> books.size > before.items.size
                 }
                 before.copy(items = books, page = page, maxPage = limit, next = next, hasMore = more,
-                    cursors = if (next == null) before.cursors else before.cursors + next, failed = false)
+                    cursors = if (next == null) before.cursors else before.cursors + next, failure = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                before.copy(failed = true)
+            } catch (error: Exception) {
+                before.copy(failure = rankingFailure(error))
             }
             ensureActive()
             if (resolve(query) != null) current.update { if (it[slot] === pending) it + (slot to result) else it }

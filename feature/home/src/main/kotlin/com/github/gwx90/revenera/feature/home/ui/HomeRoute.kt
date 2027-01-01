@@ -52,6 +52,7 @@ fun HomeRoute(
     onOpenImageFavorites: (() -> Unit)? = null,
     onLogoEasterEgg: (() -> Unit)? = null,
     onOpenFollow: (() -> Unit)? = null,
+    onOpenSourceAccount: (String) -> Unit = { onOpenSources() },
 ) {
     val uiState by viewModel.state.collectAsStateWithLifecycle()
     val dark = isDarkTheme(uiState.themeMode, isSystemInDarkTheme())
@@ -72,6 +73,7 @@ fun HomeRoute(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, viewModel) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.packages.resumeAccount()
             viewModel.dailyEnabled.collectLatest { enabled ->
                 // Refresh the host's source menu on resume, even with an empty dashboard.
                 viewModel.checkDaily()
@@ -96,6 +98,7 @@ fun HomeRoute(
             when (action) {
                 HomeAction.Refresh -> viewModel.checkDaily(changeBatch = true)
                 HomeAction.ManageSources -> onOpenSources()
+                is HomeAction.SourceAccount -> packages.accountFor(action.feed)?.let(onOpenSourceAccount)
                 HomeAction.ChooseSources -> menu.open()
                 is HomeAction.Filter -> viewModel.selectDaily(action.value)
                 is HomeAction.Settled -> viewModel.selectPoster(action.batch, action.key)

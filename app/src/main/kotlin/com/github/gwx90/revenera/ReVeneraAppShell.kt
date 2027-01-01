@@ -524,6 +524,7 @@ private fun AppNavHost(
                         onOpenImageFavorites = { nav.navigate(ImageFavoritesRoute) },
                         onOpenHistory = { nav.navigate(HistoryRoute) },
                         onOpenSources = openSources,
+                        onOpenSourceAccount = { key -> nav.navigate(SourceDetailRoute(key)) { launchSingleTop = true } },
                         onOpenSearch = { openSearchWith(null, "", emptyList()) },
                         onOpenSettings = { nav.navigate(SettingsRoute) },
                         onLogoEasterEgg = onLogoEasterEgg,

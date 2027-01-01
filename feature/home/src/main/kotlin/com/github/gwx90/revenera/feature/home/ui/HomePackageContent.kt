@@ -107,8 +107,11 @@ private fun Ranking(module: PackageHomeModule, host: HomeModuleHost) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         when {
             feed.loading -> Note("正在加载排行")
-            feed.failed -> {
-                Note("排行加载失败")
+            feed.failure != null -> {
+                Note(feed.failure.label)
+                if (feed.failure.account) {
+                    TextButton(onClick = { host.dispatch(HomeAction.SourceAccount(feed)) }) { Text("去登录") }
+                }
                 TextButton(onClick = { runtime.loadMore(feed) }) { Text("重试") }
             }
             feed.hasMore -> TextButton(onClick = { runtime.loadMore(feed) }) { Text("加载更多") }
