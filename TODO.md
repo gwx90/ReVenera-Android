@@ -13,7 +13,7 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通，Windows 继续验收 C4、C4.1。Linux 已完成 C5、C5.1 的 x86_64 Wayland 验证 |
+| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通。Windows C4、C4.1 自动化验收通过，物理键鼠与双屏复查暂缓。Linux 已完成 C5、C5.1 的 x86_64 Wayland 验证 |
 | 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | 有主导航即可开始本地阅读。按需接入 B1–B5 共享业务。D1–D3 负责分发，内置模块和本地阅读可独立推进 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
@@ -133,13 +133,17 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 - [x] **C3.1 Mac 主导航。** [个人书库](./apple/macOS/README.md)用原生侧栏、工具栏搜索和系统设置，Release 无样例。[可复跑的窗口检查](./apple/macOS/App/ReaderReview.swift)和[截图](./docs/apple-design.md#macos-窗口和操作)涵盖窄窗、收藏与 PDF 续读。
   - [x] 两个窗口打开不同漫画、折叠侧栏后切换焦点，⌘O 只选 PDF，⌘I 只选 JSON，分别取消并返回。已检查过期草稿、隐藏全部模块、重建书库后页码与星标，以及辅助功能树中的四个快捷入口和续读标签。
   - [ ] 人工复查 VoiceOver 实际播报、系统文件面板选定外部文件后的授权，以及旧系统外观。
-- [ ] **C4 Windows。** [构建与运行](./windows/README.md)使用 C#、WinUI 3 和 Rust DLL。
+- [x] **C4 Windows。** [构建与运行](./windows/README.md)使用 C#、WinUI 3 和 Rust DLL。
   - [x] [C 接口](./windows/native/src/lib.rs)与 [LibraryImport][windows] 使用调用方缓冲区，处理无效布局、错误码和取消。原生 x64 与 ARM64 已核对 [13 个 C1 场景](./windows/Checks/Replay.cs)和[书库恢复](./windows/Checks/Program.cs)。
   - [x] [两种架构的安装测试](https://github.com/gwx90/ReVenera-Android/actions/runs/53026592028)使用同一套二进制验证两个安装器版本。覆盖用户级升级、保留 PDF 和书库数据、安装后从应用目录加载运行库、启动、正常退出和卸载，复核卸载后书库不变。已排除 PATH 里的开发工具。
-  - [ ] 在没有开发工具的干净系统检查安装与卸载。用高分屏、物理键鼠复查，确认右键能唤起当前书目的菜单。
-- [ ] **C4.1 Windows 主导航。** [窗口](./windows/App/ReaderWindow.cs)提供可折叠导航窗格、搜索、本地书库、设置和文件面板。
+  - [x] 在 Windows ARM64 虚拟机（系统版本 `10.0.26300.10253`）复测 [aaad215](https://github.com/gwx90/ReVenera-Android/commit/aaad2151a88d90a76eed72cb80c67278299f1f3d)。未检测到 Visual Studio、Windows SDK、.NET SDK 或 Rust 工具链。使用独立测试书库，从应用目录加载 CoreCLR、WinUI、Rust DLL 和 PDFium。用同一套程序制作 0.0.9 和 0.1.0 两个测试安装包。升级和卸载后，两份 PDF 与书库元数据的校验值均未改变。
+  - [x] 在 2940 × 1846 单屏、192 DPI（200% 缩放）下，模拟右键单击第二本书，从[上下文菜单](./windows/App/Books.cs)选择「加入收藏」。仅第二本书被收藏，重开后仍保留星标。
+  - [ ] **人工复查暂缓。** 用物理键盘和鼠标切换书目，确认焦点框、右键菜单和实际收藏的书目一致。
+- [x] **C4.1 Windows 主导航。** [窗口](./windows/App/ReaderWindow.cs)提供可折叠导航窗格、搜索、本地书库、设置和文件面板。
   - [x] [实际窗口检查](./windows/App/Review.cs)导入两本 PDF，核对第二页画面、收藏、上下文菜单、筛选、Esc、返回焦点、[窄窗深色界面](./docs/images/windows-settings.png)、[高对比度](./docs/images/windows-contrast.png)、隐藏全部模块及重新读取窗口位置。检查程序覆盖复制失败、权限拒绝、损坏文件、取消和重名。
-  - [ ] 从系统文件选择器授权和取消，拔掉副屏后重开，复查跨屏缩放与恢复。
+  - [x] 在系统文件选择器中取消，书库保持为空。再次选定 PDF 后，导入副本与原文件的校验值一致。读到第二页，升级后从本地漫画重开仍显示第二页。
+  - [x] 在 200% 缩放下检查窄窗（1100 × 1380）和宽窗（2048 × 1440），搜索框、导入按钮和两本书均可见。Tab 切换书目，Enter 打开详情，Esc 返回后焦点回到原书。将测试书库中的窗口坐标设为屏幕外的 (3290, −1400)，重开后窗口移至 (1780, 0)，完整显示在可用工作区内。
+  - [ ] **人工复查暂缓。** 在两块缩放比例不同的显示器间移动窗口，核对缩放、阅读内容与书目焦点。关闭应用并断开副屏后重开，复查窗口位置与焦点。
 - [x] **C5 Linux 首页与本地阅读。** 在 Debian 13 x86_64 使用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita，[首页布局](./linux/src/library.rs)直接调用 Rust crate。
   - [x] [离线重放](./linux/examples/replay.rs)通过 13 个 C1 场景。[Wayland 测试](./linux/README.md#验收)使用独立 Sway 会话和真实 GTK 窗口，覆盖 1 倍与 2 倍输出、[深色高对比度](./docs/images/linux-contrast.png)、翻页和缩放。移走外部 PDF 并重启后，从首页、收藏和历史分别核对[第二页的灯塔](./docs/images/linux-reader.png)。
   - [x] 修复同时渲染多张封面引发的间歇启动崩溃。[后台 PDF 处理](./linux/src/pdf.rs)依次打开、绘制和释放文档。有六本书和续读卡的书库已连续通过 50 次冷启动与正常退出。
@@ -164,7 +168,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 | **F7** 下载与离线 | 选择章节下载，查看队列，暂停、恢复、重试、取消和清理。按 B3 管理缓存与文件 | 断网、重启或空间不足后可继续，未完成的章节不会标为可读。下载完成后断网阅读，清缓存保留书库与下载 |
 | **F8** 设置、隐私与数据 | 管理启动页、显示、阅读偏好、语言、网络、应用锁、备份与同步。按 B4 核对数据边界 | 验证全局、设备和单本设置的继承与重置。恢复后实际打开原章节和页码。失败可回退，换设备不沿用本机权限。锁定时遮蔽内容 |
 
-**F3 本地 PDF 验收。** 在 [iPhone](./docs/images/apple-iphone-pdf-resume.png) 和 [iPad](./docs/images/apple-ipad-pdf-resume.png) 模拟器上读到第二页，结束进程再从首页打开，前后截图逐像素一致。Mac 和 Windows 测试重新创建书库对象，核对页码与收藏。后续仍需真实多章节漫画、分组、章节重排、缺页与跨设备恢复。
+**F3 本地 PDF 验收。** 在 [iPhone](./docs/images/apple-iphone-pdf-resume.png) 和 [iPad](./docs/images/apple-ipad-pdf-resume.png) 模拟器上读到第二页，结束进程再从首页打开，前后截图逐像素一致。Mac 和 Windows 测试重新创建书库对象，核对页码与收藏。Windows ARM64 还通过了安装包升级后从第二页续读的检查。后续仍需真实多章节漫画、分组、章节重排、缺页与跨设备恢复。
 
 **各端进度**按能复跑的用户操作更新，已有原型结果保留在 C2、C3。每次更新写明对应的 F 编号并附测试记录。
 
@@ -173,7 +177,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 | iPhone | [C2.1](./apple/README.md#主导航验收) | F2、F3 已有 PDF 导入与按页续读，压缩包和多章待做 | 待做 | 真机暂缓 |
 | iPad | [C2.1](./apple/README.md#主导航验收) | F2、F3 已有 PDF 导入与按页续读，压缩包和多章待做 | 待做 | 真机暂缓 |
 | Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 已有布局、PDF 导入与按页续读，压缩包和多章待做 | 待做 | 本机临时签名，未公证 |
-| Windows | [C4.1](./windows/README.md#验收) | F1–F3 已有布局、PDF 导入和按页续读，压缩包和多章待做 | 待做 | x64 与 ARM64 已验证用户级安装升级，干净系统待验 |
+| Windows | [C4.1](./windows/README.md#验收) | F1–F3 已验证布局、系统选书、PDF 导入和升级后续读，压缩包和多章待做 | 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
 | Linux | [C5.1](./linux/README.md#验收) | F1–F3 已有布局、PDF 导入、历史、收藏与按页续读，压缩包和多章待做 | 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
 
 - [ ] **C6 按平台验收可用客户端。** 分别记录 iPhone、iPad、Mac、Windows 和已启动的 Linux 端，保留构建、系统版本、操作记录、已知差异和复测结果。
