@@ -1,0 +1,252 @@
+//! Durable metadata comes from the shared shelf. The desktop owns scheduling,
+//! local file references, navigation and preferences for desktop notifications.
+use crate::browse::{Book, Chapter, Detail, Progress, Reading, Work};
+use crate::sources::perform;
+use revenera_core::SourceShelf;
+use serde::Deserialize;
+use serde_json::json;
+use std::{collections::BTreeMap, sync::Arc};
+
+pub const LOCAL: &str = "@local";
+pub const DEFAULT: &str = "默认收藏";
+
+pub fn local(id: &str, title: &str) -> Book {
+    Book {
+        key: LOCAL.into(),
+        id: id.into(),
+        title: title.into(),
+        subtitle: "本地漫画".into(),
+        ..Book::default()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Collection {
+    pub revision: u64,
+    pub folders: Vec<String>,
+    pub order: String,
+    pub favorites: Vec<Favorite>,
+    pub pictures: Vec<Picture>,
+    pub downloads: Vec<Job>,
+    #[serde(rename = "cacheBytes")]
+    pub cache_bytes: u64,
+    #[serde(default)]
+    pub failures: u32,
+}
+
+#[derive(Deserialize)]
+pub struct Favorite {
+    pub book: Book,
+    pub folder: String,
+    pub updated: bool,
+    pub following: bool,
+    pub latest: String,
+}
+
+#[derive(Deserialize)]
+pub struct Picture {
+    pub book: Book,
+    pub chapter: Chapter,
+    pub page: u32,
+    pub cover: String,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Queued,
+    Paused,
+    Failed,
+    Complete,
+}
+
+#[derive(Deserialize)]
+pub struct Job {
+    pub job: String,
+    pub book: Book,
+    pub chapter: Chapter,
+    pub status: Status,
+    pub done: u32,
+    pub total: u32,
+    pub error: String,
+    pub bytes: u64,
+}
+
+impl Job {
+    pub fn readable(&self) -> bool {
+        self.status == Status::Complete && self.total > 0 && self.done == self.total
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Remote {
+    pub all_id: Option<String>,
+    pub folders: Vec<RemoteFolder>,
+    pub can_create: bool,
+    pub can_delete: bool,
+    pub can_modify: bool,
+}
+
+#[derive(Deserialize)]
+pub struct RemoteFolder {
+    pub id: String,
+    pub title: String,
+    pub selected: bool,
+}
+
+#[derive(Default)]
+pub struct Filters {
+    pub folder: String,
+    pub query: String,
+    pub sort: String,
+    pub remote: Option<String>,
+    pub checked_storage: bool,
+}
+
+impl Collection {
+    pub fn find(&self, work: &Work) -> Option<&Favorite> {
+        self.favorites
+            .iter()
+            .find(|entry| entry.book.work() == *work)
+    }
+
+    pub fn available(&self, work: &Work, chapter: &Chapter) -> bool {
+        self.downloads.iter().any(|job| {
+            job.readable()
+                && job.book.work() == *work
+                && job.chapter.identity() == chapter.identity()
+        })
+    }
+
+    pub fn pending(&self) -> Option<String> {
+        self.downloads
+            .iter()
+            .find(|j| j.status == Status::Queued)
+            .map(|j| j.job.clone())
+    }
+}
+
+/// Import pre-F6 stars only where missing. Keep the user's folder assignments
+/// and manual order on subsequent launches. Library.json remains authoritative
+/// for which *local files* are starred, even if the source store is unavailable.
+pub fn reconcile(
+    shelf: &SourceShelf,
+    stars: Option<BTreeMap<String, String>>,
+) -> Result<Collection, String> {
+    let mut state: Collection = perform(shelf, json!({"op":"library"}))?;
+    if let Some(stars) = stars {
+        let stale: Vec<_> = state
+            .favorites
+            .iter()
+            .filter(|e| e.book.key == LOCAL && !stars.contains_key(&e.book.id))
+            .map(|e| json!({"op":"unfavorite","key":LOCAL,"id":e.book.id,"folder":e.folder}))
+            .collect();
+        for request in stale {
+            state = perform(shelf, request)?;
+        }
+        for (id, title) in stars {
+            if !state
+                .favorites
+                .iter()
+                .any(|e| e.book.key == LOCAL && e.book.id == id)
+            {
+                state = perform(
+                    shelf,
+                    json!({"op":"favorite","book":local(&id,&title),"folder":DEFAULT,"chapters":[]}),
+                )?;
+            }
+        }
+    }
+    Ok(state)
+}
+
+impl Reading {
+    /// A picture/selected download always wins over the most recent page.
+    /// Honor a stored page only within its own volume and chapter.
+    pub fn resolve(
+        detail: Detail,
+        progress: Option<&Progress>,
+        target: Option<(&Chapter, Option<u32>)>,
+        offline: bool,
+    ) -> Result<Self, String> {
+        let chapter = target
+            .map(|(ch, _)| ch.identity())
+            .or_else(|| progress.map(|p| p.chapter.clone()));
+        let found = detail
+            .chapters
+            .iter()
+            .position(|c| Some(c.identity()) == chapter);
+        if detail.chapters.is_empty() || (target.is_some() && found.is_none()) {
+            return Err("missing_page".into());
+        }
+        let chapter = found.unwrap_or(0);
+        let page = target.and_then(|(_, p)| p).unwrap_or_else(|| {
+            progress
+                .filter(|p| p.chapter == detail.chapters[chapter].identity())
+                .map_or(0, |p| p.page)
+        });
+        Ok(Self {
+            work: detail.book.work(),
+            title: detail.book.title,
+            chapters: Arc::from(detail.chapters),
+            chapter,
+            page,
+            offline,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn selected_picture_and_partial_download_never_open_the_wrong_chapter() {
+        let detail = || {
+            serde_json::from_value::<Detail>(json!({
+            "book":local("id","title"), "author":"","description":"","rating":"",
+            "chapters":[{"group":"一","id":"1","title":"上"},{"group":"二","id":"1","title":"下"}],
+            "related":[],"thumbnails":[],"comments":[]
+        })).unwrap()
+        };
+        let mut ch = detail().chapters.remove(1);
+        let progress = Progress {
+            chapter: ch.identity(),
+            page: 9,
+            total: 10,
+        };
+        let target =
+            Reading::resolve(detail(), Some(&progress), Some((&ch, Some(2))), true).unwrap();
+        assert_eq!((target.chapter, target.page), (1, 2));
+        assert!(target.offline);
+        ch.group = "一".into();
+        assert_eq!(
+            Reading::resolve(detail(), Some(&progress), Some((&ch, None)), false)
+                .unwrap()
+                .page,
+            0
+        );
+        ch.group = "三".into();
+        assert!(Reading::resolve(detail(), None, Some((&ch, None)), true).is_err());
+    }
+
+    #[test]
+    fn importing_old_stars_keeps_user_folders_and_ignores_removed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = SourceShelf::new(dir.path().to_str().unwrap().into(), true, vec![]).unwrap();
+        let stars = BTreeMap::from([("A.pdf".into(), "A".into()), ("B.cbz".into(), "B".into())]);
+        let imported = reconcile(&shelf, Some(stars.clone())).unwrap();
+        assert_eq!(imported.favorites.len(), 2);
+        perform::<Collection>(&shelf, json!({"op":"folder","folder":"书架"})).unwrap();
+        perform::<Collection>(
+            &shelf,
+            json!({"op":"favorite","folder":"书架","book":local("B.cbz","B")}),
+        )
+        .unwrap();
+        let mut stars = stars;
+        stars.remove("A.pdf");
+        let after = reconcile(&shelf, Some(stars)).unwrap();
+        assert_eq!(after.favorites.len(), 1);
+        assert_eq!(after.favorites[0].folder, "书架");
+    }
+}

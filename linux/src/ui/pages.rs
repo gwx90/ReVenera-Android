@@ -104,7 +104,7 @@ impl Batch {
             let ch = &reading.chapters[reading.chapter];
             let pages: Pages = perform(
                 shelf,
-                json!({"op":"pages","key":work.key,"id":work.id,"chapter":ch.id,"group":ch.group}),
+                json!({"op":if reading.offline {"offlinePages"} else {"pages"},"key":work.key,"id":work.id,"chapter":ch.id,"group":ch.group}),
             )?;
             urls = Arc::new(pages.images);
         }
@@ -269,6 +269,7 @@ mod online_tests {
         let detail: Detail =
             perform(&shelf, json!({"op":"detail","key":work.key,"id":work.id})).unwrap();
         let reading = Reading {
+            offline: false,
             work,
             title: detail.book.title,
             chapters: Arc::from(detail.chapters),
@@ -296,6 +297,66 @@ mod online_tests {
         assert!(
             matches!(Batch::online(&shelf,&reading,0,Mode::Paged,urls),Err(e) if e=="disabled")
         );
+    }
+
+    #[test]
+    fn queue_resumes_and_rendering_ignores_unpublished_or_missing_pages() {
+        use crate::collection::{Collection, Status};
+        use serde_json::Value;
+        let dir = tempfile::tempdir().unwrap();
+        let open = || SourceShelf::new(dir.path().to_str().unwrap().into(), true, vec![]).unwrap();
+        let shelf = open();
+        let script = include_str!("../../../protocol/source/v1/browse.js");
+        let preview: Preview = perform(&shelf, json!({"op":"prepare","script":script})).unwrap();
+        let key = preview.key;
+        perform::<Value>(&shelf, json!({"op":"commit","ticket":preview.ticket})).unwrap();
+        let detail: Detail = perform(&shelf, json!({"op":"detail","key":key,"id":"007"})).unwrap();
+        let queued: Collection = perform(
+            &shelf,
+            json!({"op":"enqueue","book":detail.book,"chapters":detail.chapters}),
+        )
+        .unwrap();
+        let first = queued.pending().unwrap();
+        let job = &queued.downloads[1].job;
+        let ordered: Collection = perform(&shelf, json!({"op":"prioritize","job":job})).unwrap();
+        assert_eq!(ordered.pending().as_ref(), Some(job));
+        let step = json!({"op":"step","job":job});
+        let partial: Collection = perform(&shelf, step.clone()).unwrap();
+        assert_eq!(partial.downloads[0].done, 1);
+        assert!(!partial.downloads[0].readable());
+        let offline = json!({"op":"offlineDetail","key":key,"id":"007"});
+        assert!(perform::<Detail>(&shelf, offline.clone()).is_err());
+        let paused: Collection = perform(&shelf, json!({"op":"pause","job":job})).unwrap();
+        assert_eq!(paused.pending().as_ref(), Some(&first));
+        drop(shelf);
+        let shelf = open();
+        let removed: Collection =
+            perform(&shelf, json!({"op":"cancelDownload","job":first})).unwrap();
+        assert!(removed.pending().is_none());
+        assert_eq!(removed.downloads[0].status, Status::Paused);
+        perform::<Value>(&shelf, json!({"op":"enable","key":key,"value":false})).unwrap();
+        let retry = json!({"op":"resume","job":job});
+        perform::<Collection>(&shelf, retry.clone()).unwrap();
+        let failed: Collection = perform(&shelf, step.clone()).unwrap();
+        assert_eq!(failed.downloads[0].status, Status::Failed);
+        assert_eq!(failed.downloads[0].done, 1);
+        assert!(failed.pending().is_none());
+        perform::<Value>(&shelf, json!({"op":"enable","key":key,"value":true})).unwrap();
+        perform::<Collection>(&shelf, retry).unwrap();
+        let complete: Collection = perform(&shelf, step).unwrap();
+        assert!(complete.downloads[0].readable());
+        perform::<Value>(&shelf, json!({"op":"remove","key":key})).unwrap();
+        perform::<Collection>(&shelf, json!({"op":"clearCache"})).unwrap();
+        drop(shelf);
+        let shelf = open();
+        let offline: Detail = perform(&shelf, offline).unwrap();
+        assert_eq!(offline.chapters.len(), 1);
+        let reading =
+            Reading::resolve(offline, None, Some((&detail.chapters[1], Some(1))), true).unwrap();
+        let (batch, _) =
+            Batch::online(&shelf, &reading, reading.page, Mode::Paged, Arc::default()).unwrap();
+        assert_eq!((batch.current, batch.total), (1, 2));
+        assert_eq!(batch.surfaces().unwrap()[0].surface.width(), 144);
     }
 
     #[test]

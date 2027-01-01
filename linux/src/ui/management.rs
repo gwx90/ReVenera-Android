@@ -148,7 +148,7 @@ impl Ui {
             (Some(name), true) => (
                 "删除书库副本？",
                 format!(
-                    "将删除「{name}」的书库副本、收藏和阅读记录。外部原件会保留。此操作无法撤销。"
+                    "将删除「{name}」的书库副本、收藏、图片书签和阅读记录。外部原件会保留。此操作无法撤销。"
                 ),
                 "删除副本",
             ),
@@ -187,6 +187,7 @@ impl Ui {
                 ui.warn(msg, false);
                 return;
             }
+            ui.sync_stars();
             // Going Back must not reopen a deleted copy.
             let mut nav = ui.nav.borrow_mut();
             nav.history.retain(|place| {

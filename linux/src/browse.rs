@@ -31,7 +31,7 @@ fn fingerprint(first: &str, second: &str) -> String {
         .into()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Clone, Default)]
 pub struct Book {
     pub key: String,
     pub id: String,
@@ -40,6 +40,12 @@ pub struct Book {
     pub cover: String,
     pub tags: Vec<String>,
     pub details: bool,
+    #[serde(
+        rename = "favoriteId",
+        default,
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub favorite_id: String,
 }
 
 impl Book {
@@ -53,6 +59,10 @@ impl Book {
 
 #[derive(Deserialize)]
 pub struct Detail {
+    #[serde(rename = "updateTime", default)]
+    pub update_time: String,
+    #[serde(default)]
+    pub remote: bool,
     pub book: Book,
     pub author: String,
     pub description: String,
@@ -63,7 +73,7 @@ pub struct Detail {
     pub comments: Vec<String>,
 }
 
-#[derive(Clone, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Chapter {
     pub id: String,
     pub title: String,
@@ -83,6 +93,7 @@ impl Chapter {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
+    pub offline: bool,
     pub work: Work,
     pub title: String,
     pub chapters: Arc<[Chapter]>,
@@ -149,6 +160,8 @@ pub struct Filter {
 
 #[derive(Deserialize)]
 pub struct Info {
+    #[serde(default)]
+    pub remote: bool,
     pub search: bool,
     pub details: bool,
     pub read: bool,
@@ -174,6 +187,7 @@ pub enum Kind {
     Discover,
     Category,
     Rank,
+    Remote,
 }
 impl Kind {
     pub fn name(self) -> &'static str {
@@ -182,6 +196,7 @@ impl Kind {
             Self::Discover => "discover",
             Self::Category => "category",
             Self::Rank => "rank",
+            Self::Remote => "remote",
         }
     }
 }
@@ -209,6 +224,9 @@ impl Feed {
         };
     }
     pub fn request(&self, key: &str, kind: Kind, term: &str) -> Value {
+        if kind == Kind::Remote {
+            return json!({"op":"remoteList","key":key,"folder":self.channel,"page":self.page+1,"cursor":self.cursor});
+        }
         json!({"op":"feed","key":key,"kind":kind.name(),"channel":self.channel,"keyword":term,
         "page":self.page+1,"cursor":self.cursor,"options":self.options,"language":self.language})
     }
@@ -240,6 +258,8 @@ impl Feed {
 // Source/account changes discard the affected responses, not user choices.
 #[derive(Default)]
 pub struct View {
+    pub collection: crate::collection::Filters,
+    pub bookmark: Option<String>,
     pub scope: Option<Scope>,
     pub submitted: bool,
     pub selecting: bool,
@@ -334,6 +354,7 @@ mod tests {
         };
         state.record(
             &Reading {
+                offline: false,
                 work: work.clone(),
                 title: String::new(),
                 chapters: Arc::from([chapter]),

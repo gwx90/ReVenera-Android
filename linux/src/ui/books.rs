@@ -241,7 +241,7 @@ impl Ui {
         self.navigate(Page::Details(book.into()), Some(book.into()));
     }
 
-    fn read(self: &Rc<Self>, book: &str, focus: &str) {
+    pub(super) fn read(self: &Rc<Self>, book: &str, focus: &str) {
         let page = self
             .library
             .borrow()
@@ -258,6 +258,7 @@ impl Ui {
             self.warn(msg, false);
             return;
         }
+        self.sync_stars();
         let saved = self.library.borrow().state.favorites.contains(book);
         if let Some(button) = self.buttons.borrow().get("star") {
             button.set_label(if saved {
@@ -278,7 +279,7 @@ impl Ui {
         }
     }
 
-    fn cover(&self, book: &str, width: i32) -> gtk::Widget {
+    pub(super) fn cover(&self, book: &str, width: i32) -> gtk::Widget {
         let picture = gtk::Picture::builder()
             .can_shrink(true)
             .content_fit(gtk::ContentFit::Cover)
@@ -381,6 +382,15 @@ impl Ui {
         ));
         actions.append(&read);
         actions.append(&star);
+        let folder = icon_button("folder-symbolic", "收藏到文件夹");
+        let book_id = book.to_owned();
+        let weak = Rc::downgrade(self);
+        folder.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.local_folder(&book_id);
+            }
+        });
+        actions.append(&folder);
         center.append(&actions);
         if let Some(p) = lib.state.pages.get(book).filter(|p| !p.chapter.is_empty()) {
             let location = label(&p.location(), "dim-label");

@@ -1,0 +1,206 @@
+use super::*;
+
+impl Ui {
+    fn remote_write(self: &Rc<Self>, request: Value) {
+        let key = request["key"].as_str().unwrap_or_default().to_owned();
+        self.source_call(request, move |ui, _: Value| {
+            let nav = ui.nav.borrow();
+            for state in
+                std::iter::once(&nav.browse).chain(nav.history.iter().map(|place| &place.browse))
+            {
+                if let Some(feed) = state
+                    .borrow_mut()
+                    .feeds
+                    .get_mut(&(key.clone(), Kind::Remote))
+                {
+                    feed.reset();
+                }
+            }
+            drop(nav);
+            ui.refresh();
+            ui.toast("网络收藏已更新");
+        });
+    }
+
+    pub(super) fn remote_dialog(self: &Rc<Self>, book: &Book) {
+        let mut book = book.clone();
+        for place in self.nav.borrow().history.iter().rev() {
+            if let Some(feed) = place
+                .browse
+                .borrow()
+                .feeds
+                .get(&(book.key.clone(), Kind::Remote))
+            {
+                if let Some(found) = feed.books.iter().find(|b| b.id == book.id) {
+                    book.favorite_id = found.favorite_id.clone();
+                    break;
+                }
+            }
+        }
+        self.source_call(json!({"op":"remoteFolders","key":book.key,"id":book.id}),move |ui,mut remote:Remote|{
+            remote.folders.retain(|f| remote.all_id.as_ref()!=Some(&f.id));
+            if !remote.can_modify{ui.toast("此漫画源只允许查看网络收藏");return;}
+            if remote.folders.is_empty(){ui.toast("请先在网络收藏中新建文件夹");return;}
+            let rows=list();
+            let folders=remote.folders;
+            let titles=folders.iter().map(|f|{
+                if f.selected {format!("{} · 已收藏",f.title)}else{f.title.clone()}
+            }).collect::<Vec<_>>();
+            let picker=adw::ComboRow::builder().title("网络收藏夹").use_markup(false)
+                .model(&gtk::StringList::new(&titles.iter().map(String::as_str).collect::<Vec<_>>()))
+                .build();
+            rows.append(&picker);
+            let prompt=|i:usize|if folders[i].selected{"移出网络收藏"}else{"加入网络收藏"};
+            let d=dialog("网络收藏",&rows,prompt(0));
+            let folders=Rc::new(folders);
+            picker.connect_selected_notify(glib::clone!(#[weak]d,#[strong] folders,move |p|{
+                if let Some(folder)=folders.get(p.selected() as usize){
+                    d.set_response_label("apply",if folder.selected{"移出网络收藏"}else{"加入网络收藏"});
+                }
+            }));
+            let ui=ui.clone();
+            glib::spawn_future_local(async move{
+                if d.choose_future(Some(&ui.window)).await!="apply"||ui.closed.get(){return;}
+                let Some(folder)=folders.get(picker.selected() as usize)else{return};
+                let mut request=json!({"op":"remoteFavorite","key":book.key,"id":book.id,"folder":folder.id,"enabled":!folder.selected});
+                if folder.selected && !book.favorite_id.is_empty(){request["favoriteId"]=json!(book.favorite_id);}
+                ui.remote_write(request);
+            });
+        });
+    }
+
+    pub(super) fn remote_favorites(self: &Rc<Self>, body: &gtk::Box, state: &State, current: &str) {
+        let enabled = state.items.iter().filter(|s| s.enabled).collect::<Vec<_>>();
+        let source = enabled
+            .iter()
+            .find(|s| s.key == current)
+            .or_else(|| enabled.iter().find(|s| s.key == state.selected))
+            .or_else(|| enabled.first());
+        let Some(source) = source else {
+            self.empty(
+                body,
+                Section::Favorites,
+                "请先添加或启用支持网络收藏的漫画源。",
+            );
+            self.link(body, Section::Sources);
+            return;
+        };
+        let picker = group(body, "网络收藏");
+        let options = enabled
+            .iter()
+            .map(|s| Choice {
+                id: s.key.clone(),
+                title: s.name.clone(),
+            })
+            .collect();
+        picker.add(&self.picker("漫画源", &source.key, options, |ui, key| {
+            ui.view_state().borrow_mut().collection.remote = Some(key.to_owned());
+            ui.refresh();
+        }));
+        let key = source.key.clone();
+        picker.set_header_suffix(Some(&self.tool(
+            "view-refresh-symbolic",
+            "刷新网络收藏",
+            move |ui| {
+                ui.view_state()
+                    .borrow_mut()
+                    .feeds
+                    .remove(&(key.clone(), Kind::Remote));
+                ui.refresh();
+            },
+        )));
+        self.with_info(body, source, "", |ui, slot, s, info| {
+            if !info.remote {
+                slot.append(&label("此漫画源不提供网络收藏。", "dim-label"));
+                return;
+            }
+            let s = s.clone();
+            let slot = slot.clone();
+            let loading = label("正在读取网络收藏…", "dim-label");
+            slot.append(&loading);
+            ui.request(
+                json!({"op":"remoteFolders","key":s.key}),
+                move |ui, result| {
+                    slot.remove(&loading);
+                    match result {
+                        Err(code) => ui.browse_error(&group(&slot, ""), &s, &code),
+                        Ok(remote) => ui.show_remote(&slot, &s, remote),
+                    }
+                },
+            );
+        });
+    }
+
+    fn show_remote(self: &Rc<Self>, body: &gtk::Box, source: &Source, remote: Remote) {
+        let folders = group(body, "网络收藏夹");
+        let tools = gtk::Box::new(Horizontal, 6);
+        folders.set_header_suffix(Some(&tools));
+        if remote.can_create {
+            let key = source.key.clone();
+            tools.append(
+                &self.tool("folder-new-symbolic", "新建网络收藏夹", move |ui| {
+                    let key = key.clone();
+                    ui.edit_name("新建网络收藏夹", "", move |ui, name| {
+                        ui.remote_write(json!({"op":"remoteCreate","key":key,"name":name}))
+                    });
+                }),
+            );
+        }
+        let Some(first) = remote.folders.first() else {
+            folders.add(&row("还没有网络收藏夹", ""));
+            return;
+        };
+        let current = {
+            let view = self.view_state();
+            let mut view = view.borrow_mut();
+            let feed = view
+                .feeds
+                .entry((source.key.clone(), Kind::Remote))
+                .or_default();
+            if !remote.folders.iter().any(|f| f.id == feed.channel) {
+                feed.channel = first.id.clone();
+                feed.reset();
+            }
+            feed.channel.clone()
+        };
+        if remote.can_delete && remote.all_id.as_ref() != Some(&current) {
+            let key = source.key.clone();
+            let folder = current.clone();
+            tools.append(
+                &self.tool("user-trash-symbolic", "删除网络收藏夹", move |ui| {
+                    let req = json!({"op":"remoteDelete","key":key,"folder":folder});
+                    ui.confirm(
+                        "删除网络收藏夹？",
+                        "此操作会更改漫画源中的收藏，其他设备也会受到影响。",
+                        "确认删除",
+                        move |ui| ui.remote_write(req),
+                    );
+                }),
+            );
+        }
+        let key = source.key.clone();
+        let options = remote
+            .folders
+            .into_iter()
+            .map(|f| Choice {
+                id: f.id,
+                title: f.title,
+            })
+            .collect();
+        folders.add(
+            &self.picker("网络文件夹", &current, options, move |ui, id| {
+                if let Some(feed) = ui
+                    .view_state()
+                    .borrow_mut()
+                    .feeds
+                    .get_mut(&(key.clone(), Kind::Remote))
+                {
+                    feed.channel = id.to_owned();
+                    feed.reset();
+                }
+                ui.refresh();
+            }),
+        );
+        self.load_feed(body, source, Kind::Remote, "");
+    }
+}

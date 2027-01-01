@@ -13,6 +13,7 @@ pub enum Section {
     History,
     Updates,
     Pictures,
+    Downloads,
     Sources,
     Settings,
 }
@@ -31,6 +32,7 @@ pub const MENU: &[(Section, &str, &str)] = &[
     ),
     (Section::Updates, "追更", "view-refresh-symbolic"),
     (Section::Pictures, "图片收藏", "folder-pictures-symbolic"),
+    (Section::Downloads, "下载", "folder-download-symbolic"),
     (Section::Sources, "管理漫画源", "network-server-symbolic"),
     (Section::Settings, "设置", "preferences-system-symbolic"),
 ];

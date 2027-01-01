@@ -157,6 +157,7 @@ impl Ui {
             Kind::Category => "分类",
             Kind::Rank => "排行榜",
             Kind::Search => &s.name,
+            Kind::Remote => "网络收藏",
         };
         let header = group(body, &glib::markup_escape_text(title));
         let refresh = icon_button("view-refresh-symbolic", &format!("刷新{title}"));
@@ -184,7 +185,7 @@ impl Ui {
                     }
                 })
                 .collect(),
-            Kind::Search => vec![],
+            Kind::Search | Kind::Remote => vec![],
         };
         let channel = {
             let view = self.view_state();
@@ -325,7 +326,13 @@ impl Ui {
         self.restore_focus(None, offset);
     }
 
-    fn load_feed(self: &Rc<Self>, body: &gtk::Box, s: &Source, kind: Kind, keyword: &str) {
+    pub(super) fn load_feed(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        s: &Source,
+        kind: Kind,
+        keyword: &str,
+    ) {
         let results = gtk::Box::new(Vertical, 12);
         body.append(&results);
         let view = self.view_state();
@@ -371,7 +378,7 @@ impl Ui {
                     break;
                 }
             }
-            if s.search {
+            if s.search && kind != Kind::Remote {
                 self.tags(slot, &s.key, &tags);
             }
         }
@@ -409,6 +416,7 @@ impl Ui {
                         Kind::Discover => "发现",
                         Kind::Category => "分类",
                         Kind::Rank => "排行榜",
+                        Kind::Remote => "网络收藏",
                     }
                 ),
             );

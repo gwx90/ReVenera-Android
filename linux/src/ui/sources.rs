@@ -2,6 +2,7 @@
 //! thread, and run every operation except the in-memory snapshot off it.
 mod account;
 mod add;
+mod collections;
 mod detail;
 mod discover;
 mod feeds;
@@ -20,6 +21,7 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Sources {
+    collection: collections::Desk,
     shelf: RefCell<Option<Arc<SourceShelf>>>,
     opening: Cell<bool>,
     failed: Cell<bool>,
@@ -73,6 +75,9 @@ pub(super) fn message(code: &str) -> &'static str {
         "older_version" => "此版本过旧，请选择更新版本。",
         "stale" => "漫画源已改变，请重新确认。",
         "limit" => "内容超出大小限制。",
+        "no_space" | "disk_full" => "磁盘空间不足。释放空间后可重试。",
+        "missing_download" | "incomplete" => "下载不完整，无法离线阅读。",
+        "duplicate" => "名称已存在。",
         "storage" => "无法读写漫画源，请检查数据目录与系统密钥环。",
         "file" => "无法读取文件，请选择 UTF-8 编码的 JS 文件。",
         "webkit" => "未能打开网页登录。请安装 WebKitGTK 6 与 Python 绑定，或使用其他登录方式。",
@@ -137,6 +142,14 @@ impl Ui {
             return None;
         }
         group.add(&row("正在打开漫画源…", ""));
+        self.open_shelf();
+        None
+    }
+
+    fn open_shelf(self: &Rc<Self>) {
+        if self.sources.shelf.borrow().is_some() || self.closed.get() {
+            return;
+        }
         if !self.sources.opening.replace(true) {
             let dir = glib::user_data_dir().join(crate::ID);
             let ui = self.clone();
@@ -148,10 +161,20 @@ impl Ui {
                 ui.sources.opening.set(false);
                 ui.sources.failed.set(result.is_none());
                 ui.sources.shelf.replace(result);
+                if !ui.closed.get() && !ui.sources.failed.get() {
+                    ui.shelf_ready();
+                }
                 let visible = matches!(
                     ui.nav.borrow().page,
-                    Page::List(Section::Sources | Section::Explore | Section::Categories)
-                        | Page::Online(_)
+                    Page::List(
+                        Section::Sources
+                            | Section::Explore
+                            | Section::Categories
+                            | Section::Favorites
+                            | Section::Pictures
+                            | Section::Updates
+                            | Section::Downloads
+                    ) | Page::Online(_)
                         | Page::Search(_)
                         | Page::Source(_)
                         | Page::SourceSettings(_)
@@ -161,7 +184,6 @@ impl Ui {
                 }
             });
         }
-        None
     }
 
     // Any navigation, including source/period changes, invalidates prior work.

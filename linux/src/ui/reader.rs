@@ -24,6 +24,7 @@ pub(super) struct Reader {
     zoom: gtk::Button,
     fit: gtk::Button,
     fullscreen: gtk::Button,
+    bookmark: gtk::Button,
     title: adw::WindowTitle,
     controls: gtk::Button,
     index: RefCell<Option<Arc<Index>>>,
@@ -74,6 +75,9 @@ impl Reader {
         fullscreen.set_tooltip_text(Some("全屏 (F11)"));
         header.pack_start(&back);
         header.pack_end(&fullscreen);
+        let bookmark = icon_button("bookmark-new-symbolic", "收藏当前页");
+        bookmark.set_tooltip_text(Some("收藏当前页 (Ctrl+Shift+D)"));
+        header.pack_end(&bookmark);
         // A native toolbar gives the compositor its usual window controls.
         let top = gtk::Box::new(Vertical, 0);
         top.add_css_class("background");
@@ -144,6 +148,7 @@ impl Reader {
             zoom,
             fit,
             fullscreen,
+            bookmark,
             notice,
             auto_hide,
             timer: RefCell::default(),
@@ -187,7 +192,35 @@ impl Reader {
         reader
     }
 
+    pub fn save_picture(self: &Rc<Self>) {
+        if !self.ready.get() {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        if let Some(remote) = &self.remote {
+            let reading = remote.borrow();
+            if let Some(url) = self.refs.borrow().get(reading.page as usize) {
+                ui.save_online_picture(&reading, url);
+            }
+        } else if let Some(index) = self.index.borrow().as_ref() {
+            let mark = library::LocalPicture {
+                id: self.book.clone(),
+                position: index.position(self.page.get(), self.total.get()),
+            };
+            let result = ui.library.borrow_mut().save(|s| {
+                s.pictures.retain(|p| !p.matches(&mark));
+                s.pictures.insert(0, mark);
+            });
+            ui.toast(result.err().unwrap_or("已加入图片收藏"));
+        }
+    }
+
     fn connect(self: &Rc<Self>) {
+        self.bookmark.connect_clicked(glib::clone!(
+            #[weak(rename_to=reader)]
+            self,
+            move |_| reader.save_picture()
+        ));
         self.controls.connect_clicked(glib::clone!(
             #[weak(rename_to=reader)]
             self,
@@ -421,6 +454,7 @@ impl Reader {
         let Some(ui) = self.ui.upgrade() else { return };
         self.cancel_timer();
         self.ready.set(false);
+        self.bookmark.set_sensitive(false);
         for b in [
             &self.previous,
             &self.next,
@@ -459,6 +493,7 @@ impl Reader {
             .retry_key
             .borrow()
             .clone()
+            .or_else(|| ui.nav.borrow().browse.borrow().bookmark.clone())
             .or_else(|| lib.state.pages.get(&self.book).map(|p| p.key.clone()))
             .unwrap_or_default();
         let mode = self.mode.get();
@@ -591,10 +626,14 @@ impl Reader {
         reader.zoom.set_sensitive(reader.zoom_level.get() == 1.);
         reader.canvas.grab_focus();
         reader.ready.set(true);
+        reader.bookmark.set_sensitive(true);
         reader.schedule_hide();
         if let Some(remote) = &reader.remote {
             let mut reading = remote.borrow_mut();
             reading.page = current;
+            if !reader.opened.replace(true) {
+                ui.collection_read(&reading.work.key, &reading.work.id);
+            }
             ui.nav.borrow_mut().page = Page::OnlineRead(reading.clone());
             if let Err(msg) = ui
                 .library
@@ -619,7 +658,11 @@ impl Reader {
             reader.warn(msg, false);
         } else {
             reader.missing.set(None);
-            reader.opened.set(true);
+            drop(lib);
+            ui.nav.borrow().browse.borrow_mut().bookmark = None;
+            if !reader.opened.replace(true) {
+                ui.collection_read(crate::collection::LOCAL, id);
+            }
         }
     }
 

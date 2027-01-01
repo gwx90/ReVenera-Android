@@ -3,7 +3,7 @@ use super::*;
 impl Ui {
     // Session image references are opaque. Only the core can resolve a cover,
     // a thumbnail or a page, with the same source and credentials that issued it.
-    fn online_cover(self: &Rc<Self>, key: &str, url: &str) -> cover::Cover {
+    pub(super) fn online_cover(self: &Rc<Self>, key: &str, url: &str) -> cover::Cover {
         let slot = gtk::Stack::builder()
             .overflow(gtk::Overflow::Hidden)
             .transition_type(gtk::StackTransitionType::Crossfade)
@@ -177,6 +177,7 @@ impl Ui {
         } else if !d.book.tags.is_empty() {
             body.append(&paragraph(&d.book.tags.join(" · "), "dim-label"));
         }
+        self.detail_tools(body, d, info.read, info.remote || d.remote);
         if info.read && !d.chapters.is_empty() {
             self.chapters(body, d);
         }
@@ -217,6 +218,7 @@ impl Ui {
             .as_ref()
             .and_then(|p| d.chapters.iter().position(|ch| ch.identity() == p.chapter));
         let reading = Reading {
+            offline: false,
             work,
             title: d.book.title.clone(),
             chapters: Arc::from(d.chapters.clone()),

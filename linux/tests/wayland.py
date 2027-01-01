@@ -356,8 +356,9 @@ def review():
         ("分类", "label", "按来源浏览"),
         ("本地漫画", "button", "打开 Book 00"),
         ("阅读历史", "button", "打开 远行"),
-        ("追更", "label", "本地漫画没有连载更新"),
-        ("图片收藏", "label", "暂未支持从阅读器收藏单页"),
+        ("追更", "label", "暂无新章节"),
+        ("图片收藏", "label", "还没有收藏图片"),
+        ("下载", "label", "还没有下载"),
         ("管理漫画源", "label", "还没有漫画源"),
         ("设置", "button", "上移快捷入口"),
     ], start=1):
@@ -385,7 +386,7 @@ def review():
     ctrl("4")
     control("label", "按来源浏览")
     ctrl("5")
-    control("label", "本地漫画没有连载更新")
+    control("label", "暂无新章节")
     ctrl("1")
     ctrl("comma")
     press("恢复默认")
@@ -1139,6 +1140,173 @@ def browse_review():
           and "data:image" not in (DATA / "Library.json").read_text(), "no GTK diagnostics or persisted references")
 
 
+def collection_review():
+    """Run against a private profile and an offline source; no test-only UI hooks."""
+    fixture = Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js"
+    manifest = DATA / "Sources/personal/library.json"
+
+    def state():
+        return json.loads(manifest.read_text())
+
+    def favorites():
+        return [e["book"]["title"] for e in state()["favorites"]]
+
+    def choose_order(index, value):
+        ctrl("comma")
+        source_focus("阅读后调整收藏位置", "combo box")
+        select_row("阅读后调整收藏位置", index)
+        press("保存")
+        wait(lambda: state()["order"] == value, "order preference")
+
+    def read(title):
+        press("直接阅读 " + title)
+        control("button", "收藏当前页", Atspi.StateType.SENSITIVE)
+        key("Escape")
+        control("button", "直接阅读 " + title)
+
+    make(DATA / "Books")
+    resize(990, 800)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    source_file(fixture)
+    respond("确认安装")
+    ctrl("4")
+    press("打开 风眼，云帆")
+    press("本地收藏")
+    respond("保存收藏")
+    check(favorites() == ["风眼"], "add online comic to the default local folder")
+    press("网络收藏")
+    respond("加入网络收藏")
+    ctrl("2")
+    press("网络收藏", "toggle button")
+    check(control("button", "打开 风眼，云帆"), "network folder returns the same source ID")
+    press("打开 风眼，云帆")
+    press("网络收藏")
+    respond("移出网络收藏")
+    key("Escape")
+    check(control("label", "没有符合条件的漫画"), "remote removal invalidates the previous network list")
+
+    ctrl("1")
+    press("打开 远行")
+    press("加入收藏")
+    press("开始阅读")
+    control("label", "1 / 2")
+    key("Right")
+    control("label", "2 / 2")
+    press("收藏当前页")
+    wait(lambda: library()["pictures"], "local page saved")
+    key("Left")
+    control("label", "1 / 2")
+    ctrl("2")
+    check(favorites() == ["风眼", "远行"], "local and online favorites coexist")
+    choose_order(1, "first")
+    read("远行")
+    check(favorites() == ["远行", "风眼"], "reading moves a local book to the front")
+    choose_order(2, "last")
+    read("远行")
+    check(favorites() == ["风眼", "远行"], "reading moves the local book to the end")
+    choose_order(0, "keep")
+    read("风眼")
+    check(favorites() == ["风眼", "远行"], "keep position after reading")
+    shot("FavoriteBooks")
+    press("新建收藏夹")
+    keys("海上")
+    respond("保存")
+    control("label", "还没有收藏")
+    ctrl("1")
+    ctrl("2")
+    press("管理收藏 风眼")
+    source_focus("收藏到", "combo box")
+    select_row("收藏到", 1)
+    respond("保存收藏")
+    check(next(e["folder"] for e in state()["favorites"] if e["book"]["id"] == "007") == "海上",
+          "moving an online favorite keeps the selected folder")
+    ctrl("5")
+    control("label", "暂无新章节")
+    check(not library()["notify_updates"], "desktop notifications are optional")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("云帆")
+    version = WORK / "update.js"
+    version.write_text(fixture.read_text().replace("version = '1.0.0'", "version = '1.1.0'").replace(
+        "'e/2': '归途'", "'e/2': '归途', '03': '新旅程'"))
+    source_file(version, "从文件更新")
+    respond("确认更新")
+    ctrl("5")
+    press("检查更新")
+    wait(lambda: any(e["updated"] for e in state()["favorites"]), "new chapter found")
+    check(control("list item", "风眼"), "manual update check works without notifications")
+    source_press("风眼")
+    control("label", "灯塔旁的航海故事")
+    press("继续阅读")
+    control("label", "1 / 2")
+    key("bracketright")
+    key("Right")
+    control("label", "下卷 · 归途")
+    control("label", "2 / 2")
+    press("收藏当前页")
+    wait(lambda: state()["pictures"], "saved online picture")
+    check(not any(e["updated"] for e in state()["favorites"]), "reading clears the matching update")
+    key("Escape")
+    press("下载章节")
+    control("alert", "下载章节")
+    source_focus("上卷", "check box")
+    key("Down")
+    control("check box", "下卷", Atspi.StateType.FOCUSED)
+    key("space")
+    control("check box", "下卷", Atspi.StateType.CHECKED)
+    respond("加入队列")
+    ctrl("j")
+    control("button", "离线阅读 风眼")
+    check(len(state()["downloads"]) == 1 and state()["downloads"][0]["status"] == "complete",
+          "the queue publishes only the requested chapter")
+    shot("Downloads")
+    press("清理缓存")
+    check(len(state()["downloads"]) == 1 and state()["pictures"] and len(favorites()) == 2,
+          "clearing cache preserves pictures, downloads and favorites")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("云帆")
+    source_press("移除漫画源")
+    respond("确认移除")
+    stop()
+    start()
+    ctrl("j")
+    press("离线阅读 风眼")
+    control("label", "下卷 · 归途")
+    control("label", "2 / 2")
+    page = bytes(shot("OfflineReader").get_data())
+    check(page.count(bytes.fromhex("ac4e47ff")) > 50000, "after process restart, source removal and cache cleanup the fourth page is readable")
+    key("Left")
+    control("label", "1 / 2")
+    ctrl("1")
+    press("图片收藏")
+    control("button", "返回原页 风眼")
+    shot("SavedPictures")
+    press("返回原页 风眼")
+    control("label", "下卷 · 归途")
+    check(control("label", "2 / 2"), "picture opens the original offline chapter and page, overriding later progress")
+    key("Escape")
+    press("返回原页 远行")
+    check(control("label", "2 / 2"), "local PDF picture opens the original page")
+    ctrl("j")
+    press("删除下载")
+    respond("删除下载")
+    check(not state()["downloads"] and state()["pictures"], "deleting a download preserves the picture copy")
+    ctrl("1")
+    press("图片收藏")
+    press("查看收藏原图")
+    control("dialog", "收藏原图")
+    key("Escape")
+    press("移除收藏图片")
+    respond("移除图片")
+    check(not state()["pictures"], "a saved picture can be viewed and removed without its source")
+    stop()
+    check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked", "data:image")),
+          "no GTK diagnostics or raw image logs")
+
+
 def xkcd_review():
     """Opt-in public HTTPS test. No user library, login or external scripts."""
     resize(1024, 825)
@@ -1194,6 +1362,8 @@ def main():
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
         if os.environ.get("REVENERA_PUBLIC_XKCD"):
             xkcd_review()
+        elif os.environ.get("REVENERA_COLLECTION_ONLY"):
+            collection_review()
         elif os.environ.get("REVENERA_BROWSE_ONLY"):
             browse_review()
         elif os.environ.get("REVENERA_SOURCE_SETTINGS_ONLY"):
@@ -1219,6 +1389,8 @@ def main():
                 source_settings_review()
                 DATA.rename(WORK / "settings-library")
                 browse_review()
+                DATA.rename(WORK / "browse-library")
+                collection_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")

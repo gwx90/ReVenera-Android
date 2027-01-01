@@ -15,6 +15,22 @@ impl Ui {
         reading.add(&mode);
         reading.add(&auto_hide);
         page.add(&reading);
+        let collection = adw::PreferencesGroup::builder().title("收藏与追更").build();
+        let order = self.order_picker();
+        let automatic = adw::SwitchRow::builder()
+            .title("自动检查追更")
+            .subtitle("应用启动时和运行期间每小时检查一次。")
+            .active(self.library.borrow().state.automatic_updates)
+            .build();
+        let notify = adw::SwitchRow::builder()
+            .title("新章节桌面通知")
+            .subtitle("不影响手动检查。通知会显示漫画标题。")
+            .active(self.library.borrow().state.notify_updates)
+            .build();
+        collection.add(&order);
+        collection.add(&automatic);
+        collection.add(&notify);
+        page.add(&collection);
         let draft = Rc::new(RefCell::new(self.library.borrow().state.layout.clone()));
         let group = adw::PreferencesGroup::builder()
             .title("首页模块")
@@ -43,9 +59,18 @@ impl Ui {
             #[weak]
             mode,
             #[weak]
+            order,
+            #[weak]
+            automatic,
+            #[weak]
+            notify,
+            #[weak]
             auto_hide,
             move |_| {
                 auto_hide.set_active(true);
+                order.set_selected(0);
+                automatic.set_active(false);
+                notify.set_active(false);
                 mode.set_selected(0);
                 draft.replace(Layout::default());
                 edit_rows(&rows, &draft, None);
@@ -57,15 +82,26 @@ impl Ui {
             #[weak]
             mode,
             #[weak]
+            order,
+            #[weak]
+            automatic,
+            #[weak]
+            notify,
+            #[weak]
             auto_hide,
             move |_| {
                 let result = ui.library.borrow_mut().save(|s| {
                     s.layout = draft.borrow().clone();
                     s.auto_hide = auto_hide.is_active();
+                    s.automatic_updates = automatic.is_active();
+                    s.notify_updates = notify.is_active();
                     s.mode = library::Mode::ALL[mode.selected() as usize];
                 });
                 match result {
                     Ok(()) => {
+                        if order.is_sensitive() {
+                            ui.save_order(order.selected());
+                        }
                         ui.back();
                         ui.toast("已保存偏好设置");
                     }
@@ -86,6 +122,8 @@ impl Ui {
             ("导入漫画", "<Control>o"),
             ("导入图片文件夹", "<Control><Shift>o"),
             ("搜索", "<Control>f"),
+            ("下载", "<Control>j"),
+            ("收藏当前页", "<Control><Shift>d"),
             ("切换侧栏", "F9"),
             ("设置", "<Control>comma"),
             ("收藏或取消收藏", "<Control>d"),

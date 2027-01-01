@@ -116,6 +116,25 @@ def exercise():
     snapshot("BrowseReader")
     key("Escape")
     ui.check(ui.control("label", "下卷 · 归途 · 第 2 页"), BACKEND + " source category, chapter and progress")
+    ui.press("本地收藏")
+    ui.respond("保存收藏")
+    key("ctrl+2")
+    ui.check(ui.control("button", "直接阅读 风眼"), BACKEND + " saved the online favorite")
+    ui.press("打开 风眼")
+    ui.press("下载章节")
+    ui.control("alert", "下载章节")
+    for _ in range(8):
+        if ui.find("check box", "选择全部章节", ui.Atspi.StateType.FOCUSED):
+            break
+        key("Tab")
+    key("space")
+    ui.control("check box", "选择全部章节", ui.Atspi.StateType.CHECKED)
+    ui.respond("加入队列")
+    key("ctrl+j")
+    ui.control("button", "离线阅读 风眼 · 上卷")
+    ui.press("离线阅读 风眼 · 下卷")
+    ui.control("label", "下卷 · 归途")
+    ui.check(ui.control("label", "2 / 2"), BACKEND + " multi-select and open the second volume offline")
     key("ctrl+q")
     ui.check(ui.process.wait(timeout=7) == 0, BACKEND + " clean application exit")
     ui.check(not any(term in ui.LOG.read_text() for term in ("CRITICAL", "WARNING", "panicked")),

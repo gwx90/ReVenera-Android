@@ -109,7 +109,7 @@ impl Ui {
         }
         sidebar.set_header_func(|row, _| {
             let i = row.index();
-            if i == 4 || i == 8 {
+            if i == 4 || i == 9 {
                 let heading = label(if i == 4 { "书库" } else { "管理" }, "heading");
                 heading.add_css_class("dim-label");
                 heading.add_css_class("section");
@@ -222,6 +222,7 @@ impl Ui {
     pub fn present(self: &Rc<Self>) {
         self.refresh();
         self.window.present();
+        self.start_collection();
     }
 
     pub fn shutdown(&self) {
@@ -262,6 +263,14 @@ impl Ui {
         };
         bind("open", &["<Control>o"], Self::pick);
         bind("open-folder", &["<Control><Shift>o"], Self::pick_folder);
+        bind("downloads", &["<Control>j"], |ui| {
+            ui.select(Section::Downloads)
+        });
+        bind("picture", &["<Control><Shift>d"], |ui| {
+            if let Some(reader) = ui.reader.borrow().clone() {
+                reader.save_picture();
+            }
+        });
         bind("find", &["<Control>f"], Self::find);
         bind("back", &["<Alt>Left"], Self::back);
         bind("sidebar", &["F9"], |ui| {
@@ -295,6 +304,8 @@ impl Ui {
             let page = ui.nav.borrow().page.clone();
             if let Page::Details(book) | Page::Reading(book, _) = page {
                 ui.favorite(&book);
+            } else if let Page::Online(work) = page {
+                ui.favorite_detail(&work);
             }
         });
         self.window.connect_close_request(glib::clone!(
@@ -613,16 +624,9 @@ impl Ui {
         let lib = self.library.borrow();
         match section {
             Section::Home => self.home(body),
-            Section::Favorites => self.books(
-                body,
-                lib.books
-                    .iter()
-                    .filter(|b| lib.state.favorites.contains(*b))
-                    .cloned()
-                    .collect(),
-                "还没有收藏，打开漫画详情即可收藏。",
-                false,
-            ),
+            Section::Favorites | Section::Updates | Section::Pictures | Section::Downloads => {
+                self.collection_page(body, section)
+            }
             Section::History => {
                 if !lib.state.pages.is_empty() {
                     self.history_button(body);
@@ -641,11 +645,6 @@ impl Ui {
                 body.append(&label("按来源浏览", "title-2"));
                 self.link(body, Section::Local);
             }
-            Section::Updates => {
-                self.empty(body, section, "本地漫画没有连载更新。在线追更尚未开放。");
-                self.link(body, Section::Sources);
-            }
-            Section::Pictures => self.empty(body, section, "暂未支持从阅读器收藏单页。"),
             Section::Sources => self.source_page(body, None),
             Section::Settings => unreachable!("preferences own their scroll view"),
         }

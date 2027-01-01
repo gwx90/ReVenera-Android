@@ -30,6 +30,22 @@ impl Position {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LocalPicture {
+    pub id: String,
+    pub position: Position,
+}
+impl LocalPicture {
+    pub fn matches(&self, other: &Self) -> bool {
+        self.id == other.id
+            && if self.position.key.is_empty() {
+                other.position.key.is_empty() && other.position.page == self.position.page
+            } else {
+                self.position.key == other.position.key
+            }
+    }
+}
+
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Mode {
     #[default]
@@ -45,6 +61,12 @@ pub enum Mode {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub pictures: Vec<LocalPicture>,
+    #[serde(default)]
+    pub automatic_updates: bool,
+    #[serde(default)]
+    pub notify_updates: bool,
     version: u32,
     pub layout: Layout,
     #[serde(default)]
@@ -71,6 +93,10 @@ fn auto_hide_default() -> bool {
 impl State {
     fn valid(&self) -> bool {
         self.version == 1
+            && self
+                .pictures
+                .iter()
+                .all(|p| book_name(&p.id) && p.position.page < p.position.total)
             && self.layout.valid()
             && self.opens.keys().all(|id| book_name(id))
             && self
@@ -93,6 +119,9 @@ impl Default for State {
     fn default() -> Self {
         Self {
             version: 1,
+            pictures: vec![],
+            automatic_updates: false,
+            notify_updates: false,
             layout: Layout::default(),
             online: crate::browse::Preferences::default(),
             favorites: BTreeSet::new(),
@@ -313,6 +342,7 @@ impl Library {
         // Persist metadata first. A failed state write must not delete a book.
         self.save(|s| {
             s.favorites.remove(name);
+            s.pictures.retain(|p| p.id != name);
             s.titles.remove(name);
             s.pages.remove(name);
             s.opens.remove(name);
