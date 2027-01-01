@@ -127,6 +127,10 @@ enum ComicFile {
         return index
     }
 
+    static func collect(_ folder: URL, to destination: URL) throws {
+        try comicFromFolder(path: folder.path, destination: destination.path)
+    }
+
     static func bytes(_ file: URL, key: String) throws -> Data {
         try comicPage(path: file.path, key: key)
     }

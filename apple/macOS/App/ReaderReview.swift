@@ -96,9 +96,26 @@ enum ReaderReview {
             }
             for key in ["accessibilityChildren", "accessibilityChildrenInNavigationOrder",
                         "accessibilityVisibleChildren", "accessibilityContents", "accessibilityRows"] {
-                for child in value(node, key) as? [NSObject] ?? [] { visit(child) }
+                if let children = value(node, key) as? [Any] {
+                    for case let child as NSObject in children { visit(child) }
+                }
             }
+            if let scroll = node as? NSScrollView, let document = scroll.documentView { visit(document) }
             if let view = node as? NSView { view.subviews.forEach(visit) }
+        }
+
+        // A hosting view can expose virtual controls through AppKit hit testing
+        // before it returns them in accessibilityChildren. Inspect only this
+        // window's own accessible elements, without sending input or changing AX settings.
+        func inspectVisibleElements(in view: NSView) {
+            let rect = window.convertToScreen(view.convert(view.visibleRect, to: nil))
+            for x in stride(from: rect.minX, to: rect.maxX, by: Metric.target) {
+                for y in stride(from: rect.minY, to: rect.maxY, by: Metric.target) {
+                    guard let hit = view.accessibilityHitTest(NSPoint(x: x, y: y)) as? NSObject else { continue }
+                    visit(hit)
+                    if let parent = value(hit, "accessibilityParent") as? NSObject { visit(parent) }
+                }
+            }
         }
         // SwiftUI may publish the new view's accessibility children after the
         // first rendered frame. Each attempt inspects one complete tree.
@@ -107,16 +124,20 @@ enum ReaderReview {
             seen.removeAll()
             identifiers.removeAll()
             labels.removeAll()
-            if let content = window.contentView { visit(content) }
+            if let content = window.contentView {
+                if attempt > 0 { inspectVisibleElements(in: content) }
+                visit(content)
+            }
             visit(window)
             let count = identifiers.filter { $0.hasPrefix("shortcut.") }.count
             let resume = labels.contains { $0.contains("继续阅读") && $0.contains("远行") && $0.contains("第 2 页") }
             MacReview.emit("STEP AX nodes \(seen.count), shortcuts \(count), named resume \(resume)")
             if count == 4 && resume { return }
-            if attempt == 0 {
+            if attempt == 0 || attempt == 11 {
                 let sidebar = identifiers.filter { $0.hasPrefix("sidebar.") }.count
                 let named = identifiers.contains("reader.resume")
                 MacReview.emit("STEP AX sidebar \(sidebar), labels \(labels.count), resume identifier \(named)")
+                MacReview.emit("STEP AX identifiers \(identifiers.sorted())")
             }
         }
         throw Failure(step: "Accessible shortcuts and second-page resume label")
@@ -174,6 +195,11 @@ enum ReaderReview {
         try await MacReview.shortcut("o", code: 31, in: second)
         try await cancel(.pdf, in: other, other: reader)
         try require(!other.editor.busy && other.current == b, "Cancel preserves selection")
+        try await MacReview.settle()
+        second.makeKeyAndOrderFront(nil)
+        other.importFolder()
+        try await cancel(.folder, in: other, other: reader)
+        try require(other.current == b, "Cancel folder preserves selection")
         try await MacReview.settle()
         window.makeKeyAndOrderFront(nil)
         try await MacReview.settle()

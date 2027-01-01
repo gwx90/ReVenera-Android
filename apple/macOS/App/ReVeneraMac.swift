@@ -92,6 +92,9 @@ struct ShelfCommands: Commands {
             Button("打开漫画…") { reader?.importBook() }
                 .keyboardShortcut("o")
                 .disabled(reader == nil || editor?.busy != false)
+            Button("导入图片文件夹…") { reader?.importFolder() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(reader == nil || editor?.busy != false)
             Divider()
             Button("导入首页布局…") { editor?.importLayout() }
                 .keyboardShortcut("i")

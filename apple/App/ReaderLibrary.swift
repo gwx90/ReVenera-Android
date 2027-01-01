@@ -238,32 +238,40 @@ final class ReaderLibrary: ObservableObject {
         return try await importBook(url)
     }
 
-    func importBook(_ url: URL) async throws -> TitleID {
+    func importBook(_ url: URL, folder: Bool = false) async throws -> TitleID {
+        let suffix = folder ? "cbz" : url.pathExtension.lowercased()
         guard let directory, url.isFileURL, !url.lastPathComponent.hasPrefix("."),
-              ComicFile.extensions.contains(url.pathExtension.lowercased()) else {
+              !url.lastPathComponent.isEmpty, ComicFile.extensions.contains(suffix) else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
-        let destination = directory.appendingPathComponent(url.lastPathComponent)
+        let filename = folder ? url.lastPathComponent + ".cbz" : url.lastPathComponent
+        let destination = directory.appendingPathComponent(filename)
         let metadata = try await Task.detached(priority: .userInitiated) { () throws -> String? in
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard try ComicFile.regular(url) else { throw CocoaError(.fileReadNoPermission) }
+            if !folder {
+                guard try ComicFile.regular(url) else { throw CocoaError(.fileReadNoPermission) }
+            }
             let manager = FileManager.default
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             if manager.fileExists(atPath: destination.path) { throw CocoaError(.fileWriteFileExists) }
-            let staging = directory.appendingPathComponent("." + UUID().uuidString).appendingPathExtension(url.pathExtension)
+            let staging = directory.appendingPathComponent("." + UUID().uuidString).appendingPathExtension(suffix)
             defer { try? manager.removeItem(at: staging) }
-            try manager.copyItem(at: url, to: staging)
+            if folder {
+                // Collect the selected tree in the sandbox while the panel's grant is live.
+                try ComicFile.collect(url, to: staging)
+            } else { try manager.copyItem(at: url, to: staging) }
             guard try ComicFile.regular(staging) else { throw CocoaError(.fileReadNoPermission) }
             var title: String?
-            if url.pathExtension.lowercased() == "pdf" {
+            if suffix == "pdf" {
                 guard let pdf = PDFDocument(url: staging), !pdf.isLocked, pdf.pageCount > 0 else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
             } else {
-                let catalog = try ComicFile.index(staging, verify: true)
+                // Folder conversion already validates all entries in the core.
+                let catalog = try ComicFile.index(staging, verify: !folder)
                 _ = try ComicFile.image(staging, key: catalog.cover, pixels: 480)
-                if !catalog.title.isEmpty { title = catalog.title }
+                if !folder && !catalog.title.isEmpty { title = catalog.title }
             }
             try manager.moveItem(at: staging, to: destination)
             return title
@@ -276,14 +284,16 @@ final class ReaderLibrary: ObservableObject {
         return item.id
     }
 
-    func importBooks(_ urls: [URL]) async -> (added: [TitleID], error: String?) {
+    func importBooks(_ urls: [URL], folder: Bool = false) async -> (added: [TitleID], error: String?) {
         var added = [TitleID](), failures = [String]()
         for url in urls {
-            do { added.append(try await importBook(url)) }
+            do { added.append(try await importBook(url, folder: folder)) }
             catch let error as CocoaError where error.code == .fileWriteFileExists {
                 failures.append(url.lastPathComponent + " 已在书库中。更名后可另存一份。")
             } catch {
-                failures.append(url.lastPathComponent + " 导入失败。请检查文件权限、剩余空间或文件是否加密、损坏。")
+                failures.append(url.lastPathComponent + (folder
+                    ? " 导入失败。请确认目录可读、包含支持的图片且有足够的存储空间。"
+                    : " 导入失败。请检查文件权限、剩余空间或文件是否加密、损坏。"))
             }
         }
         return (added, failures.isEmpty ? nil : failures.joined(separator: "\n"))

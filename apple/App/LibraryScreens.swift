@@ -227,11 +227,19 @@ struct ShelfScreen: View {
     @Binding var trail: ReaderTrail
     let edit: () -> Void
     let pick: () -> Void
+    let pickFolder: () -> Void
+    @State private var confirmingFolder = false
     @State private var cleaning = false
     @EnvironmentObject private var library: ReaderLibrary
 
     var body: some View {
         content.navigationTitle(link.title).navigationBarTitleDisplayMode(.inline)
+            .alert("将图片文件夹导入为一本漫画", isPresented: $confirmingFolder) {
+                Button("选择文件夹", action: pickFolder)
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("所选目录及子目录的图片将按章节保存为一本 CBZ。原文件夹和图片会保留。")
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -271,10 +279,17 @@ struct ShelfScreen: View {
             if local.isEmpty {
                 EmptyShelf(icon: link.icon, title: "书库还是空的", text: "从「文件」选择 PDF、ZIP、CBZ、7Z 或 CB7，副本保存在本地书库。") {
                     Button("导入漫画", action: pick).accessibilityIdentifier("local.import")
+                    Button("导入图片文件夹") { confirmingFolder = true }
+                        .accessibilityIdentifier("local.folder")
                 }
             } else {
                 TitleList(books: local, trail: $trail)
-                    .toolbar { Button("导入漫画", action: pick) }
+                    .toolbar {
+                        Button("导入漫画", action: pick)
+                        Button { confirmingFolder = true } label: {
+                            Label("导入图片文件夹", systemImage: "folder.badge.plus")
+                        }.accessibilityIdentifier("local.folder")
+                    }
             }
         case .history:
             if library.recent.isEmpty {

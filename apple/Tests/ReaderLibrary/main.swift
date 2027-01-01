@@ -122,6 +122,23 @@ struct ReaderLibraryCheck {
         precondition(retitled.book(titled)?.name == "另存")
         retitled.rename(titled, to: nil)
         precondition(retitled.book(titled)?.name == "新篇章" && titled.comic == "inserted.cbz")
+        let photos = folder.appendingPathComponent("照片书")
+        let chapter = photos.appendingPathComponent("卷一/第3话")
+        try manager.createDirectory(at: chapter, withIntermediateDirectories: true)
+        let page = chapter.appendingPathComponent("1.png")
+        try ComicFile.bytes(sample, key: key).write(to: page)
+        let album = try await retitled.importBook(photos, folder: true)
+        let albumBook = retitled.book(album)!
+        precondition(album.comic == "照片书.cbz" && albumBook.name == "照片书")
+        let albumIndex = try ComicFile.index(albumBook.file!)
+        precondition(albumIndex.pages.first?.key == "卷一/第3话/1.png")
+        do {
+            _ = try await retitled.importBook(photos, folder: true)
+            fatalError("Repeated folder import replaced the existing copy")
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {}
+        try retitled.removeCopy(albumBook)
+        precondition(manager.fileExists(atPath: page.path))
+        print("ReaderLibrary: single folder, nested chapter, duplicate and retained originals passed")
         print("ReaderLibrary: metadata titles, local rename, reset and original file identity passed")
         print("ReaderLibrary: mixed import, lost source, native decode, grants, history and scoped removal passed")
         print("ReaderLibrary: PDF copy, duplicates, corruption, history, favorites, PDF positions and preferences passed")

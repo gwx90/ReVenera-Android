@@ -12,6 +12,7 @@ struct ReaderWindow: View {
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var editing = false
     @State private var choosing = false
+    @State private var folder = false
     @State private var importing = false
     @State private var error: String?
     @State private var reading: ShelfTitle?
@@ -58,13 +59,14 @@ struct ReaderWindow: View {
         .fullScreenCover(item: $reading) { title in
             DocumentScreen(title: title)
         }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: ComicFile.types, allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $choosing, allowedContentTypes: folder ? [.folder] : ComicFile.types,
+                      allowsMultipleSelection: !folder) { result in
             let tab = navigation.active
             importing = true
             Task {
                 defer { importing = false }
                 do {
-                    let outcome = await library.importBooks(try result.get())
+                    let outcome = await library.importBooks(try result.get(), folder: folder)
                     if outcome.added.count == 1, let id = outcome.added.first {
                         navigation[tab].path.append(.work(id))
                     } else if !outcome.added.isEmpty {
@@ -169,7 +171,8 @@ struct ReaderWindow: View {
                             Text("这本漫画已不可用")
                         }
                     case let .shelf(link):
-                        ShelfScreen(link: link, trail: trail, edit: { editing = true }, pick: pick)
+                        ShelfScreen(link: link, trail: trail, edit: { editing = true }, pick: pick,
+                                    pickFolder: { if !importing { folder = true; choosing = true } })
                     case let .category(name):
                         TitleList(books: library.visible.filter { $0.origin == name }, trail: trail)
                             .searchable(text: trail.query, prompt: "在此分类中搜索")
@@ -180,7 +183,7 @@ struct ReaderWindow: View {
     }
 
     private func pick() {
-        if !importing { choosing = true }
+        if !importing { folder = false; choosing = true }
     }
 }
 

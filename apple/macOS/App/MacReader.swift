@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import PDFKit
 import SwiftUI
 
@@ -146,17 +147,22 @@ final class MacReader {
         columns = previousColumns
     }
 
-    func importBook() {
+    func importBook() { selectFiles(folder: false) }
+    func importFolder() { selectFiles(folder: true) }
+
+    private func selectFiles(folder: Bool) {
         guard !editor.busy, let window = NSApp.keyWindow else { return }
         let panel = NSOpenPanel()
         #if DEBUG
         if ReaderReview.enabled { ReaderReview.panel = panel }
         #endif
-        panel.title = "打开漫画"
-        panel.message = "支持 PDF、ZIP、CBZ、7Z 和 CB7。只保存副本，原件保留在原位置。"
-        panel.allowedContentTypes = ComicFile.types
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
+        panel.title = folder ? "导入图片文件夹" : "打开漫画"
+        panel.message = folder ? "将所选目录及子目录中的图片按章节导入为一本 CBZ，保留所有原件。"
+                               : "支持 PDF、ZIP、CBZ、7Z 和 CB7。只保存副本，原件保留在原位置。"
+        panel.allowedContentTypes = folder ? [.folder] : ComicFile.types
+        panel.canChooseFiles = !folder
+        panel.canChooseDirectories = folder
+        panel.allowsMultipleSelection = !folder
         editor.choosingFile = true
         panel.beginSheetModal(for: window) { response in
             let urls = panel.urls
@@ -169,7 +175,7 @@ final class MacReader {
                     for url in urls { url.stopAccessingSecurityScopedResource() }
                     self.editor.choosingFile = false
                 }
-                let outcome = await self.library.importBooks(urls)
+                let outcome = await self.library.importBooks(urls, folder: folder)
                 if outcome.added.count == 1, let id = outcome.added.first, let book = self.library.book(id) {
                     self.read(book)
                 } else if !outcome.added.isEmpty { self.select(.local) }

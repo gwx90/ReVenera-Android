@@ -10,6 +10,7 @@ struct ReaderShelf: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.readingReducedMotion) private var reducedMotion
     @Environment(\.opaqueControls) private var opaque
+    @Environment(\.accessibilityEnabled) private var accessibilityActive
 
     init(library: ReaderLibrary, layout: PersonalLayout, defaults: UserDefaults) {
         self.library = library
@@ -30,6 +31,8 @@ struct ReaderShelf: View {
             .navigationSplitViewColumnWidth(min: 168, ideal: 208, max: 320)
         } detail: {
             content
+                // The split view hosts its detail in a separate AppKit view.
+                .environment(\.accessibilityEnabled, accessibilityActive)
                 .navigationTitle(reader.heading)
                 .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                 .toolbar { toolbar }
@@ -106,6 +109,12 @@ struct ReaderShelf: View {
                 Button("打开漫画", systemImage: "plus", action: reader.importBook)
                     .help("打开漫画并保存副本（⌘O）").disabled(reader.editor.busy)
                     .accessibilityIdentifier("reader.open")
+            }
+            if reader.location.section == .local && reader.current == nil {
+                ToolbarItem {
+                    Button("导入图片文件夹", systemImage: "folder.badge.plus", action: reader.importFolder)
+                        .help("将文件夹导入为一本漫画（⇧⌘O）").disabled(reader.editor.busy)
+                }
             }
             if reader.location == MacLocation() {
                 #if compiler(>=6.2)
@@ -233,25 +242,7 @@ struct ReaderShelf: View {
                 ForEach(modules) { slot in
                     if slot.kind == .shortcuts {
                         heading("快捷入口")
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.item),
-                                                 count: layout.contentWidth < 600 ? 2 : 4), spacing: Space.item) {
-                            ForEach([MacSection.local, .history, .updates, .pictures], id: \.self) { entry in
-                                Button { reader.select(entry) } label: {
-                                    VStack(spacing: Space.related) {
-                                        Image(systemName: entry.label.1).font(.title2).foregroundStyle(.tint)
-                                        Text(entry.label.0).font(ReadingFont.title)
-                                        if let link = ShelfLink(rawValue: entry.rawValue) {
-                                            Text("\(library.count(for: link))").foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(.vertical, Space.inset).frame(maxWidth: .infinity).readingSurface()
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(Text(entry.label.0))
-                                .accessibilityIdentifier("shortcut." + entry.rawValue)
-                            }
-                        }
+                        shortcuts(columns: layout.contentWidth < 600 ? 2 : 4)
                     } else if slot.kind == .daily || slot.kind == .ranking {
                         LocalPanel(slot: slot, library: library, open: reader.show, edit: reader.editor.edit)
                     } else if let recent = library.recent.first {
@@ -270,6 +261,7 @@ struct ReaderShelf: View {
                             .padding(Space.inset).readingSurface().contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
                         .accessibilityLabel(Text("继续阅读，\(recent.name)，\(library.progress(recent))"))
                         .accessibilityIdentifier("reader.resume")
                     }
@@ -283,7 +275,40 @@ struct ReaderShelf: View {
                     grid(Array(library.visible.prefix(8)))
                 }
             }
+            .accessibilityElement(children: .contain)
         }
+    }
+
+    private func shortcuts(columns: Int) -> some View {
+        let entries: [MacSection] = [.local, .history, .updates, .pictures]
+        return Grid(horizontalSpacing: Space.item, verticalSpacing: Space.item) {
+            ForEach(0..<(entries.count / columns), id: \.self) { row in
+                GridRow {
+                    ForEach(0..<columns, id: \.self) { column in
+                        shortcut(entries[row * columns + column])
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func shortcut(_ entry: MacSection) -> some View {
+        let count = ShelfLink(rawValue: entry.rawValue).map(library.count(for:)) ?? 0
+        return Button { reader.select(entry) } label: {
+            VStack(spacing: Space.related) {
+                Image(systemName: entry.label.1).font(.title2).foregroundStyle(.tint)
+                Text(entry.label.0).font(ReadingFont.title)
+                Text("\(count)").foregroundStyle(.secondary)
+            }
+            .padding(.vertical, Space.inset).frame(maxWidth: .infinity).readingSurface()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(entry.label.0))
+        .accessibilityValue(Text("\(count)"))
+        .accessibilityIdentifier("shortcut." + entry.rawValue)
     }
 
     private func heading(_ title: String) -> some View {

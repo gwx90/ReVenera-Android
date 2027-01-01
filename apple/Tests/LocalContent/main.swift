@@ -68,3 +68,22 @@ precondition(shifted.resume == 3 && shifted.chapters == [0, 1, 3])
 let shiftedPage = try ComicFile.bytes(inserted, key: shifted.pages[shifted.resume].key)
 precondition(shiftedPage == page)
 print("Reader position: same image bytes after inserting a chapter before the saved page")
+
+let manager = FileManager.default
+let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? manager.removeItem(at: directory) }
+let originals = directory.appendingPathComponent("照片书")
+let destination = directory.appendingPathComponent("照片书.cbz")
+for (index, item) in catalog.pages.enumerated() {
+    let source = originals.appendingPathComponent(item.key)
+    try manager.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try images[index].write(to: source)
+}
+try ComicFile.collect(originals, to: destination)
+let assembled = try ComicFile.index(destination)
+precondition(assembled.pages == catalog.pages)
+let collected = try assembled.pages.map { try ComicFile.bytes(destination, key: $0.key) }
+precondition(collected == images)
+let untouched = try Data(contentsOf: originals.appendingPathComponent(catalog.pages[2].key))
+precondition(untouched == page)
+print("Folder conversion: one CBZ, original groups, four identical pages and untouched originals")
