@@ -8,6 +8,7 @@ on:
       - 'ReVenera-Core/**'
       - 'protocol/home/v1/**'
       - 'protocol/reading/**'
+      - 'protocol/library/v1/**'
       - 'protocol/source/v1/**'
       - 'core/jsengine/src/main/**'
       - 'docs/images/logo.png'
