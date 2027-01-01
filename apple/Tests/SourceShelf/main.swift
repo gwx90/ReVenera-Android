@@ -56,6 +56,15 @@ do {
     let _: SourceRanking = try shelf.perform(rank)
     let loggedOut: SourceState = try shelf.perform(SourceRequest(op: "logout", key: first))
     precondition(loggedOut.item(first)?.logged == false)
+    let _: SourceState = try shelf.perform(
+        SourceRequest(op: "login", key: first, username: "fixture", password: "accept"))
+    let update = fixture.script!.replacingOccurrences(of: "1.0.0", with: "1.0.1")
+    let change: SourcePreview = try shelf.perform(SourceRequest(op: "prepare", script: update))
+    precondition(change.update && change.key == first)
+    let applied: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: change.ticket,
+                                                              origins: change.origins))
+    precondition(applied.current?.logged == false && applied.current?.granted == false)
+    try expect("older_version", fixture, on: shelf)
     let _: SourceState = try shelf.perform(SourceRequest(op: "enable", key: first, value: false))
     try expect("disabled", rank, on: shelf)
     let removed: SourceState = try shelf.perform(SourceRequest(op: "remove", key: first))
@@ -74,4 +83,39 @@ do {
     let installed: SourceState = try store.perform(SourceRequest(op: "commit", ticket: builtin.ticket))
     precondition(installed.item(builtin.key)?.builtin == "xkcd")
 }
-print("Source installation, isolation, authentication, ranking, restart and store channel passed.")
+do {
+    let shelf = try SourceClient(directory: directory.appendingPathComponent("web"), external: true, vaultKey: Data())
+    let script = """
+    class Sample extends ComicSource {
+        key = "sample"
+        name = "账号示例"
+        version = "1.0.0"
+        account = {
+            loginWithCookies: { fields: ["token"], validate: v => v[0] === "accepted" },
+            loginWithWebview: {
+                url: "https://login.example.invalid/start",
+                checkStatus: (url, title) => url.endsWith("/done") && title === "Done",
+                onLoginSuccess: () => this.loadData("_localStorage").token === "accepted"
+            }
+        }
+        categoryComics = { ranking: { load() { throw new Error("Login expired") } } }
+    }
+    """
+    let preview: SourcePreview = try shelf.perform(SourceRequest(op: "prepare", script: script))
+    let account = preview.key
+    let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket,
+        origins: ["https://login.example.invalid", "https://other.example.invalid"]))
+    var web = SourceRequest(op: "web", key: account, url: "https://other.example.invalid/done",
+                            cookies: "session=fixture", title: "Done", storage: ["token": "accepted"])
+    try expect("invalid_origin", web, on: shelf)
+    web.url = "https://login.example.invalid/done"
+    let login: SourceState = try shelf.perform(web)
+    precondition(login.current?.logged == true)
+    let _: SourceState = try shelf.perform(SourceRequest(op: "grant", key: account, value: true))
+    try expect("login_expired", SourceRequest(op: "rank", key: account), on: shelf)
+    let expired: SourceState = try shelf.perform(SourceRequest(op: "state"))
+    precondition(expired.current?.logged == false)
+    let cookies: SourceState = try shelf.perform(SourceRequest(op: "cookies", key: account, values: ["accepted"]))
+    precondition(cookies.current?.logged == true && cookies.current?.cookies == ["token"])
+}
+print("Source updates, isolation, login methods, expiry, ranking, restart and store channel passed.")

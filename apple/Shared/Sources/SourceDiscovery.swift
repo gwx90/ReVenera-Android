@@ -53,6 +53,12 @@ struct SourceDiscovery: View {
                 }
                 if let source = state.current {
                     ranking(source)
+                    if source.enabled && source.ranking.isEmpty && source.search {
+                        Section(source.builtin == "xkcd" ? "最新一期" : "作品预览") {
+                            SourcePreviewRow(source: source)
+                                .id(source.key)
+                        }
+                    }
                 } else if !state.items.isEmpty {
                     Text("请在漫画源管理中启用并选择漫画源。")
                 }
@@ -98,6 +104,48 @@ struct SourceDiscovery: View {
                 RankingRows(source: source, period: period, refresh: refresh,
                             signIn: { login = source }, retry: { refresh += 1 })
             }
+        }
+    }
+}
+
+/// Fetch a sample only on request, keeping the absence of a ranking explicit.
+private struct SourcePreviewRow: View {
+    let source: ManagedSource
+    @ObservedObject private var store = SourceStore.shared
+    @StateObject private var job = SourceJob()
+    @State private var result: SourceComic?
+    @State private var login = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.item) {
+            if let result {
+                Text(result.title.isEmpty ? "暂无作品。" : result.title)
+            }
+            SourceActivity(job: job)
+            if source.canLogin && !source.logged && (source.builtin == "komga" || job.problem?.needsLogin == true) {
+                Button("登录并预览") { login = true }
+                    .accessibilityIdentifier("source.signIn")
+            } else {
+                Button(result == nil ? "查看作品" : "刷新预览") { preview(source) }
+                    .disabled(job.busy)
+                    .accessibilityIdentifier("source.preview")
+            }
+        }
+        .onChange(of: source) { _ in result = nil }
+        .onDisappear(perform: job.stop)
+        .sheet(isPresented: $login, onDismiss: {
+            if let current = store.state?.current, current.key == source.key, current.logged {
+                preview(current)
+            }
+        }) {
+            SourceSheet(title: source.name) { SourceLogin(key: source.key) }
+        }
+    }
+
+    private func preview(_ current: ManagedSource) {
+        result = nil
+        job.send(SourceRequest(op: "probe", key: current.key)) { (comic: SourceComic) in
+            if store.state?.current == current { result = comic }
         }
     }
 }
