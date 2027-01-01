@@ -50,7 +50,7 @@ jobs:
         run: |
           rustup toolchain install 1.89.0 --profile minimal --component clippy,rustfmt
           rustup override set 1.89.0
-      - run: cargo test --locked --features ffi,sources
+      - run: cargo test --locked --features ffi,shelf
       - if: runner.os == 'Linux'
         run: |
           cargo test --locked --no-default-features --features ffi
@@ -67,7 +67,7 @@ jobs:
           persist-credentials: false
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - name: Run source fixtures on macOS and link device and simulator frameworks
-        run: python3 -B ReVenera-Core/build_swift.py --sources --apple
+        run: python3 -B ReVenera-Core/build_swift.py --shelf --apple
 
   android:
     name: Android hosts, bindings and A3 migration
@@ -97,9 +97,10 @@ jobs:
             :core:model:testDebugUnitTest --tests '*ContentRulesTest*' \
             :core:jsengine:testDebugUnitTest \
             :feature:details:testDebugUnitTest \
+            :feature:sources:testDebugUnitTest \
             :feature:search:testDebugUnitTest \
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
-            :feature:home:testDebugUnitTest --tests '*HomeViewModelTest*daily*' \
+            :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
             --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*'
       - name: Compare Kotlin with the Rust binding and compile both ABIs
         run: |

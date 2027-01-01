@@ -8,6 +8,8 @@ on:
       - 'ReVenera-Core/**'
       - 'protocol/home/v1/**'
       - 'protocol/reading/**'
+      - 'protocol/source/v1/**'
+      - 'core/jsengine/src/main/**'
       - 'docs/images/logo.png'
       - '.github/workflows/ios-home.yml'
   workflow_dispatch:

@@ -238,3 +238,75 @@ fn public_xkcd() {
     assert!(!data["title"].as_str().unwrap().is_empty());
     assert!(data["id"].as_str().unwrap().parse::<u32>().unwrap() > 0);
 }
+
+#[test]
+fn settings_are_scoped_validated_and_independent_of_login() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![1; 32]);
+    let script = r#"class Configurable extends ComicSource {
+        key = 'custom'
+        version = '1.0.0'
+        name = 'Settings'
+        settings = {
+            wide:{type:'switch',title:'宽屏',default:false},
+            mode:{type:'select',options:[{value:1,text:'初始'},{value:'other',text:'其他'}]},
+            input:{type:'input',validator:'^test-[0-9]+$'},
+            fetch:{type:'callback',callback:()=>this.saveData('called','ok')},
+            broken:{type:'callback'}
+        }
+        account = {login: () => true}
+        search = {load:()=>({comics:[{id:this.loadSetting('mode'),title:[this.loadSetting('wide'),this.loadData('called')].join('-')}]})}
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    assert_eq!(
+        ok(&s, json!({"op":"script","key":"custom"}))["script"],
+        script
+    );
+    let settings = json!({"op":"settings","key":"custom"});
+    let fields = ok(&s, settings.clone());
+    assert_eq!(fields.as_array().unwrap().len(), 4);
+    assert_eq!(fields[0]["value"], "false");
+    assert_eq!(fields[1]["value"], "1");
+    let change = |field: &str, input: &str| json!({"op":"setting","key":"custom","field":field,"input":input});
+    for (field, input) in [
+        ("wide", "yes"),
+        ("input", "bad"),
+        ("mode", "invalid"),
+        ("broken", ""),
+        ("__proto__", ""),
+    ] {
+        assert_eq!(call(&s, change(field, input))["error"], "invalid_arguments");
+    }
+    for (field, input) in [
+        ("wide", "true"),
+        ("input", "test-1843"),
+        ("mode", "other"),
+        ("fetch", ""),
+    ] {
+        ok(&s, change(field, input));
+    }
+    assert_eq!(
+        ok(&s, json!({"op":"probe","key":"custom"})),
+        json!({"id":"other","title":"true-ok"})
+    );
+    ok(
+        &s,
+        json!({"op":"login","key":"custom","username":"user","password":"dont-print"}),
+    );
+    ok(&s, json!({"op":"logout","key":"custom"}));
+    let file = std::fs::read_to_string(dir.path().join("registry.json")).unwrap();
+    assert!(!file.contains("test-1843"));
+    drop(s);
+    let fields = ok(&open(&dir, true, vec![1; 32]), settings.clone());
+    assert_eq!(fields[0]["value"], "true");
+    assert_eq!(fields[2]["value"], "test-1843");
+    let restricted = open(&dir, false, vec![1; 32]);
+    for req in [
+        settings,
+        change("wide", "false"),
+        json!({"op":"updates"}),
+        json!({"op":"script","key":"custom"}),
+    ] {
+        assert_eq!(call(&restricted, req)["error"], "denied");
+    }
+}

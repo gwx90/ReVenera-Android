@@ -158,3 +158,34 @@ fn switching_source_discards_inflight_requests_even_when_the_backend_returns_suc
         "komga"
     );
 }
+
+#[test]
+fn update_checks_only_preview_newer_versions_and_do_not_run_them() {
+    let (_dir, s) = setup(|req, _| {
+        match req.uri().path(){
+        "/a.js"=>reply("throw new Error()\nclass Updated extends ComicSource { key='a'; name='A'; version='1.1.0' }"),
+        "/b.js"=>Err("offline"),
+        _=>Err("unsupported"),
+    }
+    });
+    for key in ["a", "b"] {
+        let script=format!("class Old extends ComicSource {{ key='{key}'; name='Old'; version='1.0.0'; url='https://updates.invalid/{key}.js' }}");
+        install(&s, json!({"op":"prepare","script":script}));
+    }
+    let preview = s.execute(&json!({"op":"updates"})).unwrap();
+    assert_eq!(
+        preview["items"],
+        json!([{"key":"a","version":"1.1.0","name":"A","url":"https://updates.invalid/a.js"}])
+    );
+    assert_eq!(preview["failed"], json!(["b"]));
+    assert_eq!(
+        s.execute(&json!({"op":"state"})).unwrap()["items"][0]["version"],
+        "1.0.0"
+    );
+    s.execute(&json!({"op":"enable","key":"b","value":false}))
+        .unwrap();
+    assert_eq!(
+        s.execute(&json!({"op":"updates"})).unwrap()["failed"],
+        json!([])
+    );
+}
