@@ -1,0 +1,122 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Section {
+    #[default]
+    Home,
+    Favorites,
+    Explore,
+    Categories,
+    Local,
+    History,
+    Updates,
+    Pictures,
+    Sources,
+    Settings,
+}
+
+// One catalog for the sidebar, shortcuts and accessible names.
+pub const MENU: &[(Section, &str, &str)] = &[
+    (Section::Home, "首页", "user-home-symbolic"),
+    (Section::Favorites, "收藏", "starred-symbolic"),
+    (Section::Explore, "发现", "find-location-symbolic"),
+    (Section::Categories, "分类", "view-grid-symbolic"),
+    (Section::Local, "本地漫画", "folder-symbolic"),
+    (
+        Section::History,
+        "阅读历史",
+        "document-open-recent-symbolic",
+    ),
+    (Section::Updates, "追更", "view-refresh-symbolic"),
+    (Section::Pictures, "图片收藏", "folder-pictures-symbolic"),
+    (Section::Sources, "管理漫画源", "network-server-symbolic"),
+    (Section::Settings, "设置", "preferences-system-symbolic"),
+];
+
+impl Section {
+    pub fn item(self) -> &'static (Self, &'static str, &'static str) {
+        MENU.iter().find(|item| item.0 == self).unwrap()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    List(Section),
+    Search(String),
+    Details(String),
+    Reading(String, u32),
+}
+
+#[derive(Clone)]
+pub struct Place {
+    pub page: Page,
+    pub section: Section,
+    pub offset: f64,
+    pub batch: usize,
+    pub focus: Option<String>,
+}
+
+pub struct Navigation {
+    pub page: Page,
+    pub section: Section,
+    pub history: Vec<Place>,
+    pub batch: usize,
+}
+
+impl Navigation {
+    pub fn new(section: Section) -> Self {
+        Self {
+            page: Page::List(section),
+            section,
+            history: vec![],
+            batch: 0,
+        }
+    }
+
+    pub fn open(&mut self, page: Page, offset: f64, focus: Option<String>) {
+        if page == self.page {
+            return;
+        }
+        self.history.push(Place {
+            section: self.section,
+            page: std::mem::replace(&mut self.page, page),
+            offset,
+            batch: std::mem::take(&mut self.batch),
+            focus,
+        });
+        if let Page::List(section) = self.page {
+            self.section = section;
+        }
+        if self.history.len() > 64 {
+            self.history.remove(0);
+        }
+    }
+
+    pub fn back(&mut self) -> Option<Place> {
+        let place = self.history.pop()?;
+        self.page = place.page.clone();
+        self.section = place.section;
+        self.batch = place.batch;
+        Some(place)
+    }
+}
+
+#[test]
+fn return_through_search_keeps_focus_and_section() {
+    let mut nav = Navigation::new(Section::Local);
+    nav.open(Page::Search("远".into()), 0., None);
+    nav.batch = 2;
+    nav.open(
+        Page::Details("远行.pdf".into()),
+        120.,
+        Some("远行.pdf".into()),
+    );
+    nav.open(Page::List(Section::Settings), 0., None);
+    nav.back().unwrap();
+    assert_eq!(nav.section, Section::Local);
+    let found = nav.back().unwrap();
+    assert_eq!(found.offset, 120.);
+    assert_eq!(nav.batch, 2);
+    assert_eq!(found.focus.as_deref(), Some("远行.pdf"));
+    assert_eq!(nav.page, Page::Search("远".into()));
+}

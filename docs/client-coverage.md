@@ -13,20 +13,32 @@
 | 文件与阅读 | ⌘O 选择 PDF，⌘I 选布局。两窗口选不同书，切换焦点后取消、返回、保存过期草稿 | Ctrl+O 导入 PDF，拒绝授权、重复、损坏或取消后仍可使用原书库 |
 | 恢复与辅助功能 | 重开能查到书、星标与历史，收起侧栏后键盘仍可用，复查 VoiceOver | 重开检查窗口、阅读位置、焦点和历史。检查对比度、跨屏缩放、安装与升级 |
 
+### Linux 开工检查
+
+在 Android 版本 `6f33bde` 上核对 [主页面与路由](../app/src/main/kotlin/com/github/gwx90/revenera/AppRoutes.kt)、[书库入口](../core/designsystem/src/main/kotlin/com/github/gwx90/revenera/core/designsystem/LibraryStrip.kt)及[设置分区](../feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/SettingsCatalog.kt)。此时仓库还没有 Linux 客户端。以 Mac、Windows 已可操作的本地流程为 C5 验收范围。
+
+| Android 入口 | Linux 验收方式 |
+|---|---|
+| 首页、收藏、发现、分类、追更 | 原生侧栏可达。收窄后能从标题栏重新打开，选中页面后自动收起 |
+| 历史、本地、追更、图收 | 首页提供四个快捷入口。隐藏所有模块后仍能从侧栏访问，追更与图片收藏说明服务状态 |
+| 搜索、来源、设置和模块 | 搜索后进详情再返回，保留关键词和焦点。可从侧栏进来源与设置，编辑模块时可取消、重排和恢复默认 |
+| 本地导入、详情和阅读 | 验证选择文件、取消、失去访问权、重新选择和重名。断网重启后从首页、收藏与历史打开同一本书并核对实页 |
+| 在线数据、下载、账号与备份 | 按 F4–F8 分别补齐。C1 只重放离线协议，不能证明真实源可用 |
+
 ## 当前差距
 
-| 操作 | Android 基准 | iPhone 和 iPad | Mac | Windows |
-|---|---|---|---|---|
-| 初次打开 | 首页、收藏、发现、分类，宽屏另有追更 | 五个标签含搜索，iPad 宽屏侧栏另列书库和设置 | 原生侧栏含五个常用页面和书库，工具栏搜索，系统设置 | 导航窗格含五个页面、书库和设置，搜索在内容上方 |
-| 管理首页 | 推荐、快捷入口和续读，可安装包、添加副本和分开授权 | 可隐藏快捷入口和最近阅读，取消或恢复默认 | 个人模块可排序和隐藏，支持文件交换与草稿冲突检查 | 设置中调整顺序、隐藏和恢复默认 |
-| 找书与阅读 | 本地导入、真实源、详情和选章 | 可导入本地 PDF、搜索、收藏、全屏阅读和续读 | 通过 ⌘O 导入 PDF，搜索、收藏、翻页和续读 | Ctrl+O 打开 PDF，按书名搜索、在详情或右键菜单收藏、翻页和缩放 |
-| 关闭后再打开 | 保存章节、收藏与下载 | 保存 PDF、星标、最近打开、首页偏好和页码 | 共享书库、星标、历史、PDF 页码与布局。各窗口独立保存选择 | 保存本地书库、星标、历史、PDF 页码、布局和窗口位置 |
+| 操作 | Android 基准 | iPhone 和 iPad | Mac | Windows | Linux |
+|---|---|---|---|---|---|
+| 初次打开 | 首页、收藏、发现、分类，宽屏另有追更 | 五个标签含搜索，iPad 宽屏侧栏另列书库和设置 | 原生侧栏含五个常用页面和书库，工具栏搜索，系统设置 | 导航窗格含五个页面、书库和设置，搜索在内容上方 | 宽窗侧栏含五个常用页面、书库和管理入口，窄窗用 F9 展开，标题栏搜索 |
+| 管理首页 | 推荐、快捷入口和续读，可安装包、添加副本和分开授权 | 可隐藏快捷入口和最近阅读，取消或恢复默认 | 个人模块可排序和隐藏，支持文件交换与草稿冲突检查 | 设置中调整顺序、隐藏和恢复默认 | 设置里排序、隐藏、取消、恢复默认，全部隐藏后书架仍可用 |
+| 找书与阅读 | 本地导入、真实源、详情和选章 | 可导入本地 PDF、搜索、收藏、全屏阅读和续读 | 通过 ⌘O 导入 PDF，搜索、收藏、翻页和续读 | Ctrl+O 打开 PDF，按书名搜索、在详情或右键菜单收藏、翻页和缩放 | Ctrl+O 选 PDF，按书名或来源搜索，右键或 Shift+F10 可收藏、续读，支持翻页与缩放 |
+| 关闭后再打开 | 保存章节、收藏与下载 | 保存 PDF、星标、最近打开、首页偏好和页码 | 共享书库、星标、历史、PDF 页码与布局。各窗口独立保存选择 | 保存本地书库、星标、历史、PDF 页码、布局和窗口位置 | 保存副本、星标、历史、页码、布局、窗口尺寸和分区 |
 
-上表对照已实现的操作，实际验证范围见 [Mac 复查](../apple/macOS/README.md#复查)和 [Windows 验收](../windows/README.md#验收)。桌面端的发现、分类和搜索都只用本机书目。追更、图片收藏和源管理已接通入口与空状态，仍需 F4–F7 的服务。四个平台的 PDF 页码保存在本机，跨设备同步、多章节恢复和备份还未验收。
+上表对照已实现的操作，实际验证范围见 [Mac 复查](../apple/macOS/README.md#复查)、[Windows 验收](../windows/README.md#验收)和 [Linux 验收](../linux/README.md#验收)。桌面端的发现、分类和搜索都只用本机书目。追更、图片收藏和源管理已接通入口与空状态，仍需 F4–F7 的服务。五个平台的 PDF 页码保存在本机，跨设备同步、多章节恢复和备份还未验收。
 
 **Android 也有一处入口依赖。** 在默认布局中关闭「快捷入口」后，「本地」随之隐藏。[下载队列要从本地书库进入][shell]。[现有测试][tests]验证了关闭全部模块后可以进设置重新开启快捷入口。后续还要验证保持关闭时能直接导入漫画、查看下载、历史和图片收藏。
 
-[iOS 启动代码](../apple/App/ReVeneraApp.swift)默认打开本机书库。[主导航测试](../apple/Tests/UI/ReaderUITests.swift)从空书库和独立测试书目检查找书路径。[原型回归](../apple/Tests/UI/HomeUITests.swift)显式启用 `-homeSamples`。测试书目、布局和阅读记录不写入个人书库。[Mac 启动代码](../apple/macOS/App/ReVeneraMac.swift)沿用这套隔离方式，Release 不包含 `HomeSamples`。[Windows 检查程序](../windows/Checks/Replay.cs)独立重放离线场景。
+[iOS 启动代码](../apple/App/ReVeneraApp.swift)默认打开本机书库。[主导航测试](../apple/Tests/UI/ReaderUITests.swift)从空书库和独立测试书目检查找书路径。[原型回归](../apple/Tests/UI/HomeUITests.swift)显式启用 `-homeSamples`。测试书目、布局和阅读记录不写入个人书库。[Mac 启动代码](../apple/macOS/App/ReVeneraMac.swift)沿用这套隔离方式，Release 不包含 `HomeSamples`。[Windows 检查程序](../windows/Checks/Replay.cs)和 [Linux 示例程序](../linux/examples/replay.rs)独立重放离线场景。
 
 [窗口恢复](../apple/Shared/HomeSession.swift)会用当前数据重新查找作品。[续读位置页](../apple/App/BookView.swift)显示跳转目标。F3 验收时，使用每一页都能辨认出章节和页码的测试漫画。读到第二组中间一页，退出应用再从首页继续，核对实际图片。再从历史和收藏重复，确保三个入口落在同一页。
 
@@ -40,6 +52,7 @@
 | [Mac 文件菜单](../apple/macOS/App/ReVeneraMac.swift)将 ⌘O 留给漫画，⌘I 导入布局 | 两个窗口选择不同漫画，依次验证 PDF 和 JSON 类型、取消、返回及布局冲突。另测授权读写后重新打开 |
 | [Mac 布局](../apple/macOS/Model/MacLayout.swift)分别保存个人实例和样例草稿 | F1 验证增加副本、暂时缺失、卸载和恢复后的顺序。遇到不支持的文件版本保留原件，导入不能授予历史或漫画源权限 |
 | [Windows 导航](../windows/App/ReaderWindow.cs)根据窗口宽度收起窗格 | 关闭主页模块，从侧栏进入本地漫画。在窄窗口中筛选、右键收藏、打开、返回，切换显示器后复查焦点和缩放 |
+| [Linux 侧栏](../linux/src/ui.rs)在宽窄窗口间切换 | 从窄窗侧栏选收藏，按 Ctrl+1 回首页后拉宽窗口，检查标题、选中行和实际内容。撤销 PDF 读取权限，检查重试与返回 |
 
 ## 从入口逐项核对
 
@@ -98,15 +111,16 @@
 
 ## 怎样避免再次遗漏
 
-在仓库根目录运行 [入口检查](../scripts/test_client_coverage.py) `python3 -B scripts/test_client_coverage.py`，或运行包含这一步的 [首页验证脚本](../scripts/verify-home.sh)。检查会比对 Gradle 功能模块、路由、主页面、快捷入口、设置分区、内置模块和协议的数据类型、组件、动作。它还从 Android 的主页面和书库入口派生出桌面端必需的页面，核对 Mac 侧栏、Windows 导航窗格、各自的页面分支以及搜索与设置入口。新增标识未分配工作项、已移除标识残留或工作项不存在时会报错。它只能核对声明。已有页面内新增的按钮、设置项和系统入口仍需检查实际操作。
+在仓库根目录运行 [入口检查](../scripts/test_client_coverage.py) `python3 -B scripts/test_client_coverage.py`，或运行包含这一步的 [首页验证脚本](../scripts/verify-home.sh)。检查会比对 Gradle 功能模块、路由、主页面、快捷入口、设置分区、内置模块和协议的数据类型、组件、动作。它还从 Android 的主页面和书库入口派生出桌面端必需的页面，核对 Mac 与 Linux 侧栏、Windows 导航窗格、各自的页面分支以及搜索与设置入口。新增标识未分配工作项、已移除标识残留或工作项不存在时会报错。它只能核对声明。已有页面内新增的按钮、设置项和系统入口仍需检查实际操作。
 
 复查每个页面时，记录从哪里进入、无数据时能做什么、遇到失败如何恢复、完成或取消后回到哪里。按照[Apple 端界面规范](./apple-design.md)逐页检查原生控件、间距、字体、对比度、降低透明度与减少动画。各端都要核对大字号、键盘与屏幕阅读器、前后台、窗口宽度变化和重启。提交验收证据时区分样例、模拟器、真机与实际可安装版本，按平台更新 [TODO](../TODO.md#客户端功能与验收)。
 
-用以下命令复跑现有 [Android 导航回归][tests]和 Swift 离线验证。它们覆盖当前实现，新增页面还需补充对应的界面测试。
+用以下命令复跑现有 [Android 导航回归][tests]、Swift 离线验证和 [Linux 窗口测试](../linux/README.md#验收)。它们覆盖当前实现，新增页面还需补充对应的界面测试。
 
 ```sh
 ./gradlew :app:testFossDebugUnitTest --tests '*AppRoutesTest' --tests '*BrowseNavHostTest' --tests '*HomeShortcutsTest'
 apple/verify.sh
+linux/verify.sh --wayland
 ```
 
 [routes]: ../app/src/main/kotlin/com/github/gwx90/revenera/AppRoutes.kt

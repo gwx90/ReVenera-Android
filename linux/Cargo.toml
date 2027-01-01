@@ -1,0 +1,19 @@
+[package]
+name = "revenera"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+adw = { package = "libadwaita", version = "0.8", features = ["v1_5"] }
+gtk = { package = "gtk4", version = "0.10", features = ["v4_12"] }
+poppler = { package = "poppler-rs", version = "0.25" }
+revenera-core = { path = "../ReVenera-Core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+strip = "debuginfo"

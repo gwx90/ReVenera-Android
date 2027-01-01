@@ -1,0 +1,560 @@
+mod books;
+mod reader;
+mod settings;
+
+use crate::{
+    library::{self, Library},
+    navigation::{Navigation, Page, Section, MENU},
+};
+use adw::prelude::*;
+use gtk::{
+    gdk, gio, glib,
+    Orientation::{Horizontal, Vertical},
+};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+pub struct Ui {
+    window: adw::ApplicationWindow,
+    split: adw::OverlaySplitView,
+    sidebar: gtk::ListBox,
+    title: adw::WindowTitle,
+    back: gtk::Button,
+    search: gtk::SearchEntry,
+    view: gtk::Box,
+    notice: adw::Banner,
+    overlay: adw::ToastOverlay,
+    library: RefCell<Library>,
+    nav: RefCell<Navigation>,
+    buttons: RefCell<HashMap<String, gtk::Button>>,
+    scroll: RefCell<Option<gtk::Adjustment>>,
+    menu: glib::WeakRef<gtk::PopoverMenu>,
+    generation: Cell<u64>,
+    editing_search: Cell<bool>,
+    importing: Cell<bool>,
+    closed: Cell<bool>,
+}
+
+fn name(widget: &impl IsA<gtk::Accessible>, label: &str) {
+    widget.update_property(&[gtk::accessible::Property::Label(label)]);
+}
+fn icon_button(icon: &str, hint: &str) -> gtk::Button {
+    let b = gtk::Button::from_icon_name(icon);
+    b.set_tooltip_text(Some(hint));
+    name(&b, hint);
+    b
+}
+fn label(text: &str, style: &str) -> gtk::Label {
+    let l = gtk::Label::new(Some(text));
+    l.set_xalign(0.);
+    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    if !style.is_empty() {
+        l.add_css_class(style);
+    }
+    l
+}
+fn pad(w: &impl IsA<gtk::Widget>, n: i32) {
+    w.set_margin_start(n);
+    w.set_margin_end(n);
+    w.set_margin_top(n);
+    w.set_margin_bottom(n);
+}
+
+impl Ui {
+    pub fn new(app: &adw::Application, library: Library) -> Rc<Self> {
+        let (w, h) = library.state.size;
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("ReVenera")
+            .default_width(w.clamp(360, 2400))
+            .default_height(h.clamp(420, 1600))
+            .width_request(320)
+            .height_request(360)
+            .build();
+        let split = adw::OverlaySplitView::builder()
+            .min_sidebar_width(200.)
+            .max_sidebar_width(248.)
+            .sidebar_width_fraction(0.23)
+            .build();
+        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            760.,
+            adw::LengthUnit::Sp,
+        ));
+        breakpoint.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(breakpoint);
+        let sidebar = gtk::ListBox::new();
+        sidebar.add_css_class("navigation-sidebar");
+        name(&sidebar, "主导航");
+        for &(_, title, icon) in MENU {
+            let content = gtk::Box::new(Horizontal, 12);
+            content.append(&gtk::Image::from_icon_name(icon));
+            content.append(&gtk::Label::new(Some(title)));
+            let row = gtk::ListBoxRow::new();
+            row.set_child(Some(&content));
+            name(&row, title);
+            sidebar.append(&row);
+        }
+        sidebar.set_header_func(|row, _| {
+            let i = row.index();
+            if i == 4 || i == 8 {
+                let heading = label(if i == 4 { "书库" } else { "管理" }, "heading");
+                heading.add_css_class("dim-label");
+                heading.add_css_class("section");
+                row.set_header(Some(&heading));
+            }
+        });
+        let left = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        header.set_title_widget(Some(&adw::WindowTitle::new("ReVenera", "")));
+        left.add_top_bar(&header);
+        left.set_content(Some(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .child(&sidebar)
+                .build(),
+        ));
+        split.set_sidebar(Some(&left));
+
+        let content = adw::ToolbarView::new();
+        let bar = adw::HeaderBar::new();
+        let toggle = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text("切换侧栏 (F9)")
+            .build();
+        name(&toggle, "切换侧栏");
+        split
+            .bind_property("show-sidebar", &toggle, "active")
+            .bidirectional()
+            .sync_create()
+            .build();
+        let back = icon_button("go-previous-symbolic", "返回");
+        back.set_action_name(Some("win.back"));
+        let title = adw::WindowTitle::new("首页", "");
+        bar.set_title_widget(Some(&title));
+        bar.pack_start(&toggle);
+        bar.pack_start(&back);
+        let open = icon_button("document-open-symbolic", "导入漫画");
+        open.set_action_name(Some("win.open"));
+        let find = icon_button("system-search-symbolic", "搜索");
+        find.set_action_name(Some("win.find"));
+        bar.pack_end(&open);
+        bar.pack_end(&find);
+        content.add_top_bar(&bar);
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("搜索漫画或来源")
+            .visible(false)
+            .build();
+        name(&search, "搜索漫画或来源");
+        pad(&search, 12);
+        search.set_margin_top(0);
+        content.add_top_bar(&search);
+        let notice = adw::Banner::new("");
+        notice.set_use_markup(false);
+        content.add_top_bar(&notice);
+        let overlay = adw::ToastOverlay::new();
+        let view = gtk::Box::new(Vertical, 0);
+        overlay.set_child(Some(&view));
+        content.set_content(Some(&overlay));
+        split.set_content(Some(&content));
+        window.set_content(Some(&split));
+        let nav = Navigation::new(library.state.section);
+        let ui = Rc::new(Self {
+            window,
+            split,
+            sidebar,
+            title,
+            back,
+            search,
+            view,
+            notice,
+            overlay,
+            library: RefCell::new(library),
+            nav: RefCell::new(nav),
+            buttons: RefCell::default(),
+            scroll: RefCell::default(),
+            menu: glib::WeakRef::new(),
+            generation: Cell::new(0),
+            editing_search: Cell::new(false),
+            importing: Cell::new(false),
+            closed: Cell::new(false),
+        });
+        ui.connect(app);
+        ui
+    }
+
+    pub fn present(self: &Rc<Self>) {
+        self.refresh();
+        self.window.present();
+    }
+
+    pub fn shutdown(&self) {
+        if self.closed.replace(true) {
+            return;
+        }
+        let section = self.nav.borrow().section;
+        let size = self.window.default_size();
+        let mut lib = self.library.borrow_mut();
+        if !lib.read_only {
+            if let Err(e) = lib.save(|s| {
+                s.section = if section == Section::Settings {
+                    Section::Home
+                } else {
+                    section
+                };
+                if size.0 > 0 && size.1 > 0 {
+                    s.size = size;
+                }
+            }) {
+                eprintln!("{e}");
+            }
+        }
+    }
+
+    fn connect(self: &Rc<Self>, app: &adw::Application) {
+        let bind = |id: &str, keys: &[&str], callback: fn(&Rc<Self>)| {
+            let action = gio::SimpleAction::new(id, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(ui) = weak.upgrade() {
+                    callback(&ui)
+                }
+            });
+            self.window.add_action(&action);
+            app.set_accels_for_action(&format!("win.{id}"), keys);
+        };
+        bind("open", &["<Control>o"], Self::pick);
+        bind("find", &["<Control>f"], Self::find);
+        bind("back", &["<Alt>Left"], Self::back);
+        bind("sidebar", &["F9"], |ui| {
+            ui.split.set_show_sidebar(!ui.split.shows_sidebar())
+        });
+        bind("settings", &["<Control>comma"], |ui| {
+            ui.select(Section::Settings)
+        });
+        bind("quit", &["<Control>q"], |ui| ui.window.close());
+        bind("favorite", &["<Control>d"], |ui| {
+            let page = ui.nav.borrow().page.clone();
+            if let Page::Details(book) | Page::Reading(book, _) = page {
+                ui.favorite(&book);
+            }
+        });
+        self.window.connect_close_request(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_| {
+                ui.shutdown();
+                glib::Propagation::Proceed
+            }
+        ));
+        self.split.connect_show_sidebar_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |split| {
+                if split.shows_sidebar() {
+                    // The split view can restore focus to an old row when it
+                    // expands, implicitly changing GtkListBox's selection.
+                    let weak = Rc::downgrade(&ui);
+                    split.add_tick_callback(move |_, _| {
+                        if let Some(ui) = weak.upgrade() {
+                            glib::idle_add_local_once(move || {
+                                if ui.split.shows_sidebar() {
+                                    ui.sync_sidebar(ui.nav.borrow().section);
+                                }
+                            });
+                        }
+                        glib::ControlFlow::Break
+                    });
+                }
+            }
+        ));
+        self.sidebar.connect_row_activated(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_, row| {
+                ui.select(MENU[row.index() as usize].0);
+            }
+        ));
+        self.notice.connect_button_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.pick()
+        ));
+        self.search.connect_changed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |entry| {
+                if ui.editing_search.get() {
+                    return;
+                }
+                {
+                    let mut nav = ui.nav.borrow_mut();
+                    if let Page::Search(text) = &mut nav.page {
+                        *text = entry.text().to_string();
+                        nav.batch = 0;
+                    }
+                }
+                ui.refresh();
+            }
+        ));
+        self.search.connect_activate(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |entry| {
+                let first = ui.nav.borrow().batch * books::BATCH;
+                let book = ui
+                    .library
+                    .borrow()
+                    .search(&entry.text())
+                    .into_iter()
+                    .nth(first);
+                if let Some(book) = book {
+                    ui.details(&book);
+                }
+            }
+        ));
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, mods| ui.key(key, mods).into()
+        ));
+        self.window.add_controller(keys);
+    }
+
+    fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> bool {
+        use gdk::Key;
+        if let Some(menu) = self.menu.upgrade() {
+            if key == Key::Escape {
+                menu.popdown();
+                return true;
+            }
+            return false;
+        }
+        if key == Key::Escape {
+            self.back();
+            return true;
+        }
+        if mods.contains(gdk::ModifierType::CONTROL_MASK) {
+            let tab = match key {
+                Key::_1 => Section::Home,
+                Key::_2 => Section::Favorites,
+                Key::_3 => Section::Explore,
+                Key::_4 => Section::Categories,
+                Key::_5 => Section::Updates,
+                _ => return false,
+            };
+            self.select(tab);
+            return true;
+        }
+        if !matches!(self.nav.borrow().page, Page::Reading(..))
+            || mods.contains(gdk::ModifierType::ALT_MASK)
+        {
+            return false;
+        }
+        let id = match key {
+            Key::Left | Key::Page_Up => "previous",
+            Key::Right | Key::Page_Down => "next",
+            Key::plus | Key::equal => "zoom",
+            Key::minus | Key::_0 => "fit",
+            _ => return false,
+        };
+        let button = self.buttons.borrow().get(id).cloned();
+        if let Some(button) = button.filter(|b| b.is_sensitive()) {
+            button.emit_clicked();
+        }
+        true
+    }
+
+    fn sync_sidebar(&self, section: Section) {
+        let index = MENU.iter().position(|item| item.0 == section).unwrap();
+        if let Some(row) = self.sidebar.row_at_index(index as i32) {
+            self.sidebar.select_row(Some(&row));
+            if self.split.shows_sidebar()
+                && (self.split.is_collapsed() || self.sidebar.focus_child().is_some())
+            {
+                row.grab_focus();
+            }
+        }
+    }
+
+    fn select(self: &Rc<Self>, section: Section) {
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+        self.navigate(Page::List(section), None);
+    }
+    fn find(self: &Rc<Self>) {
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+        if !matches!(self.nav.borrow().page, Page::Search(_)) {
+            self.navigate(Page::Search(String::new()), None);
+        }
+        self.search.grab_focus();
+        self.search.select_region(0, -1);
+    }
+    fn navigate(self: &Rc<Self>, page: Page, focus: Option<String>) {
+        if self.nav.borrow().page == page {
+            return;
+        }
+        let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
+        self.nav.borrow_mut().open(page, offset, focus);
+        self.refresh();
+    }
+    fn back(self: &Rc<Self>) {
+        if self.split.is_collapsed() && self.split.shows_sidebar() {
+            self.split.set_show_sidebar(false);
+            return;
+        }
+        let place = self.nav.borrow_mut().back();
+        if let Some(place) = place {
+            self.refresh();
+            self.restore_focus(place.focus, place.offset);
+        }
+    }
+
+    fn restore_focus(self: &Rc<Self>, focus: Option<String>, offset: f64) {
+        let generation = self.generation.get();
+        let weak = Rc::downgrade(self);
+        self.view.add_tick_callback(move |_, _| {
+            if let Some(ui) = weak
+                .upgrade()
+                .filter(|ui| ui.generation.get() == generation)
+            {
+                if let Some(adjustment) = ui.scroll.borrow().as_ref() {
+                    adjustment.set_value(offset);
+                }
+                if let Some(button) = focus
+                    .as_ref()
+                    .and_then(|key| ui.buttons.borrow().get(key).cloned())
+                {
+                    button.grab_focus();
+                } else if ui.search.is_visible() {
+                    ui.search.grab_focus();
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    }
+    fn warn(&self, text: &str, retry: bool) {
+        self.notice.set_title(text);
+        self.notice.set_button_label(retry.then_some("重新选择"));
+        self.notice.set_revealed(true);
+    }
+    fn toast(&self, msg: &str) {
+        self.overlay.add_toast(adw::Toast::new(msg));
+    }
+    fn refresh(self: &Rc<Self>) {
+        if let Some(menu) = self.menu.upgrade() {
+            menu.popdown();
+        }
+        self.generation.set(self.generation.get() + 1);
+        self.buttons.borrow_mut().clear();
+        self.scroll.replace(None);
+        while let Some(child) = self.view.first_child() {
+            self.view.remove(&child);
+        }
+        self.notice.set_revealed(false);
+        if self.library.borrow().read_only {
+            self.warn(
+                "记录无法读取，已保留原文件。收藏、布局和进度暂不能保存。",
+                false,
+            );
+        }
+        let nav = self.nav.borrow();
+        self.back.set_visible(!nav.history.is_empty());
+        self.sync_sidebar(nav.section);
+        self.editing_search.set(true);
+        self.search.set_visible(matches!(nav.page, Page::Search(_)));
+        if let Page::Search(text) = &nav.page {
+            if self.search.text() != text.as_str() {
+                self.search.set_text(text);
+            }
+        }
+        self.editing_search.set(false);
+        self.title.set_title(match &nav.page {
+            Page::List(section) => section.item().1,
+            Page::Search(_) => "搜索",
+            Page::Details(book) | Page::Reading(book, _) => library::title(book),
+        });
+        if let Page::Reading(book, page) = &nav.page {
+            self.reader(book, *page);
+            return;
+        }
+        let body = gtk::Box::new(Vertical, 18);
+        pad(&body, 18);
+        let clamp = adw::Clamp::builder()
+            .maximum_size(1100)
+            .tightening_threshold(840)
+            .child(&body)
+            .build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&clamp)
+            .build();
+        self.scroll.replace(Some(scroll.vadjustment()));
+        self.view.append(&scroll);
+        match &nav.page {
+            Page::Search(term) => self.books(
+                &body,
+                self.library.borrow().search(term),
+                "没有符合条件的漫画",
+                false,
+            ),
+            Page::Details(book) => self.detail_page(&body, book),
+            Page::List(section) => self.list(&body, *section),
+            Page::Reading(..) => unreachable!(),
+        }
+    }
+
+    fn list(self: &Rc<Self>, body: &gtk::Box, section: Section) {
+        let lib = self.library.borrow();
+        match section {
+            Section::Home => self.home(body),
+            Section::Favorites => self.books(
+                body,
+                lib.books
+                    .iter()
+                    .filter(|b| lib.state.favorites.contains(*b))
+                    .cloned()
+                    .collect(),
+                "还没有收藏，打开漫画详情即可收藏。",
+                false,
+            ),
+            Section::History => {
+                self.books(body, lib.history(), "开始阅读后会在这里留下记录。", false)
+            }
+            Section::Explore | Section::Local => {
+                self.books(body, lib.books.clone(), "书库还是空的", true)
+            }
+            Section::Categories => {
+                body.append(&label("按来源浏览", "title-2"));
+                self.link(body, Section::Local);
+            }
+            Section::Updates => {
+                self.empty(
+                    body,
+                    section,
+                    "本地 PDF 没有连载更新。接入网络漫画源后可在这里查看。",
+                );
+                self.link(body, Section::Sources);
+            }
+            Section::Pictures => self.empty(body, section, "暂未支持从阅读器收藏单页。"),
+            Section::Sources => {
+                self.empty(body, section, "当前支持本地 PDF，网络漫画源尚未接入。");
+                self.link(body, Section::Local);
+            }
+            Section::Settings => self.settings(body),
+        }
+    }
+}

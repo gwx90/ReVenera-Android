@@ -13,11 +13,11 @@
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
-| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通，Windows 继续验收 C4、C4.1，C5 按需求启动 |
+| 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通，Windows 继续验收 C4、C4.1。Linux 已完成 C5、C5.1 的 x86_64 Wayland 验证 |
 | 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | 有主导航即可开始本地阅读。按需接入 B1–B5 共享业务。D1–D3 负责分发，内置模块和本地阅读可独立推进 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**目前可以验证什么。** [iPhone、iPad](./apple/README.md) 可在本机书库导入 PDF、搜索、收藏和按页续读。[Mac](./apple/macOS/README.md) 和 [Windows](./windows/README.md) 使用本机书库，另用共享测试数据核对首页和跳转位置。C2 的[真机验收](./apple/README.md#设备验收)暂缓，保留未勾选。C2.1 单独记录主导航和模拟器结果。各页面还缺什么、如何从 Android 核对入口，见[跨端功能对照表](./docs/client-coverage.md)。
+**目前可以验证什么。** [iPhone、iPad](./apple/README.md) 可在本机书库导入 PDF、搜索、收藏和按页续读。[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 使用本机书库，另用共享测试数据核对首页和跳转位置。C2 的[真机验收](./apple/README.md#设备验收)暂缓，保留未勾选。C2.1 单独记录主导航和模拟器结果。各页面还缺什么、如何从 Android 核对入口，见[跨端功能对照表](./docs/client-coverage.md)。
 
 ## 已有基础
 
@@ -140,8 +140,13 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 - [ ] **C4.1 Windows 主导航。** [窗口](./windows/App/ReaderWindow.cs)提供可折叠导航窗格、搜索、本地书库、设置和文件面板。
   - [x] [实际窗口检查](./windows/App/Review.cs)导入两本 PDF，核对第二页画面、收藏、上下文菜单、筛选、Esc、返回焦点、[窄窗深色界面](./docs/images/windows-settings.png)、[高对比度](./docs/images/windows-contrast.png)、隐藏全部模块及重新读取窗口位置。检查程序覆盖复制失败、权限拒绝、损坏文件、取消和重名。
   - [ ] 从系统文件选择器授权和取消，拔掉副屏后重开，复查跨屏缩放与恢复。
-- [ ] **C5 Linux（可选）。** 先用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita 直接调用 Rust crate，在 x86_64 跑通样例。验证 Wayland 下的缩放、键盘、文件选择和离线阅读，再决定 Flatpak 发布范围。
-- [ ] **C5.1 Linux 主导航（随 C5 启动）。** 验证侧栏与窄窗口切换、搜索、键盘焦点和文件选择。取消或失去文件访问权限后仍能返回书库并重新选择。
+- [x] **C5 Linux 首页与本地阅读。** 在 Debian 13 x86_64 使用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita，[首页布局](./linux/src/library.rs)直接调用 Rust crate。
+  - [x] [离线重放](./linux/examples/replay.rs)通过 13 个 C1 场景。[Wayland 测试](./linux/README.md#验收)使用独立 Sway 会话和真实 GTK 窗口，覆盖 1 倍与 2 倍输出、[深色高对比度](./docs/images/linux-contrast.png)、翻页和缩放。移走外部 PDF 并重启后，从首页、收藏和历史分别核对[第二页的灯塔](./docs/images/linux-reader.png)。
+  - [x] 修复同时渲染多张封面引发的间歇启动崩溃。[后台 PDF 处理](./linux/src/pdf.rs)依次打开、绘制和释放文档。有六本书和续读卡的书库已连续通过 50 次冷启动与正常退出。
+  - [x] [打包脚本](./linux/package.sh)生成 Debian amd64 测试包与 tar.gz。当前限本地验证，Flatpak 待复查沙盒文件门户、离线依赖与签名后再发布。
+- [x] **C5.1 Linux 主导航。** 按 [Android 入口清单](./docs/client-coverage.md#linux-开工检查)核对[宽窗](./docs/images/linux-home.png)、[窄窗](./docs/images/linux-narrow.png)、[侧栏](./docs/images/linux-sidebar.png)与[模块设置](./docs/images/linux-settings.png)。
+  - [x] [窗口回归](./linux/tests/wayland.py)覆盖 F9、方向键、搜索、Esc 和 Alt+←，切换窗口宽度后高亮仍跟随当前页。26 本书分批展示，返回保留原书焦点。验证调序、取消、隐藏全部模块后重启和恢复默认。
+  - [x] 原生文件选择器中取消、选择损坏或无权读取的文件后可重新选择。同名不覆盖。副本失去权限时保留原进度，恢复权限后可重试。
 
 ### 客户端功能与验收
 
@@ -168,7 +173,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 | iPad | [C2.1](./apple/README.md#主导航验收) | F2、F3 已有 PDF 导入与按页续读，压缩包和多章待做 | 待做 | 真机暂缓 |
 | Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 已有布局、PDF 导入与按页续读，压缩包和多章待做 | 待做 | 本机临时签名，未公证 |
 | Windows | [C4.1](./windows/README.md#验收) | F1–F3 已有布局、PDF 导入和按页续读，压缩包和多章待做 | 待做 | x64 与 ARM64 已验证用户级安装升级，干净系统待验 |
-| Linux | C5、C5.1 按需启动 | — | — | — |
+| Linux | [C5.1](./linux/README.md#验收) | F1–F3 已有布局、PDF 导入、历史、收藏与按页续读，压缩包和多章待做 | 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
 
 - [ ] **C6 按平台验收可用客户端。** 分别记录 iPhone、iPad、Mac、Windows 和已启动的 Linux 端，保留构建、系统版本、操作记录、已知差异和复测结果。
   - [ ] **本地阅读。** 在无网络、无漫画源、无样例的全新安装中导入一本多章漫画，读到第二章中间一页，结束进程后从首页续读，核对书、分组、章节和画面。

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ReVenera
+GenericName=Comic Reader
+GenericName[zh_CN]=漫画阅读器
+Comment=Read local PDF comics and resume where you left off
+Comment[zh_CN]=阅读本地 PDF 漫画并从上次阅读的页码继续
+Exec=revenera
+Icon=io.github.gwx90.ReVenera
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=comic;pdf;books;
+Keywords[zh_CN]=漫画;阅读;书库;PDF;

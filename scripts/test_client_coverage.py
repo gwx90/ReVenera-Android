@@ -62,6 +62,14 @@ class ClientCoverageTest(unittest.TestCase):
         required.add("settings")
         self.assertFalse(required - (menu & routes), f"Windows 缺少 {required - (menu & routes)}")
 
+        linux = read("linux/src/navigation.rs")
+        catalog = linux.split("pub const MENU:", 1)[1].split("];", 1)[0]
+        menu = {key.lower() for key in re.findall(r"Section::(\w+),", catalog)}
+        view = read("linux/src/ui.rs")
+        routes = {key.lower() for key in re.findall(r"Section::(\w+)\s*(?==>|\|)", view)}
+        self.assertFalse(required - (menu & routes), f"Linux 缺少 {required - (menu & routes)}")
+        self.assertIn("SearchEntry", view)
+
     def test_each_entry_has_a_planned_flow(self):
         tasks = set(re.findall(r"\*\*([A-Z]\d+(?:\.\d+)?)(?=\s|\*\*)", read("TODO.md")))
         mapped = set()
