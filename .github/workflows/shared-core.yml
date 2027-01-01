@@ -102,6 +102,8 @@ jobs:
         run: |
           python3 -B compatibility/gradle_ci.py ./gradlew --max-workers=2 \
             :core:model:testDebugUnitTest --tests '*ContentRulesTest*' \
+            :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' \
+            :feature:settings:testDebugUnitTest \
             :core:jsengine:testDebugUnitTest \
             :feature:details:testDebugUnitTest \
             :feature:sources:testDebugUnitTest \
@@ -115,7 +117,8 @@ jobs:
             --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
             --tests '*offlineFavoriteUsesPhysicalOrder*' \
             :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
-            --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*'
+            --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*' \
+            --tests '*HomeViewModelTest*routeSignedCopiesKeep*'
       - name: Compare Kotlin with the Rust binding and compile both ABIs
         run: |
           ./gradlew --max-workers=2 -PreveneraRustRules=true \

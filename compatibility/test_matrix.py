@@ -156,7 +156,7 @@ class Compatibility(unittest.TestCase):
         self.assertLess(sample.stat().st_size, upgrade["maxBytes"])
         self.assertEqual(upgrade["maxBytes"], 16 << 20)
         self.assertRegex(upgrade["baseline"], r"^[0-9a-f]{40}$")
-        self.check_values("ReVenera-Core/tests/shelf.rs", r'protocol/library/v(\d+)/reading\.json', version)
+        self.check_values("core/storage/build.gradle.kts", r'protocol/library/v(\d+)/reading\.json', version)
         self.check_values("ReVenera-Core/src/shelf/personal/backup.rs",
                           r'const FORMAT: &str = "([^"]+)"', data["format"])
         book = data["host"]["local"][0]
