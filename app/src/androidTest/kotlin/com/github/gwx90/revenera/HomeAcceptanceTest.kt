@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
@@ -66,6 +67,34 @@ class HomeAcceptanceTest {
                 "install" -> installAndArrange()
                 "restart" -> restartAndRecover()
                 "offline" -> offlineReading()
+                "beforeUpgrade" -> {
+                    check(runBlocking { activity.comicSourceManager.initialize() }.isEmpty())
+                    tap("书库")
+                    tap("本地漫画")
+                    tap("导入")
+                    tap("单个归档")
+                    choose("继续", asset("chapters.cbz"))
+                    tap("chapters")
+                    expect("第 1 页")
+                    checkPosition(1, 1)
+                }
+                "portableRestore" -> {
+                    checkPosition(1, 1)
+                    tap("设置")
+                    tap("应用")
+                    choose("导入跨平台书库", asset("v1/reading.json"))
+                    expect("合并跨平台书库？")
+                    checkPosition(1, 1)
+                    tap("合并")
+                    checkPosition(2, 2)
+                }
+                "afterRestore" -> {
+                    checkPosition(2, 2)
+                    expect("第2话 · 2/2")
+                    tap("继续阅读")
+                    expect("第 2 页")
+                    checkPosition(2, 2)
+                }
                 "hideAll" -> {
                     modules()
                     tap("自定义首页")
@@ -82,6 +111,21 @@ class HomeAcceptanceTest {
         } finally {
             main { activity.finish() }
         }
+    }
+
+    // Query only the disposable emulator's own data, without opening another Room writer.
+    private fun checkPosition(chapter: Int, page: Int) {
+        val path = activity.getDatabasePath("revenera.db").path
+        val deadline = SystemClock.elapsedRealtime() + 120_000
+        SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            do {
+                db.rawQuery("SELECT ep,page FROM history WHERE source_key='local' AND title='chapters'", null).use {
+                    if (it.moveToFirst() && it.getInt(0) == chapter && it.getInt(1) == page) return
+                }
+                Thread.sleep(500)
+            } while (SystemClock.elapsedRealtime() < deadline)
+        }
+        error("Expected chapter $chapter page $page in Room")
     }
 
     private fun installAndArrange() {

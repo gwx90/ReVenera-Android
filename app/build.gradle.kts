@@ -85,6 +85,8 @@ android {
         getByName("androidTest") {
             assets.srcDir(rootProject.file("protocol/home/v1/signed"))
             assets.srcDir(rootProject.file("protocol/source/v1"))
+            assets.srcDir(rootProject.file("protocol/reading"))
+            assets.srcDir(rootProject.file("protocol/library"))
         }
         getByName("main") {
             val artwork = if (withDragonIcon) "src/dragonIcons" else "src/classicIcons"
