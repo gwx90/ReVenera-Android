@@ -188,8 +188,12 @@ private struct ComicPages: View {
     }
 
     private func image(_ index: Int) -> some View {
+        // In paged mode a decoded image can appear without a new geometry
+        // preference. Only the selected page may advance progress. Continuous
+        // scrolling still relies on the page nearest the viewport center.
         ComicImage(file: file, index: index, page: catalog.pages[index],
-                   label: catalog.position(at: index, chapters: chapters))
+                   label: catalog.position(at: index, chapters: chapters),
+                   onDisplay: !flow.strip && page == index ? { remember(index) } : nil)
             .id(catalog.pages[index].key)
     }
 
@@ -297,6 +301,7 @@ private struct ComicImage: View {
     let index: Int
     let page: ComicIndex.Page
     let label: String
+    let onDisplay: (() -> Void)?
     @State private var image: CGImage?
     @State private var failed = false
     @State private var attempt = 0
@@ -306,6 +311,7 @@ private struct ComicImage: View {
             if let image {
                 Image(image, scale: 1, label: Text(label)).resizable().scaledToFit()
                     .accessibilityIdentifier("comic.page.\(index + 1)")
+                    .onAppear(perform: onDisplay)
             } else if failed {
                 VStack(spacing: Space.item) {
                     Label("页面加载失败", systemImage: "exclamationmark.triangle")
