@@ -9,7 +9,7 @@ namespace ReVenera;
 internal sealed partial class ReaderWindow
 {
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromHours(1) };
-    private Task<CollectionState>? checking;
+    private readonly SemaphoreSlim checking = new(1);
     private bool registered;
 
     private void SetUpdateTimer()
@@ -31,15 +31,20 @@ internal sealed partial class ReaderWindow
         catch (Exception) { } // Keep the last good snapshot and the manual retry action.
     }
 
-    private Task<CollectionState> CheckFollows() =>
-        checking is { IsCompleted: false } ? checking : checking = RefreshFollows();
+    private async Task<CollectionState> CheckFollows()
+    {
+        await checking.WaitAsync(lifetime.Token);
+        try { return await RefreshFollows(); }
+        finally { checking.Release(); }
+    }
 
     private async Task<CollectionState> RefreshFollows()
     {
         await lastRead;
         var shelf = await OpenShelf();
         var old = await shelf.Collection(new { op = "library" }, lifetime.Token);
-        var state = await shelf.Collection(new { op = "checkUpdates" }, lifetime.Token);
+        var folder = old.Folders.Contains(library.State.FollowFolder) ? library.State.FollowFolder : "";
+        var state = await shelf.Collection(new { op = "checkUpdates", folder }, lifetime.Token);
         if (library.State.UpdateAlerts && registered)
         {
             var previous = old.Favorites.Where(f => f.Updated).Select(f => (f.Book.Key, f.Book.Id, f.Latest)).ToHashSet();
@@ -101,6 +106,7 @@ internal sealed partial class ReaderWindow
                 var state = await (await OpenShelf()).Collection(new { op = "library" }, lifetime.Token);
                 // Do not route arbitrary source IDs or stale notifications.
                 if (state.AlertTarget(identity) is not { } book || picking) return;
+                if (here != new Location(Section.Updates)) Select(Section.Updates);
                 Navigate(new(Section.Updates, Online: new(book)));
                 Activate();
             }
@@ -139,28 +145,39 @@ internal sealed partial class ReaderWindow
             Arrange(prefs, 216, 2);
             body.Children.Add(prefs);
             body.Children.Add(Text("仅检查已开启追更的在线收藏。关闭系统通知也可以手动检查。", "CaptionTextBlockStyle"));
+            var folders = state.Folders;
+            var selected = folders.Contains(owner.library.State.FollowFolder) ? owner.library.State.FollowFolder : "";
+            int Unread(CollectionState current) => current.Filter(selected, "", 3).Where(f => f.Updated && f.Following)
+                .DistinctBy(f => (f.Book.Key, f.Book.Id)).Count();
             var check = Command("检查更新", "saved.check", async () =>
             {
                 var result = await owner.CheckFollows();
                 await Redraw();
-                var count = result.Favorites.Where(f => f.Updated && f.Following).DistinctBy(f => (f.Book.Key, f.Book.Id)).Count();
+                var count = Unread(result);
                 string failed = result.Failures == 0 ? "" : $"有 {result.Failures} 部检查失败，请检查来源后重试。";
                 Report($"有 {count} 部漫画待阅读。" + failed, result.Failures == 0);
             }, true);
-            body.Children.Add(check);
-            var folders = state.Folders;
-            var selected = folders.Contains(owner.selectedFolder) ? owner.selectedFolder : "";
+            var actions = new Grid { RowSpacing = 8, ColumnSpacing = 8, Children = { check } };
+            int unread = Unread(state);
+            if (unread > 0) actions.Children.Add(Command("全部标为已读", "saved.mark", async () =>
+            {
+                if (await Confirm("标为已读？", Text($"将所选范围的 {unread} 部漫画标为已读，保留阅读位置。"), "标为已读"))
+                    await Apply(new { op = "markRead", folder = selected });
+            }));
+            Arrange(actions, 164, 2);
             var filter = new Grid { RowSpacing = 8, ColumnSpacing = 12 };
             filter.Children.Add(owner.Choice("saved.update.folder", "收藏文件夹", ["全部收藏", .. folders],
                 Array.IndexOf(folders, selected) + 1, i =>
                 {
-                    owner.selectedFolder = i == 0 ? "" : folders[i - 1];
+                    try { owner.library.SetFollowFolder(i == 0 ? "" : folders[i - 1]); }
+                    catch (Exception) { owner.Warn("无法保存追更文件夹。"); return; }
                     owner.Show(owner.here);
                 }));
-            filter.Children.Add(owner.Choice("saved.update.show", "显示", ["有更新", "全部追更"], owner.onlyUnread ? 0 : 1,
+            filter.Children.Add(owner.Choice("saved.update.show", "显示", [$"有更新（{unread}）", "全部追更"], owner.onlyUnread ? 0 : 1,
                 i => { owner.onlyUnread = i == 0; owner.Show(owner.here); }));
             Arrange(filter, 192, 2);
             body.Children.Add(filter);
+            body.Children.Add(actions);
             var list = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
             foreach (var item in state.Filter(selected, "", 3)
                 .Where(f => !f.Book.Local && f.Following && (f.Updated || !owner.onlyUnread))
@@ -172,8 +189,13 @@ internal sealed partial class ReaderWindow
                     (item.Latest.Length > 0 ? " · " + item.Latest : "");
                 var card = new StackPanel { Spacing = 8 };
                 card.Children.Add(BookCard(book, caption, id, () => OpenSaved(book, id, false)));
-                card.Children.Add(Command("停止追更", id + ".stop", () =>
+                var buttons = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+                if (item.Updated) buttons.Children.Add(Command("标为已读", id + ".read", () =>
+                    Apply(new { op = "markRead", book.Key, book.Id, folder = selected })));
+                buttons.Children.Add(Command("停止追更", id + ".stop", () =>
                     Apply(new { op = "follow", book.Key, book.Id, enabled = false })));
+                Arrange(buttons, 128, 2);
+                card.Children.Add(buttons);
                 list.Children.Add(card);
             }
             if (list.Children.Count == 0)

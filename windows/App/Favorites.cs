@@ -9,6 +9,20 @@ internal sealed partial class ReaderWindow
     {
         private static readonly string[] ReadingOrders = ["keep", "first", "last"];
 
+        private async Task FavoritePreferences(CollectionState state)
+        {
+            var folder = new ComboBox { Header = "默认文件夹", ItemsSource = state.Folders,
+                SelectedItem = state.DefaultFor(owner.library), HorizontalAlignment = HorizontalAlignment.Stretch };
+            var position = new ComboBox { Header = "新增收藏的位置", ItemsSource = new[] { "开头", "末尾" },
+                SelectedIndex = state.Insert == "first" ? 0 : 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var tap = new ComboBox { Header = "点按收藏", ItemsSource = new[] { "打开详情", "直接阅读" },
+                SelectedIndex = owner.library.State.ReadFavoriteDirectly ? 1 : 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+            var form = new StackPanel { Spacing = 12, Children = { folder, position, tap } };
+            if (!await Confirm("收藏偏好", form, "保存")) return;
+            owner.library.ConfigureFavorites((string)folder.SelectedItem, tap.SelectedIndex == 1);
+            await Apply(new { op = "insert", value = position.SelectedIndex == 0 ? "first" : "last" });
+        }
+
         private async Task EditFolder(string folder)
         {
             var field = new TextBox { Text = folder, Header = "文件夹名称", MaxLength = 64 };
@@ -19,6 +33,7 @@ internal sealed partial class ReaderWindow
             {
                 if (folder == "") await shelf.Collection(new { op = "folder", folder = name }, token);
                 else await shelf.Collection(new { op = "folder", folder, name }, token);
+                if (folder != "") owner.library.FolderChanged(folder, name);
                 owner.selectedFolder = name;
                 await Redraw();
             }
@@ -56,8 +71,8 @@ internal sealed partial class ReaderWindow
             }
             if (!state.Folders.Contains(owner.selectedFolder)) owner.selectedFolder = "";
             var named = state with { Favorites = state.Favorites
-                .Where(f => !f.Book.Local || owner.library.Books.Contains(f.Book.Id))
-                .Select(f => f.Book.Local ? f with { Book = owner.library.LocalBook(f.Book.Id) } : f).ToArray() };
+                .Select(f => f.Book.Local && owner.library.Books.Contains(f.Book.Id)
+                    ? f with { Book = owner.library.LocalBook(f.Book.Id) } : f).ToArray() };
             var current = owner.selectedFolder;
             var list = new StackPanel { Spacing = 12 };
             var form = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
@@ -76,21 +91,41 @@ internal sealed partial class ReaderWindow
             body.Children.Add(form);
             var actions = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
             actions.Children.Add(Command("新建文件夹", "saved.folder.new", () => EditFolder("")));
-            if (current != "" && current != CollectionState.DefaultFolder)
+            var tools = new List<(string, Func<Task>)>
             {
-                actions.Children.Add(Command("重命名", "saved.folder.rename", () => EditFolder(current)));
-                actions.Children.Add(Command("删除文件夹", "saved.folder.delete", async () =>
+                ("收藏偏好…", () => FavoritePreferences(state)),
+                ("导入收藏夹…", ImportFolder)
+            };
+            if (current.Length > 0)
+            {
+                actions.Children.Add(Command("批量移动或复制", "saved.folder.transfer", () => Transfer(current, state.Folders,
+                    named.Filter(current, owner.favoritesQuery, owner.favoriteSort).ToArray())));
+                tools.Add(("导出收藏夹…", () => ExportFolder(current)));
+                if (current != CollectionState.DefaultFolder)
                 {
-                    if (await Confirm("删除「" + current + "」？", Text("其中的漫画会移入默认收藏。"), "删除文件夹"))
-                        await Apply(new { op = "removeFolder", folder = current });
-                }));
+                    tools.Add(("重命名…", () => EditFolder(current)));
+                    tools.Add(("删除文件夹…", async () =>
+                    {
+                        if (!await Confirm("删除「" + current + "」？", Text("其中的漫画会移入默认收藏。"), "删除文件夹")) return;
+                        await shelf.Collection(new { op = "removeFolder", folder = current }, token);
+                        owner.library.FolderChanged(current, "");
+                        owner.selectedFolder = "";
+                        await Redraw();
+                    }));
+                }
             }
+            actions.Children.Add(More("更多选项", "saved.folder.tools", tools.ToArray()));
             Arrange(actions, 152, 3);
             body.Children.Add(actions);
             var find = Identify(new TextBox { Text = owner.favoritesQuery, PlaceholderText = "在收藏中搜索书名、作者或标签" },
                 "saved.find", "在收藏中搜索");
             owner.controls["saved.find"] = find;
-            find.TextChanged += (_, _) => { owner.favoritesQuery = find.Text; List(); };
+            find.TextChanged += (_, _) =>
+            {
+                if (token.IsCancellationRequested || owner.controls.GetValueOrDefault("saved.find") != find) return;
+                owner.favoritesQuery = find.Text;
+                List();
+            };
             body.Children.Add(find);
             body.Children.Add(list);
             void List()
@@ -116,10 +151,17 @@ internal sealed partial class ReaderWindow
                     string caption = $"{SourceName(sources, book)} · {item.Folder}" +
                         (item.Updated ? " · 有更新" : "") + (downloaded ? " · 已下载" : "");
                     var card = new StackPanel { Spacing = 8 };
-                    card.Children.Add(BookCard(book, caption, id, () => OpenSaved(book, id, false)));
+                    bool offline = downloaded && !sources.Items.Any(i => i.Key == book.Key && i.Enabled);
+                    bool direct = owner.library.State.ReadFavoriteDirectly;
+                    bool missing = book.Local && !owner.library.Books.Contains(book.Id);
+                    if (missing) caption += " · 未找到本地副本";
+                    card.Children.Add(BookCard(book, caption, id, () => OpenSaved(book, id, direct, offline),
+                        missing ? Icon("\uE8B7") : null));
                     var commands = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
-                    commands.Children.Add(owner.ButtonFor("阅读", "阅读 " + book.Title, () =>
-                        OpenSaved(book, id, true, downloaded && !sources.Items.Any(i => i.Key == book.Key && i.Enabled)), id + ".read"));
+                    string alternate = direct ? "详情" : "阅读";
+                    if (missing) commands.Children.Add(owner.ButtonFor("导入原件", "导入原件", owner.Pick, id + ".open"));
+                    else commands.Children.Add(owner.ButtonFor(alternate, alternate + " " + book.Title, () =>
+                        OpenSaved(book, id, !direct, offline), id + (direct ? ".detail" : ".read")));
                     if (downloaded)
                         commands.Children.Add(owner.ButtonFor("离线阅读", "离线阅读 " + book.Title, () =>
                             OpenSaved(book, id, true, true), id + ".offline"));
@@ -173,20 +215,36 @@ internal sealed partial class ReaderWindow
                 var grid = new Grid { ColumnSpacing = 16, RowSpacing = 16 };
                 foreach (var p in owner.library.State.LocalPictures)
                 {
-                    if (!owner.library.Books.Contains(p.Book)) continue;
+                    bool missing = !owner.library.Books.Contains(p.Book);
                     var book = owner.library.LocalBook(p.Book);
                     if (!CollectionState.Matches(book, owner.picturesQuery)) continue;
                     string id = $"saved.picture.{grid.Children.Count}";
                     var card = new StackPanel { Spacing = 8 };
                     var caption = string.Join(" · ", new[] { "本地漫画", p.Label, $"第 {p.Page + 1} 页" }.Where(v => v != ""));
-                    card.Children.Add(BookCard(book, caption, id, () => owner.Navigate(new(Section.Pictures, Book: p.Book,
+                    if (missing)
+                        card.Children.Add(BookCard(book, caption + " · 未找到本地副本", id, owner.Pick, Icon("\uE8B7")));
+                    else card.Children.Add(BookCard(book, caption, id, () => owner.Navigate(new(Section.Pictures, Book: p.Book,
                         Reading: true, GoToPage: p.Page, PageKey: p.Key), id), LocalArtwork(p.Book, p, 100, active)));
-                    card.Children.Add(Command("取消收藏", id + ".remove", async () =>
+                    var actions = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
+                    if (!missing)
+                    {
+                        actions.Children.Add(Command("查看图片", id + ".preview", async () =>
+                        {
+                            var path = owner.library.FileFor(p.Book);
+                            var bitmap = Library.IsPdf(path) ? (await PdfSource.Render(path, p.Page, 2048, active)).Image
+                                : await ComicSource.Render(path, p.Key, active);
+                            await Preview(caption, bitmap);
+                        }));
+                        actions.Children.Add(PictureFiles(id, () => owner.LocalPictureBytes(p, active)));
+                    }
+                    actions.Children.Add(Command("取消收藏", id + ".remove", async () =>
                     {
                         if (!await Confirm("移除这张图片收藏？", Text(caption), "移除")) return;
                         owner.library.RemovePicture(p);
                         await Redraw();
                     }));
+                    Arrange(actions, 124, 3);
+                    card.Children.Add(actions);
                     grid.Children.Add(card);
                 }
                 foreach (var p in state.Pictures.Where(p => CollectionState.Matches(p.Book, owner.picturesQuery)))
@@ -198,12 +256,14 @@ internal sealed partial class ReaderWindow
                         state.Downloaded(p.Book, p.Chapter), p.Chapter, p.Page), Artwork(p.Book.Key, p.Cover, 100, active)));
                     var actions = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
                     actions.Children.Add(CommandImage("查看图片", p.Cover, p.Book.Key, id + ".preview", active, caption: true));
+                    actions.Children.Add(PictureFiles(id, async () => (await shelf.Browse<OnlineImage>(
+                        new { op = "image", p.Book.Key, url = p.Cover }, active)).Bytes));
                     actions.Children.Add(Command("取消收藏", id + ".remove", async () =>
                     {
                         if (await Confirm("移除这张图片收藏？", Text(caption), "移除"))
                             await Apply(new { op = "removePicture", p.Book.Key, p.Book.Id, p.Chapter, p.Page });
                     }));
-                    Arrange(actions, 108, 2);
+                    Arrange(actions, 124, 3);
                     card.Children.Add(actions);
                     grid.Children.Add(card);
                 }
@@ -211,7 +271,12 @@ internal sealed partial class ReaderWindow
                     "阅读时选择工具栏中的「收藏图片」，在这里打开图片即可回到原页。" : "没有符合条件的图片。"));
                 else { Arrange(grid, 300, 3); panel.Children.Add(grid); }
             }
-            find.TextChanged += (_, _) => { owner.picturesQuery = find.Text; List(); };
+            find.TextChanged += (_, _) =>
+            {
+                if (active.IsCancellationRequested) return;
+                owner.picturesQuery = find.Text;
+                List();
+            };
             body.Children.Add(find);
             body.Children.Add(panel);
             List();

@@ -32,6 +32,7 @@ internal sealed partial class ReaderWindow
         lifetime.Cancel();
         updateTimer.Stop();
         DisableAlerts();
+        StopSharing();
     }
 
     private async void SyncStars()
@@ -108,7 +109,7 @@ internal sealed partial class ReaderWindow
             var state = await shelf.SyncLocal(library, token);
             var membership = state.Favorites.Where(f => f.Book.Same(book)).Select(f => f.Folder).ToArray();
             var folders = new ComboBox { Header = "收藏文件夹", HorizontalAlignment = HorizontalAlignment.Stretch,
-                ItemsSource = state.Folders, SelectedItem = from ?? membership.FirstOrDefault() ?? CollectionState.DefaultFolder };
+                ItemsSource = state.Folders, SelectedItem = from ?? membership.FirstOrDefault() ?? state.DefaultFor(library) };
             var create = new TextBox { Header = "或新建文件夹", MaxLength = 64, PlaceholderText = "文件夹名称" };
             var form = new StackPanel { Spacing = 12, Children = { folders, create } };
             var copy = new CheckBox { Content = "保留原文件夹中的收藏", IsChecked = from == null };
@@ -123,7 +124,7 @@ internal sealed partial class ReaderWindow
             else if (!state.Folders.Contains(folder)) await shelf.Collection(new { op = "folder", folder }, token);
             await shelf.Collection(new { op = "favorite", folder, book, chapters, updateTime, from = from ?? membership.FirstOrDefault(),
                 copy = copy.IsChecked == true }, token);
-            if (book.Local && !library.Favorites.Contains(book.Id)) library.Toggle(book.Id);
+            if (book.Local && library.Books.Contains(book.Id) && !library.Favorites.Contains(book.Id)) library.Toggle(book.Id);
             if (InCollection)
             {
                 if (selectedFolder.Length > 0) selectedFolder = folder;
@@ -181,6 +182,11 @@ internal sealed partial class ReaderWindow
         {
             if (book.Local)
             {
+                if (!owner.library.Books.Contains(book.Id))
+                {
+                    Report("未找到该书的本地副本，请先导入对应的漫画。");
+                    return;
+                }
                 owner.Navigate(new(owner.here.Section, Book: book.Id, Reading: reading), focus);
                 return;
             }

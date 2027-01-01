@@ -6,7 +6,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::Arc;
 
-const REQUEST_LIMIT: usize = 32 * 1024 * 1024;
+// Includes JSON escaping for a 16 MiB Android favorites file. The core
+// enforces the smaller per-operation limits after parsing this envelope.
+const REQUEST_LIMIT: usize = 40 * 1024 * 1024;
 
 unsafe fn text(bytes: *const u8, length: usize) -> Option<String> {
     if bytes.is_null() || !(1..=REQUEST_LIMIT).contains(&length) {

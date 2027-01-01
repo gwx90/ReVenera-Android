@@ -43,6 +43,7 @@ internal sealed class SourceFailure(string code) : Exception(code switch
     "unsupported" => "此版本不支持这项来源功能。",
     "storage" => "无法访问漫画源数据，请检查存储空间和权限。",
     "limit" => "内容超出允许的大小或数量限制。",
+    "conflict" => "同名文件夹已存在且未关联此网络收藏。请改用其他名称。",
     "duplicate" => "这个名称已存在，请换一个名称。",
     "missing_folder" => "这个文件夹已不存在，请刷新后重试。",
     "missing_page" => "本机页面丢失或损坏，请重新下载。",

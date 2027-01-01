@@ -268,7 +268,11 @@ internal sealed partial class ReaderWindow
                 Section.Updates => "追更与通知",
                 _ => "下载队列与缓存"
             };
-            page.Children.Add(Card(title, Destinations[section].Icon, () => Navigate(new(section), id), id));
+            page.Children.Add(Card(title, Destinations[section].Icon, () =>
+            {
+                if (section == Section.Favorites) remoteKey = null;
+                Navigate(new(section), id);
+            }, id));
         }
         page.Children.Add(Heading("本地书库", true));
         page.Children.Add(Text($"已导入 {library.Books.Length} 本漫画。漫画副本、收藏、历史和阅读位置保存在本机。"));

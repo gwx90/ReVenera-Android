@@ -199,6 +199,13 @@ internal sealed partial class ReaderWindow
             throw new InvalidOperationException("Missing source control " + id);
         }
 
+        async Task Observed(Func<bool> condition, string label)
+        {
+            for (int i = 0; i < 100 && !condition(); i++) await Task.Delay(50);
+            if (!condition()) await Capture("BeforeFailure");
+            Require(condition(), label);
+        }
+
         static IEnumerable<DependencyObject> Descendants(DependencyObject element)
         {
             yield return element;
@@ -357,13 +364,16 @@ internal sealed partial class ReaderWindow
         Select(Section.Favorites);
         var filter = (TextBox)await Ready("saved.find");
         filter.Text = "海洋";
-        for (int i = 0; i < 50 && controls.ContainsKey("saved.item.1"); i++) await Task.Delay(50);
-        await Ready("saved.item.0");
-        Require(!controls.ContainsKey("saved.item.1"), "Filter favorites by tag");
+        // TextChanged is dispatched after setting Text. The first old
+        // card can still be loaded, so wait for the result itself.
+        await Observed(() => favoritesQuery == "海洋" && !controls.ContainsKey("saved.item.1") &&
+            controls.TryGetValue("saved.item.0", out var found) && found.IsLoaded &&
+            Descendants(found).OfType<TextBlock>().Any(t => t.Text == "风眼"), "Filter favorites by tag");
         await Capture("Favorites");
         var orderAfterRead = (ComboBox)await Ready("saved.order");
         orderAfterRead.SelectedIndex = 1;
-        for (int i = 0; i < 50 && controls.GetValueOrDefault("saved.order") == orderAfterRead; i++) await Task.Delay(50);
+        await Observed(() => controls.GetValueOrDefault("saved.order") is ComboBox { SelectedIndex: 1 } current &&
+            current != orderAfterRead, "Saved reading order has been applied");
         await Invoke(await Ready("saved.item.0.read"));
         await Ready("jump");
         Back();
@@ -373,7 +383,9 @@ internal sealed partial class ReaderWindow
             "Back waits for the selected book to move to the front");
         await Invoke(await Ready("saved.remote"));
         ((ComboBox)await Ready("saved.remote.folder")).SelectedIndex = 1;
-        await Invoke(await Ready("saved.remote.item.0"));
+        var remote = await Ready("saved.remote.item.0");
+        Require(controls.ContainsKey("saved.remote.sync"), "Sync action available on the selected remote folder");
+        await Invoke(remote);
         await Ready("online.read");
         Require(here.Online?.Book is { Key: "f5_a", Id: "007" }, "Remote collection routes to selected work");
         Select(Section.Updates);
@@ -400,7 +412,9 @@ internal sealed partial class ReaderWindow
         await Invoke(await Ready("previous"));
         Require(((NumberBox)await Ready("jump")).Value == 1, "Leave the saved page");
         Select(Section.Pictures);
-        await Invoke(await Ready("saved.picture.0"));
+        var bookmark = await Ready("saved.picture.0");
+        Require(controls.ContainsKey("saved.picture.0.file"), "Picture can be saved or shared");
+        await Invoke(bookmark);
         Require(((NumberBox)await Ready("jump")).Value == 2 && here.Online?.Offline == true,
             "Saved picture returns to the exact offline page");
         Review.Log("PASS Favorites, remote folders, manual update checks, offline reading without a source and picture bookmarks");

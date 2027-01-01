@@ -308,7 +308,8 @@ internal sealed partial class ReaderWindow : Window
                 ShowSources(discover: true);
                 break;
             case Section.Local:
-                page.Children.Add(FolderButton());
+                page.Children.Add(Row(FolderButton(), ActionButton("下载", Destinations[Section.Downloads].Icon,
+                    () => Navigate(new(Section.Downloads), "local.downloads"), "local.downloads")));
                 Books(library.Books, "还没有漫画。导入本地文件即可离线阅读。");
                 break;
             case Section.Explore:

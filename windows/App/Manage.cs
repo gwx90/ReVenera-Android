@@ -37,6 +37,7 @@ internal sealed partial class ReaderWindow
                 }
             }
             token.ThrowIfCancellationRequested();
+            SyncStars();
             if (here == new Location(Section.Local)) Show(here);
             else Select(Section.Local);
             if (errors.Count > 0) Warn($"已导入 {files.Count - errors.Count} 本，{errors.Count} 本未导入。\n"
@@ -94,6 +95,7 @@ internal sealed partial class ReaderWindow
 
     private void OpenImport(string book)
     {
+        SyncStars();
         Navigate(new(Section.Local, Book: book));
         Navigate(here with { Reading = true }, "read");
     }
@@ -134,7 +136,7 @@ internal sealed partial class ReaderWindow
             var body = new StackPanel { Spacing = 12 };
             if (book != null) body.Children.Add(Text(book, "BodyStrongTextBlockStyle"));
             body.Children.Add(Text(remove
-                ? "将删除应用内的漫画副本、收藏和阅读记录。导入时选择的外部原件会保留。"
+                ? "将删除应用内的漫画副本、收藏、图片书签和阅读记录。导入时选择的外部原件会保留。"
                 : "将清除阅读历史、阅读次数和进度。漫画副本、外部原件和收藏都会保留。"));
             var dialog = new ContentDialog
             {

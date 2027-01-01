@@ -20,9 +20,13 @@ internal record Preferences
 {
     public int Version { get; init; } = 1;
     public string[] Favorites { get; init; } = [];
+    public string[] RemovedStars { get; init; } = [];
     public LocalPicture[] LocalPictures { get; init; } = [];
     public bool AutomaticChecks { get; init; }
     public bool UpdateAlerts { get; init; }
+    public string DefaultFavoriteFolder { get; init; } = CollectionState.DefaultFolder;
+    public string FollowFolder { get; init; } = "";
+    public bool ReadFavoriteDirectly { get; init; }
     public OnlineMark[] OnlineMarks { get; init; } = [];
     public SearchScope SearchScope { get; init; } = new("", []);
     public string[] Searches { get; init; } = [];
@@ -69,6 +73,8 @@ internal sealed partial class Library
             var saved = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(metadata));
             if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
                 || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
+                || saved.RemovedStars == null || saved.RemovedStars.Any(name => name == null || !IsBookName(name))
+                || saved.DefaultFavoriteFolder == null || saved.FollowFolder == null
                 || saved.LocalPictures == null || saved.LocalPictures.Any(p => p is not { Book: not null, Key: not null, Label: not null } || !IsBookName(p.Book))
                 || saved.OnlineMarks == null || saved.OnlineMarks.Any(m => m == null)
                 || saved.SearchScope is not { Target: not null, Keys: not null } || saved.SearchScope.Keys.Any(string.IsNullOrEmpty)
@@ -159,8 +165,12 @@ internal sealed partial class Library
     internal void Toggle(string book)
     {
         _ = FileFor(book);
-        Save(state with { Favorites = state.Favorites.Contains(book)
-            ? state.Favorites.Where(b => b != book).ToArray() : [.. state.Favorites, book] });
+        bool removing = state.Favorites.Contains(book);
+        Save(state with
+        {
+            Favorites = removing ? state.Favorites.Where(b => b != book).ToArray() : [.. state.Favorites, book],
+            RemovedStars = removing ? [.. state.RemovedStars, book] : state.RemovedStars.Where(b => b != book).ToArray()
+        });
     }
 
     internal void SetTheme(ColorMode theme) => Save(state with { Theme = theme });
@@ -220,6 +230,7 @@ internal sealed partial class Library
         var titles = new Dictionary<string, string>(state.Titles);
         titles.Remove(book);
         var next = WithoutProgress([book]) with { Titles = titles,
+            RemovedStars = state.Favorites.Contains(book) ? [.. state.RemovedStars, book] : state.RemovedStars,
             LocalPictures = state.LocalPictures.Where(p => p.Book != book).ToArray(),
             Favorites = state.Favorites.Where(b => b != book).ToArray() };
         File.Move(path, staged);

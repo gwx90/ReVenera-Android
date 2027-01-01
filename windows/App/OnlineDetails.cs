@@ -258,18 +258,23 @@ internal sealed partial class ReaderWindow
             return owner.ButtonFor(caption ? label : Artwork(key, reference, 112, active), label, () => Run(async () =>
             {
                 var bitmap = await ComicSource.Online(shelf, key, reference, false, active);
-                var view = new ScrollViewer
-                {
-                    ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    Content = new Image { Source = bitmap, Stretch = Stretch.Uniform, Width = 312,
-                        Height = Math.Clamp(owner.nav.ActualHeight - 260, 160, 520) }
-                };
-                var dialog = Dialog(label, view, "");
-                dialog.CloseButtonText = "关闭";
-                await Show(dialog);
+                await Preview(label, bitmap);
             }, id), id);
+        }
+
+        private async Task Preview(string label, WriteableBitmap bitmap)
+        {
+            var view = new ScrollViewer
+            {
+                ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = new Image { Source = bitmap, Stretch = Stretch.Uniform, Width = 312,
+                    Height = Math.Clamp(owner.nav.ActualHeight - 260, 160, 520) }
+            };
+            var dialog = Dialog(label, view, "");
+            dialog.CloseButtonText = "关闭";
+            await Show(dialog);
         }
 
         private void Chapters(StackPanel body, Work work, OnlineDetails detail)

@@ -8,11 +8,16 @@ internal sealed record DownloadJob(string Job, OnlineBook Book, OnlineChapter Ch
 internal sealed record RemoteFolder(string Id, string Title, bool Selected);
 internal sealed record RemoteFolders(RemoteFolder[] Folders, bool Multiple, bool CanCreate, bool CanDelete, bool CanModify, string? AllId = null);
 internal sealed record RemoteChange(bool Saved);
+internal sealed record ExportedFolder(string Content);
 
 internal sealed record CollectionState(string[] Folders, string Order, SavedBook[] Favorites,
-    SavedPicture[] Pictures, DownloadJob[] Downloads, long CacheBytes, long Revision, int Failures = 0)
+    SavedPicture[] Pictures, DownloadJob[] Downloads, long CacheBytes, long Revision, int Failures = 0,
+    string Insert = "last", string Imported = "", int Added = 0)
 {
     internal const string DefaultFolder = "默认收藏";
+
+    internal string DefaultFor(Library library) => Folders.Contains(library.State.DefaultFavoriteFolder)
+        ? library.State.DefaultFavoriteFolder : DefaultFolder;
 
     internal static bool Matches(OnlineBook book, string query) =>
         new[] { book.Title, book.Subtitle, book.Key }.Concat(book.Tags)
@@ -52,6 +57,33 @@ internal sealed partial class Library
     internal void RemovePicture(LocalPicture picture) =>
         Save(state with { LocalPictures = state.LocalPictures.Where(p => p != picture).ToArray() });
 
+    internal void LinkLocalStars(CollectionState result, string[] resolved)
+    {
+        // A folder file may arrive before its original comic. Preserve unknown
+        // IDs as metadata. Only exact IDs of actual imports can open a file.
+        var pending = state.RemovedStars.Except(resolved).ToArray();
+        var local = result.Favorites.Where(f => f.Book.Local).Select(f => f.Book.Id)
+            .Intersect(Books).Except(state.Favorites).Except(pending).ToArray();
+        if (local.Length > 0 || pending.Length != state.RemovedStars.Length)
+            Save(state with { Favorites = [.. state.Favorites, .. local], RemovedStars = pending });
+    }
+
+    internal void ConfigureFavorites(string folder, bool direct) =>
+        Save(state with { DefaultFavoriteFolder = folder, ReadFavoriteDirectly = direct });
+
+    internal void SetFollowFolder(string folder) => Save(state with { FollowFolder = folder });
+
+    internal void FolderChanged(string folder, string name)
+    {
+        if (ReadOnly || (state.DefaultFavoriteFolder != folder && state.FollowFolder != folder)) return;
+        Save(state with
+        {
+            DefaultFavoriteFolder = state.DefaultFavoriteFolder == folder
+                ? (name.Length == 0 ? CollectionState.DefaultFolder : name) : state.DefaultFavoriteFolder,
+            FollowFolder = state.FollowFolder == folder ? name : state.FollowFolder
+        });
+    }
+
     internal void ConfigureUpdates(bool automatic, bool alerts) =>
         Save(state with { AutomaticChecks = automatic, UpdateAlerts = alerts });
 }
@@ -74,13 +106,16 @@ internal sealed partial class SourceShelf
         {
             var state = await Collection(new { op = "library" }, token);
             if (library.ReadOnly) return state;
-            var local = library.Favorites.ToHashSet();
-            var old = state.Favorites.Where(f => f.Book.Local).ToArray();
-            foreach (var item in old.Where(f => !local.Contains(f.Book.Id)))
-                state = await Collection(new { op = "unfavorite", item.Book.Key, item.Book.Id, item.Folder }, token);
-            foreach (var name in local.Except(old.Select(f => f.Book.Id)))
+            // Only an explicit unstar or removal is a deletion. Missing files
+            // and temporarily inaccessible storage must preserve memberships.
+            var removed = library.State.RemovedStars;
+            foreach (string id in removed)
+                state = await Collection(new { op = "unfavorite", key = "@local", id, folder = "" }, token);
+            library.LinkLocalStars(state, removed);
+            var old = state.Favorites.Where(f => f.Book.Local).Select(f => f.Book.Id);
+            foreach (var name in library.Favorites.Except(old))
                 state = await Collection(new { op = "favorite", book = library.LocalBook(name),
-                    chapters = Array.Empty<OnlineChapter>(), folder = CollectionState.DefaultFolder }, token);
+                    chapters = Array.Empty<OnlineChapter>(), folder = state.DefaultFor(library) }, token);
             return state;
         }
         finally { localSync.Release(); }

@@ -73,6 +73,8 @@ internal sealed partial class ReaderWindow
                 int index = Math.Max(0, Array.FindIndex(folders, f => f.Id == owner.remoteFolder));
                 var toolbar = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
                 toolbar.Children.Add(owner.ButtonFor("刷新", "刷新网络收藏", () => owner.Show(owner.here), "saved.remote.refresh"));
+                if (folders.Length > 0)
+                    toolbar.Children.Add(Command("同步到本地收藏", "saved.remote.sync", () => SyncFolder(source, folders[index])));
                 if (remote.CanCreate)
                     toolbar.Children.Add(Command("新建网络文件夹", "saved.remote.new", async () =>
                     {
@@ -91,7 +93,7 @@ internal sealed partial class ReaderWindow
                         owner.remoteFolder = null;
                         await Redraw();
                     }));
-                Arrange(toolbar, 172, 3);
+                Arrange(toolbar, 172, 4);
                 body.Children.Add(toolbar);
                 if (folders.Length == 0) { body.Children.Add(Text("尚无网络收藏文件夹。")); return; }
                 owner.remoteFolder = folders[index].Id;

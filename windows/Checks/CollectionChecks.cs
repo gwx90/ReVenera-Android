@@ -74,7 +74,44 @@ internal static class CollectionChecks
             await Call<RemoteChange>(new { op = "remoteFavorite", key, id, folder = "later", enabled = true });
             Check((await Call<OnlinePage>(new { op = "remoteList", key, folder = "later", page = 1, cursor = "" }))
                 .Comics.Any(c => c.Id == id && c.Key == key));
+            var sync = new { op = "syncFolder", key, folder = "later", name = "同步" };
+            Check((await Call<CollectionState>(sync)).Added == 1 && (await Call<CollectionState>(sync)).Added == 0);
+            try
+            {
+                await Call<CollectionState>(new { op = "syncFolder", key, folder = "later", name = folder });
+                throw new InvalidOperationException("Unlinked folder accepted");
+            }
+            catch (SourceFailure failure) when (failure.Code == "conflict") { }
             await Call<RemoteChange>(new { op = "remoteFavorite", key, id, folder = "later", enabled = false });
+            var exported = await Call<ExportedFolder>(new { op = "exportFolder", folder });
+            state = await Call<CollectionState>(new { op = "importFolder", exported.Content });
+            Check(state.Imported != folder && state.Favorites.Any(f => f.Folder == state.Imported && f.Book.Id == id));
+            library.LinkLocalStars(state, []);
+            var unknown = """{"name":"缺失的原件","comics":[{"id":"../private.pdf","sourceKey":"local","name":"未导入"}]}""";
+            var detached = await Call<CollectionState>(new { op = "importFolder", content = unknown });
+            library.LinkLocalStars(detached, []);
+            Check((await shelf.SyncLocal(library, default)).Favorites.Any(f => f.Book.Id == "../private.pdf"));
+            Check(!library.Favorites.Contains("../private.pdf"));
+            try { _ = library.FileFor("../private.pdf"); throw new InvalidOperationException("Untrusted file ID accepted"); }
+            catch (FileNotFoundException) { }
+            await Call<CollectionState>(new { op = "unfavorite", key = "@local", id = "../private.pdf", folder = detached.Imported });
+            library.ConfigureFavorites(folder, true);
+            library.SetFollowFolder(folder);
+            var restored = new Library(directory);
+            Check(state.DefaultFor(restored) == folder && restored.State.FollowFolder == folder && restored.State.ReadFavoriteDirectly);
+            var importedFolder = state.Imported;
+            var picked = state.Favorites.Where(f => f.Folder == folder).Select(f => new { f.Book.Key, f.Book.Id }).ToArray();
+            Check(picked.Length == 2);
+            await Call<CollectionState>(new { op = "folder", folder = "临时" });
+            state = await Call<CollectionState>(new { op = "transfer", from = folder, folder = "临时", books = picked, copy = true });
+            Check(state.Favorites.Count(f => f.Folder == "临时") == 2 && state.Favorites.Count(f => f.Folder == folder) == 2);
+            state = await Call<CollectionState>(new { op = "transfer", from = "临时", folder, books = picked, copy = false });
+            Check(state.Favorites.All(f => f.Folder != "临时"));
+            state = await Call<CollectionState>(new { op = "insert", value = "first" });
+            Check(state.Insert == "first");
+            await Call<CollectionState>(new { op = "markRead", folder });
+            foreach (string duplicate in new[] { importedFolder, "同步" })
+                await Call<CollectionState>(new { op = "unfavorite", folder = duplicate, key, id });
             var pages = await Call<OnlinePages>(new { op = "pages", key, id, chapter = chapter.Id, group = chapter.Group });
             var url = pages.Images[1];
             expected = (await Call<OnlineImage>(new { op = "image", key, url })).Bytes;
