@@ -216,7 +216,7 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
   - [x] **Android 模拟器公开源。** 在 [Android 13 的五次冷启动](https://github.com/gwx90/ReVenera-Android/actions/runs/53205652227/job/164762640053)中，用测试包里的 xkcd 搜索并阅读第 614 期、收藏和下载。断网清缓存后，从收藏与本地漫画分别打开。重连后核对续读页与下载摘要。见[复跑说明](./compatibility/README.md#android-公开源与断网阅读)。
   - [x] **Linux 键盘与读屏。** [Orca 48.1 静音检查](./linux/README.md#orca-与键盘导航)连续三轮各通过 10 项。修复首页入口重复获得焦点的问题，核对正向与反向导航、书库和设置提示。实际发音待验。
   - [x] **Mac 原生窗口。** 受限模式下使用公开源，收藏并下载后重启，离线检查收藏与书库，重连后核对阅读画面。受遮挡时只检查 AppKit 内容，前台快捷键另测。
-  - [x] **iPhone 与 iPad 模拟器。** 各通过 17 项界面测试，包括跨库导入后从首页打开第二章的原页、锁定保护以及漫画和 PDF 冷启动续读。iPad 另核对了[大字号切页](./apple/Tests/UI/ReaderUITests.swift)、设置入口和搜索。
+  - [x] **iPhone 与 iPad 模拟器。** [各通过 17 项界面测试](https://github.com/gwx90/ReVenera-Android/actions/runs/53203462985)，包括跨库导入后从首页打开第二章的原页、锁定保护以及漫画和 PDF 冷启动续读。iPad 另核对了[大字号切页](./apple/Tests/UI/ReaderUITests.swift)、设置入口和搜索。
   - [x] **Apple 移动端公开源。** [无样例测试版](./apple/README.md#b5-与-c6-复查)在 iPhone 与 iPad 模拟器均通过 xkcd 搜索、阅读、收藏、下载、清缓存、应用内离线重启和重连。由收藏和本地书库分别打开离线正文。
   - [x] [Windows x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53185245337) 与 [Linux amd64](./linux/README.md#b5-和-c6-复查) 实际安装后检查本地续读、公开源下载、断网打开、重连和回退。
   - [ ] **本地阅读。** 在无网络、无漫画源、无样例的全新安装中导入一本多章漫画，读到第二章中间一页，结束进程后从首页续读，核对书、分组、章节和画面。
