@@ -358,7 +358,7 @@ def review():
         ("阅读历史", "button", "打开 远行"),
         ("追更", "label", "本地漫画没有连载更新"),
         ("图片收藏", "label", "暂未支持从阅读器收藏单页"),
-        ("管理漫画源", "label", "当前支持本地 PDF"),
+        ("管理漫画源", "label", "还没有漫画源"),
         ("设置", "button", "上移快捷入口"),
     ], start=1):
         key("F9")
@@ -814,6 +814,113 @@ def cold_starts(count):
     check(LOG.stat().st_size == 0, f"{count} cold starts with covers and resume card")
 
 
+def source_focus(title, role="list item"):
+    item = control(role, title)
+    for _ in range(28):
+        item.clear_cache()
+        if item.get_state_set().contains(Atspi.StateType.FOCUSED):
+            return
+        key("Tab")
+    raise AssertionError("Unable to focus " + title)
+
+
+def source_press(title):
+    source_focus(title)
+    key("Return")
+
+
+def source_file(path, title="从文件导入"):
+    source_press(title)
+    control("dialog", "导入漫画源")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "120", str(path), "-s", "350", "-k", "Return")
+    wait(lambda: not find("dialog", "导入漫画源"), "source picker dismissal")
+
+
+def source_login(password):
+    source_press("账号登录")
+    control("alert", "账号登录")
+    keys("fixture", "-k", "Tab", password)
+    respond("登录")
+
+
+def source_review():
+    fixtures = Path(__file__).resolve().parents[2] / "protocol/source/v1"
+    resize(1060, 850)
+    start()
+    ctrl("3")
+    control("label", "还没有漫画源")
+    press("管理漫画源")
+    control("label", "还没有漫画源")
+    shot("Sources")
+    source_press("Venera 原版")
+    control("dialog", "Venera 原版")
+    key("Escape")
+    wait(lambda: not find("dialog", "Venera 原版"), "dismiss official catalog")
+    source_press("社区增强")
+    control("dialog", "社区增强")
+    key("Escape")
+    wait(lambda: not find("dialog", "社区增强"), "dismiss community catalog")
+    source_file(fixtures / "source.js")
+    control("alert", "安装漫画源")
+    shot("SourceTrust")
+    respond("取消")
+    check(find("label", "还没有漫画源"), "declined script is not installed")
+    source_file(fixtures / "source.js")
+    respond("确认安装")
+    control("list item", "卷册")
+    source_press("卷册")
+    shot("SourceDetails")
+    source_press("测试连接")
+    control("label", "连接成功 · 风眼")
+    ctrl("3")
+    control("label", "排行榜尚未获得")
+    press("允许读取排行榜", "check box")
+    control("label", "请登录此漫画源")
+    source_login("wrong")
+    control("label", "登录失败")
+    source_login("accept")
+    check(control("label", "风向"), "grant and sign in from Discover, retry and return to the selected ranking")
+    shot("SourceRank")
+    press("管理漫画源")
+    source_file(fixtures / "second.js")
+    respond("确认安装")
+    source_press("另一个书架")
+    source_press("测试连接")
+    control("label", "连接成功 · 另一部")
+    ctrl("3")
+    control("label", "此漫画源未提供")
+    check(not find("label", "风向"), "separate result for comic 007 from the second source")
+    source_focus("当前漫画源", "combo box")
+    select_row("当前漫画源", 0)
+    control("label", "风向")
+    press("管理漫画源")
+    source_press("卷册")
+    source_press("退出登录")
+    respond("确认退出")
+    control("label", "账号登录")
+    updated = WORK / "update.js"
+    updated.write_text((fixtures / "source.js").read_text().replace("version = '1.0.0'", "version = '1.1.0'"))
+    source_file(updated, "从文件更新")
+    respond("确认更新")
+    control("label", "脚本 · b2_local · 1.1.0")
+    check(not find("check box", "允许读取排行榜", Atspi.StateType.CHECKED), "update requires fresh permissions")
+    press("启用漫画源", "check box")
+    check(not find("label", "账号登录"), "inactive source hides login")
+    press("启用漫画源", "check box")
+    control("label", "账号登录")
+    source_press("移除漫画源")
+    respond("确认移除")
+    control("list item", "另一个书架")
+    check(not find("list item", "卷册"), "removal returns to the source list")
+    stop()
+    start()
+    control("list item", "另一个书架")
+    check(not find("list item", "卷册"), "restart preserves source changes")
+    stop()
+    check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked", "fixture", "accept")),
+          "no GTK diagnostics or account log output")
+
+
 def main():
     LOG.write_text("")
     config = WORK / "sway.conf"
@@ -826,7 +933,9 @@ def main():
                                             "Wayland display")
         keyboard = sp.Popen(["wtype", "-s", "600000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
-        if count > 0:
+        if os.environ.get("REVENERA_SOURCES_ONLY"):
+            source_review()
+        elif count > 0:
             cold_starts(count)
         else:
             if not os.environ.get("REVENERA_BATCH_ONLY"):
@@ -836,6 +945,9 @@ def main():
                 local_review()
                 DATA.rename(WORK / "archive-library")
             batch_review()
+            if not os.environ.get("REVENERA_BATCH_ONLY") and not os.environ.get("REVENERA_LOCAL_ONLY"):
+                DATA.rename(WORK / "batch-library")
+                source_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")

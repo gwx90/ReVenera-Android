@@ -1,0 +1,403 @@
+//! The sidebar and Discover share the same shelf. Keep UI state on the GTK
+//! thread, and run every operation except the in-memory snapshot off it.
+mod account;
+mod add;
+mod discover;
+
+use super::*;
+use crate::sources::{self as model, perform, Comic, Source, State};
+use revenera_core::SourceShelf;
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+#[derive(Default)]
+pub(super) struct Sources {
+    shelf: RefCell<Option<Arc<SourceShelf>>>,
+    opening: Cell<bool>,
+    failed: Cell<bool>,
+    request: Cell<u64>,
+    active: Cell<bool>,
+    web: RefCell<Option<gio::Subprocess>>,
+    period: RefCell<(String, String)>,
+}
+
+impl Sources {
+    pub(super) fn cancel(&self) {
+        self.request.set(self.request.get().wrapping_add(1));
+        if self.active.replace(false) {
+            if let Some(shelf) = self.shelf.borrow().as_ref() {
+                shelf.cancel(String::new());
+            }
+        }
+        if let Some(web) = self.web.take() {
+            web.force_exit();
+        }
+    }
+
+    fn state(&self) -> Option<State> {
+        perform(self.shelf.borrow().as_deref()?, json!({"op":"state"})).ok()
+    }
+}
+
+fn message(code: &str) -> &'static str {
+    match code {
+        "no_source" => "还没有漫画源，请先添加。",
+        "disabled" => "漫画源已停用，请先启用。",
+        "denied" => "排行榜尚未获得此源的授权。",
+        "login_required" => "请登录此漫画源后继续。",
+        "login_expired" => "登录已过期，请重新登录。",
+        "login_failed" => "登录失败，请检查账号或凭据。",
+        "no_ranking" => "此漫画源未提供该榜单。",
+        "offline" => "无法连接漫画源，请检查网络后重试。",
+        "timeout" => "连接超时，请稍后重试。",
+        "busy" => "漫画源正忙，请稍后重试。",
+        "unsupported" => "此漫画源不支持该操作。",
+        "invalid_source" => "无法识别漫画源，请检查格式与版本。",
+        "invalid_origin" | "invalid_arguments" => "请检查输入内容和 HTTPS 地址。",
+        "wrong_source" => "漫画源标识不一致，已取消更新。",
+        "older_version" => "此版本过旧，请选择更新版本。",
+        "stale" => "漫画源已改变，请重新确认。",
+        "limit" => "内容超出大小限制。",
+        "storage" => "无法读写漫画源，请检查数据目录与系统密钥环。",
+        "file" => "无法读取文件，请选择 UTF-8 编码的 JS 文件。",
+        "webkit" => "未能打开网页登录。请安装 WebKitGTK 6 与 Python 绑定，或使用其他登录方式。",
+        "cancelled" => "操作已取消。",
+        _ => "漫画源请求失败，请稍后重试或检查更新。",
+    }
+}
+
+fn row(title: &str, subtitle: &str) -> adw::ActionRow {
+    adw::ActionRow::builder()
+        .use_markup(false)
+        .title(title)
+        .subtitle(subtitle)
+        .title_lines(2)
+        .subtitle_lines(3)
+        .build()
+}
+
+fn group(body: &gtk::Box, title: &str) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title(title).build();
+    body.append(&group);
+    group
+}
+
+impl Ui {
+    fn action(
+        self: &Rc<Self>,
+        title: &str,
+        subtitle: &str,
+        icon: &str,
+        callback: impl Fn(&Rc<Self>) + 'static,
+    ) -> adw::ActionRow {
+        let row = row(title, subtitle);
+        row.set_activatable(true);
+        row.add_prefix(&gtk::Image::from_icon_name(icon));
+        row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        let weak = Rc::downgrade(self);
+        row.connect_activated(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                callback(&ui);
+            }
+        });
+        row
+    }
+
+    fn source_state(self: &Rc<Self>, body: &gtk::Box) -> Option<State> {
+        if let Some(state) = self.sources.state() {
+            return Some(state);
+        }
+        let group = group(body, "漫画源");
+        if self.sources.failed.get() || self.sources.shelf.borrow().is_some() {
+            group.add(&self.action(
+                "重新打开漫画源",
+                message("storage"),
+                "view-refresh-symbolic",
+                |ui| {
+                    ui.sources.failed.set(false);
+                    ui.sources.shelf.take();
+                    ui.refresh();
+                },
+            ));
+            return None;
+        }
+        group.add(&row("正在打开漫画源…", ""));
+        if !self.sources.opening.replace(true) {
+            let dir = glib::user_data_dir().join(crate::ID);
+            let ui = self.clone();
+            glib::spawn_future_local(async move {
+                let result = gio::spawn_blocking(move || model::open(&dir))
+                    .await
+                    .ok()
+                    .flatten();
+                ui.sources.opening.set(false);
+                ui.sources.failed.set(result.is_none());
+                ui.sources.shelf.replace(result);
+                let visible = matches!(
+                    ui.nav.borrow().page,
+                    Page::List(Section::Sources | Section::Explore) | Page::Source(_)
+                );
+                if !ui.closed.get() && visible {
+                    ui.refresh();
+                }
+            });
+        }
+        None
+    }
+
+    // Any navigation, including source/period changes, invalidates prior work.
+    // A slow source cannot replace the next source's rows or login prompts.
+    fn source_task<T: Send + 'static>(
+        self: &Rc<Self>,
+        blocking: bool,
+        work: impl FnOnce(Arc<SourceShelf>) -> Result<T, String> + Send + 'static,
+        done: impl FnOnce(&Rc<Self>, Result<T, String>) + 'static,
+    ) {
+        let Some(shelf) = self.sources.shelf.borrow().clone() else {
+            return;
+        };
+        self.sources.cancel();
+        let request = self.sources.request.get();
+        self.sources.active.set(true);
+        if blocking {
+            self.view.set_sensitive(false);
+            self.warn("正在处理漫画源…", false);
+        }
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            if request != ui.sources.request.get() || ui.closed.get() {
+                return;
+            }
+            let result = gio::spawn_blocking(move || work(shelf))
+                .await
+                .unwrap_or_else(|_| Err("source_error".into()));
+            if request != ui.sources.request.get() || ui.closed.get() {
+                return;
+            }
+            ui.sources.active.set(false);
+            if blocking {
+                ui.view.set_sensitive(true);
+                ui.notice.set_revealed(false);
+            }
+            done(&ui, result);
+        });
+    }
+
+    fn source_call<T: DeserializeOwned + Send + 'static>(
+        self: &Rc<Self>,
+        request: Value,
+        done: impl FnOnce(&Rc<Self>, T) + 'static,
+    ) {
+        self.source_task(
+            true,
+            move |shelf| perform(&shelf, request),
+            move |ui, result| match result {
+                Ok(data) => done(ui, data),
+                Err(code) => {
+                    ui.refresh();
+                    ui.warn(message(&code), false);
+                }
+            },
+        );
+    }
+
+    fn change(self: &Rc<Self>, request: Value) {
+        let removed = request["op"] == "remove";
+        self.source_call(request, move |ui, _: State| {
+            if removed {
+                ui.back();
+            } else {
+                ui.refresh();
+            }
+        });
+    }
+
+    pub(super) fn source_page(self: &Rc<Self>, body: &gtk::Box, key: Option<&str>) {
+        let Some(state) = self.source_state(body) else {
+            return;
+        };
+        if let Some(key) = key {
+            if let Some(source) = state.items.iter().find(|s| s.key == key) {
+                self.source_details(body, &state, source);
+            } else {
+                self.empty(body, Section::Sources, "此漫画源已移除。");
+                self.link(body, Section::Sources);
+            }
+            return;
+        }
+        let installed = group(body, "已安装");
+        if state.items.is_empty() {
+            installed.add(&row(
+                "还没有漫画源",
+                "从下方添加漫画源，即可在“发现”查看排行榜。",
+            ));
+        }
+        for s in &state.items {
+            let key = s.key.clone();
+            let status = if !s.enabled {
+                "已停用"
+            } else if state.selected == key {
+                "当前漫画源"
+            } else {
+                "已启用"
+            };
+            let login = if s.logged { " · 已登录" } else { "" };
+            installed.add(&self.action(
+                &s.name,
+                &format!("{status}{login} · {} · {}", s.key, s.version),
+                if state.selected == key {
+                    "object-select-symbolic"
+                } else {
+                    "network-server-symbolic"
+                },
+                move |ui| ui.navigate(Page::Source(key.clone()), None),
+            ));
+        }
+        self.add_sources(body, state.external);
+    }
+
+    fn source_details(self: &Rc<Self>, body: &gtk::Box, state: &State, s: &Source) {
+        let source = group(body, "漫画源");
+        let desc = if s.builtin.is_empty() {
+            "脚本"
+        } else {
+            "内置"
+        };
+        source.add(&row(
+            &s.name,
+            &format!("{desc} · {} · {}", s.key, s.version),
+        ));
+        if !s.origins.is_empty() {
+            let origins = row("允许访问的网站", &s.origins.join("\n"));
+            origins.set_subtitle_lines(0);
+            source.add(&origins);
+        }
+        source.add(&self.toggle("启用漫画源", "", "enable", &s.key, s.enabled));
+        if s.enabled {
+            if state.selected == s.key {
+                source.add(&self.action(
+                    "前往发现",
+                    "正在使用此漫画源",
+                    "find-location-symbolic",
+                    |ui| ui.select(Section::Explore),
+                ));
+            } else {
+                let key = s.key.clone();
+                source.add(&self.action(
+                    "设为当前漫画源",
+                    "在“发现”中使用",
+                    "object-select-symbolic",
+                    move |ui| ui.change(json!({"op":"select","key":key})),
+                ));
+            }
+            if s.search || !s.ranking.is_empty() {
+                let key = s.key.clone();
+                source.add(&self.action(
+                    "测试连接",
+                    "向此源请求一条公开书目或排行",
+                    "network-transmit-receive-symbolic",
+                    move |ui| {
+                        ui.source_call(json!({"op":"probe","key":key}), |ui, book: Comic| {
+                            ui.warn(&format!("连接成功 · {}", book.title), false);
+                        });
+                    },
+                ));
+            }
+            if !s.ranking.is_empty() {
+                let permissions = group(body, "模块权限");
+                permissions.add(&self.toggle(
+                    "允许读取排行榜",
+                    "仅限此漫画源，可随时撤销。",
+                    "grant",
+                    &s.key,
+                    s.granted,
+                ));
+            }
+        }
+        if s.enabled || s.logged {
+            self.account_group(body, s, state.persistent);
+        }
+        let manage = group(body, "管理");
+        if state.external && s.builtin.is_empty() {
+            if !s.url.is_empty() {
+                let url = s.url.clone();
+                let key = s.key.clone();
+                manage.add(&self.action(
+                    "检查更新",
+                    "下载后确认，再替换此源",
+                    "view-refresh-symbolic",
+                    move |ui| ui.prepare(json!({"op":"prepare","url":url,"key":key})),
+                ));
+            } else {
+                let key = s.key.clone();
+                manage.add(&self.action(
+                    "从文件更新",
+                    "选择相同标识的 JS 文件",
+                    "document-open-symbolic",
+                    move |ui| ui.source_file(Some(key.clone())),
+                ));
+            }
+        }
+        let key = s.key.clone();
+        let remove = self.action(
+            "移除漫画源",
+            "同时清除此源的登录信息和授权",
+            "user-trash-symbolic",
+            move |ui| {
+                ui.confirm_source(
+                    "移除漫画源？",
+                    "同时清除此源的登录信息和授权。本地漫画会保留。",
+                    "确认移除",
+                    json!({"op":"remove","key":key}),
+                );
+            },
+        );
+        remove.add_css_class("error");
+        manage.add(&remove);
+    }
+
+    fn toggle(
+        self: &Rc<Self>,
+        title: &str,
+        subtitle: &str,
+        op: &'static str,
+        key: &str,
+        active: bool,
+    ) -> adw::SwitchRow {
+        let toggle = adw::SwitchRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .active(active)
+            .build();
+        let key = key.to_owned();
+        let weak = Rc::downgrade(self);
+        toggle.connect_active_notify(move |row| {
+            if let Some(ui) = weak.upgrade() {
+                ui.change(json!({"op":op,"key":key,"value":row.is_active()}));
+            }
+        });
+        toggle
+    }
+
+    fn confirm_source(self: &Rc<Self>, title: &str, body: &str, accept: &str, request: Value) {
+        let dialog = adw::AlertDialog::builder()
+            .heading(title)
+            .body(body)
+            .close_response("cancel")
+            .build();
+        dialog.add_response("cancel", "取消");
+        dialog.add_response("confirm", accept);
+        dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
+        let ui = self.clone();
+        let generation = self.generation.get();
+        glib::spawn_future_local(async move {
+            if dialog.choose_future(Some(&ui.window)).await == "confirm"
+                && !ui.closed.get()
+                && ui.generation.get() == generation
+            {
+                ui.change(request);
+            }
+        });
+    }
+}

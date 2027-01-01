@@ -44,6 +44,7 @@ pub enum Page {
     List(Section),
     Search(String),
     Details(String),
+    Source(String),
     Reading(String, u32),
 }
 

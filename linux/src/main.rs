@@ -3,6 +3,7 @@ mod library;
 mod modules;
 mod navigation;
 mod pdf;
+mod sources;
 mod ui;
 
 use adw::prelude::*;

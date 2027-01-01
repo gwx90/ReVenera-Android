@@ -4,6 +4,7 @@ mod management;
 mod pages;
 mod reader;
 mod settings;
+mod sources;
 
 use crate::{
     library::{self, Library},
@@ -33,6 +34,7 @@ pub struct Ui {
     notice: adw::Banner,
     overlay: adw::ToastOverlay,
     library: RefCell<Library>,
+    sources: sources::Sources,
     nav: RefCell<Navigation>,
     buttons: RefCell<HashMap<String, gtk::Button>>,
     scroll: RefCell<Option<gtk::Adjustment>>,
@@ -201,6 +203,7 @@ impl Ui {
             notice,
             overlay,
             library: RefCell::new(library),
+            sources: sources::Sources::default(),
             nav: RefCell::new(nav),
             buttons: RefCell::default(),
             scroll: RefCell::default(),
@@ -225,6 +228,7 @@ impl Ui {
         if self.closed.replace(true) {
             return;
         }
+        self.sources.cancel();
         let section = self.nav.borrow().section;
         let size = self.window.default_size();
         let mut lib = self.library.borrow_mut();
@@ -516,6 +520,8 @@ impl Ui {
             }
         }
         self.generation.set(self.generation.get() + 1);
+        self.sources.cancel();
+        self.view.set_sensitive(true);
         self.buttons.borrow_mut().clear();
         self.scroll.replace(None);
         while let Some(child) = self.view.first_child() {
@@ -542,6 +548,7 @@ impl Ui {
         let lib = self.library.borrow();
         self.title.set_title(match &nav.page {
             Page::List(section) => section.item().1,
+            Page::Source(_) => "漫画源详情",
             Page::Search(_) => "搜索",
             Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
@@ -581,6 +588,7 @@ impl Ui {
             ),
             Page::Details(book) => self.detail_page(&body, book),
             Page::List(section) => self.list(&body, *section),
+            Page::Source(key) => self.source_page(&body, Some(key)),
             Page::Reading(..) => unreachable!(),
         }
     }
@@ -606,6 +614,10 @@ impl Ui {
                 self.books(body, lib.history(), "开始阅读后会在这里留下记录。", false)
             }
             Section::Explore | Section::Local => {
+                if section == Section::Explore {
+                    self.discover_sources(body);
+                    body.append(&label("本地漫画", "title-2"));
+                }
                 self.books(body, lib.books.clone(), "书库还是空的", true)
             }
             Section::Categories => {
@@ -613,22 +625,11 @@ impl Ui {
                 self.link(body, Section::Local);
             }
             Section::Updates => {
-                self.empty(
-                    body,
-                    section,
-                    "本地漫画没有连载更新。接入网络漫画源后可在这里查看。",
-                );
+                self.empty(body, section, "本地漫画没有连载更新。在线追更尚未开放。");
                 self.link(body, Section::Sources);
             }
             Section::Pictures => self.empty(body, section, "暂未支持从阅读器收藏单页。"),
-            Section::Sources => {
-                self.empty(
-                    body,
-                    section,
-                    "当前支持本地 PDF 和漫画压缩包，网络漫画源尚未接入。",
-                );
-                self.link(body, Section::Local);
-            }
+            Section::Sources => self.source_page(body, None),
             Section::Settings => unreachable!("preferences own their scroll view"),
         }
     }

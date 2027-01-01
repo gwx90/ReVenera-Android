@@ -36,7 +36,8 @@ Architecture: amd64
 Maintainer: ReVenera contributors <gwx90@users.noreply.github.com>
 Homepage: https://github.com/gwx90/ReVenera-Android
 Depends: libadwaita-1-0 (>= 1.5), libgtk-4-1 (>= 4.12), libpoppler-glib8t64, libglib2.0-0t64, libcairo2, libcairo-gobject2, libgdk-pixbuf-2.0-0, libpango-1.0-0, libgcc-s1, libc6 (>= 2.34)
-Recommends: fonts-noto-cjk, librsvg2-common
+Recommends: fonts-noto-cjk, librsvg2-common, libsecret-tools
+Suggests: python3-gi, gir1.2-adw-1, gir1.2-webkit-6.0
 Description: ReVenera local comic reader (Linux preview)
  Import local comics and save favorites, reading positions and home layouts.
 CONTROL

@@ -1,6 +1,6 @@
 # ReVenera for Linux
 
-原生 GTK 4 与 Libadwaita 客户端，使用 [gtk4-rs](https://gtk-rs.org/) 直接调用 [ReVenera-Core](../ReVenera-Core) 计算首页布局和解析漫画压缩包。首次启动打开空书库，按 **Ctrl+O** 选择一个或多个本地 PDF、ZIP、CBZ、7Z 或 CB7 文件，或按 **Ctrl+Shift+O** 选择单本漫画的图片文件夹。程序会保存独立副本，导入后可以移走外部原件。测试漫画只在隔离测试环境中生成。
+原生 GTK 4 与 Libadwaita 客户端，使用 [gtk4-rs](https://gtk-rs.org/) 直接调用 [ReVenera-Core](../ReVenera-Core) 计算首页布局、解析漫画压缩包并运行漫画源。首次启动打开空书库，按 **Ctrl+O** 选择一个或多个本地 PDF、ZIP、CBZ、7Z 或 CB7 文件，或按 **Ctrl+Shift+O** 选择单本漫画的图片文件夹。程序会保存独立副本，导入后可以移走外部原件。测试漫画只在隔离测试环境中生成。
 
 <p>
   <img alt="宽窗口的首页、续读卡和书架" src="../docs/images/linux-home.png" width="66%">
@@ -27,7 +27,7 @@
 | 返回 | Esc 优先退出全屏、关闭菜单或窄窗侧栏，再返回上一页。Alt+← 也可返回。Ctrl+Q 退出 |
 | 设置 | 从首页或侧栏进入设置，也可按 Ctrl+,。调整模块的顺序、来源、视图和可见性，或关闭「自动隐藏工具栏」。选择「保存」后生效，支持取消和恢复默认 |
 
-首页书架最多列出八本书，更多书目从「查看全部」进入。书库每次显示 24 本，返回时保留批次和原书焦点。首页模块全部关闭后，书架、侧栏、搜索和导入仍可使用。发现、分类与搜索只用本地书目。追更、图片收藏、漫画源管理提供入口并说明当前限制。网络源、账号、下载和跨设备同步按[后续计划](../TODO.md#客户端功能与验收)推进。
+首页书架最多列出八本书，更多书目从「查看全部」进入。书库每次显示 24 本，返回时保留批次和原书焦点。首页模块全部关闭后，书架、侧栏、搜索和导入仍可使用。分类与搜索目前只用本地书目。「发现」可以查看当前漫画源的排行榜。在线详情、阅读、追更、图片收藏、下载和跨设备同步按[后续计划](../TODO.md#客户端功能与验收)推进。
 
 ### 本地模块
 
@@ -52,6 +52,21 @@
 首页与书库参考 [Komikku](https://apps.gnome.org/Komikku/) 的漫画浏览方式和 GNOME HIG 的[网格视图](https://developer.gnome.org/hig/patterns/containers/grid-views.html)。[封面组件](src/ui/cover.rs)按照分配到的宽度预留 3∶4 位置，封面载入时淡入，书名和进度保持原位。320 像素宽仍能显示两列，长标题省略显示，辅助技术可读出完整书名。品牌使用项目图标和[原创书库插画](assets/first-book.svg)。
 
 [阅读器](src/ui/reader.rs)参考 [Papers](https://apps.gnome.org/Papers/) 的文档视图，单独展示画布，使用原生 [ToolbarView](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/class.ToolbarView.html) 控制上下栏。[设置](src/ui/settings.rs)使用 [PreferencesPage](https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/class.PreferencesPage.html)、开关行与可展开的快捷键列表。工具栏、封面和阅读视图的过渡使用 Adwaita 与 GTK 动画机制。
+
+## 漫画源与账号
+
+1. 在侧栏选择「管理漫画源」，也可以按 Ctrl+3，从「发现」进入管理页。内置源可选公开的 xkcd 和自建的 Komga 服务器。两个内置目录支持离线浏览，选择其中的脚本后才会下载。也能输入其他 HTTPS 目录或脚本地址，或从本机导入 UTF-8 编码的 JS 文件，最大 4 MiB。
+2. 确认安装前核对标识、版本与允许访问的 HTTPS 站点。脚本可以读取交给此源的登录信息。只安装可信脚本，按需删减允许访问的站点。同标识的脚本可以从网址或文件更新，更新后要重新登录和授权。
+3. 在漫画源详情里测试连接、切换当前源、启用或停用、退出账号及移除来源。登录方式由来源提供，包括账号密码、Cookie 和网页。网页在独立的 [WebKitGTK](https://webkitgtk.org/) 临时会话中打开，点击「完成登录」时仅交给此源当前同源网址可用的 Cookie 和本站本地存储。
+4. 「发现」里的排行榜需要逐源授权，在对应来源的详情页可撤销。登录后自动重试原来的榜单。对未提供排行的来源，可以切换漫画源，或在详情页测试搜索连接。
+
+登录信息由共享库加密保存，32 字节随机密钥通过 `secret-tool` 存入桌面环境的 Secret Service。密钥环不可用时仅在内存中维持登录，界面会在登录前说明。GNOME 和 KDE 均可使用提供此服务的密钥环。需要网页登录时安装 Python 的 GObject、Adwaita 和 WebKitGTK 6 绑定。
+
+```sh
+sudo apt install libsecret-tools python3-gi gir1.2-adw-1 gir1.2-webkit-6.0
+```
+
+默认的 Debian 测试包和 tar.gz 可以导入外部脚本。仅提供内置源的渠道可在 `linux/` 下使用 `cargo build --locked --release --features restricted-sources`。该版本隐藏外部源及目录、文件和网址入口，共享库也会拒绝外部脚本和目录请求。用 `cargo test --locked --features restricted-sources` 验证限制和内置源安装。此开关不代表已通过任何商店审核。
 
 ## 构建与打包
 
@@ -86,7 +101,9 @@ sudo apt install sway grim wtype dbus-daemon at-spi2-core gir1.2-atspi-2.0 \
 linux/verify.sh --wayland
 ```
 
-[测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。
+[测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。可用 `REVENERA_SOURCES_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera` 单独运行漫画源用例，使用[离线协议样例](../protocol/source/v1)和测试账号。检查双目录、取消和确认安装、连接、授权、登录失败与原榜单重试、同 ID 分源、更新、停用、移除和重启。
+
+另在隔离的 Wayland 会话中用 GNOME Keyring、WebKitGTK 6 和仅供本次测试的 HTTPS 环回站点检查过网页登录和 Cookie 登录。网页确认只返回当前路径可用的 Cookie，重启应用后能通过系统密钥环恢复登录。上述联网流程使用模拟账号，公开目录中各站点的实际兼容性仍待逐一验证。
 
 本次使用 Debian 13 x86_64、GTK 4.18.6、Libadwaita 1.7.6、Poppler 25.03.0 和 Sway 1.10.1。以下项目可按[实际操作顺序](tests/wayland.py)复查。
 
@@ -130,5 +147,7 @@ KWin 6.3.6 两种后端都已检查打开书库、取消文件选择、翻页、
 ## 数据与发布边界
 
 数据目录为 `$XDG_DATA_HOME/io.github.gwx90.ReVenera/`，默认在 `~/.local/share/` 下。漫画副本在 `Books/`，书目按副本文件名识别。导入时优先使用压缩包内的标题，缺失时显示文件名。编辑书名只更改书库记录。收藏、历史、章节和页码、窗口大小、当前分区、阅读方式、工具栏偏好、首页布局和本地模块授权写入 `Library.json`。请在应用退出后一起备份这两项。重名文件需要先改名。损坏、版本过新或页码越界的记录会保留原文件并停用记录写入。
+
+漫画源清单、脚本和权限保存在 `Sources/` 子目录下，`SourceKey.id` 仅记录密钥环条目标识。复制数据目录到其他设备后，需要在对应的漫画源重新登录。
 
 本轮只生成 Debian 测试包。Flatpak 暂缓，待验证沙盒内文件门户授权与撤销、断网启动、更新时保留书库和分发签名。C6 继续记录正式安装与联网阅读。
