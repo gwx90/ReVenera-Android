@@ -63,6 +63,14 @@ final class PreferenceCenter: ObservableObject {
         return .autoupdatingCurrent
     }
 
+    // LocalAuthentication and UserNotifications receive plain strings. They
+    // cannot see the SwiftUI environment's per-window locale.
+    func systemMessage(_ key: String) -> String {
+        let localized = model.language == "system" ? nil :
+            Bundle.main.path(forResource: model.language, ofType: "lproj").flatMap(Bundle.init(path:))
+        return (localized ?? .main).localizedString(forKey: key, value: key, table: nil)
+    }
+
     var colorScheme: ColorScheme? {
         #if DEBUG
         if CommandLine.arguments.contains("-reviewDark") { return .dark }

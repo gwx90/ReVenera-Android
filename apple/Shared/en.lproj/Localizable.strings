@@ -64,6 +64,7 @@
 "关" = "Off";
 "关于" = "About";
 "关注中的漫画" = "Following";
+"关注的漫画有更新" = "A comic you follow has an update";
 "关闭" = "Close";
 "其中的作品将移至默认收藏。" = "Books in this folder will move to the default folder.";
 "内容" = "Content";
@@ -468,6 +469,8 @@
 "首页" = "Home";
 "首页模块" = "Home modules";
 "首页没有显示模块" = "No visible home modules";
+"验证身份以关闭应用锁" = "Authenticate to turn off App Lock";
+"验证身份以访问 ReVenera 书库" = "Authenticate to access your ReVenera library";
 "默认" = "Default";
 "默认倒序显示章节" = "Reverse chapter order by default";
 "默认搜索语言" = "Default search language";

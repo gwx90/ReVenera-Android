@@ -39,7 +39,7 @@ final class AppProtection: ObservableObject {
         problem = false
         busy = true
         Task {
-            let reason = enable ? "验证身份以访问 ReVenera 书库" : "验证身份以关闭应用锁"
+            let reason = PreferenceCenter.shared.systemMessage(enable ? "验证身份以访问 ReVenera 书库" : "验证身份以关闭应用锁")
             let accepted = try? await attempt.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
             guard context === attempt else { return }
             busy = false

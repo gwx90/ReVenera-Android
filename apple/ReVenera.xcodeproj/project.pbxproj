@@ -59,6 +59,7 @@
 		D10000000000000000000025 /* ReaderUITests.swift in Sources */ = { isa = PBXBuildFile; fileRef = D10000000000000000000008 /* ReaderUITests.swift */; };
 		C00000000000000000000025 /* SimulatorInputTests.swift in Sources */ = { isa = PBXBuildFile; fileRef = C00000000000000000000008 /* SimulatorInputTests.swift */; };
 		AB8100000000000000000000 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB8100000000000000000004 /* Localizable.strings */; };
+		AB8200000000000000000000 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB8200000000000000000004 /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -141,8 +142,11 @@
 		A0000000000000000000000E /* ReVenera.app */ = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "ReVenera.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		A0000000000000000000000F /* ReVeneraUITests.xctest */ = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "ReVeneraUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB8100000000000000000001 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		AB8200000000000000000001 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		AB8100000000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		AB8200000000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		AB8100000000000000000003 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		AB8200000000000000000003 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -213,6 +217,7 @@
 				F68000000000000000000001 /* SavedExchange.swift */,
 				F81000000000000000000001 /* ReaderPreferences.swift */,
 				AB8100000000000000000004 /* Localizable.strings */,
+				AB8200000000000000000004 /* InfoPlist.strings */,
 				F82000000000000000000001 /* PreferenceCenter.swift */,
 				F83000000000000000000001 /* AppProtection.swift */,
 				F84000000000000000000001 /* LibraryTransfer.swift */,
@@ -305,6 +310,16 @@
 			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
+		AB8200000000000000000004 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AB8200000000000000000001 /* zh-Hans */,
+				AB8200000000000000000002 /* en */,
+				AB8200000000000000000003 /* zh-Hant */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
 /* End PBXVariantGroup section */
 
 /* Begin PBXProject section */
@@ -351,6 +366,7 @@
 			files = (
 				A0000000000000000000001F /* HomeSamples in Resources */,
 				AB8100000000000000000000 /* Localizable.strings in Resources */,
+				AB8200000000000000000000 /* InfoPlist.strings in Resources */,
 				A00000000000000000000020 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
