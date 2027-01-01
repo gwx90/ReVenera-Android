@@ -95,9 +95,9 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 | 共享核心 | [接口](../ReVenera-Core/tests/shelf.rs)和[模拟传输](../ReVenera-Core/src/shelf/tests.rs)验证重复游标、旧版分类链接、选项、同源并发、迟到响应、图片引用跨源与重装失效。34 项离线测试通过，另有 xkcd 联网测试 |
 | iPhone、iPad 和 Mac | [Swift 模型](../apple/Tests/Sources/main.swift)与[实际绑定](../apple/Tests/SourceShelf/main.swift)验证筛选、过期响应、分页重试、跨源隔离、选章与四张 PNG |
 | Windows | [C# 与 Rust 互调](../windows/Checks/BrowseChecks.cs)验证两源搜索、筛选、取消、排行、分卷、页图字节、进度重开与清空历史 |
-| Linux | [Wayland 实窗](../linux/tests/wayland.py)用宽窄窗口检查分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点 |
+| Linux | [Wayland 实窗](../linux/tests/wayland.py)通过 20 项 F5 离线检查，覆盖分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点。重启前后下卷第 2 页截图一致。[KWin](../linux/tests/kwin.py) 的 Wayland 和 X11 各通过 7 项 |
 
-公开联网检查在共享核心中从 xkcd 读取第 614 期、详情和 PNG。Komga 使用受控响应核对书库、搜索、分册和图片请求。未连接真实私人服务器。在线收藏、下载和离线重开分别见 F6、F7。实际发行包和各渠道联网能力留在 C6。
+共享核心已联网读取 xkcd 第 614 期、详情和 PNG。[Linux Release](../linux/README.md#验收) 从添加来源、输入期号到实际显示正文、工具栏自动隐藏和返回后焦点恢复，5 项联网检查通过。Komga 使用受控响应核对书库、搜索、分册和图片请求。未连接真实私人服务器。在线收藏、下载和离线重开分别见 F6、F7。实际发行包和各渠道联网能力留在 C6。
 
 
 ### 后续页面检查

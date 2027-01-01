@@ -178,7 +178,7 @@ F1–F3 使用本机真实书目，F4–F7 逐步接入在线数据。F8 里的�
 
 - [x] **F5 找书与详情。** [操作与测试步骤](./docs/browse.md)和[分平台记录](./docs/client-coverage.md#f5-验证记录)涵盖发现、分类、排行、单源与多源搜索、标签跳转、筛选、分页、详情、分卷阅读和进度恢复。
   - [x] Android 和[共享核心](./ReVenera-Core/src/shelf/browse.rs)读取[同一本漫画](./protocol/source/v1/browse.js)。检查两源同 ID、不同排序、页码和游标、分组与图片内容。用延迟响应检查查询被替换和并行请求。
-  - [x] [xkcd](./ReVenera-Core/src/shelf/xkcd.js) 已联网核对期号、详情和正文。[Komga](./ReVenera-Core/src/shelf/komga.js) 用模拟服务核对书库、搜索、系列、选书和受保护的图片。
+  - [x] [xkcd](./ReVenera-Core/src/shelf/xkcd.js) 已在共享核心和 [Linux 实窗](./linux/README.md#验收)联网核对期号、详情和正文。[Komga](./ReVenera-Core/src/shelf/komga.js) 用模拟服务核对书库、搜索、系列、选书和受保护的图片。
   - [ ] **C6 联网复查。** 用拟发行客户端连接实际书库，验证登录过期后返回原处、长章节与慢网重试。另按渠道核对外部源和图像处理兼容性。
 
 [本地读取器](./ReVenera-Core/README.md#本地漫画)支持 ZIP、CBZ、7z 和 CB7，原生客户端按各自平台呈现阅读控件。当前五端支持 JPEG、PNG，GIF、WebP、BMP 按静态图读取。加密包、AVIF、HEIC 和 HEIF 暂不支持。Android 继续用系统图片解码器。存档备份恢复与跨设备同步另按 F8 验收。
@@ -197,7 +197,7 @@ F1–F3 使用本机真实书目，F4–F7 逐步接入在线数据。F8 里的�
 | iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [共享账号与分窗排行](./apple/Shared/Sources/SourceDiscovery.swift)，F5 [分类与续读](./apple/README.md#f5-在线找书与阅读)，F6–F7 待做 | 真机暂缓 |
 | Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | F4 [管理与排行](./apple/macOS/README.md#f4-漫画源与账号)，F5 [分窗浏览与阅读](./apple/macOS/README.md#f5-在线找书与阅读)，F6–F7 待做 | 本机临时签名，未公证 |
 | Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | F4 [登录与授权](./windows/README.md#漫画源与账号)，F5 [在线找书与阅读](./windows/README.md#在线找书与阅读)，F6–F7 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
-| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5 [筛选、选章与续读](./linux/tests/wayland.py)，F6–F7 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
+| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5 [筛选、选章与续读](./linux/README.md#f5-找书与详情)，F6–F7 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
 
 - [ ] **C6 按平台验收可用客户端。** 分别记录 iPhone、iPad、Mac、Windows 和已启动的 Linux 端，保留构建、系统版本、操作记录、已知差异和复测结果。
   - [ ] **本地阅读。** 在无网络、无漫画源、无样例的全新安装中导入一本多章漫画，读到第二章中间一页，结束进程后从首页续读，核对书、分组、章节和画面。

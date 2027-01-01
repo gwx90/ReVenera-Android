@@ -17,6 +17,12 @@
 - 在详情里查看来源提供的标签、评分、预览、评论和相关推荐。选卷、调整章节顺序后打开正文。再进入同一部作品，可接着上次的章节和页码读。不同来源即使使用相同编号，也各自记录。
 - 详情、章节和榜单入口取决于源的能力。评分和评论目前只读，标签按当前源检索。需要自定义图片处理、特殊请求或任意脚本回调的来源还需适配。首页的个人推荐仍来自本地书库。在线收藏与追更、下载与离线重开分别见 [F6 和 F7](../TODO.md#客户端功能与验收)。
 
+## 界面截图
+
+截图使用同一套离线书目。封面和正文用纯色与条纹区分作品和页码，便于核对选章和续读。
+
+- **Linux**　查看[发现与排行授权](./images/linux-online-discover.png)、[多源检索](./images/linux-online-search.png)和[窄窗口的详情与选章](./images/linux-online-detail.png)。在 [GNOME 和 KDE](../linux/README.md#f5-找书与详情) 上均使用 GTK 4 和 Libadwaita。
+
 ## 离线复查
 
 使用[允许外部脚本的构建](./distribution.md)和独立测试目录，导入[云帆](../protocol/source/v1/browse.js)与[第二个源](../protocol/source/v1/second.js)。不需要真实账号。

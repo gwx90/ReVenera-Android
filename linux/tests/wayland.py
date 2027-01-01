@@ -1139,6 +1139,47 @@ def browse_review():
           and "data:image" not in (DATA / "Library.json").read_text(), "no GTK diagnostics or persisted references")
 
 
+def xkcd_review():
+    """Opt-in public HTTPS test. No user library, login or external scripts."""
+    resize(1024, 825)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    source_press("xkcd")
+    respond("确认安装")
+    ctrl("f")
+    source_focus("搜索范围", "combo box")
+    select_row("搜索范围", 1)
+    press("设为默认")
+    ctrl("f")
+    keys("614", "-k", "Return")
+    title = "打开 Woodpecker，xkcd"
+    check(wait(lambda: find("button", title), "public issue 614", 18),
+          "public search resolved issue 614")
+    press(title)
+    check(wait(lambda: find("label", "Randall Munroe"), "author", 18),
+          "opened issue with matching author")
+    press("开始阅读")
+    wait(lambda: find("label", "1 / 1"), "single page", 22)
+    wait(lambda: library()["online"]["progress"], "loaded image", 20)
+    time.sleep(3.5)
+    page = shot("PublicPage")
+    check(bars_match(page, False), "idle reader reveals full page")
+    data = bytes(page.get_data())
+    # Only inspect ink and paper inside the page, excluding toolbars and margins.
+    width, height = page.get_width(), page.get_height()
+    ink = [data[y * page.get_stride() + x * 4] for y in range(height // 4, 3 * height // 4)
+           for x in range(width // 4, 3 * width // 4)]
+    check(sum(v < 70 for v in ink) > 4000 and sum(v > 245 for v in ink) > 40000,
+          "renderer painted a nonblank black-and-white page")
+    key("Escape")
+    control("button", "继续阅读")
+    key("Escape")
+    check(control("button", title, Atspi.StateType.FOCUSED),
+          "Back restored focus to the same issue")
+    stop()
+
+
 def main():
     LOG.write_text("")
     config = WORK / "sway.conf"
@@ -1151,7 +1192,9 @@ def main():
                                             "Wayland display")
         keyboard = sp.Popen(["wtype", "-s", "600000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
-        if os.environ.get("REVENERA_BROWSE_ONLY"):
+        if os.environ.get("REVENERA_PUBLIC_XKCD"):
+            xkcd_review()
+        elif os.environ.get("REVENERA_BROWSE_ONLY"):
             browse_review()
         elif os.environ.get("REVENERA_SOURCE_SETTINGS_ONLY"):
             source_settings_review()

@@ -121,6 +121,12 @@ linux/verify.sh --wayland
 REVENERA_BROWSE_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
 ```
 
+联网环境还可以单独测试随包 xkcd。以下检查在独立目录中安装该源，搜索期号 `614`，核对标题、作者、阅读器内实际绘制的图像和工具栏自动隐藏，再返回并确认原封面获得焦点。此测试已在 Release 上通过，默认离线检查不访问该站点。
+
+```sh
+REVENERA_PUBLIC_XKCD=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
+```
+
 另在隔离的 Wayland 会话中用 GNOME Keyring、WebKitGTK 6 和仅供本次测试的 HTTPS 环回站点检查过网页登录和 Cookie 登录。网页确认只返回当前路径可用的 Cookie，重启应用后能通过系统密钥环恢复登录。上述联网流程使用模拟账号，公开目录中各站点的实际兼容性仍待逐一验证。
 
 本次使用 Debian 13 x86_64、GTK 4.18.6、Libadwaita 1.7.6、Poppler 25.03.0 和 Sway 1.10.1。以下项目可按[实际操作顺序](tests/wayland.py)复查。
