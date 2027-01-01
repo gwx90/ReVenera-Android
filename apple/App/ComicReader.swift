@@ -172,7 +172,7 @@ private struct ComicPages: View {
     }
 
     private func remember(_ index: Int) {
-        guard index == page, library.book(book.id) == book else { return }
+        guard index == page, library.book(book.id)?.file == file else { return }
         guard lastDisplayed != index else { return }
         if lastDisplayed == nil || !library.hasRead(book.id) { library.record(book.id) }
         lastDisplayed = index

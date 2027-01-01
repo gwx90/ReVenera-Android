@@ -212,12 +212,32 @@ struct HistoryCleaner: View {
 struct BookManagement: View {
     let book: ShelfTitle
     @ObservedObject var library: ReaderLibrary
+    @State private var editingName = false
+    @State private var name = ""
     @State private var clear = false
     @State private var remove = false
     @State private var failure = false
 
     var body: some View {
         VStack(spacing: Space.item) {
+            if let file = book.file {
+                if book.name != file.deletingPathExtension().lastPathComponent {
+                    Text(file.lastPathComponent).font(ReadingFont.note).foregroundStyle(.secondary)
+                }
+                Button("编辑书名") {
+                    name = book.name
+                    editingName = true
+                }
+                .alert("编辑书名", isPresented: $editingName) {
+                    TextField("书名", text: $name)
+                    Button("保存") { library.rename(book.id, to: name) }
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if library.hasCustomTitle(book.id) {
+                        Button("恢复原书名") { library.rename(book.id, to: nil) }
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: { Text("只更改书库中显示的名称。原文件名、收藏和阅读进度都会保留。") }
+            }
             if library.hasRead(book.id) || library.lastPage(book) > 0 {
                 Button("清除阅读记录", role: .destructive) { clear = true }
                     .confirmationDialog("清除《\(book.name)》的阅读历史、次数和进度？书库文件与收藏都会保留。",

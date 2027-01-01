@@ -22,19 +22,20 @@ compile() {
     swiftc -swift-version 5 -warnings-as-errors -I "$host" -L "$host" -lReVeneraCore \
         -Xlinker -rpath -Xlinker "$host" Shared/*.swift "$@" "Tests/$suite/main.swift" -o "build/$suite"
 }
+python3 -B - <<'PYTHON'
+from zipfile import ZipFile
+
+with ZipFile("../protocol/reading/chapters.cbz") as original, ZipFile("build/inserted.cbz", "w") as changed:
+    changed.writestr("metadata.json", '{"title":" 新篇章 "}')
+    changed.writestr("卷一/第1话/1.png", original.read("cover.png"))
+    for item in original.infolist():
+        changed.writestr(item.filename, original.read(item))
+PYTHON
 if [[ "$(uname -s)" == Darwin ]]; then
     compile ReaderLibrary -parse-as-library App/ReaderNavigation.swift App/ReaderLibrary.swift App/ReadingStyle.swift App/CoverArt.swift
     build/ReaderLibrary
 fi
 compile LocalContent
-python3 -B - <<'PYTHON'
-from zipfile import ZipFile
-
-with ZipFile("../protocol/reading/chapters.cbz") as original, ZipFile("build/inserted.cbz", "w") as changed:
-    changed.writestr("卷一/第1话/1.png", original.read("cover.png"))
-    for item in original.infolist():
-        changed.writestr(item.filename, original.read(item))
-PYTHON
 build/LocalContent ../protocol/reading/chapters.cbz build/inserted.cbz
 compile Replay
 build/Replay build/HomeSamples > build/client-results.json

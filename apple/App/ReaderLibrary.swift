@@ -20,6 +20,8 @@ private struct LibraryPreferences: Codable {
     var recent = true
     var layout: LocalLayout?
     var opens: [TitleID: Int]?
+    var archiveTitles: [String: String]?
+    var customTitles: [String: String]?
 }
 
 /// All windows share the library. C1 and navigation fixtures never read or write the user's files.
@@ -70,16 +72,32 @@ final class ReaderLibrary: ObservableObject {
             at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
         ) {
             books = files.filter(ComicFile.supports)
-                .map(Self.local).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                .map(local).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
     }
 
-    private static func local(_ url: URL) -> ShelfTitle {
+    private func local(_ url: URL) -> ShelfTitle {
         // Enumeration can return a URL relative to its directory, whereas a
         // fresh import uses an absolute URL. Keep both titles tied to one path.
         let file = URL(fileURLWithPath: url.resolvingSymlinksInPath().path, isDirectory: false)
+        let name = preferences.customTitles?[file.lastPathComponent] ?? preferences.archiveTitles?[file.lastPathComponent]
         return ShelfTitle(id: TitleID(source: "local", comic: file.lastPathComponent),
-                          name: file.deletingPathExtension().lastPathComponent, file: file)
+                          name: name ?? file.deletingPathExtension().lastPathComponent, file: file)
+    }
+
+    func hasCustomTitle(_ id: TitleID) -> Bool { preferences.customTitles?[id.comic] != nil }
+
+    func rename(_ id: TitleID, to name: String?) {
+        guard let index = books.firstIndex(where: { $0.id == id }), let file = books[index].file else { return }
+        if let name {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if preferences.customTitles == nil { preferences.customTitles = [:] }
+            preferences.customTitles?[id.comic] = trimmed
+        } else {
+            preferences.customTitles?.removeValue(forKey: id.comic)
+        }
+        books[index] = local(file)
     }
 
     var visible: [ShelfTitle] { books.filter { !disabledSources.contains($0.id.source) } }
@@ -210,6 +228,8 @@ final class ReaderLibrary: ObservableObject {
         }
         clearProgress([title.id])
         preferences.favorites.remove(title.id)
+        preferences.customTitles?.removeValue(forKey: title.id.comic)
+        preferences.archiveTitles?.removeValue(forKey: title.id.comic)
         books.removeAll { $0.id == title.id }
     }
 
@@ -224,7 +244,7 @@ final class ReaderLibrary: ObservableObject {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
         let destination = directory.appendingPathComponent(url.lastPathComponent)
-        try await Task.detached(priority: .userInitiated) {
+        let metadata = try await Task.detached(priority: .userInitiated) { () throws -> String? in
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             guard try ComicFile.regular(url) else { throw CocoaError(.fileReadNoPermission) }
@@ -235,6 +255,7 @@ final class ReaderLibrary: ObservableObject {
             defer { try? manager.removeItem(at: staging) }
             try manager.copyItem(at: url, to: staging)
             guard try ComicFile.regular(staging) else { throw CocoaError(.fileReadNoPermission) }
+            var title: String?
             if url.pathExtension.lowercased() == "pdf" {
                 guard let pdf = PDFDocument(url: staging), !pdf.isLocked, pdf.pageCount > 0 else {
                     throw CocoaError(.fileReadCorruptFile)
@@ -242,10 +263,15 @@ final class ReaderLibrary: ObservableObject {
             } else {
                 let catalog = try ComicFile.index(staging, verify: true)
                 _ = try ComicFile.image(staging, key: catalog.cover, pixels: 480)
+                if !catalog.title.isEmpty { title = catalog.title }
             }
             try manager.moveItem(at: staging, to: destination)
+            return title
         }.value
-        let item = Self.local(destination)
+        // Keep the title read during validation. A later launch only enumerates files.
+        if metadata != nil && preferences.archiveTitles == nil { preferences.archiveTitles = [:] }
+        preferences.archiveTitles?[destination.lastPathComponent] = metadata
+        let item = local(destination)
         books.insert(item, at: 0)
         return item.id
     }

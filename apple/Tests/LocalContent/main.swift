@@ -63,6 +63,7 @@ print("Reader modes: three directions for paging and continuous scrolling passed
 
 let inserted = URL(fileURLWithPath: CommandLine.arguments[2])
 let shifted = try ComicFile.index(inserted, key: catalog.pages[2].key, fallback: 2)
+precondition(shifted.title == "新篇章")
 precondition(shifted.resume == 3 && shifted.chapters == [0, 1, 3])
 let shiftedPage = try ComicFile.bytes(inserted, key: shifted.pages[shifted.resume].key)
 precondition(shiftedPage == page)
