@@ -1,4 +1,5 @@
 """Exercise the shipped binary on a private Wayland seat, with real GTK file dialogs."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -684,8 +685,18 @@ def select_all_files(folder):
     ctrl("o")
     control("dialog", "导入漫画")
     keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "170", str(folder), "-s", "500", "-k", "Return")
-    time.sleep(0.7)
+    # Let the chooser leave the location entry and enumerate its file rows
+    # before Select All, even on a busy headless system.
+    names = {file.name for file in folder.iterdir()}
+
+    def chosen(state):
+        return {item.get_name() for item in nodes(Atspi.get_desktop(0))
+                if item.get_role_name() == "table cell" and item.get_name() in names
+                and item.get_parent().get_state_set().contains(state)}
+
+    wait(lambda: chosen(Atspi.StateType.FOCUSED), "first file row focused")
     ctrl("a")
+    wait(lambda: chosen(Atspi.StateType.SELECTED) == names, "all file rows selected")
 
 
 def import_while_navigating(fixture):
@@ -710,7 +721,7 @@ def import_while_navigating(fixture):
                 key("Escape")
                 print("SKIP page switch test, file leases unavailable:", error, flush=True)
                 return
-            key("Return")
+            respond("导入")
             wait(lambda: requests, "import worker started")
             wait(lambda: not find("dialog", "导入漫画"), "file picker dismissed")
             ctrl("4")
@@ -758,7 +769,7 @@ def batch_review():
     control("button", "继续阅读，已有")
     before = library()
     select_all_files(folder)
-    key("Return")
+    respond("导入")
     control("alert", "已导入 2 本，失败 2 项")
     control("label", "已有.cbz")
     control("label", "损坏.zip")
@@ -783,7 +794,7 @@ def batch_review():
     shutil.copyfile(archives / "solid-pages.7z", valid / "相册.cb7")
     shutil.copyfile(fixture, valid / "分页.zip")
     select_all_files(valid)
-    key("Return")
+    respond("导入")
     control("label", "已导入 3 本漫画")
     check(all((books / path.name).read_bytes() == path.read_bytes() for path in valid.iterdir())
           and library()["history"] == before["history"] and not find("alert", "已导入"),
@@ -1140,6 +1151,158 @@ def browse_review():
           and "data:image" not in (DATA / "Library.json").read_text(), "no GTK diagnostics or persisted references")
 
 
+def notification_review():
+    """Invoke the same GApplication action as a desktop notification."""
+    app = "io.github.gwx90.ReVenera"
+    target = hashlib.sha256(b'["f5_a","007"]').hexdigest()
+    service = Path(os.environ["XDG_DATA_HOME"]) / "dbus-1/services" / (app + ".service")
+    service.parent.mkdir(exist_ok=True, parents=True)
+    template = Path(__file__).resolve().parents[1] / service.name
+    service.write_text(template.read_text().replace("/usr/bin/revenera", f'"{BINARY}"'))
+    sp.run(["dbus-update-activation-environment", "WAYLAND_DISPLAY"], check=True, timeout=5)
+
+    def activate():
+        sp.run(["gapplication", "action", app, "open-update", f"'{target}'"],
+               check=True, timeout=10)
+        control("label", "灯塔旁的航海故事")
+        key("Escape")
+
+    resize(990, 800)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    template = Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js"
+    script = WORK / "dated.js"
+    script.write_text(template.read_text().replace("题材: book.tags", "题材: book.tags, 更新: ['2026年2月9日']"))
+    source_file(script)
+    respond("确认安装")
+    ctrl("4")
+    press("打开 风眼，云帆")
+    press("本地收藏")
+    respond("保存收藏")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("云帆")
+    script.write_text(script.read_text().replace("2026年2月9日", "2026年2月10日").replace(
+        "version = '1.0.0'", "version = '1.0.1'"))
+    source_file(script, "从文件更新")
+    respond("确认更新")
+    ctrl("5")
+    press("检查更新")
+    control("button", "标为已读 风眼")
+    ctrl("1")
+    check(control("button", "追更，1 部未读"),
+          "localized date-only updates are counted on the home shortcut")
+    ctrl("5")
+    press("标为已读 风眼")
+    check(control("label", "暂无新章节"), "mark read clears the update without opening a chapter")
+    ctrl("2")
+    control("button", "管理收藏 风眼")
+    activate()
+    check(control("button", "管理收藏 风眼"),
+          "the running notification action opens its comic and returns to Favorites")
+    stop()
+    activate()
+    check(control("button", "检查更新"),
+          "D-Bus cold activation opens the intended comic and returns to Updates")
+    ctrl("q")
+    wait(lambda: not find("frame", "ReVenera"), "activated application quit")
+
+
+def popup(title, index):
+    press(title, "toggle button")
+    keys("-k", "Home", *(["-k", "Down"] * index), "-k", "Return")
+
+
+def exchange_review():
+    make(DATA / "Books")
+    resize(990, 800)
+    original = WORK / "android.json"
+    original.write_text(json.dumps({
+        "name": "出行", "comics": [
+            {"id": "远行.pdf", "name": "远行", "sourceKey": "local", "type": 0},
+            {"id": "未安装.pdf", "name": "未安装", "sourceKey": "local", "type": 0},
+            {"id": "42", "name": "星空", "sourceKey": "other", "type": 1},
+        ]
+    }))
+    start()
+    ctrl("2")
+    control("label", "还没有收藏")
+    popup("收藏夹操作", 0)
+    control("dialog", "导入收藏夹")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "120", str(original), "-s", "350", "-k", "Return")
+    control("button", "打开 星空")
+    control("button", "打开 未安装，缺少本地副本")
+    check(control("button", "打开 远行") and library()["favorites"] == ["远行.pdf"],
+          "Android folder import matches only known local files")
+    popup("收藏夹操作", 2)
+    source_focus("选择全部漫画", "check box")
+    key("space")
+    control("check box", "选择全部漫画", Atspi.StateType.CHECKED)
+    respond("确定")
+    manifest = DATA / "Sources/personal/library.json"
+
+    def entries():
+        return json.loads(manifest.read_text())["favorites"]
+
+    check(len(entries()) == 3 and all(e["folder"] == "默认收藏" for e in entries()),
+          "multi-selection moves all books to the chosen folder")
+    popup("收藏夹操作", 1)
+    control("dialog", "导出收藏夹")
+    saved = WORK / "favorites.json"
+    keys("-M", "ctrl", "-k", "a", "-m", "ctrl", str(saved), "-s", "400", "-k", "Return")
+    wait(lambda: saved.stat().st_size, "exported folder")
+    file = json.loads(saved.read_text())
+    check(file["name"] == "默认收藏" and len(file["comics"]) == 3,
+          "the native save dialog exports an Android reading list")
+    stop()
+    start()
+    ctrl("2")
+    check(control("button", "打开 未安装，缺少本地副本") and len(entries()) == 3,
+          "unavailable imported books survive restart")
+    late = WORK / "未安装.pdf"
+    shutil.copyfile(DATA / "Books/远行.pdf", late)
+    choose(late)
+    control("label", "1 / 2")
+    key("Escape")
+    check(control("button", "取消收藏") and "未安装.pdf" in library()["favorites"],
+          "adding the local file later restores its original folder selection")
+    ctrl("2")
+    ctrl("comma")
+    press("点按收藏封面直接阅读", "check box")
+    source_focus("新增收藏的位置", "combo box")
+    select_row("新增收藏的位置", 1)
+    press("保存")
+    press("打开 远行")
+    check(control("label", "1 / 2") and json.loads(manifest.read_text())["insert"] == "first",
+          "preferences let a cover open the reader directly and insert new favorites first")
+    ctrl("3")
+    press("管理漫画源")
+    source_file(Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js")
+    respond("确认安装")
+    ctrl("4")
+    press("打开 风眼，云帆")
+    press("网络收藏")
+    respond("加入网络收藏")
+    ctrl("2")
+    press("网络收藏", "toggle button")
+    control("button", "打开 风眼，云帆")
+    press("同步到本地收藏")
+    respond("确认同步")
+    # Earlier confirmations are queued in the native AdwToastOverlay.
+    wait(lambda: len(entries()) == 4 and find("label", "已加入 1 部漫画"),
+         "first linked folder sync", 20)
+    press("同步到本地收藏")
+    respond("确认同步")
+    check(control("label", "已加入 0 部漫画") and len(entries()) == 4,
+          "repeating network folder sync adds no duplicates")
+    press("本地收藏", "toggle button")
+    check(control("button", "打开 风眼，云帆"), "synchronized favorite appears in the local collection")
+    stop()
+    check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked")),
+          "folder exchange produced no GTK diagnostics")
+
+
 def collection_review():
     """Run against a private profile and an offline source; no test-only UI hooks."""
     fixture = Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js"
@@ -1209,7 +1372,14 @@ def collection_review():
     choose_order(0, "keep")
     read("风眼")
     check(favorites() == ["风眼", "远行"], "keep position after reading")
-    shot("FavoriteBooks")
+    stop()
+    start()
+    ctrl("2")
+    control("button", "管理收藏 风眼")
+    # The first fixture cover is a solid RGB(60, 60, 70) tile.
+    cover = bytes(shot("FavoriteBooks").get_data())
+    check(cover.count(bytes.fromhex("463c3cff")) > 20000,
+          "saved cover pixels are displayed after a cold start")
     press("新建收藏夹")
     keys("海上")
     respond("保存")
@@ -1237,6 +1407,11 @@ def collection_review():
     press("检查更新")
     wait(lambda: any(e["updated"] for e in state()["favorites"]), "new chapter found")
     check(control("list item", "风眼"), "manual update check works without notifications")
+    stop()
+    start()
+    ctrl("5")
+    control("button", "标为已读 风眼")
+    shot("FavoriteUpdates")
     source_press("风眼")
     control("label", "灯塔旁的航海故事")
     press("继续阅读")
@@ -1261,6 +1436,12 @@ def collection_review():
     control("button", "离线阅读 风眼")
     check(len(state()["downloads"]) == 1 and state()["downloads"][0]["status"] == "complete",
           "the queue publishes only the requested chapter")
+    check(state()["downloads"][0]["position"] == 1,
+          "a partial download retains its full source directory position")
+    stop()
+    start()
+    ctrl("j")
+    control("button", "离线阅读 风眼")
     shot("Downloads")
     press("清理缓存")
     check(len(state()["downloads"]) == 1 and state()["pictures"] and len(favorites()) == 2,
@@ -1284,6 +1465,11 @@ def collection_review():
     press("图片收藏")
     control("button", "返回原页 风眼")
     shot("SavedPictures")
+    keys("远行")
+    check(control("button", "返回原页 远行") and not find("button", "返回原页 风眼"),
+          "picture search filters titles without changing saved items")
+    ctrl("a")
+    key("BackSpace")
     press("返回原页 风眼")
     control("label", "下卷 · 归途")
     check(control("label", "2 / 2"), "picture opens the original offline chapter and page, overriding later progress")
@@ -1299,7 +1485,15 @@ def collection_review():
     press("查看收藏原图")
     control("dialog", "收藏原图")
     key("Escape")
-    press("移除收藏图片")
+    popup("图片操作 风眼", 0)
+    control("dialog", "图片另存为")
+    image = WORK / "image.png"
+    keys("-M", "ctrl", "-k", "a", "-m", "ctrl", str(image), "-s", "400", "-k", "Return")
+    wait(lambda: image.stat().st_size, "exported image")
+    check(image.read_bytes().startswith(b"\x89PNG"), "save original bytes through the native file chooser")
+    popup("图片操作 风眼", 1)
+    check(control("label", "图片已复制"), "the native clipboard receives the saved image")
+    popup("图片操作 风眼", 2)
     respond("移除图片")
     check(not state()["pictures"], "a saved picture can be viewed and removed without its source")
     stop()
@@ -1345,6 +1539,30 @@ def xkcd_review():
     key("Escape")
     check(control("button", title, Atspi.StateType.FOCUSED),
           "Back restored focus to the same issue")
+    press(title)
+    press("下载章节")
+    source_focus("选择全部章节", "check box")
+    key("space")
+    control("check box", "选择全部章节", Atspi.StateType.CHECKED)
+    respond("加入队列")
+    ctrl("j")
+    check(wait(lambda: find("button", "离线阅读 Woodpecker"), "downloaded issue", 30),
+          "the public issue completed its chapter download")
+    press("清理缓存")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("xkcd")
+    source_press("移除漫画源")
+    respond("确认移除")
+    stop()
+    start()
+    ctrl("j")
+    press("离线阅读 Woodpecker")
+    control("label", "1 / 1")
+    time.sleep(3.5)
+    offline = shot("PublicOfflinePage")
+    check(bars_match(offline, False) and bytes(offline.get_data()) == data,
+          "the offline image matches the original after cache cleanup, source removal and restart")
     stop()
 
 
@@ -1358,10 +1576,16 @@ def main():
         os.environ["SWAYSOCK"] = str(wait(lambda: next(RUN.glob("sway-ipc*.sock"),None),"Sway socket"))
         os.environ["WAYLAND_DISPLAY"] = wait(lambda: next((p.name for p in RUN.glob("wayland-*") if p.is_socket()),None),
                                             "Wayland display")
-        keyboard = sp.Popen(["wtype", "-s", "600000"])
+        keyboard = sp.Popen(["wtype", "-s", "1200000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
         if os.environ.get("REVENERA_PUBLIC_XKCD"):
             xkcd_review()
+        elif os.environ.get("REVENERA_PDF_ONLY"):
+            review()
+        elif os.environ.get("REVENERA_NOTIFICATIONS_ONLY"):
+            notification_review()
+        elif os.environ.get("REVENERA_EXCHANGE_ONLY"):
+            exchange_review()
         elif os.environ.get("REVENERA_COLLECTION_ONLY"):
             collection_review()
         elif os.environ.get("REVENERA_BROWSE_ONLY"):
@@ -1391,6 +1615,10 @@ def main():
                 browse_review()
                 DATA.rename(WORK / "browse-library")
                 collection_review()
+                DATA.rename(WORK / "collection-library")
+                exchange_review()
+                DATA.rename(WORK / "exchange-library")
+                notification_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")
