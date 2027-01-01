@@ -16,6 +16,11 @@ precondition(source.rankingProblem == SourceFailure("denied"))
 precondition(source.periods.map(\.id) == ["day", "month"] && source.periods.first?.name == "今日-排行")
 precondition(source.approved(URL(string: "https://LOGIN.example.com:443/a?x=1")))
 precondition(source.approved(URL(string: "https://www.example.com:8443/page")))
+precondition(source.allowsLoginCapture(URL(string: "https://login.example.com/profile")))
+precondition(!source.allowsLoginCapture(URL(string: "https://www.example.com:8443/profile")))
+precondition(WebsiteScope.validOrigin("https://www.example.com:8443/"))
+precondition(!WebsiteScope.validOrigin("https://www.example.com/profile"))
+precondition(!WebsiteScope.validOrigin("https://www.example.com?login=1"))
 for address in ["https://login.example.com.other.org", "http://login.example.com", "https://www.example.com",
                 "https://login.example.com:8443", "https://account@login.example.com", "file:///a"] {
     precondition(!source.approved(URL(string: address)))
@@ -34,6 +39,10 @@ precondition(WebsiteScope.header(for: URL(string: "https://login.example.com/ins
                                  cookies: cookies) == "parent=ok")
 precondition(SourceEntry(key: "a", name: "", version: "1.10", url: "").newer(than: source))
 precondition(!SourceEntry(key: "a", name: "", version: "1.1", url: "").newer(than: source))
+precondition(SourceEntry.isNewer("1.0.0", than: "v1.0.0-rc"))
+precondition(SourceEntry.isNewer("1.0.0-rc.11", than: "1.0.0-rc.2"))
+precondition(!SourceEntry.isNewer("v1.0.0+build1", than: "1.0.0+other"))
+precondition(!SourceEntry.isNewer("1.0.0-beta", than: "1.0.0"))
 let request = try SourceRequest(op: "login", key: source.key, username: "a", password: "b\"c").json()
 let json = try JSONSerialization.jsonObject(with: Data(request.utf8)) as! [String: String]
 precondition(json == ["op": "login", "key": "a", "username": "a", "password": "b\"c"])
@@ -56,3 +65,44 @@ try Data([0xFF]).write(to: file)
 let malformed = try? SourceRequest.read(file)
 precondition(malformed == nil)
 print("Source requests, periods, errors, web origins, cookie scope and file limits passed.")
+
+@MainActor
+func testWindows() async throws {
+    let requests = RankingRequests()
+    var order = [String]()
+    let day = SourceRanking(comics: [SourceComic(id: "1", title: "日榜")])
+    var release: CheckedContinuation<Void, Never>?
+    let first = Task {
+        try await requests.load(source, period: "day") {
+            order.append("day")
+            await withCheckedContinuation { release = $0 }
+            order.append("done")
+            return day
+        }
+    }
+    while release == nil { await Task.yield() }
+    let second = Task {
+        order.append("joined")
+        return try await requests.load(source, period: "day") {
+            fatalError("A second window should share the active ranking")
+        }
+    }
+    while !order.contains("joined") { await Task.yield() }
+    let month = Task {
+        order.append("queued")
+        return try await requests.load(source, period: "month") {
+            order.append("month")
+            return SourceRanking(comics: [])
+        }
+    }
+    while !order.contains("queued") { await Task.yield() }
+    release?.resume()
+    let shared = try await second.value
+    _ = try await first.value
+    let next = try await month.value
+    precondition(shared.comics == day.comics && next.comics.isEmpty)
+    precondition(order == ["day", "joined", "queued", "done", "month"])
+}
+
+try await testWindows()
+print("Concurrent windows share an active ranking and queue other periods.")

@@ -125,6 +125,11 @@ struct ManagedSource: Decodable, Identifiable, Equatable {
         return nil
     }
 
+    func allowsLoginCapture(_ url: URL?) -> Bool {
+        guard approved(url), let initial = URL(string: website), let site = WebsiteScope(initial) else { return false }
+        return site == url.flatMap(WebsiteScope.init)
+    }
+
     func approved(_ url: URL?) -> Bool {
         guard let url, let origin = WebsiteScope(url) else { return false }
         return origins.contains { origin == URL(string: $0).flatMap(WebsiteScope.init) }
@@ -153,7 +158,29 @@ struct SourceEntry: Decodable {
     let key, name, version, url: String
 
     func newer(than installed: ManagedSource) -> Bool {
-        key == installed.key && version.compare(installed.version, options: .numeric) == .orderedDescending
+        key == installed.key && Self.isNewer(version, than: installed.version)
+    }
+
+    /// Match the core's semantic-version precedence for catalog indicators.
+    /// Reinstalling an equal version would unnecessarily discard credentials.
+    static func isNewer(_ version: String, than installed: String) -> Bool {
+        func components(_ value: String) -> (String, [Substring]) {
+            let parts = value.drop(while: { $0 == "v" }).prefix(while: { $0 != "+" })
+                .split(separator: "-", maxSplits: 1)
+            let suffix = parts.count == 2 ? parts[1].split(separator: ".") : []
+            return (String(parts.first ?? ""), suffix)
+        }
+        let (next, pre) = components(version)
+        let (old, prior) = components(installed)
+        let order = next.compare(old, options: .numeric)
+        if order != .orderedSame { return order == .orderedDescending }
+        if pre.isEmpty || prior.isEmpty { return pre.isEmpty && !prior.isEmpty }
+        for (a, b) in zip(pre, prior) where a != b {
+            let numeric = a.allSatisfy { $0.isNumber }
+            if numeric != b.allSatisfy({ $0.isNumber }) { return !numeric }
+            return numeric && a.count != b.count ? a.count > b.count : a > b
+        }
+        return pre.count > prior.count
     }
 }
 
@@ -176,11 +203,19 @@ struct WebsiteScope: Equatable {
         port = url.port ?? 443
     }
 
+    static func validOrigin(_ input: String) -> Bool {
+        guard input.utf8.count <= 8192, !input.contains("\\"), !input.contains("\t"),
+              let url = URL(string: input), WebsiteScope(url) != nil else { return false }
+        return (url.path.isEmpty || url.path == "/") && url.query == nil && url.fragment == nil
+    }
+
     static func header(for url: URL, cookies: [HTTPCookie]) -> String {
         guard let scope = WebsiteScope(url) else { return "" }
         let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
         return cookies.filter { cookie in
             if let expiry = cookie.expiresDate, expiry <= Date() { return false }
+            if let ports = cookie.portList, !ports.isEmpty,
+               !ports.contains(where: { $0.intValue == scope.port }) { return false }
             let domain = cookie.domain.lowercased()
             let matches = domain == scope.host || (domain.hasPrefix(".") &&
                 (scope.host == domain.dropFirst() || scope.host.hasSuffix(domain)))
@@ -189,5 +224,34 @@ struct WebsiteScope: Equatable {
             return cookie.path == "/" || path == cookie.path || path.hasPrefix(prefix)
         }.sorted { $0.path.count > $1.path.count }
             .map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    }
+}
+
+/// The core allows one active operation per source. Share an in-flight
+/// request between windows, but queue a different period behind it.
+@MainActor
+final class RankingRequests {
+    private struct Pending {
+        let source: ManagedSource
+        let period: String
+        let task: Task<SourceRanking, Error>
+    }
+
+    private var running: [String: Pending] = [:]
+
+    func load(_ source: ManagedSource, period: String,
+              run: @escaping @MainActor () async throws -> SourceRanking) async throws -> SourceRanking {
+        while let pending = running[source.key] {
+            try Task.checkCancellation()
+            if pending.source == source && pending.period == period { return try await pending.task.value }
+            _ = await pending.task.result
+        }
+        try Task.checkCancellation()
+        let task = Task {
+            defer { running[source.key] = nil }
+            return try await run()
+        }
+        running[source.key] = Pending(source: source, period: period, task: task)
+        return try await task.value
     }
 }

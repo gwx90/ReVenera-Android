@@ -192,8 +192,13 @@ struct SourceDetail: View {
                     if let verification { Label(verification, systemImage: "checkmark.circle") }
                     if state.external && source.builtin.isEmpty && !source.url.isEmpty {
                         Button("检查更新") {
+                            verification = nil
                             job.send(SourceRequest(op: "prepare", key: key, url: source.url)) { (preview: SourcePreview) in
-                                update = preview
+                                if SourceEntry.isNewer(preview.version, than: source.version) {
+                                    update = preview
+                                } else {
+                                    verification = "已是最新版本。"
+                                }
                             }
                         }
                     }
@@ -296,12 +301,10 @@ private struct SourceAdd: View {
                 return try await store.perform(request) as SourcePreview
             }) { preview = $0 }
         }
-        .sheet(item: $preview) { value in
-            SourceSheet(title: value.update ? "更新漫画源" : "添加漫画源") {
-                SourceReview(preview: value, script: script) {
-                    preview = nil
-                    dismiss()
-                }
+        .navigationDestination(isPresented: Binding(get: { preview != nil }, set: { if !$0 { preview = nil } })) {
+            if let preview {
+                SourceReview(preview: preview, script: script) { dismiss() }
+                    .navigationTitle(preview.update ? "更新漫画源" : "添加漫画源")
             }
         }
     }
@@ -396,6 +399,10 @@ private struct SourceReview: View {
                 SourcePrimary(title: preview.update ? "确认更新" : "确认添加", symbol: "checkmark") {
                     let sites = origins.split(whereSeparator: \.isNewline)
                         .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    guard sites.count <= 64, sites.allSatisfy(WebsiteScope.validOrigin) else {
+                        job.problem = SourceFailure("invalid_origin")
+                        return
+                    }
                     job.change(SourceRequest(op: "commit", ticket: preview.ticket, origins: script ? sites : nil),
                                done: done)
                 }.accessibilityIdentifier("source.confirm")

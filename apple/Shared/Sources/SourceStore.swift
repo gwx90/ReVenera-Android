@@ -8,6 +8,7 @@ final class SourceStore: ObservableObject {
     @Published private(set) var unavailable = false
     @Published private(set) var expired = Set<String>()
     private var client: SourceClient?
+    private let rankings = RankingRequests()
 
     private init() { open() }
 
@@ -22,6 +23,13 @@ final class SourceStore: ObservableObject {
             } catch {
                 unavailable = true
             }
+        }
+    }
+
+    func ranking(_ source: ManagedSource, period: String) async throws -> SourceRanking {
+        try await rankings.load(source, period: period) {
+            guard self.state?.current == source else { throw SourceFailure("cancelled") }
+            return try await self.perform(SourceRequest(op: "rank", key: source.key, period: period))
         }
     }
 
@@ -41,6 +49,8 @@ final class SourceStore: ObservableObject {
             }.value
             if let key = request.key, ["login", "cookies", "web", "logout", "remove"].contains(request.op) {
                 expired.remove(key)
+            } else if request.op == "commit", let installed = result as? SourceState {
+                expired.remove(installed.selected)
             }
             return result
         } catch let issue as SourceFailure {

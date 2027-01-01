@@ -67,7 +67,7 @@ struct SourceDiscovery: View {
         .sheet(isPresented: $managing) {
             SourceSheet(title: "漫画源") { SourceManager { EmptyView() } }
         }
-        .sheet(item: $login, onDismiss: { refresh += 1 }) { source in
+        .sheet(item: $login) { source in
             SourceSheet(title: source.name) { SourceLogin(key: source.key) }
         }
     }
@@ -143,8 +143,7 @@ private struct RankingRows: View {
         .task(id: query) {
             guard !store.expired.contains(source.key) else { return }
             do {
-                let response: SourceRanking = try await store.perform(
-                    SourceRequest(op: "rank", key: source.key, period: period.id))
+                let response = try await store.ranking(source, period: period.id)
                 guard !Task.isCancelled, store.state?.current == source else { return }
                 problem = nil
                 results = response.comics

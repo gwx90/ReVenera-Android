@@ -17,7 +17,8 @@ build/Navigation
 swiftc -swift-version 5 -warnings-as-errors Shared/Sources/SourceProtocol.swift Tests/Sources/main.swift -o build/Sources
 build/Sources
 ../ReVenera-Core/verify-swift.sh
-host="$(cd ../ReVenera-Core/target/bindings/host && pwd)"
+target="${REVENERA_CORE_TARGET:-../ReVenera-Core/target}"
+host="$(cd "$target/bindings/host" && pwd)"
 compile() {
     local suite="$1"
     shift

@@ -19,6 +19,13 @@ struct SourceLogin: View {
             if let source = original, source.enabled, source == store.state?.item(key) {
                 Section {
                     Text(source.name).font(ReadingFont.title)
+                    if source.origins.count > 1 {
+                        DisclosureGroup("允许访问的网站") {
+                            ForEach(source.origins, id: \.self) { Text($0).textSelection(.enabled) }
+                        }
+                    } else if let site = source.origins.first {
+                        Text(site).font(ReadingFont.metadata).foregroundStyle(.secondary)
+                    }
                     if store.state?.persistent != true {
                         Label("钥匙串不可用，退出应用后需重新登录。", systemImage: "key")
                     }
@@ -79,11 +86,9 @@ struct SourceLogin: View {
             if value != original { web = false }
         }
         .onDisappear(perform: job.stop)
-        .sheet(isPresented: $web) {
+        .navigationDestination(isPresented: $web) {
             if let source = original, source == store.state?.item(key) {
-                SourceSheet(title: source.name) {
-                    WebLogin(source: source) { web = false; dismiss() }
-                }
+                WebLogin(source: source) { dismiss() }.navigationTitle(source.name)
             }
         }
     }
@@ -117,8 +122,11 @@ private struct WebLogin: View {
                 Button("重试", action: session.load)
             } else {
                 SourceActivity(job: job)
+                if let page = session.finished, !source.allowsLoginCapture(page) {
+                    Text("请在登录后返回原网站再继续。").font(ReadingFont.metadata)
+                }
                 Button("已登录，继续") { confirming = session.finished }
-                    .disabled(job.busy || session.finished == nil)
+                    .disabled(job.busy || !source.allowsLoginCapture(session.finished))
             }
         }
         .padding(.vertical, Space.related)
@@ -152,6 +160,7 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
         self.source = source
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         browser = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         browser.navigationDelegate = self
@@ -177,6 +186,14 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
         return .allow
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame && !source.approved(response.response.url) {
+            issue = SourceFailure("invalid_origin")
+            return .cancel
+        }
+        return .allow
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if source.approved(webView.url) { finished = webView.url }
         else { issue = SourceFailure("invalid_origin") }
@@ -191,7 +208,7 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func capture(_ expected: URL) async throws -> SourceRequest {
-        guard source.approved(expected), expected == finished, expected == browser.url else {
+        guard source.allowsLoginCapture(expected), expected == finished, expected == browser.url else {
             throw SourceFailure("invalid_origin")
         }
         // No script supplied by the source runs in the privileged content world.
