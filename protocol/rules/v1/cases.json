@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "daily": [
+    {
+      "name": "identity, second wave and previous batch",
+      "seed": 42, "allowed": ["a", "b"], "selected": [["a", "keep"]],
+      "wave": [
+        {"source": "a", "id": "1", "title": "重复"},
+        {"source": "b", "id": "1", "title": "同号异源"},
+        {"source": "b", "id": "2", "title": "已下载"},
+        {"source": "a", "id": "2", "title": "已读"},
+        {"source": "a", "id": "1", "title": "先到"},
+        {"source": "a", "id": "3", "title": "新书"},
+        {"source": "a", "id": "keep", "title": "上轮已选"},
+        {"source": "off", "id": "2", "title": "未启用"}
+      ],
+      "blocked": [], "previous": [["a", "1"]], "read": [["a", "2"]], "downloaded": [["b", "2"]],
+      "candidates": [4, 3, 2, 5, 1], "eligible": [3, 2, 5, 1, 4], "picks": [5, 1, 4]
+    },
+    {
+      "name": "blocked text, local and blank values",
+      "seed": -5, "allowed": ["a", "local"], "selected": [],
+      "wave": [
+        {"source": "a", "id": "1", "title": "blocked title"},
+        {"source": "a", "id": "2", "title": "2", "subtitle": "发现屏蔽词"},
+        {"source": "a", "id": "3", "title": "3", "description": "prefix BLOCKED"},
+        {"source": "a", "id": "4", "title": "4", "tags": ["x", "隐藏:屏蔽"]},
+        {"source": "a", "id": "5", "title": "　"},
+        {"source": "local", "id": "6", "title": "本地"},
+        {"source": "a", "id": " ", "title": "缺少标识"},
+        {"source": "a", "id": "7", "title": "保留 空格"},
+        {"source": "a", "id": "8", "title": "block", "subtitle": "ed"},
+        {"source": "a", "id": "9", "title": "Ας"},
+        {"source": "a", "id": "10", "title": "Straße"},
+        {"source": "a", "id": "11", "title": "İstanbul"}
+      ],
+      "blocked": ["BlOcked", "屏蔽", " ", "", "ασ", "STRASSE", "istanbul"],
+      "previous": [], "read": [], "downloaded": [],
+      "candidates": [5, 11, 6, 9, 10, 4, 0, 1, 7, 8, 2, 3],
+      "eligible": [10, 7, 8], "picks": [10, 7, 8]
+    },
+    {
+      "name": "duplicate excluded before filtering",
+      "seed": -2147483648, "allowed": ["a"], "selected": [],
+      "wave": [
+        {"source": "a", "id": "1", "title": "later"},
+        {"source": "a", "id": "1", "title": "blocked"},
+        {"source": "a", "id": "2", "title": "read"},
+        {"source": "a", "id": "3", "title": "stored"}
+      ],
+      "blocked": ["block"], "previous": [], "read": [["a", "2"]], "downloaded": [["a", "3"]],
+      "candidates": [1, 2, 3], "eligible": [2, 3], "picks": []
+    },
+    {
+      "name": "no participating source",
+      "seed": 2, "allowed": [], "selected": [],
+      "wave": [{"source": "a", "id": "1", "title": "disabled"}],
+      "blocked": [], "previous": [], "read": [], "downloaded": [],
+      "candidates": [], "eligible": [], "picks": []
+    },
+    {
+      "name": "24 before eligibility and 10 after history",
+      "seed": 0, "allowed": ["a"], "selected": [],
+      "wave": [
+        {"source": "a", "id": "0", "title": "Book 0"},
+        {"source": "a", "id": "1", "title": "Book 1"},
+        {"source": "a", "id": "2", "title": "Book 2"},
+        {"source": "a", "id": "3", "title": "Book 3"},
+        {"source": "a", "id": "4", "title": "Book 4"},
+        {"source": "a", "id": "5", "title": "Book 5"},
+        {"source": "a", "id": "6", "title": "Book 6"},
+        {"source": "a", "id": "7", "title": "Book 7"},
+        {"source": "a", "id": "8", "title": "Book 8"},
+        {"source": "a", "id": "9", "title": "Book 9"},
+        {"source": "a", "id": "10", "title": "Book 10"},
+        {"source": "a", "id": "11", "title": "Book 11"},
+        {"source": "a", "id": "12", "title": "Book 12"},
+        {"source": "a", "id": "13", "title": "Book 13"},
+        {"source": "a", "id": "14", "title": "Book 14"},
+        {"source": "a", "id": "15", "title": "Book 15"},
+        {"source": "a", "id": "16", "title": "Book 16"},
+        {"source": "a", "id": "17", "title": "Book 17"},
+        {"source": "a", "id": "18", "title": "Book 18"},
+        {"source": "a", "id": "19", "title": "Book 19"},
+        {"source": "a", "id": "20", "title": "Book 20"},
+        {"source": "a", "id": "21", "title": "Book 21"},
+        {"source": "a", "id": "22", "title": "Book 22"},
+        {"source": "a", "id": "23", "title": "Book 23"},
+        {"source": "a", "id": "24", "title": "Book 24"},
+        {"source": "a", "id": "25", "title": "Book 25"}
+      ],
+      "blocked": [], "previous": [], "read": [["a", "7"]], "downloaded": [["a", "16"]],
+      "candidates": [16, 7, 8, 12, 24, 6, 5, 10, 22, 21, 18, 20, 19, 15, 14, 17, 3, 25, 13, 1, 11, 4, 2, 9],
+      "eligible": [16, 7, 8, 12, 24, 6, 5, 10, 22, 21, 18, 20, 19, 15, 14, 17, 3, 25, 13, 1, 11, 4, 2, 9],
+      "picks": [8, 12, 24, 6, 5, 10, 22, 21, 18, 20]
+    }
+  ],
+  "search": [
+    {
+      "name": "user order, language and empty option fallback",
+      "available": ["a", "b"], "selected": ["gone", "b", "b", "a"], "sources": ["b", "a"],
+      "source": "ehentai", "query": "  夜空  ", "language": "english", "keyword": "夜空 language:english",
+      "defaults": ["year", "weekly", "x"], "initial": ["", "daily", " ", "ignore"], "selection": ["year", "daily", "x"],
+      "cursor": true, "next": " token ", "page": 2, "maxPage": 2, "items": false, "more": true
+    },
+    {
+      "name": "explicit empty sources and blank cursor",
+      "available": ["a", "b"], "selected": [], "sources": [],
+      "source": "nhentai", "query": " moon language:english ", "language": "chinese", "keyword": "moon language:english",
+      "defaults": [], "initial": ["", "all"], "selection": ["", "all"],
+      "cursor": true, "next": "　", "page": 1, "maxPage": 8, "items": true, "more": false
+    },
+    {
+      "name": "unspecified list and open-ended paging",
+      "available": ["b", "a"], "selected": null, "sources": ["b", "a"],
+      "source": "a", "query": "  moon  ", "language": "japanese", "keyword": "  moon  ",
+      "defaults": ["1", "2"], "initial": ["0"], "selection": ["0", "2"],
+      "cursor": false, "next": null, "page": 1, "maxPage": null, "items": true, "more": true
+    },
+    {
+      "name": "known last page overrides items",
+      "available": ["a"], "selected": ["b"], "sources": [],
+      "source": "nhentai", "query": " 星 ", "language": "none", "keyword": " 星 ",
+      "defaults": ["0"], "initial": [], "selection": ["0"],
+      "cursor": false, "next": "unused", "page": 5, "maxPage": 5, "items": true, "more": false
+    },
+    {
+      "name": "known count overrides empty page",
+      "available": [], "selected": null, "sources": [],
+      "source": "nhentai", "query": "　", "language": "english", "keyword": "",
+      "defaults": [], "initial": [], "selection": [],
+      "cursor": false, "next": null, "page": 1, "maxPage": 2, "items": false, "more": true
+    }
+  ],
+  "chapters": [
+    {
+      "name": "flat directory after insertion",
+      "directory": [["a", 1, null], ["inserted", 2, null], ["b", 3, null]],
+      "lookups": [["b", 2, null, 2], ["gone", 2, null, null], [null, 0, null, 0], [null, 4, null, 2]]
+    },
+    {
+      "name": "grouped directory after insertion",
+      "directory": [["dup", 1, 1], ["z", 2, 1], ["a", 1, 2], ["dup", 2, 2], ["b", 3, 2]],
+      "lookups": [
+        ["dup", 2, 1, 0], ["dup", 1, 2, 3], ["dup", 2, null, null], ["dup", 1, 3, null],
+        ["a", 1, 1, 2], ["removed", 2, 2, null], [null, 2, 2, 3], [null, 4, 2, 3],
+        [null, 12, 2, 4], [null, 4, 5, 0], [null, 3, null, 2], [null, -2147483648, 2, 2]
+      ]
+    },
+    {
+      "name": "single volume",
+      "directory": [[null, 1, null]],
+      "lookups": [[null, 1, null, 0], ["", 2, null, 0], ["missing", 1, null, null]]
+    },
+    {"name": "empty", "directory": [], "lookups": [[null, 1, null, null], ["x", 1, null, null]]}
+  ]
+}
