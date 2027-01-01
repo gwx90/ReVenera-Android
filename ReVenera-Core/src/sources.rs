@@ -96,55 +96,13 @@ impl SourceSession {
         script: String,
         transport: Option<Arc<dyn SourceTransport>>,
     ) -> Result<Arc<Self>> {
-        if source_key.is_empty()
-            || source_key == "__proto__"
-            || source_key.len() > 256
-            || !source_key
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            || script.len() > MAX_INPUT
-        {
-            return Err(SourceError::InvalidSource);
-        }
-        let (tx, rx) = sync_channel::<Request>(0);
-        let (ready, answer) = sync_channel(0);
-        thread::Builder::new()
-            .name("revenera-source".into())
-            .stack_size(4 << 20)
-            .spawn(move || {
-                let mut vm = match native::Engine::new(&source_key, transport.as_deref()) {
-                    Some(vm) => vm,
-                    None => {
-                        let _ = ready.send(Err(SourceError::SourceError));
-                        return;
-                    }
-                };
-                let init = json!({"key":source_key, "script":script}).to_string();
-                let result = vm
-                    .execute(&init, SourceCancellation::new())
-                    .map_err(|e| match e {
-                        SourceError::Timeout | SourceError::Offline | SourceError::Limit => e,
-                        _ => SourceError::InvalidSource,
-                    });
-                let mounted = result.is_ok();
-                if ready.send(result).is_err() || !mounted {
-                    return;
-                }
-                while let Ok(request) = rx.recv() {
-                    let result = vm.execute(&request.message, request.cancel);
-                    if request.reply.send(result).is_err() || vm.has_pending_jobs() {
-                        // An interrupted runaway microtask chain cannot be
-                        // allowed to run in a subsequent invocation.
-                        break;
-                    }
-                }
-            })
-            .map_err(|_| SourceError::SourceError)?;
-        let metadata = answer.recv().map_err(|_| SourceError::SourceError)??;
-        Ok(Arc::new(Self {
-            metadata,
-            sender: Mutex::new(tx),
-        }))
+        Self::mount(
+            source_key,
+            script,
+            transport,
+            Value::Null,
+            SourceCancellation::new(),
+        )
     }
 
     pub fn metadata(&self) -> String {
@@ -168,6 +126,77 @@ impl SourceSession {
         let args: Vec<Value> =
             serde_json::from_str(&arguments_json).map_err(|_| SourceError::InvalidArguments)?;
         validate(&operation, &args)?;
+        self.send(&operation, Value::Array(args), cancel)
+    }
+}
+
+impl SourceSession {
+    // Private to the Rust host. The public B2 interface cannot fetch a session snapshot.
+    pub(crate) fn mount(
+        source_key: String,
+        script: String,
+        transport: Option<Arc<dyn SourceTransport>>,
+        saved: Value,
+        cancel: Arc<SourceCancellation>,
+    ) -> Result<Arc<Self>> {
+        if source_key.is_empty()
+            || source_key == "__proto__"
+            || source_key.len() > 256
+            || !source_key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            || script.len() > MAX_INPUT
+        {
+            return Err(SourceError::InvalidSource);
+        }
+        let (tx, rx) = sync_channel::<Request>(0);
+        let (ready, answer) = sync_channel(0);
+        thread::Builder::new()
+            .name("revenera-source".into())
+            .stack_size(4 << 20)
+            .spawn(move || {
+                let mut vm = match native::Engine::new(&source_key, transport.as_deref()) {
+                    Some(vm) => vm,
+                    None => {
+                        let _ = ready.send(Err(SourceError::SourceError));
+                        return;
+                    }
+                };
+                let init = json!({"key":source_key, "script":script, "saved":saved}).to_string();
+                let result = vm.execute(&init, cancel).map_err(|e| match e {
+                    SourceError::Cancelled
+                    | SourceError::Timeout
+                    | SourceError::Offline
+                    | SourceError::Limit => e,
+                    _ => SourceError::InvalidSource,
+                });
+                let mounted = result.is_ok();
+                if ready.send(result).is_err() || !mounted {
+                    return;
+                }
+                while let Ok(request) = rx.recv() {
+                    let result = vm.execute(&request.message, request.cancel);
+                    if request.reply.send(result).is_err() || vm.has_pending_jobs() {
+                        // An interrupted runaway microtask chain cannot be
+                        // allowed to run in a subsequent invocation.
+                        break;
+                    }
+                }
+            })
+            .map_err(|_| SourceError::SourceError)?;
+        let metadata = answer.recv().map_err(|_| SourceError::SourceError)??;
+        Ok(Arc::new(Self {
+            metadata,
+            sender: Mutex::new(tx),
+        }))
+    }
+
+    pub(crate) fn send(
+        &self,
+        operation: &str,
+        args: Value,
+        cancel: Arc<SourceCancellation>,
+    ) -> Result<String> {
         let message = json!({"operation":operation, "args":args}).to_string();
         let sender = self.sender.try_lock().map_err(|_| SourceError::Busy)?;
         let (reply, result) = sync_channel(0);

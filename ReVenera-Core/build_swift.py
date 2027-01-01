@@ -24,8 +24,8 @@ def run(*args):
     subprocess.run(args, check=True, cwd=ROOT)
 
 
-def prepare(sources):
-    run(sys.executable, "build_bindings.py", *(["--sources"] if sources else []))
+def prepare(feature):
+    run(sys.executable, "build_bindings.py", *([f"--{feature}"] if feature else []))
     # UniFFI 0.29.5 exposes cross-crate helpers that take a C RustBuffer. Keep those and the
     # Clang module private in the framework build only. The unmodified bindings remain available.
     source = (BINDINGS / "swift/ReVeneraCore.swift").read_text(encoding="utf-8")
@@ -71,8 +71,8 @@ def verify_host(sources):
         run(script_test, "../protocol/source/v1")
 
 
-def build_rust(sources):
-    features = "ffi,sources" if sources else "ffi"
+def build_rust(feature):
+    features = f"ffi,{feature}" if feature else "ffi"
     for targets in SLICES.values():
         for target in targets.values():
             cargo("rustc", "--lib", "--release", "--features", features, "--target", target,
@@ -131,17 +131,19 @@ def build_apple():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shelf", action="store_true", help="include the source and account manager")
     parser.add_argument("--sources", action="store_true", help="opt into the source host for testing")
     parser.add_argument("--apple", action="store_true", help="also build the iOS XCFramework with Xcode")
     parser.add_argument("--rust-only", action="store_true", help="build only the three iOS Rust archives")
     args = parser.parse_args()
+    feature = "shelf" if args.shelf else "sources" if args.sources else None
     if args.rust_only:
-        build_rust(args.sources)
+        build_rust(feature)
         sys.exit(0)
     if args.apple and sys.platform != "darwin":
         parser.error("iOS packaging requires macOS and Xcode. Use --rust-only to check the Rust archives.")
-    prepare(args.sources)
-    verify_host(args.sources)
+    prepare(feature)
+    verify_host(feature)
     if args.apple:
-        build_rust(args.sources)
+        build_rust(feature)
         build_apple()

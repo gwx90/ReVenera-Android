@@ -130,3 +130,8 @@ pub fn resolve_layout(
 mod sources;
 #[cfg(feature = "sources")]
 pub use sources::{SourceCancellation, SourceError, SourceSession, SourceTransport};
+
+#[cfg(feature = "shelf")]
+mod shelf;
+#[cfg(feature = "shelf")]
+pub use shelf::SourceShelf;

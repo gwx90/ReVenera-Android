@@ -1,0 +1,528 @@
+//! F4 source management. UI clients share one shelf per profile. An action
+//! runs against a private copy of its source and publishes only if still current.
+mod catalog;
+mod network;
+mod storage;
+
+use crate::{SourceCancellation, SourceError, SourceSession};
+use network::{Backend, Http, Transport};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use storage::Vault;
+
+type Result<T> = std::result::Result<T, &'static str>;
+const MAX_SCRIPT: usize = 4 << 20;
+const LIMIT: usize = 64 << 20;
+
+fn text<'a>(req: &'a Value, field: &str) -> &'a str {
+    req[field].as_str().unwrap_or_default()
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Item {
+    key: String,
+    name: String,
+    version: String,
+    url: String,
+    builtin: String,
+    server: String,
+    script: String,
+    origins: Vec<String>,
+    enabled: bool,
+    granted: bool,
+    login: bool,
+    cookies: Vec<String>,
+    website: String,
+    register: String,
+    ranking: Vec<String>,
+    search: bool,
+    sealed: String,
+    #[serde(skip)]
+    session: Session,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Session {
+    data: Value,
+    cookies: HashMap<String, String>,
+}
+
+impl Item {
+    fn logged(&self) -> bool {
+        !self.session.data["account"].is_null()
+    }
+
+    fn summary(&self) -> Value {
+        json!({
+            "key":self.key, "name":self.name, "version":self.version, "url":self.url,
+            "enabled":self.enabled, "granted":self.granted, "logged":self.logged(),
+            "login":self.login, "cookies":self.cookies, "website":self.website,
+            "register":self.register, "ranking":self.ranking, "search":self.search,
+            "builtin":self.builtin, "origins":self.origins
+        })
+    }
+
+    fn visible(&self, external: bool) -> bool {
+        external || matches!(self.builtin.as_str(), "xkcd" | "komga")
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Registry {
+    version: u32,
+    selected: String,
+    items: Vec<Item>,
+}
+
+impl Registry {
+    fn lookup(&self, key: &str, external: bool) -> Result<usize> {
+        self.items
+            .iter()
+            .position(|x| x.key == key && x.visible(external))
+            .ok_or("no_source")
+    }
+    fn select_available(&mut self, external: bool) {
+        let available = |item: &&Item| item.enabled && item.visible(external);
+        if !self
+            .items
+            .iter()
+            .filter(available)
+            .any(|item| item.key == self.selected)
+        {
+            self.selected = self
+                .items
+                .iter()
+                .find(available)
+                .map(|i| i.key.clone())
+                .unwrap_or_default();
+        }
+    }
+}
+
+struct Inner {
+    registry: Registry,
+    pending: HashMap<String, Item>,
+    active: HashMap<String, Arc<SourceCancellation>>,
+}
+
+impl Inner {
+    fn begin(&mut self, key: &str) -> Arc<SourceCancellation> {
+        let token = SourceCancellation::new();
+        self.cancel(key);
+        self.active.insert(key.to_owned(), token.clone());
+        token
+    }
+
+    fn cancel(&mut self, key: &str) {
+        self.active.retain(|k, token| {
+            if key.is_empty() || k == key {
+                token.cancel();
+                return false;
+            }
+            true
+        });
+    }
+}
+
+#[cfg_attr(feature = "ffi", derive(uniffi::Object))]
+pub struct SourceShelf {
+    vault: Vault,
+    external: bool,
+    inner: Mutex<Inner>,
+    backend: Arc<dyn Backend>,
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+impl SourceShelf {
+    #[cfg_attr(feature = "ffi", uniffi::constructor)]
+    pub fn new(
+        directory: String,
+        external: bool,
+        vault_key: Vec<u8>,
+    ) -> std::result::Result<Arc<Self>, SourceError> {
+        let vault = Vault::open(directory, vault_key).map_err(|_| SourceError::SourceError)?;
+        let mut registry = vault.read().map_err(|_| SourceError::SourceError)?;
+        registry.select_available(external);
+        Ok(Arc::new(Self {
+            external,
+            vault,
+            backend: Arc::new(Http::new()),
+            inner: Mutex::new(Inner {
+                registry,
+                pending: HashMap::new(),
+                active: HashMap::new(),
+            }),
+        }))
+    }
+
+    /// All errors are stable codes. Never propagate credentials, URLs or script diagnostics.
+    pub fn perform(&self, request_json: String) -> String {
+        let result = if request_json.len() > 2 * MAX_SCRIPT {
+            Err("limit")
+        } else {
+            serde_json::from_str(&request_json)
+                .map_err(|_| "invalid_arguments")
+                .and_then(|req| self.execute(&req))
+        };
+        match result {
+            Ok(value) => json!({"ok":true, "data":value}),
+            Err(error) => json!({"ok":false, "error":error}),
+        }
+        .to_string()
+    }
+
+    pub fn cancel(&self, key: String) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.cancel(&key)
+        }
+    }
+}
+
+impl SourceShelf {
+    fn summary(&self, registry: &Registry) -> Value {
+        let items: Vec<_> = registry
+            .items
+            .iter()
+            .filter(|i| i.visible(self.external))
+            .map(Item::summary)
+            .collect();
+        json!({"items":items,"selected": registry.selected,"external":self.external,"persistent":self.vault.persistent()})
+    }
+
+    fn save(&self, inner: &mut Inner, mut registry: Registry) -> Result<Value> {
+        registry.select_available(self.external);
+        self.vault.write(&registry)?;
+        inner.registry = registry;
+        Ok(self.summary(&inner.registry))
+    }
+
+    fn execute(&self, req: &Value) -> Result<Value> {
+        let op = text(req, "op");
+        let key = text(req, "key");
+        let mut inner = self.inner.lock().map_err(|_| "storage")?;
+        match op {
+            "state" => return Ok(self.summary(&inner.registry)),
+            "prepare" | "catalog" => {
+                if !self.external && (op == "catalog" || text(req, "builtin").is_empty()) {
+                    return Err("denied");
+                }
+                let token = inner.begin(&format!("@{op}"));
+                drop(inner);
+                return self.acquire(req, token);
+            }
+            "commit" => {
+                let mut item = inner.pending.remove(text(req, "ticket")).ok_or("stale")?;
+                if let Some(origins) = req.get("origins") {
+                    if item.builtin.is_empty() {
+                        item.origins = catalog::approved(origins)?;
+                    }
+                }
+                inner.pending.retain(|_, i| i.key != item.key);
+                let token = inner.begin(&item.key);
+                drop(inner);
+                return self.install(item, token);
+            }
+            _ => {}
+        }
+        let index = inner.registry.lookup(key, self.external)?;
+        let mut registry = inner.registry.clone();
+        let item = &mut registry.items[index];
+        if !item.enabled && !matches!(op, "enable" | "remove" | "logout") {
+            return Err("disabled");
+        }
+        match op {
+            "select" => {
+                if registry.selected != key {
+                    if !registry.selected.is_empty() {
+                        inner.cancel(&registry.selected);
+                    }
+                    registry.selected = key.into();
+                }
+            }
+            "enable" | "grant" => {
+                let value = req["value"].as_bool().ok_or("invalid_arguments")?;
+                if op == "enable" {
+                    item.enabled = value;
+                } else {
+                    item.granted = value;
+                }
+                if !value {
+                    inner.cancel(key);
+                    item.granted = false;
+                    inner.pending.retain(|_, i| i.key != key);
+                }
+            }
+            "remove" => {
+                inner.cancel(key);
+                inner.pending.retain(|_, i| i.key != key);
+                registry.items.remove(index);
+            }
+            "logout" => {
+                inner.cancel(key);
+                let mut old = item.clone();
+                item.session = Session::default();
+                item.sealed.clear();
+                let state = self.save(&mut inner, registry)?;
+                drop(inner);
+                // Invalidate local data first, even if the service is down.
+                if old.enabled && old.logged() {
+                    let _ = self.run(&mut old, req, SourceCancellation::new());
+                }
+                return Ok(state);
+            }
+            "probe" | "rank" | "login" | "cookies" | "web" => {
+                if op == "rank" && !item.granted {
+                    return Err("denied");
+                }
+                let mut copy = item.clone();
+                let token = inner.begin(key);
+                drop(inner);
+                return self.request(&mut copy, req, token);
+            }
+            _ => return Err("unsupported"),
+        }
+        self.save(&mut inner, registry)
+    }
+
+    fn finish(
+        &self,
+        key: &str,
+        token: &Arc<SourceCancellation>,
+    ) -> Result<std::sync::MutexGuard<'_, Inner>> {
+        let mut inner = self.inner.lock().map_err(|_| "storage")?;
+        if token.is_cancelled() || !inner.active.get(key).is_some_and(|t| Arc::ptr_eq(t, token)) {
+            return Err("cancelled");
+        }
+        inner.active.remove(key);
+        Ok(inner)
+    }
+
+    fn acquire(&self, req: &Value, token: Arc<SourceCancellation>) -> Result<Value> {
+        let op = text(req, "op");
+        let job = format!("@{op}");
+        if op == "catalog" {
+            let output = catalog::list(self.backend.as_ref(), text(req, "url"), &token);
+            self.finish(&job, &token).map(drop)?;
+            return output;
+        }
+        let result = catalog::prepare(self.backend.as_ref(), req, &token);
+        let mut inner = self.finish(&job, &token)?;
+        let item = result?;
+        let update = inner.registry.lookup(&item.key, self.external).is_ok();
+        catalog::check_version(&inner.registry, &item)?;
+        let ticket = storage::ticket()?;
+        let preview = json!({"ticket":ticket,"key":item.key,"name":item.name,"version":item.version,
+             "origins":item.origins,"update":update});
+        if inner.pending.len() >= 4 {
+            inner.pending.clear();
+        }
+        inner.pending.insert(ticket, item);
+        Ok(preview)
+    }
+
+    fn install(&self, mut item: Item, token: Arc<SourceCancellation>) -> Result<Value> {
+        let session = self.mount(&item, token.clone());
+        let mut inner = self.finish(&item.key, &token)?;
+        let (vm, _) = session?;
+        catalog::metadata(&mut item, &vm.metadata())?;
+        let mut registry = inner.registry.clone();
+        catalog::check_version(&registry, &item)?;
+        if !registry.selected.is_empty() {
+            inner.cancel(&registry.selected)
+        }
+        inner.pending.retain(|_, i| i.key != item.key);
+        registry.selected = item.key.clone();
+        if let Ok(index) = registry.lookup(&item.key, self.external) {
+            registry.items[index] = item;
+        } else {
+            if registry.items.len() >= 128 {
+                return Err("limit");
+            }
+            registry.items.push(item);
+        }
+        self.save(&mut inner, registry)
+    }
+
+    fn mount(
+        &self,
+        item: &Item,
+        token: Arc<SourceCancellation>,
+    ) -> Result<(Arc<SourceSession>, Arc<Transport>)> {
+        let transport = Arc::new(Transport::new(self.backend.clone(), item)?);
+        let script = catalog::script(item, self.external)?;
+        let vm = SourceSession::mount(
+            item.key.clone(),
+            script,
+            Some(transport.clone()),
+            item.session.data.clone(),
+            token,
+        )
+        .map_err(|e| transport.error(e))?;
+        Ok((vm, transport))
+    }
+
+    fn request(
+        &self,
+        item: &mut Item,
+        req: &Value,
+        token: Arc<SourceCancellation>,
+    ) -> Result<Value> {
+        let result = self.run(item, req, token.clone());
+        let mut inner = self.finish(&item.key, &token)?;
+        let mut registry = inner.registry.clone();
+        let index = registry.lookup(&item.key, self.external)?;
+        let current = &mut registry.items[index];
+        if !current.enabled || current.script != item.script {
+            return Err("stale");
+        }
+        if matches!(result, Err("login_expired")) {
+            current.session = Session::default();
+            current.sealed.clear();
+            self.save(&mut inner, registry)?;
+            return result;
+        }
+        let response = result?;
+        current.session = std::mem::take(&mut item.session);
+        self.vault.seal(current)?;
+        let state = self.save(&mut inner, registry)?;
+        if matches!(text(req, "op"), "probe" | "rank") {
+            Ok(response)
+        } else {
+            Ok(state)
+        }
+    }
+}
+
+impl SourceShelf {
+    fn run(&self, item: &mut Item, req: &Value, token: Arc<SourceCancellation>) -> Result<Value> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let op = text(req, "op");
+        let login = matches!(op, "login" | "cookies" | "web");
+        let logged = item.logged();
+        if login {
+            item.session = Session::default()
+        }
+        if item.builtin == "komga" {
+            if op == "login" {
+                let (user, password) = (text(req, "username"), text(req, "password"));
+                if user.contains(':') {
+                    return Err("invalid_arguments");
+                }
+                let auth = STANDARD.encode(format!("{user}:{password}"));
+                item.session.data = json!({"server":item.server,"auth":format!("Basic {auth}")});
+            } else if !logged {
+                return Err(if op == "rank" {
+                    "no_ranking"
+                } else {
+                    "login_required"
+                });
+            }
+        }
+        let (vm, transport) = self.mount(item, token.clone())?;
+        let invoke = |name: &str, args: Value| -> Result<Value> {
+            let raw = vm
+                .send(name, args, token.clone())
+                .map_err(|e| match transport.error(e) {
+                    "login_required" if login => "login_failed",
+                    "login_required" if logged => "login_expired",
+                    code => code,
+                })?;
+            serde_json::from_str(&raw).map_err(|_| "source_error")
+        };
+        let result = match op {
+            "login" if item.login => {
+                let (user, password) = (text(req, "username"), text(req, "password"));
+                if user.trim().is_empty() || password.is_empty() {
+                    return Err("invalid_arguments");
+                }
+                invoke("account.login", json!([user, password]))?
+            }
+            "cookies" if !item.cookies.is_empty() => {
+                let values = req["values"].as_array().ok_or("invalid_arguments")?;
+                if values.len() != item.cookies.len()
+                    || !values
+                        .iter()
+                        .all(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                {
+                    return Err("invalid_arguments");
+                }
+                invoke("#cookies", req["values"].clone())?
+            }
+            "web" if !item.website.is_empty() => {
+                let storage = req["storage"].as_object().ok_or("invalid_arguments")?;
+                if !storage.values().all(Value::is_string) {
+                    return Err("invalid_arguments");
+                }
+                transport.web(&item.website, text(req, "url"), text(req, "cookies"))?;
+                invoke("#web", json!([req["url"], text(req, "title"), storage]))?
+            }
+            "logout" => return invoke("account.logout", json!([])),
+            "probe" | "rank" => {
+                let meta: Value =
+                    serde_json::from_str(&vm.metadata()).map_err(|_| "invalid_source")?;
+                let caps = &meta["capabilities"];
+                let reply = if op == "probe" && item.search {
+                    if caps["search"] == true {
+                        invoke("search.load", json!(["风", [], 1]))?
+                    } else {
+                        invoke("search.loadNext", json!(["风", [], null]))?
+                    }
+                } else {
+                    let period = |s: &String| s.split('-').next().unwrap_or_default().to_owned();
+                    let mut selected = text(req, "period").to_owned();
+                    if selected.is_empty() {
+                        selected = period(item.ranking.first().ok_or("no_ranking")?);
+                    }
+                    if !item.ranking.iter().any(|s| period(s) == selected) {
+                        return Err("no_ranking");
+                    }
+                    if caps["ranking"] == true {
+                        invoke("categoryComics.ranking.load", json!([selected, 1]))?
+                    } else {
+                        invoke(
+                            "categoryComics.ranking.loadWithNext",
+                            json!([selected, null]),
+                        )?
+                    }
+                };
+                let comics: Vec<_> = reply["comics"]
+                    .as_array()
+                    .ok_or("source_error")?
+                    .iter()
+                    .take(200)
+                    .filter_map(|c| {
+                        let title = text(c, "title");
+                        let id = match &c["id"] {
+                            Value::Number(id) => id.to_string(),
+                            Value::String(id) => id.clone(),
+                            _ => return None,
+                        };
+                        if id.is_empty() || title.is_empty() {
+                            return None;
+                        }
+                        Some(json!({"id":id,"title":title}))
+                    })
+                    .collect();
+                if op == "probe" {
+                    comics
+                        .into_iter()
+                        .next()
+                        .unwrap_or_else(|| json!({"id":"","title":""}))
+                } else {
+                    json!({"comics":comics})
+                }
+            }
+            _ => return Err("unsupported"),
+        };
+        if login && result != true {
+            return Err("login_failed");
+        }
+        item.session = Session {
+            data: invoke("#snapshot", json!([]))?,
+            cookies: transport.snapshot()?,
+        };
+        Ok(result)
+    }
+}

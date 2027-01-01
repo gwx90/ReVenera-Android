@@ -52,7 +52,8 @@
         return suffix !== "hotfix";
     }
 
-    async function mount(expected, text) {
+    async function mount(expected, text, saved) {
+        for (const [name, value] of Object.entries(saved ?? {})) data.set(name, value);
         // Same declared class convention as ComicSourceParser. Only the script
         // is code. In particular, no account, query, URL or ID is compiled.
         const match = /^\s*class\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+extends\s+ComicSource\b/m.exec(text);
@@ -69,6 +70,12 @@
         return {
             key, name: source.name, version: source.version,
             ranking: ranking?.options ?? [],
+            url: source.url ?? "",
+            cookies: typeof source.account?.loginWithCookies?.validate === "function"
+                ? source.account.loginWithCookies.fields : [],
+            website: typeof source.account?.loginWithWebview?.onLoginSuccess === "function"
+                ? source.account.loginWithWebview.url : "",
+            register: source.account?.registerWebsite ?? "",
             capabilities: {
                 search: typeof source.search?.load === "function",
                 searchNext: typeof source.search?.loadNext === "function",
@@ -84,6 +91,24 @@
     // The native API validates each allowed path and its arguments before
     // dispatch. Never hand the client raw VM handles or arbitrary callbacks.
     async function invoke(operation, args) {
+        if (operation === "#snapshot") return Object.fromEntries(data);
+        if (operation === "#cookies") {
+            const login = source.account?.loginWithCookies;
+            if (typeof login?.validate !== "function") throw denied;
+            if (await login.validate(args) !== true) return false;
+            data.set("account", "ok");
+            return true;
+        }
+        if (operation === "#web") {
+            const login = source.account?.loginWithWebview;
+            if (typeof login?.onLoginSuccess !== "function") throw denied;
+            const [url, title, storage] = args;
+            if (typeof login.checkStatus === "function" && !await login.checkStatus(url, title)) return false;
+            data.set("_localStorage", storage);
+            if (await login.onLoginSuccess() === false) return false;
+            data.set("account", "ok");
+            return true;
+        }
         if (operation === "isLogged") return source.isLogged === true;
         if (operation === "account.logout") {
             try { await source.account?.logout?.(); }
@@ -131,7 +156,7 @@
         try {
             const request = parse(encoded);
             const result = source ? await invoke(request.operation, request.args)
-                                  : await mount(request.key, request.script);
+                                  : await mount(request.key, request.script, request.saved);
             return stringify(result ?? null, dataOnly) ?? "null";
         } catch (error) {
             // The marker is outside JSON, so a source can still return an
