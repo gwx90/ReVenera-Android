@@ -7,6 +7,7 @@ internal sealed partial class ReaderWindow
 {
     private static readonly string[] SourceNames = ["本地书库", "收藏", "阅读历史"];
     private int dailyBatch;
+    private readonly Dictionary<string, string> carouselSelection = [];
     private static readonly int[] Limits = [1, 3, 6, 9];
 
     private ComboBox Choice(string id, string label, string[] choices, int selected, Action<int> changed)
@@ -38,7 +39,7 @@ internal sealed partial class ReaderWindow
             page.Children.Add(ActionButton("配置模块", "\uE713", Configure, "edit." + feed.Id));
             return;
         }
-        var titles = library.Picks(feed.Id, DateOnly.FromDateTime(DateTime.Today), dailyBatch);
+        var titles = library.Picks(feed.Id, DateOnly.FromDateTime(DateTime.Today), dailyBatch).ToArray();
         var actions = Row(ActionButton(feed.Id == HomeFeed.Daily ? "选择来源" : "配置排行",
             "\uE713", Configure, "edit." + feed.Id));
         if (feed.Id == HomeFeed.Daily && library.CanShuffle(feed))
@@ -46,6 +47,7 @@ internal sealed partial class ReaderWindow
             actions.Children.Add(ActionButton("换一批", "\uE72C", () =>
             {
                 dailyBatch++;
+                carouselSelection.Remove(feed.Id);
                 double position = scroll.VerticalOffset;
                 Show(here);
                 scroll.UpdateLayout();
@@ -54,13 +56,7 @@ internal sealed partial class ReaderWindow
             }, "shuffle"));
         }
         page.Children.Add(actions);
-        var picks = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
-        foreach (var book in titles)
-        {
-            int rank = feed.Id == HomeFeed.Daily ? 0 : picks.Children.Count + 1;
-            picks.Children.Add(BookButton(book, prefix: feed.Id + ".", rank: rank));
-        }
-        if (picks.Children.Count == 0)
+        if (titles.Length == 0)
         {
             page.Children.Add(Text(feed.UnreadOnly ? $"{source}暂时没有未读漫画。" : $"{source}暂时没有漫画。"));
             var section = feed.Source switch
@@ -70,8 +66,56 @@ internal sealed partial class ReaderWindow
             page.Children.Add(ActionButton("前往" + source, Destinations[section].Icon, () => Select(section), "go." + feed.Id));
             return;
         }
-        Arrange(picks, 272, feed.Grid ? 3 : 1);
+        var cards = titles.Select((book, index) => BookButton(book, prefix: feed.Id + ".",
+            rank: feed.Id == HomeFeed.Daily ? 0 : index + 1, carousel: feed.View == FeedView.Carousel)).ToArray();
+        if (feed.View == FeedView.Carousel)
+        {
+            Carousel(feed.Id, $"{kind} · {source}", titles, cards);
+            return;
+        }
+        var picks = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
+        foreach (var card in cards) picks.Children.Add(card);
+        Arrange(picks, 272, feed.View == FeedView.Grid ? 3 : 1);
         page.Children.Add(picks);
+    }
+
+    private void Carousel(string id, string title, string[] books, Button[] cards)
+    {
+        // Let the native FlipView handle horizontal swipe, arrow keys and mouse.
+        // The current book is keyed by file name so reordering never changes it.
+        var token = change.Token;
+        int selected = Math.Max(0, Array.IndexOf(books, carouselSelection.GetValueOrDefault(id)));
+        var view = Identify(new FlipView { Height = 216 }, "carousel." + id, title + "横向轮播");
+        controls["carousel." + id] = view;
+        double inset = cards.Length > 1 ? 36 : 4;
+        foreach (var card in cards)
+        {
+            card.Margin = new Thickness(inset, 4, inset, 4);
+            view.Items.Add(card);
+        }
+        view.SelectedIndex = selected;
+        page.Children.Add(view);
+        if (cards.Length == 1) return;
+        var pager = Identify(new PipsPager
+        {
+            NumberOfPages = cards.Length, SelectedPageIndex = selected,
+            HorizontalAlignment = HorizontalAlignment.Center
+        }, "pager." + id, title + "选择漫画");
+        controls["pager." + id] = pager;
+        view.SelectionChanged += (_, _) =>
+        {
+            int index = view.SelectedIndex;
+            if (token.IsCancellationRequested || index < 0 || index >= books.Length) return;
+            carouselSelection[id] = books[index];
+            if (pager.SelectedPageIndex != index) pager.SelectedPageIndex = index;
+        };
+        pager.SelectedIndexChanged += (_, _) =>
+        {
+            int index = pager.SelectedPageIndex;
+            if (!token.IsCancellationRequested && index >= 0 && index < books.Length && view.SelectedIndex != index)
+                view.SelectedIndex = index;
+        };
+        page.Children.Add(pager);
     }
 
     private void Settings()
@@ -167,8 +211,8 @@ internal sealed partial class ReaderWindow
                         unread.IsChecked = feeds[id].UnreadOnly;
                     }
                 }));
-                fields.Children.Add(Choice("view." + id, "视图", ["网格", "列表"], feed.Grid ? 0 : 1,
-                    selected => feeds[id] = feeds[id] with { Grid = selected == 0 }));
+                fields.Children.Add(Choice("view." + id, "视图", ["网格", "列表", "横向轮播"], (int)feed.View,
+                    selected => feeds[id] = feeds[id] with { View = (FeedView)selected }));
                 fields.Children.Add(Choice("limit." + id, "显示数量", Limits.Select(n => n + " 本").ToArray(),
                     Array.IndexOf(Limits, feed.Limit), selected => feeds[id] = feeds[id] with { Limit = Limits[selected] }));
                 fields.Children.Add(grant);
@@ -183,8 +227,14 @@ internal sealed partial class ReaderWindow
         {
             try
             {
+                var previous = library.State.Feeds;
                 library.Configure(new(1, order.ToArray(), hidden.ToArray()), feeds.Values.ToArray());
-                dailyBatch = 0;
+                foreach (var feed in previous)
+                {
+                    if (feeds.GetValueOrDefault(feed.Id) == feed) continue;
+                    carouselSelection.Remove(feed.Id);
+                    if (feed.Id == HomeFeed.Daily) dailyBatch = 0;
+                }
                 Select(Section.Home);
             }
             catch (Exception e) { Warn(e.Message); }

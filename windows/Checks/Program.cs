@@ -144,9 +144,28 @@ try
     Check(Archive.Index(path, false, "absent", uint.MaxValue, default) is { Missing: true, Resume: 4 });
     Console.WriteLine("Reading: real CBZ cover, grouped chapters, spread, restart, reorder and missing key passed");
 
-    var daily = new HomeFeed(HomeFeed.Daily, Granted: true, Limit: 1);
+    // Read the original bool from actual saved layout JSON. The next save
+    // must only write the three-way View field.
+    var feedDir = Path.Combine(root.FullName, "OldFeeds");
+    Directory.CreateDirectory(feedDir);
+    string oldLayout = Path.Combine(feedDir, "Library.json");
+    foreach (bool grid in new[] { false, true })
+    {
+        File.WriteAllText(oldLayout, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Version = 1,
+            Layout = new Placement(1, [.. modules, HomeFeed.Daily], []),
+            Feeds = new[] { new { Id = HomeFeed.Daily, Grid = grid, Granted = true } }
+        }));
+        var oldFeed = new Library(feedDir);
+        Check(!oldFeed.ReadOnly && oldFeed.State.Feeds.Single().View == (grid ? FeedView.Grid : FeedView.List));
+        oldFeed.Configure(oldFeed.State.Layout, oldFeed.State.Feeds);
+        Check(!File.ReadAllText(oldLayout).Contains("\"Grid\""));
+        Check(new Library(feedDir).State.Feeds.Single().View == oldFeed.State.Feeds.Single().View);
+    }
+    var daily = new HomeFeed(HomeFeed.Daily, Granted: true, Limit: 1, View: FeedView.Carousel);
     var rank = HomeFeed.Ranking() with { Granted = true };
-    var second = HomeFeed.Ranking() with { Source = LocalSource.Favorites, Grid = false, Granted = true };
+    var second = HomeFeed.Ranking() with { Source = LocalSource.Favorites, View = FeedView.List, Granted = true };
     string[] order = [second.Id, daily.Id, .. modules, rank.Id];
     var today = new DateOnly(2026, 6, 1);
     reopened.Configure(new(1, order, []), daily, rank, second);
@@ -166,7 +185,12 @@ try
     reopened.Configure(new(1, order, []), daily, rank with { Granted = false }, second);
     var restore = new Library(dir);
     Check(!restore.Picks(rank.Id, today).Any() && restore.Picks(second.Id, today).Single() == name);
-    Check(!restore.State.Feeds.Single(feed => feed.Id == second.Id).Grid);
+    Check(restore.State.Feeds.Single(feed => feed.Id == second.Id).View == FeedView.List);
+    Check(restore.State.Feeds.Single(feed => feed.Id == daily.Id).View == FeedView.Carousel);
+    Check(restore.State.Feeds.Single(feed => feed.Id == rank.Id).View == FeedView.Grid);
+    Reject<InvalidDataException>(() => restore.Configure(new(1, order, []), daily, rank with { View = (FeedView)99 }, second));
+    restore.Configure(new(1, order, []), daily, rank with { View = FeedView.Carousel }, second);
+    Check(new Library(dir).State.Feeds.Count(feed => feed.View == FeedView.Carousel) == 2);
     Reject<InvalidDataException>(() => restore.Configure(new(1, order, []), daily, rank, rank));
     restore.Configure(new(1, order, order), daily, rank, second);
     restore = new Library(dir);
@@ -179,7 +203,7 @@ try
     Reject<InvalidDataException>(() => restore.Configure(new(1, [.. ids, overflow.Id], []), [.. full, overflow]));
     restore.Configure(null);
     Check(restore.State.Feeds.Length == 0 && restore.VisibleModules().Length == 2);
-    Console.WriteLine("Home: daily rotation, independent local sources, grants, revoke, all hidden and reset passed");
+    Console.WriteLine("Home: view migration, carousel, daily rotation, independent grants, limits, hide and reset passed");
 
     restore.ClearProgress([book, name]);
     Check(!restore.History.Any() && !restore.State.Pages.Any() && !restore.State.PageKeys.Any());

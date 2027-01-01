@@ -153,7 +153,7 @@ internal sealed partial class ReaderWindow
         page.Children.Add(grid);
     }
 
-    private Button BookButton(string book, bool resume = false, string prefix = "", int rank = 0)
+    private Button BookButton(string book, bool resume = false, string prefix = "", int rank = 0, bool carousel = false)
     {
         string name = library.Title(book);
         string id = resume ? "resume" : prefix + "book." + book;
@@ -165,14 +165,21 @@ internal sealed partial class ReaderWindow
             caption = $"阅读 {library.State.OpenCounts.GetValueOrDefault(book)} 次 · {caption}";
         }
         var text = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(Text(name, resume ? "SubtitleTextBlockStyle" : "BodyStrongTextBlockStyle"));
-        text.Children.Add(Text(caption));
+        var title = Text(name, resume ? "SubtitleTextBlockStyle" : "BodyStrongTextBlockStyle");
+        var detail = Text(caption);
+        if (carousel)
+        {
+            title.MaxLines = detail.MaxLines = 2;
+            title.TextTrimming = detail.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        text.Children.Add(title);
+        text.Children.Add(detail);
         if (resume) text.Children.Add(Row(Icon("\uE8F1"), Text("继续阅读")));
         if (saved) text.Children.Add(Row(Icon("\uE735"), Text("已收藏", "CaptionTextBlockStyle")));
         var body = new Grid { ColumnSpacing = 16 };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition());
-        body.Children.Add(Cover(book, resume ? 108 : 72));
+        body.Children.Add(Cover(book, resume || carousel ? 108 : 72));
         Grid.SetColumn(text, 1);
         body.Children.Add(text);
         void Open(bool read) => Navigate(here with { Book = book, Reading = read }, id);

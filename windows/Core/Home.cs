@@ -1,15 +1,27 @@
+using System.Text.Json.Serialization;
+
 namespace ReVenera;
 
+internal enum FeedView { Grid, List, Carousel }
 internal enum LocalSource { Books, Favorites, History }
 
-internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Books, bool Grid = true,
+internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Books, FeedView View = FeedView.Grid,
                                 bool Granted = false, int Limit = 3, bool UnreadOnly = false)
 {
+    // Previous libraries stored Grid as a bool. Read it once and serialize
+    // only View, so there are no competing fields on subsequent launches.
+    [JsonPropertyName("Grid"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyGrid
+    {
+        get => null;
+        init { if (value.HasValue) View = value.Value ? FeedView.Grid : FeedView.List; }
+    }
+
     internal const string Daily = "local.daily";
     internal static HomeFeed Ranking() => new("local.rank." + Guid.NewGuid().ToString("N"));
     internal bool Valid => Id != null && (Id == Daily ||
         Id.StartsWith("local.rank.", StringComparison.Ordinal) && Guid.TryParseExact(Id[11..], "N", out _))
-        && Enum.IsDefined(Source) && Limit is 1 or 3 or 6 or 9
+        && Enum.IsDefined(Source) && Enum.IsDefined(View) && Limit is 1 or 3 or 6 or 9
         && (!UnreadOnly || Id == Daily && Source != LocalSource.History);
 
     internal HomeFeed From(LocalSource source) => source == Source ? this : this with

@@ -274,14 +274,43 @@ internal sealed partial class ReaderWindow
         await Invoke(controls["edit." + first]);
         ((ToggleSwitch)controls[grant + first]).IsOn = false;
         await Invoke(controls["save"]);
-        Require(!HasBook(first) && HasBook(second) && !library.State.Feeds.Single(f => f.Id == second).Grid,
+        Require(!HasBook(first) && HasBook(second) && library.State.Feeds.Single(f => f.Id == second).View == FeedView.List,
                 "Second ranking keeps its source, view and grant");
+        await ReviewCarousel(first);
         library.Configure(null);
-        Select(Section.Settings);
-        await Task.Delay(250);
         library.Remove(book);
         Require(File.Exists(source) && !library.History.Contains(book), "Removed copy only");
         AppWindow.Resize(new(1120, 860));
+    }
+
+    private async Task ReviewCarousel(string ranking)
+    {
+        Select(Section.Settings);
+        var other = await library.ImportAsync(Review.Comic("横向书架", false), PdfSource.Valid, change.Token);
+        foreach (string id in new[] { HomeFeed.Daily, ranking })
+        {
+            ((ComboBox)controls["view." + id]).SelectedIndex = (int)FeedView.Carousel;
+            ((ToggleSwitch)controls["grant." + id]).IsOn = true;
+        }
+        await Invoke(controls["save"]);
+        var daily = (FlipView)controls["carousel." + HomeFeed.Daily];
+        var rank = (FlipView)controls["carousel." + ranking];
+        var pager = (PipsPager)controls["pager." + HomeFeed.Daily];
+        daily.StartBringIntoView();
+        pager.SelectedPageIndex = 1;
+        await Task.Delay(600);
+        Require(daily.SelectedIndex == 1 && rank.SelectedIndex == 0, "Independent carousel selection");
+        await Invoke((Button)daily.SelectedItem);
+        Require(here.Book != null && !here.Reading, "Carousel opens the selected book");
+        var opened = here.Book;
+        Back();
+        await Task.Delay(400);
+        var restored = (FlipView)controls["carousel." + HomeFeed.Daily];
+        Require(ReferenceEquals(restored.SelectedItem, controls[HomeFeed.Daily + ".book." + opened]),
+                "Carousel returns to the same book");
+        Select(Section.Settings);
+        await Task.Delay(250);
+        library.Remove(other);
     }
 
     private async void RunReview()
