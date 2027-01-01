@@ -115,10 +115,10 @@ jobs:
             :feature:library:testDebugUnitTest --tests '*Download*' \
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
             --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
-            --tests '*offlineFavoriteUsesPhysicalOrder*' \
+            --tests '*offlineFavoriteUsesPhysicalOrder*' --tests '*directReadingResolvesImportedChapter*' \
             :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
             --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*' \
-            --tests '*HomeViewModelTest*routeSignedCopiesKeep*'
+            --tests '*HomeViewModelTest*routeSignedCopiesKeep*' --tests '*recentBooksRetainTheirOwnSource*'
       - name: Compare Kotlin with the Rust binding and compile both ABIs
         run: |
           ./gradlew --max-workers=2 -PreveneraRustRules=true \
