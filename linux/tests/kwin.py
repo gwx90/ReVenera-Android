@@ -36,8 +36,10 @@ def exercise():
         xdo("windowfocus", window)
     else:
         # KWin activates the main window. GTK also owns a hidden application window.
-        ui.wait(lambda: b"ReVenera" in sp.check_output(["xdotool", "getactivewindow", "getwindowname"]),
-                "active KWin window")
+        # _NET_ACTIVE_WINDOW can be unset until KWin finishes mapping the frame.
+        ui.wait(lambda: b"ReVenera" in sp.run(
+            ["xdotool", "getactivewindow", "getwindowname"],
+            stdout=sp.PIPE, stderr=sp.DEVNULL, timeout=3).stdout, "active KWin window")
     ui.control("button", "打开 远行")
     snapshot("Library")
     key("ctrl+o")
@@ -63,7 +65,9 @@ def exercise():
     ui.wait(lambda: ui.bars_match(snapshot("Motion")), "motion reveals both bars", seconds=1.6)
     time.sleep(0.35)
     ui.check(ui.bars_match(snapshot("Motion")), BACKEND + " restores controls on motion")
-    xdo("click", "1")
+    # Capturing two Xvfb frames can outlast the idle timer on a busy host.
+    # Move to the click point immediately before clicking so controls are up.
+    xdo("mousemove", "724", "414", "sleep", "0.15", "click", "1")
     # Allow the compositor to finish the transition, but fail before the idle timeout.
     ui.wait(lambda: ui.bars_match(snapshot("Click"), False), "click hides both bars", seconds=1.6)
     time.sleep(0.3)

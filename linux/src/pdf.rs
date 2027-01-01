@@ -84,7 +84,7 @@ fn rasterize(pdf: &Document, requested: u32, max_width: i32) -> Result<Raster, &
     if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
         return Err(ERROR);
     }
-    let mut surface =
+    let surface =
         cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).map_err(|_| ERROR)?;
     {
         let cr = cairo::Context::new(&surface).map_err(|_| ERROR)?;
@@ -94,14 +94,26 @@ fn rasterize(pdf: &Document, requested: u32, max_width: i32) -> Result<Raster, &
         sheet.render(&cr);
         cr.status().map_err(|_| ERROR)?;
     }
-    let stride = surface.stride() as usize;
-    let pixels = surface.data().map_err(|_| ERROR)?.to_vec();
-    Ok(Raster {
-        width,
-        height,
-        stride,
-        pixels,
-        page,
-        total,
-    })
+    Raster::from_surface(surface, page, total)
+}
+
+impl Raster {
+    pub fn from_surface(
+        mut surface: cairo::ImageSurface,
+        page: u32,
+        total: u32,
+    ) -> Result<Self, &'static str> {
+        let width = surface.width();
+        let height = surface.height();
+        let stride = surface.stride() as usize;
+        let pixels = surface.data().map_err(|_| "无法绘制此页。")?.to_vec();
+        Ok(Raster {
+            width,
+            height,
+            stride,
+            pixels,
+            page,
+            total,
+        })
+    }
 }

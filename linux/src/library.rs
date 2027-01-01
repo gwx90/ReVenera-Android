@@ -1,5 +1,4 @@
-use crate::{navigation::Section, pdf};
-use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry};
+use crate::{comic, modules::Layout, navigation::Section};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -9,52 +8,39 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub const SHORTCUTS: &str = "local.shortcuts";
-pub const RECENT: &str = "local.recent";
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct Layout {
-    pub order: [String; 2],
-    pub hidden: BTreeSet<String>,
-}
-
-impl Default for Layout {
-    fn default() -> Self {
-        Self {
-            order: [SHORTCUTS.into(), RECENT.into()],
-            hidden: BTreeSet::new(),
-        }
-    }
-}
-
-impl Layout {
-    fn valid(&self) -> bool {
-        self.order.contains(&SHORTCUTS.to_string())
-            && self.order.contains(&RECENT.to_string())
-            && self.hidden.iter().all(|key| self.order.contains(key))
-    }
-
-    pub fn visible(&self) -> Vec<String> {
-        let entries = [SHORTCUTS, RECENT].map(|id| LayoutEntry {
-            id: id.into(),
-            hidden_by_default: false,
-        });
-        let saved = LayoutConfig {
-            schema_version: 1,
-            ordered_ids: self.order.to_vec(),
-            hidden_ids: self.hidden.iter().cloned().collect(),
-            is_customized: true,
-        };
-        resolve_layout(entries.into(), Some(saved))
-            .expect("built-in module IDs")
-            .visible_ids
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Position {
     pub page: u32,
     pub total: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chapter: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+}
+
+impl Position {
+    pub fn location(&self) -> String {
+        [&self.group[..], &self.chapter[..]]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Paged,
+    RightToLeft,
+    Vertical,
+    Spread,
+    SpreadRightToLeft,
+    PagedVertical,
+    Horizontal,
+    HorizontalRightToLeft,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -63,11 +49,17 @@ pub struct State {
     pub layout: Layout,
     pub favorites: BTreeSet<String>,
     history: Vec<String>,
+    #[serde(default)]
+    titles: BTreeMap<String, String>,
+    #[serde(default)]
+    opens: BTreeMap<String, u64>,
     pub pages: BTreeMap<String, Position>,
     pub section: Section,
     pub size: (i32, i32),
     #[serde(default = "auto_hide_default")]
     pub auto_hide: bool,
+    #[serde(default)]
+    pub mode: Mode,
 }
 
 fn auto_hide_default() -> bool {
@@ -78,15 +70,20 @@ impl State {
     fn valid(&self) -> bool {
         self.version == 1
             && self.layout.valid()
+            && self.opens.keys().all(|id| book_name(id))
+            && self
+                .titles
+                .iter()
+                .all(|(id, text)| book_name(id) && valid_title(text))
             && self
                 .history
                 .iter()
                 .chain(&self.favorites)
-                .all(|id| pdf_name(id))
+                .all(|id| book_name(id))
             && self
                 .pages
                 .iter()
-                .all(|(id, p)| pdf_name(id) && p.page < p.total)
+                .all(|(id, p)| book_name(id) && p.page < p.total)
     }
 }
 
@@ -97,26 +94,37 @@ impl Default for State {
             layout: Layout::default(),
             favorites: BTreeSet::new(),
             history: vec![],
+            titles: BTreeMap::new(),
+            opens: BTreeMap::new(),
             pages: BTreeMap::new(),
             section: Section::Home,
             size: (1080, 780),
             auto_hide: auto_hide_default(),
+            mode: Mode::default(),
         }
     }
 }
 
-pub fn title(book: &str) -> &str {
+pub fn valid_title(text: &str) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= 256 && !text.chars().any(char::is_control)
+}
+
+fn title(book: &str) -> &str {
     book.rsplit_once('.').map_or(book, |(name, _)| name)
 }
 
-fn pdf_name(file: &str) -> bool {
+pub const FORMATS: [&str; 5] = ["pdf", "zip", "cbz", "7z", "cb7"];
+
+fn book_name(file: &str) -> bool {
     !file.starts_with('.')
         && !file.contains('/')
         && !file.chars().any(char::is_control)
         && !title(file).trim().is_empty()
-        && file
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"))
+        && file.rsplit_once('.').is_some_and(|(_, ext)| {
+            FORMATS
+                .iter()
+                .any(|format| ext.eq_ignore_ascii_case(format))
+        })
 }
 
 pub struct Library {
@@ -130,12 +138,15 @@ impl Library {
     pub fn open(root: PathBuf) -> io::Result<Self> {
         let folder = root.join("Books");
         fs::create_dir_all(&folder)?;
+        if folder.is_symlink() {
+            return Err(io::Error::other("书库副本目录不能是符号链接。"));
+        }
         let mut books = Vec::new();
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
             if entry.file_type()?.is_file() {
                 if let Ok(name) = entry.file_name().into_string() {
-                    if pdf_name(&name) {
+                    if book_name(&name) {
                         books.push(name);
                     }
                 }
@@ -163,7 +174,7 @@ impl Library {
 
     pub fn path(&self, name: &str) -> PathBuf {
         // The caller always obtains this key from the enumerated or imported files.
-        assert!(pdf_name(name));
+        assert!(book_name(name));
         self.import_folder().join(name)
     }
 
@@ -176,12 +187,31 @@ impl Library {
             .collect()
     }
 
+    pub fn display_name<'a>(&'a self, book: &'a str) -> &'a str {
+        self.state
+            .titles
+            .get(book)
+            .map_or_else(|| title(book), String::as_str)
+    }
+
+    pub fn rename(&mut self, book: &str, text: &str) -> Result<(), &'static str> {
+        let text = text.trim();
+        if !valid_title(text) {
+            return Err("请输入 1 到 256 个字符的书名。");
+        }
+        self.save(|s| {
+            s.titles.insert(book.into(), text.into());
+        })
+    }
+
     pub fn search(&self, term: &str) -> Vec<String> {
         let needle = term.trim().to_lowercase();
         self.books
             .iter()
             .filter(|name| {
-                title(name).to_lowercase().contains(&needle) || "本地漫画".contains(&needle)
+                self.display_name(name).to_lowercase().contains(&needle)
+                    || title(name).to_lowercase().contains(&needle)
+                    || "本地漫画".contains(&needle)
             })
             .cloned()
             .collect()
@@ -193,8 +223,8 @@ impl Library {
         }
         let mut next = self.state.clone();
         edit(&mut next);
-        if !next.layout.valid() {
-            return Err("首页布局无效。");
+        if !next.valid() {
+            return Err("书库记录或首页布局无效。");
         }
         let write = || -> io::Result<()> {
             let mut tmp = NamedTempFile::new_in(&self.root)?;
@@ -216,42 +246,125 @@ impl Library {
         })
     }
 
-    pub fn record(&mut self, name: &str, page: u32, total: u32) -> Result<(), &'static str> {
-        if page >= total {
+    pub fn opens(&self, book: &str) -> u64 {
+        self.state
+            .opens
+            .get(book)
+            .copied()
+            .unwrap_or_else(|| u64::from(self.state.pages.contains_key(book)))
+    }
+
+    pub fn record(
+        &mut self,
+        name: &str,
+        position: Position,
+        opened: bool,
+    ) -> Result<(), &'static str> {
+        if position.page >= position.total {
             return Err("页码超出范围。");
         }
+        let count = self.opens(name).saturating_add(u64::from(opened));
         self.save(|s| {
+            s.opens.insert(name.into(), count);
             s.history.retain(|item| item != name);
             s.history.insert(0, name.into());
-            s.pages.insert(name.into(), Position { page, total });
+            s.pages.insert(name.into(), position);
         })
+    }
+    pub fn forget(&mut self, book: Option<&str>) -> Result<(), &'static str> {
+        self.save(|s| {
+            s.history.retain(|id| book.is_some_and(|b| id != b));
+            s.pages.retain(|id, _| book.is_some_and(|b| id != b));
+            s.opens.retain(|id, _| book.is_some_and(|b| id != b));
+        })
+    }
+
+    pub fn remove(&mut self, name: &str) -> Result<(), &'static str> {
+        if !self.books.iter().any(|b| b == name) {
+            return Err("书库中没有此漫画。");
+        }
+        if self.import_folder().is_symlink() {
+            return Err("书库目录已改变，无法安全删除副本。");
+        }
+        let path = self.path(name);
+        let previous = self.state.clone();
+        // Persist metadata first. A failed state write must not delete a book.
+        self.save(|s| {
+            s.favorites.remove(name);
+            s.titles.remove(name);
+            s.pages.remove(name);
+            s.opens.remove(name);
+            s.history.retain(|id| id != name);
+        })?;
+        if let Err(err) = fs::remove_file(path) {
+            if err.kind() != io::ErrorKind::NotFound {
+                self.save(|s| *s = previous)?;
+                return Err("无法删除书库副本，请检查书库权限。");
+            }
+        }
+        self.books.retain(|id| id != name);
+        Ok(())
     }
 }
 
 // Keep temporary files hidden and on the same filesystem. A concurrent import
 // cannot overwrite another book between validation and the final rename.
-pub fn import(folder: &Path, source: &Path) -> Result<String, &'static str> {
-    let name = source
+pub fn import(folder: &Path, source: &Path) -> Result<(String, String), &'static str> {
+    let directory = source.is_dir();
+    let basename = source
         .file_name()
         .and_then(|s| s.to_str())
-        .filter(|s| pdf_name(s))
-        .ok_or("请选择文件名有效的 PDF。")?;
-    let dest = folder.join(name);
+        .ok_or("请选择有效的书名。")?;
+    let name = if directory {
+        format!("{basename}.cbz")
+    } else {
+        basename.to_owned()
+    };
+    if !book_name(&name) {
+        return Err("请选择 PDF、ZIP、CBZ、7Z、CB7 漫画或图片文件夹。");
+    }
+    let dest = folder.join(&name);
     const EXISTS: &str = "已有同名漫画。请更改文件名后再导入。";
     const DENIED: &str = "文件已移动或无权读取，请重新选择。";
     const WRITE: &str = "无法保存副本，请检查书库权限和磁盘空间。";
     if dest.exists() {
         return Err(EXISTS);
     }
-    if !source.is_file() {
-        return Err(DENIED);
-    }
-    let mut input = File::open(source).map_err(|_| DENIED)?;
-    let mut copy = NamedTempFile::new_in(folder).map_err(|_| WRITE)?;
-    io::copy(&mut input, &mut copy).map_err(|_| "复制失败，请检查文件权限和磁盘空间。")?;
-    copy.flush().map_err(|_| WRITE)?;
-    pdf::validate(copy.path())?;
-    copy.as_file().sync_all().map_err(|_| WRITE)?;
+    let staging;
+    let copy = if directory {
+        if folder
+            .canonicalize()
+            .map_err(|_| WRITE)?
+            .starts_with(source.canonicalize().map_err(|_| DENIED)?)
+        {
+            return Err("请选择单本漫画的图片文件夹，不能包含书库目录。");
+        }
+        staging = tempfile::tempdir_in(folder).map_err(|_| WRITE)?;
+        let path = staging.path().join("book.cbz");
+        revenera_core::comic_from_folder(
+            source.to_str().ok_or(DENIED)?.into(),
+            path.to_str().ok_or(WRITE)?.into(),
+        )
+        .map_err(|_| "无法导入图片文件夹，请检查格式、读取权限和磁盘空间。")?;
+        tempfile::TempPath::try_from_path(path).map_err(|_| WRITE)?
+    } else {
+        if !source.is_file() {
+            return Err(DENIED);
+        }
+        let mut input = File::open(source).map_err(|_| DENIED)?;
+        let suffix = &name[title(&name).len()..];
+        let mut copy = tempfile::Builder::new()
+            .suffix(suffix)
+            .tempfile_in(folder)
+            .map_err(|_| WRITE)?;
+        io::copy(&mut input, &mut copy).map_err(|_| "复制失败，请检查文件权限和磁盘空间。")?;
+        copy.flush().map_err(|_| WRITE)?;
+        copy.into_temp_path()
+    };
+    let title = comic::validate(&copy, !directory)?;
+    File::open(&copy)
+        .and_then(|f| f.sync_all())
+        .map_err(|_| WRITE)?;
     copy.persist_noclobber(dest).map_err(|e| {
         if e.error.kind() == io::ErrorKind::AlreadyExists {
             EXISTS
@@ -259,12 +372,13 @@ pub fn import(folder: &Path, source: &Path) -> Result<String, &'static str> {
             WRITE
         }
     })?;
-    Ok(name.into())
+    Ok((name, title))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::{RECENT, SHORTCUTS};
     use tempfile::tempdir;
     #[test]
     fn failures_preserve_originals_and_remove_partial_files() {
@@ -279,9 +393,14 @@ mod tests {
         assert!(import(&lib.import_folder(), &original).is_err());
         assert_eq!(fs::read(lib.path("风.pdf")).unwrap(), b"saved");
         assert_eq!(fs::read(&original).unwrap(), b"not a PDF");
-        assert!(!pdf_name("../风.pdf"));
-        assert!(!pdf_name(".hidden.pdf"));
-        assert!(pdf_name("风眼.PDF"));
+        assert!(!book_name("../风.pdf"));
+        assert!(!book_name(".hidden.pdf"));
+        assert!(book_name("风眼.PDF"));
+        let mut library = Library::open(dir.path().join("data")).unwrap();
+        fs::rename(lib.import_folder(), dir.path().join("saved")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), lib.import_folder()).unwrap();
+        assert!(library.remove("风.pdf").is_err());
+        assert_eq!(fs::read(original).unwrap(), b"not a PDF");
     }
 
     #[test]
@@ -294,13 +413,30 @@ mod tests {
             ("../目录.pdf", 0, 2),
         ] {
             let mut state = State::default();
-            state.pages.insert(id.into(), Position { page, total });
+            state.pages.insert(
+                id.into(),
+                Position {
+                    page,
+                    total,
+                    ..Position::default()
+                },
+            );
             let bytes = serde_json::to_vec(&state).unwrap();
             fs::write(&path, &bytes).unwrap();
             let mut lib = Library::open(dir.path().into()).unwrap();
             assert!(lib.read_only);
             assert!(lib.state.pages.is_empty());
-            assert!(lib.record("新书.pdf", 1, 2).is_err());
+            assert!(lib
+                .record(
+                    "新书.pdf",
+                    Position {
+                        page: 1,
+                        total: 2,
+                        ..Position::default()
+                    },
+                    true,
+                )
+                .is_err());
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
     }
@@ -311,7 +447,10 @@ mod tests {
         let mut original = State::default();
         original.layout.order.reverse();
         let mut json = serde_json::to_value(&original).unwrap();
-        json.as_object_mut().unwrap().remove("auto_hide");
+        for key in ["auto_hide", "mode", "titles", "opens"] {
+            json.as_object_mut().unwrap().remove(key);
+        }
+        json["layout"].as_object_mut().unwrap().remove("modules");
         fs::write(dir.path().join("Library.json"), json.to_string()).unwrap();
         let mut lib = Library::open(dir.path().into()).unwrap();
         assert!(!lib.read_only && lib.state.auto_hide);
@@ -328,9 +467,37 @@ mod tests {
             fs::write(lib.path(name), b"test").unwrap();
         }
         lib.toggle("River.pdf").unwrap();
-        lib.record("月.pdf", 0, 3).unwrap();
-        lib.record("River.pdf", 1, 2).unwrap();
-        assert!(lib.record("River.pdf", 2, 2).is_err());
+        lib.record(
+            "月.pdf",
+            Position {
+                page: 0,
+                total: 3,
+                ..Position::default()
+            },
+            true,
+        )
+        .unwrap();
+        lib.record(
+            "River.pdf",
+            Position {
+                page: 1,
+                total: 2,
+                ..Position::default()
+            },
+            true,
+        )
+        .unwrap();
+        assert!(lib
+            .record(
+                "River.pdf",
+                Position {
+                    page: 2,
+                    total: 2,
+                    ..Position::default()
+                },
+                true,
+            )
+            .is_err());
         lib.save(|s| {
             s.layout.order.reverse();
             s.layout.hidden.extend(s.layout.order.clone());

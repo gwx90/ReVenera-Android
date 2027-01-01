@@ -1,4 +1,6 @@
+mod comic;
 mod library;
+mod modules;
 mod navigation;
 mod pdf;
 mod ui;

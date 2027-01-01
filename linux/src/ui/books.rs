@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    library::{title, SHORTCUTS},
-    pdf,
+    comic,
+    modules::{self, View, DAILY, RECENT, SHORTCUTS},
 };
 
 // Bound decoded textures and Poppler work, including while typing in search.
@@ -9,27 +9,64 @@ pub(super) const BATCH: usize = 24;
 
 impl Ui {
     pub(super) fn pick(self: &Rc<Self>) {
+        self.open_dialog(false);
+    }
+
+    pub(super) fn retry_pick(self: &Rc<Self>) {
+        self.open_dialog(self.folder_picker.get());
+    }
+
+    pub(super) fn pick_folder(self: &Rc<Self>) {
+        let dialog = adw::AlertDialog::builder()
+            .heading("导入图片文件夹？")
+            .body("将所选文件夹和子目录中的图片合成一本 CBZ 漫画。子目录用作章节，原始图片会保留。")
+            .close_response("cancel")
+            .default_response("choose")
+            .build();
+        dialog.add_response("cancel", "取消");
+        dialog.add_response("choose", "选择文件夹");
+        dialog.set_response_appearance("choose", adw::ResponseAppearance::Suggested);
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            if dialog.choose_future(Some(&ui.window)).await == "choose" && !ui.closed.get() {
+                ui.open_dialog(true);
+            }
+        });
+    }
+
+    fn open_dialog(self: &Rc<Self>, directory: bool) {
         if self.importing.replace(true) {
             return;
         }
+        self.folder_picker.set(directory);
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
-        let filter = gtk::FileFilter::new();
-        filter.set_name(Some("PDF 漫画"));
-        filter.add_suffix("pdf");
-        let filters = gio::ListStore::new::<gtk::FileFilter>();
-        filters.append(&filter);
         let dialog = gtk::FileDialog::builder()
-            .title("导入漫画")
             .accept_label("导入")
-            .filters(&filters)
-            .default_filter(&filter)
             .modal(true)
             .build();
+        if directory {
+            dialog.set_title("导入图片文件夹");
+        } else {
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some("漫画（PDF、ZIP、CBZ、7Z、CB7）"));
+            for ext in library::FORMATS {
+                filter.add_suffix(ext);
+            }
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            dialog.set_title("导入漫画");
+            dialog.set_filters(Some(&filters));
+            dialog.set_default_filter(Some(&filter));
+        }
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            let result = dialog.open_future(Some(&ui.window)).await;
+            let result = if directory {
+                dialog.select_folder_future(Some(&ui.window)).await
+            } else {
+                dialog.open_future(Some(&ui.window)).await
+            };
             let folder = ui.library.borrow().import_folder();
             let generation = ui.generation.get();
             let imported = match result {
@@ -37,7 +74,7 @@ impl Ui {
                     Some(path) => gio::spawn_blocking(move || library::import(&folder, &path))
                         .await
                         .unwrap_or(Err("无法读取文件，请重新选择。")),
-                    None => Err("请选择本机可访问的 PDF 文件。"),
+                    None => Err("请选择本机可访问的漫画文件。"),
                 },
                 Err(e)
                     if e.matches(gtk::DialogError::Dismissed)
@@ -53,11 +90,16 @@ impl Ui {
                 return;
             }
             match imported {
-                Ok(book) => {
+                Ok((book, metadata_title)) => {
                     {
                         let mut lib = ui.library.borrow_mut();
                         lib.books.retain(|id| id != &book);
                         lib.books.insert(0, book.clone());
+                        if library::valid_title(&metadata_title) {
+                            if let Err(msg) = lib.rename(&book, &metadata_title) {
+                                ui.toast(msg);
+                            }
+                        }
                     }
                     if generation == ui.generation.get() {
                         ui.details(&book);
@@ -116,7 +158,7 @@ impl Ui {
         let picture = gtk::Picture::builder()
             .can_shrink(true)
             .content_fit(gtk::ContentFit::Cover)
-            .alternative_text(format!("{} 封面", title(book)))
+            .alternative_text(format!("{} 封面", self.library.borrow().display_name(book)))
             .build();
         // A full-size texture must not change the grid's measurements after
         // async decoding. Reserve the same slot before and after loading.
@@ -146,7 +188,7 @@ impl Ui {
             if weak.upgrade().is_none() {
                 return;
             }
-            let result = gio::spawn_blocking(move || pdf::render(&path, 0, 400)).await;
+            let result = gio::spawn_blocking(move || comic::cover(&path)).await;
             if let Some(reveal) = weak.upgrade() {
                 if let Ok(Ok(raster)) = result {
                     picture.set_paintable(Some(&raster.texture()));
@@ -166,11 +208,25 @@ impl Ui {
         let cover = self.cover(book, 204);
         cover.set_halign(gtk::Align::Center);
         center.append(&cover);
-        let heading = label(title(book), "title-1");
+        let heading = label(self.library.borrow().display_name(book), "title-1");
         heading.set_max_width_chars(28);
         heading.set_xalign(0.5);
-        center.append(&heading);
-        let subtitle = label("本地漫画 · PDF", "dim-label");
+        let heading_row = gtk::Box::new(Horizontal, 6);
+        heading_row.set_halign(gtk::Align::Center);
+        heading_row.append(&heading);
+        let edit = icon_button("document-edit-symbolic", "编辑书名");
+        edit.add_css_class("flat");
+        edit.set_sensitive(!self.library.borrow().read_only);
+        let id = book.to_owned();
+        edit.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.edit_title(&id)
+        ));
+        heading_row.append(&edit);
+        center.append(&heading_row);
+        let format = book.rsplit_once('.').unwrap().1.to_ascii_uppercase();
+        let subtitle = label(&format!("本地漫画 · {format}"), "dim-label");
         subtitle.set_xalign(0.5);
         center.append(&subtitle);
         let actions = gtk::Box::new(Horizontal, 12);
@@ -202,6 +258,13 @@ impl Ui {
         actions.append(&read);
         actions.append(&star);
         center.append(&actions);
+        if let Some(p) = lib.state.pages.get(book).filter(|p| !p.chapter.is_empty()) {
+            let location = label(&p.location(), "dim-label");
+            location.set_max_width_chars(26);
+            location.set_xalign(0.5);
+            center.append(&location);
+        }
+        self.management_buttons(&center, book);
         self.buttons.borrow_mut().insert("star".into(), star);
         self.buttons.borrow_mut().insert("read".into(), read);
         body.append(&center);
@@ -221,10 +284,13 @@ impl Ui {
         reading.append(&label("继续阅读", "heading"));
         reading.add_css_class("accent");
         info.append(&reading);
-        info.append(&label(title(book), "title-2"));
+        info.append(&label(self.library.borrow().display_name(book), "title-2"));
         let state = &self.library.borrow().state;
         let mut location = String::new();
         if let Some(p) = state.pages.get(book) {
+            if !p.location().is_empty() {
+                info.append(&label(&p.location(), "dim-label"));
+            }
             location = format!("第 {} 页  /  共 {} 页", p.page + 1, p.total);
             info.append(&label(&location, "dim-label"));
             let progress = gtk::ProgressBar::new();
@@ -237,7 +303,14 @@ impl Ui {
             .child(&row)
             .css_classes(["card", "resume"])
             .build();
-        name(&button, &format!("继续阅读，{}，{}", title(book), location));
+        name(
+            &button,
+            &format!(
+                "继续阅读，{}，{}",
+                self.library.borrow().display_name(book),
+                location
+            ),
+        );
         let id = book.to_owned();
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -261,12 +334,24 @@ impl Ui {
         let text = label(title, "heading");
         text.set_xalign(0.5);
         content.append(&text);
+        let lib = self.library.borrow();
+        let count = match section {
+            Section::Local => Some(lib.books.len()),
+            Section::History => Some(lib.history().len()),
+            _ => None,
+        };
+        if let Some(n) = count {
+            content.append(&label(&n.to_string(), "dim-label"));
+        }
         let button = gtk::Button::builder()
             .child(&content)
             .css_classes(["action-tile"])
             .hexpand(true)
             .build();
-        name(&button, title);
+        name(
+            &button,
+            &count.map_or_else(|| title.to_string(), |n| format!("{title}，{n} 本")),
+        );
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -336,8 +421,12 @@ impl Ui {
                     shortcuts.append(&button);
                 }
                 body.append(&shortcuts);
-            } else if let Some(last) = lib.history().first() {
-                body.append(&self.resume_card(last));
+            } else if module == RECENT {
+                if let Some(last) = lib.history().first() {
+                    body.append(&self.resume_card(last));
+                }
+            } else {
+                self.suggestions(body, module);
             }
         }
         if modules.is_empty() {
@@ -391,7 +480,13 @@ impl Ui {
                 } else {
                     "开始阅读"
                 };
-                for (key, title) in [("details", "查看详情"), ("read", read), ("star", star)] {
+                let mut items = vec![("details", "查看详情"), ("read", read), ("star", star)];
+                if state.pages.contains_key(&id) {
+                    items.push(("forget", "清除阅读记录"));
+                }
+                items.push(("rename", "编辑书名"));
+                items.push(("delete", "删除书库副本"));
+                for (key, title) in items {
                     let action = gio::SimpleAction::new(key, None);
                     action.connect_activate(glib::clone!(
                         #[weak]
@@ -401,7 +496,10 @@ impl Ui {
                         move |_, _| match key {
                             "details" => ui.details(&id),
                             "read" => ui.read(&id, &id),
-                            _ => ui.favorite(&id),
+                            "star" => ui.favorite(&id),
+                            "rename" => ui.edit_title(&id),
+                            "forget" => ui.confirm_removal(Some(&id), false),
+                            _ => ui.confirm_removal(Some(&id), true),
                         }
                     ));
                     actions.add_action(&action);
@@ -475,7 +573,7 @@ impl Ui {
                     .css_classes(["suggested-action", "pill"])
                     .build();
                 builder = builder
-                    .description("选择本机 PDF，离线阅读并保存进度。")
+                    .description("选择 PDF、ZIP、CBZ、7Z 或 CB7，离线阅读并保存进度。")
                     .child(&button);
             } else {
                 builder = builder.icon_name("system-search-symbolic");
@@ -515,7 +613,7 @@ impl Ui {
             card.set_valign(gtk::Align::Start);
             card.append(&cover::Cover::new(&self.cover(&book, 0)));
             let line = gtk::Box::new(Horizontal, 4);
-            let text = label(title(&book), "heading");
+            let text = label(lib.display_name(&book), "heading");
             text.set_hexpand(true);
             text.set_max_width_chars(8);
             line.append(&text);
@@ -538,13 +636,13 @@ impl Ui {
             let button = gtk::Button::builder()
                 .css_classes(["flat", "book"])
                 .child(&card)
-                .tooltip_text(title(&book))
+                .tooltip_text(lib.display_name(&book))
                 .build();
             name(
                 &button,
                 &format!(
                     "打开 {}，{caption}{}",
-                    title(&book),
+                    lib.display_name(&book),
                     if saved { "，已收藏" } else { "" }
                 ),
             );
@@ -573,4 +671,148 @@ fn flow(max: u32, spacing: u32) -> gtk::FlowBox {
         .column_spacing(spacing)
         .css_classes(["book-grid"])
         .build()
+}
+
+impl Ui {
+    fn suggestions(self: &Rc<Self>, body: &gtk::Box, key: &str) {
+        let lib = self.library.borrow();
+        let config = &lib.state.layout.modules[key];
+        let name = modules::title(key);
+        let heading = gtk::Box::new(Horizontal, 6);
+        let title = label(&format!("{name} · {}", config.source.title()), "title-2");
+        title.set_hexpand(true);
+        heading.append(&title);
+        body.append(&heading);
+        let day = glib::DateTime::now_local().map_or(0, |d| d.day_of_year() as usize);
+        let Some(books) = lib.suggestions(key, day + self.recommendation_offset.get()) else {
+            let grant = gtk::Button::builder()
+                .label("前往设置授权")
+                .action_name("win.settings")
+                .build();
+            heading.append(&grant);
+            body.append(&label(&format!("{name} 未授权"), "dim-label"));
+            return;
+        };
+        if books.is_empty() {
+            body.append(&label("所选来源暂无符合条件的漫画", "dim-label"));
+            return;
+        }
+        if key == DAILY {
+            let shuffle = icon_button("view-refresh-symbolic", "换一批推荐");
+            shuffle.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| {
+                    let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
+                    ui.recommendation_offset
+                        .set(ui.recommendation_offset.get() + 1);
+                    ui.refresh();
+                    ui.restore_focus(Some("refresh".into()), offset);
+                }
+            ));
+            self.buttons
+                .borrow_mut()
+                .insert("refresh".into(), shuffle.clone());
+            heading.append(&shuffle);
+        }
+        let grid = flow(4, 12);
+        let list = gtk::ListBox::new();
+        list.add_css_class("boxed-list");
+        list.set_selection_mode(gtk::SelectionMode::None);
+        let carousel = adw::Carousel::new();
+        carousel.set_allow_mouse_drag(true);
+        for (i, book) in books.iter().enumerate() {
+            let progress = if key == DAILY {
+                lib.state.pages.get(book).map_or_else(
+                    || "未读".to_string(),
+                    |p| format!("第 {} 页 / {} 页", p.page + 1, p.total),
+                )
+            } else {
+                format!("已打开 {} 次", lib.opens(book))
+            };
+            let text = if key == DAILY {
+                lib.display_name(book).into()
+            } else {
+                format!("{}   {}", i + 1, lib.display_name(book))
+            };
+            let focus = format!("{key}/{book}");
+            let cover = config.view == View::Grid;
+            let card = gtk::Box::new(if cover { Vertical } else { Horizontal }, 12);
+            if cover {
+                card.append(&cover::Cover::new(&self.cover(book, 0)));
+            } else {
+                card.append(&self.cover(
+                    book,
+                    if config.view == View::Carousel {
+                        96
+                    } else {
+                        48
+                    },
+                ));
+            }
+            let info = gtk::Box::new(Vertical, 6);
+            info.set_valign(gtk::Align::Center);
+            info.set_hexpand(true);
+            let name_label = label(&text, "heading");
+            name_label.set_max_width_chars(12);
+            info.append(&name_label);
+            info.append(&label(&progress, "dim-label"));
+            card.append(&info);
+            let button = gtk::Button::builder().child(&card).hexpand(true).build();
+            super::name(&button, &format!("{name}，{text}，{progress}"));
+            self.buttons
+                .borrow_mut()
+                .insert(focus.clone(), button.clone());
+            let id = book.clone();
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.navigate(Page::Details(id.clone()), Some(focus.clone()))
+            ));
+            match config.view {
+                View::Grid => {
+                    button.set_css_classes(&["flat", "book"]);
+                    grid.append(&button);
+                }
+                View::List => {
+                    button.add_css_class("flat");
+                    list.append(&button);
+                }
+                View::Carousel => {
+                    button.add_css_class("card");
+                    pad(&card, 12);
+                    carousel.append(&button);
+                }
+            }
+        }
+        match config.view {
+            View::Grid => body.append(&grid),
+            View::List => body.append(&list),
+            View::Carousel => {
+                body.append(&carousel);
+                if books.len() > 1 {
+                    let dots = adw::CarouselIndicatorDots::new();
+                    dots.set_carousel(Some(&carousel));
+                    body.append(&dots);
+                    for (title, icon, delta) in [
+                        ("上一项", "go-previous-symbolic", -1.),
+                        ("下一项", "go-next-symbolic", 1.),
+                    ] {
+                        let button = icon_button(icon, &format!("{name}{title}"));
+                        button.connect_clicked(glib::clone!(
+                            #[weak]
+                            carousel,
+                            move |_| {
+                                let n = f64::from(carousel.n_pages());
+                                let target =
+                                    (carousel.position().round() + delta).rem_euclid(n) as u32;
+                                carousel.scroll_to(&carousel.nth_page(target), true);
+                            }
+                        ));
+                        heading.append(&button);
+                    }
+                }
+            }
+        }
+    }
 }

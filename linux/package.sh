@@ -37,7 +37,7 @@ Maintainer: ReVenera contributors <gwx90@users.noreply.github.com>
 Homepage: https://github.com/gwx90/ReVenera-Android
 Depends: libadwaita-1-0 (>= 1.5), libgtk-4-1 (>= 4.12), libpoppler-glib8t64, libglib2.0-0t64, libcairo2, libcairo-gobject2, libgdk-pixbuf-2.0-0, libpango-1.0-0, libgcc-s1, libc6 (>= 2.34)
 Recommends: fonts-noto-cjk, librsvg2-common
-Description: ReVenera local PDF comic reader (Linux preview)
+Description: ReVenera local comic reader (Linux preview)
  Import local comics and save favorites, reading positions and home layouts.
 CONTROL
 dpkg-deb --build --root-owner-group "$stage" "out/$package"

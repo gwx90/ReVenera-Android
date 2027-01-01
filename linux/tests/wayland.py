@@ -356,7 +356,7 @@ def review():
         ("分类", "label", "按来源浏览"),
         ("本地漫画", "button", "打开 Book 00"),
         ("阅读历史", "button", "打开 远行"),
-        ("追更", "label", "本地 PDF 没有连载更新"),
+        ("追更", "label", "本地漫画没有连载更新"),
         ("图片收藏", "label", "暂未支持从阅读器收藏单页"),
         ("管理漫画源", "label", "当前支持本地 PDF"),
         ("设置", "button", "上移快捷入口"),
@@ -385,7 +385,7 @@ def review():
     ctrl("4")
     control("label", "按来源浏览")
     ctrl("5")
-    control("label", "本地 PDF 没有连载更新")
+    control("label", "本地漫画没有连载更新")
     ctrl("1")
     ctrl("comma")
     press("恢复默认")
@@ -395,6 +395,254 @@ def review():
     stop()
     check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
           "clean GTK exit and no layout warnings")
+
+
+def respond(title):
+    # AT-SPI can enumerate the obscured details screen, including 取消收藏.
+    def response():
+        return next((item for item in nodes(Atspi.get_desktop(0))
+                     if item.get_role_name() == "button" and item.get_name() == title), None)
+    button = wait(response, "alert response " + title)
+    assert button.do_action(0)
+    wait(lambda: not response(), "alert dismissed")
+    time.sleep(0.35)
+
+
+def local_review():
+    """Drive the real reader on a fixture shared with the other native clients."""
+    from zipfile import ZipFile
+
+    resize(1024, 800)
+    FILES.mkdir(exist_ok=True)
+    fixture = Path(__file__).resolve().parents[2] / "protocol/reading/chapters.cbz"
+    external = FILES / "分卷.cbz"
+    shutil.copyfile(fixture, external)
+    with ZipFile(external, "a") as archive:
+        archive.writestr("metadata.json", json.dumps({"title": "分卷图集"}))
+    original_bytes = external.read_bytes()
+    copy = DATA / "Books" / external.name
+    key3 = "卷二/第10话/2.png"
+
+    def page_three(name, indicator="3 / 4"):
+        control("label", indicator)
+        pos = library()["pages"][external.name]
+        check((pos["group"], pos["chapter"], pos["key"]) == ("卷二", "第10话", key3),
+              f"{name} restored group, chapter and member")
+        picture = shot(name)
+        pixels = bytes(picture.get_data())
+        check(pixels.count(bytes.fromhex("6b8218ff")) > 30_000, name + " shows the green third page")
+
+    start()
+    # The folder chooser selects the first subfolder after navigating to
+    # this dedicated parent. Include a group and a chapter in the book.
+    folder = FILES / "单本" / "目录"
+    chapter = folder / "组" / "第一话"
+    chapter.mkdir(parents=True)
+    with ZipFile(fixture) as source:
+        for i in (1, 2):
+            (chapter / f"{i}.png").write_bytes(source.read(f"卷一/第2话/{i}.png"))
+    press("导入图片文件夹")
+    respond("选择文件夹")
+    control("dialog", "导入图片文件夹")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "170", str(folder.parent), "-s", "550", "-k", "Return")
+    time.sleep(0.75)
+    if find("dialog", "导入图片文件夹"):
+        respond("导入")
+    control("label", "1 / 2")
+    check(library()["pages"]["目录.cbz"]["key"] == "组/第一话/1.png"
+          and (chapter / "1.png").exists(), "folder copied as one book with original images and chapters")
+    ctrl("1")
+    damaged = FILES / "不可读.zip"
+    damaged.write_bytes(b"bad archive")
+    choose(damaged)
+    control("label", "无法打开漫画")
+    check(not (DATA / "Books" / damaged.name).exists(), "reject damaged zip without partial copy")
+    choose(external, retry=True)
+    control("label", "1 / 4")
+    check(library()["titles"][external.name] == "分卷图集", "use archive title without changing file name")
+    key("bracketright")
+    page_three("Chapter")
+    ctrl("d")
+    resize(390, 730, 2)
+    key("equal")
+    page_three("ChapterZoom")
+    key("0")
+    ctrl("1")
+    stop()
+    resize(1024, 800)
+    start()
+    press("继续阅读，分卷")
+    page_three("ChapterResume")
+    ctrl("2")
+    press("打开 分卷")
+    press("继续阅读 · 第 3 页")
+    page_three("ChapterFavorite")
+    ctrl("1")
+    press("阅读历史")
+    press("打开 分卷")
+    press("继续阅读 · 第 3 页")
+    page_three("ChapterHistory")
+    ctrl("1")
+    stop()
+    # Insert an earlier chapter and make page 3 become page 4.
+    with ZipFile(copy, "a") as archive:
+        archive.writestr("卷一/第1话/1.png", archive.read("卷一/第2话/1.png"))
+    start()
+    press("继续阅读，分卷")
+    page_three("ChapterReorder", "4 / 5")
+    copy.chmod(0)
+    key("Right")
+    control("button", "重试")
+    check(library()["pages"][external.name]["key"] == key3, "permission loss keeps the saved key")
+    copy.chmod(0o600)
+    press("重试")
+    control("label", "5 / 5")
+    check(library()["pages"][external.name]["key"].endswith("/10.png"), "retry opens requested page")
+    key("Left")
+    control("label", "4 / 5")
+    ctrl("1")
+    stop()
+    with ZipFile(external) as original, ZipFile(copy, "w") as archive:
+        for item in original.infolist():
+            if item.filename != key3:
+                archive.writestr(item, original.read(item))
+    start()
+    press("继续阅读，分卷")
+    control("label", "原阅读页已缺失")
+    check(library()["pages"][external.name]["key"] == key3, "missing member warns and preserves original key")
+    ctrl("1")
+    stop()
+    shutil.copyfile(external, copy)
+    start()
+    press("继续阅读，分卷")
+    page_three("ChapterRepair")
+    reader_controls()
+    ctrl("1")
+    module_controls()
+    press("打开 分卷")
+    press("编辑书名")
+    control("alert", "编辑书名")
+    ctrl("a")
+    keys("分卷新名")
+    respond("保存书名")
+    check(library()["titles"][external.name] == "分卷新名" and library()["pages"][external.name]["key"] == key3,
+          "editing a title preserves identity and saved position")
+    press("清除阅读记录")
+    respond("取消")
+    check(copy.exists() and library()["pages"][external.name]["key"], "cancel record removal")
+    press("清除阅读记录")
+    respond("清除记录")
+    control("button", "开始阅读")
+    check(copy.exists() and external.name in library()["favorites"] and external.name not in library()["pages"],
+          "forget progress keeps favorite and files")
+    press("开始阅读")
+    control("label", "1 / 4")
+    ctrl("1")
+    press("阅读历史")
+    press("清空阅读历史")
+    respond("清空历史")
+    check(not library()["history"] and not library()["pages"] and copy.exists(), "clear history keeps copies")
+    ctrl("1")
+    press("打开 分卷")
+    press("删除书库副本")
+    key("Escape")
+    wait(lambda: not find("alert", "删除书库副本"), "dismiss deletion alert")
+    check(copy.exists(), "Escape cancels deletion")
+    press("删除书库副本")
+    respond("删除副本")
+    check(not copy.exists() and external.name not in library()["favorites"]
+          and external.read_bytes() == original_bytes, "delete the copy and keep external original")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "clean GTK exit after editing modules, reading and deleting")
+
+
+def tabs(count):
+    keys(*(["-k", "Tab"] * count))
+
+
+def select_row(title, index):
+    control("combo box", title, Atspi.StateType.FOCUSED)
+    key("space")
+    time.sleep(0.25)
+    keys("-k", "Home", *(["-k", "Down"] * index), "-k", "Return")
+    time.sleep(0.3)
+
+
+def reader_controls():
+    def mode(index, name):
+        key("g")
+        control("alert", "章节与阅读方式")
+        tabs(3)
+        select_row("阅读方式", index)
+        respond("应用")
+        wait(lambda: library()["mode"] == name, "mode applied " + name)
+        control("button", "章节与阅读方式", Atspi.StateType.SENSITIVE)
+
+    opens = library()["opens"]["分卷.cbz"]
+    mode(1, "RightToLeft")
+    key("Left")
+    control("label", "4 / 4")
+    key("Right")
+    control("label", "3 / 4")
+    check(True, "RTL arrows follow page order")
+    mode(4, "SpreadRightToLeft")
+    control("label", "3–4 / 4")
+    spread = shot("Spread")
+    pixels = bytes(spread.get_data())
+    row = spread.get_stride() * 220
+    check(pixels[row + 4 * 256:row + 4 * 257] == bytes.fromhex("ac4e47ff") and
+          pixels[row + 4 * 768:row + 4 * 769] == bytes.fromhex("6b8218ff"), "RTL spread puts next image on left")
+    mode(2, "Vertical")
+    control("label", "3 / 4")
+    keys("-k", "Down", "-s", "350", "-k", "Down")
+    control("label", "4 / 4")
+    check(bytes(shot("Continuous").get_data()).count(bytes.fromhex("ac4e47ff")) > 50_000,
+          "continuous scroll advances to the final image")
+    mode(0, "Paged")
+    key("Left")
+    control("label", "3 / 4")
+    check(library()["opens"]["分卷.cbz"] == opens, "page turns and mode switches are not new opens")
+
+
+def module_controls():
+    press("自定义首页")
+    for i in (1, 2):
+        press("添加本地阅读榜")
+        tabs(4)
+        select_row("来源", i)
+        if i == 1:
+            key("Tab")
+            select_row("视图", 1)
+        press(f"授权本地阅读榜 {i}", "check box")
+    press("添加每日推荐")
+    press("授权每日推荐", "check box")
+    press("保存")
+    first = "local.ranking.1"
+    second = "local.ranking.2"
+    config = library()["layout"]["modules"]
+    check((config[first]["source"], config[first]["view"]) == ("Favorites", "Grid")
+          and (config[second]["source"], config[second]["view"]) == ("History", "List"),
+          "independent ranking sources and views")
+    control("button", "本地阅读榜 1，")
+    control("button", "本地阅读榜 2，")
+    control("button", "每日推荐，")
+    press("每日推荐下一项")
+    press("换一批推荐")
+    shot("Modules")
+    press("自定义首页")
+    press("上移本地阅读榜 1")
+    press("授权本地阅读榜 1", "check box")
+    press("保存")
+    control("label", "本地阅读榜 1 未授权")
+    control("button", "本地阅读榜 2，")
+    check(not library()["layout"]["modules"][first]["authorized"] and
+          library()["layout"]["modules"][second]["authorized"], "revocation only affects one ranking")
+    press("自定义首页")
+    press("移除本地阅读榜 1")
+    press("恢复默认")
+    press("保存")
+    check(not library()["layout"]["modules"], "reset removes instances and grants")
 
 
 def cold_starts(count):
@@ -429,12 +677,15 @@ def main():
         os.environ["SWAYSOCK"] = str(wait(lambda: next(RUN.glob("sway-ipc*.sock"),None),"Sway socket"))
         os.environ["WAYLAND_DISPLAY"] = wait(lambda: next((p.name for p in RUN.glob("wayland-*") if p.is_socket()),None),
                                             "Wayland display")
-        keyboard = sp.Popen(["wtype", "-s", "240000"])
+        keyboard = sp.Popen(["wtype", "-s", "600000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
         if count > 0:
             cold_starts(count)
         else:
-            review()
+            if not os.environ.get("REVENERA_LOCAL_ONLY"):
+                review()
+                DATA.rename(WORK / "pdf-library")
+            local_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")

@@ -1,5 +1,5 @@
 use super::*;
-use library::{Layout, SHORTCUTS};
+use crate::modules::{self, Layout, Source, View, DAILY};
 
 impl Ui {
     pub(super) fn settings(self: &Rc<Self>) {
@@ -11,19 +11,21 @@ impl Ui {
             .subtitle("静置后隐藏。移动指针、轻点页面或按 Tab 显示。")
             .active(self.library.borrow().state.auto_hide)
             .build();
+        let mode = self.library.borrow().state.mode.picker();
+        reading.add(&mode);
         reading.add(&auto_hide);
         page.add(&reading);
         let draft = Rc::new(RefCell::new(self.library.borrow().state.layout.clone()));
         let group = adw::PreferencesGroup::builder()
             .title("首页模块")
-            .description("关闭全部模块后，仍可从侧栏进入书库。")
+            .description("仅访问本地书库。换来源后需要重新授权。关闭全部后仍可从侧栏进入书库。")
             .build();
         let rows = gtk::ListBox::new();
         rows.set_selection_mode(gtk::SelectionMode::None);
         rows.add_css_class("boxed-list");
         group.add(&rows);
         page.add(&group);
-        edit_rows(&rows, &draft);
+        edit_rows(&rows, &draft, None);
         let buttons = gtk::Box::new(Horizontal, 6);
         let reset = gtk::Button::with_label("恢复默认");
         let cancel = gtk::Button::builder()
@@ -39,22 +41,28 @@ impl Ui {
             #[weak]
             rows,
             #[weak]
+            mode,
+            #[weak]
             auto_hide,
             move |_| {
                 auto_hide.set_active(true);
+                mode.set_selected(0);
                 draft.replace(Layout::default());
-                edit_rows(&rows, &draft);
+                edit_rows(&rows, &draft, None);
             }
         ));
         save.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             #[weak]
+            mode,
+            #[weak]
             auto_hide,
             move |_| {
                 let result = ui.library.borrow_mut().save(|s| {
                     s.layout = draft.borrow().clone();
                     s.auto_hide = auto_hide.is_active();
+                    s.mode = library::Mode::ALL[mode.selected() as usize];
                 });
                 match result {
                     Ok(()) => {
@@ -76,6 +84,7 @@ impl Ui {
         shortcuts.add_prefix(&gtk::Image::from_icon_name("input-keyboard-symbolic"));
         for (action, binding) in [
             ("导入漫画", "<Control>o"),
+            ("导入图片文件夹", "<Control><Shift>o"),
             ("搜索", "<Control>f"),
             ("切换侧栏", "F9"),
             ("设置", "<Control>comma"),
@@ -83,8 +92,11 @@ impl Ui {
             ("返回", "<Alt>Left"),
             ("全屏阅读", "F11"),
             ("显示或隐藏工具栏", "space"),
-            ("上一页", "Left"),
-            ("下一页", "Right"),
+            ("上一页", "Page_Up"),
+            ("下一页", "Page_Down"),
+            ("章节与阅读方式", "g"),
+            ("上一章", "bracketleft"),
+            ("下一章", "bracketright"),
             ("放大", "plus"),
             ("适应窗口", "0"),
         ] {
@@ -97,54 +109,193 @@ impl Ui {
     }
 }
 
-fn edit_rows(rows: &gtk::ListBox, draft: &Rc<RefCell<Layout>>) {
+type Draft = Rc<RefCell<Layout>>;
+
+fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
     while let Some(row) = rows.first_child() {
         rows.remove(&row);
     }
-    let layout = draft.borrow();
-    for (index, key) in layout.order.iter().cloned().enumerate() {
-        let title = if key == SHORTCUTS {
-            "快捷入口"
-        } else {
-            "最近阅读"
-        };
+    let layout = draft.borrow().clone();
+    for (index, key) in layout.order.iter().enumerate() {
+        let title = modules::title(key);
         let row = adw::SwitchRow::builder()
-            .title(title)
-            .active(!layout.hidden.contains(&key))
+            .title(&title)
+            .active(!layout.hidden.contains(key))
             .build();
+        let id = key.clone();
         row.connect_active_notify(glib::clone!(
             #[strong]
             draft,
             move |toggle| {
                 if toggle.is_active() {
-                    draft.borrow_mut().hidden.remove(&key);
+                    draft.borrow_mut().hidden.remove(&id);
                 } else {
-                    draft.borrow_mut().hidden.insert(key.clone());
+                    draft.borrow_mut().hidden.insert(id.clone());
                 }
             }
         ));
-        let (icon, action) = if index == 0 {
-            ("go-down-symbolic", "下移")
-        } else {
-            ("go-up-symbolic", "上移")
-        };
-        let movement = icon_button(icon, &format!("{action}{title}"));
-        movement.add_css_class("flat");
-        movement.set_valign(gtk::Align::Center);
-        movement.connect_clicked(glib::clone!(
+        let moves = gtk::Box::new(Horizontal, 0);
+        for (target, icon, action) in [
+            (index.checked_sub(1), "go-up-symbolic", "上移"),
+            (
+                (index + 1 < layout.order.len()).then_some(index + 1),
+                "go-down-symbolic",
+                "下移",
+            ),
+        ] {
+            let Some(target) = target else { continue };
+            let movement = icon_button(icon, &format!("{action}{title}"));
+            movement.add_css_class("flat");
+            movement.set_valign(gtk::Align::Center);
+            movement.connect_clicked(glib::clone!(
+                #[weak]
+                rows,
+                #[strong]
+                draft,
+                move |_| {
+                    draft.borrow_mut().order.swap(index, target);
+                    edit_rows(&rows, &draft, Some(target));
+                }
+            ));
+            moves.append(&movement);
+        }
+        row.add_prefix(&moves);
+        rows.append(&row);
+        if focus == Some(index) {
+            row.grab_focus();
+        }
+        if let Some(config) = layout.modules.get(key) {
+            let editor = module_editor(draft, key, config);
+            let remove = icon_button("user-trash-symbolic", &format!("移除{title}"));
+            remove.add_css_class("flat");
+            remove.set_valign(gtk::Align::Center);
+            let id = key.clone();
+            remove.connect_clicked(glib::clone!(
+                #[weak]
+                rows,
+                #[strong]
+                draft,
+                move |_| {
+                    draft.borrow_mut().remove(&id);
+                    edit_rows(&rows, &draft, Some(index - 1));
+                }
+            ));
+            editor.add_suffix(&remove);
+            editor.set_expanded(focus == Some(index));
+            rows.append(&editor);
+        }
+    }
+
+    if layout.order.len() >= modules::MAX_INSTANCES {
+        rows.append(
+            &adw::ActionRow::builder()
+                .title("模块数量已达上限")
+                .subtitle("请先移除一个实例，再添加其他模块。")
+                .build(),
+        );
+        return;
+    }
+    for (daily, title) in [(true, "添加每日推荐"), (false, "添加本地阅读榜")] {
+        if daily && layout.modules.contains_key(DAILY) {
+            continue;
+        }
+        let add = gtk::Button::builder()
+            .label(title)
+            .css_classes(["flat"])
+            .build();
+        add.connect_clicked(glib::clone!(
             #[weak]
             rows,
             #[strong]
             draft,
             move |_| {
-                draft.borrow_mut().order.reverse();
-                edit_rows(&rows, &draft);
-                if let Some(row) = rows.row_at_index(1 - index as i32) {
-                    row.grab_focus();
-                }
+                draft.borrow_mut().add(daily);
+                let last = draft.borrow().order.len() - 1;
+                edit_rows(&rows, &draft, Some(last));
             }
         ));
-        row.add_prefix(&movement);
-        rows.append(&row);
+        rows.append(&add);
     }
+}
+
+fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::ExpanderRow {
+    let title = modules::title(key);
+    let editor = adw::ExpanderRow::builder()
+        .title(format!("配置{title}"))
+        .build();
+    let source = adw::ComboRow::builder()
+        .title("来源")
+        .model(&gtk::StringList::new(&Source::ALL.map(Source::title)))
+        .selected(config.source as u32)
+        .build();
+    let view = adw::ComboRow::builder()
+        .title("视图")
+        .model(&gtk::StringList::new(&["列表", "网格", "轮播"]))
+        .selected(config.view as u32)
+        .build();
+    let grant = adw::SwitchRow::builder()
+        .title(format!("授权{title}"))
+        .subtitle("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。")
+        .active(config.authorized)
+        .build();
+    editor.add_row(&source);
+    editor.add_row(&view);
+    editor.add_row(&grant);
+    let id = key.to_owned();
+    source.connect_selected_notify(glib::clone!(
+        #[strong]
+        draft,
+        #[strong]
+        id,
+        #[weak]
+        grant,
+        move |row| {
+            if let Some(&source) = Source::ALL.get(row.selected() as usize) {
+                draft
+                    .borrow_mut()
+                    .modules
+                    .get_mut(&id)
+                    .unwrap()
+                    .select(source);
+                grant.set_active(false);
+            }
+        }
+    ));
+    view.connect_selected_notify(glib::clone!(
+        #[strong]
+        draft,
+        #[strong]
+        id,
+        move |row| {
+            if let Some(&view) =
+                [View::List, View::Grid, View::Carousel].get(row.selected() as usize)
+            {
+                draft.borrow_mut().modules.get_mut(&id).unwrap().view = view;
+            }
+        }
+    ));
+    grant.connect_active_notify(glib::clone!(
+        #[strong]
+        draft,
+        #[strong]
+        id,
+        move |toggle| {
+            draft.borrow_mut().modules.get_mut(&id).unwrap().authorized = toggle.is_active();
+        }
+    ));
+    if key == DAILY {
+        let unread = adw::SwitchRow::builder()
+            .title("只推荐未读漫画")
+            .active(config.unread_only)
+            .build();
+        unread.connect_active_notify(glib::clone!(
+            #[strong]
+            draft,
+            move |toggle| {
+                draft.borrow_mut().modules.get_mut(&id).unwrap().unread_only = toggle.is_active();
+            }
+        ));
+        editor.add_row(&unread);
+    }
+    editor
 }

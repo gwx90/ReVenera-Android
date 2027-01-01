@@ -1,5 +1,7 @@
 mod books;
 mod cover;
+mod management;
+mod pages;
 mod reader;
 mod settings;
 
@@ -36,8 +38,10 @@ pub struct Ui {
     scroll: RefCell<Option<gtk::Adjustment>>,
     menu: glib::WeakRef<gtk::PopoverMenu>,
     generation: Cell<u64>,
+    recommendation_offset: Cell<usize>,
     editing_search: Cell<bool>,
     importing: Cell<bool>,
+    folder_picker: Cell<bool>,
     closed: Cell<bool>,
 }
 
@@ -153,7 +157,10 @@ impl Ui {
         open.set_action_name(Some("win.open"));
         let find = icon_button("system-search-symbolic", "搜索");
         find.set_action_name(Some("win.find"));
+        let folder = icon_button("folder-new-symbolic", "导入图片文件夹");
+        folder.set_action_name(Some("win.open-folder"));
         bar.pack_end(&open);
+        bar.pack_end(&folder);
         bar.pack_end(&find);
         content.add_top_bar(&bar);
         let search = gtk::SearchEntry::builder()
@@ -199,8 +206,10 @@ impl Ui {
             scroll: RefCell::default(),
             menu: glib::WeakRef::new(),
             generation: Cell::new(0),
+            recommendation_offset: Cell::default(),
             editing_search: Cell::new(false),
             importing: Cell::new(false),
+            folder_picker: Cell::new(false),
             closed: Cell::new(false),
         });
         ui.connect(app);
@@ -248,6 +257,7 @@ impl Ui {
             app.set_accels_for_action(&format!("win.{id}"), keys);
         };
         bind("open", &["<Control>o"], Self::pick);
+        bind("open-folder", &["<Control><Shift>o"], Self::pick_folder);
         bind("find", &["<Control>f"], Self::find);
         bind("back", &["<Alt>Left"], Self::back);
         bind("sidebar", &["F9"], |ui| {
@@ -324,7 +334,7 @@ impl Ui {
         self.notice.connect_button_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.pick()
+            move |_| ui.retry_pick()
         ));
         self.search.connect_changed(glib::clone!(
             #[weak(rename_to=ui)]
@@ -373,6 +383,10 @@ impl Ui {
 
     fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> bool {
         use gdk::Key;
+        if self.window.visible_dialog().is_some() {
+            // Modal controls own Escape, arrows and Enter.
+            return false;
+        }
         if let Some(menu) = self.menu.upgrade() {
             if key == Key::Escape {
                 menu.popdown();
@@ -525,11 +539,13 @@ impl Ui {
             }
         }
         self.editing_search.set(false);
+        let lib = self.library.borrow();
         self.title.set_title(match &nav.page {
             Page::List(section) => section.item().1,
             Page::Search(_) => "搜索",
-            Page::Details(book) | Page::Reading(book, _) => library::title(book),
+            Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
+        drop(lib);
         if let Page::Reading(book, page) = &nav.page {
             let reader = reader::Reader::new(self, book);
             self.stage.add_child(&reader.toolbar);
@@ -584,6 +600,9 @@ impl Ui {
                 false,
             ),
             Section::History => {
+                if !lib.state.pages.is_empty() {
+                    self.history_button(body);
+                }
                 self.books(body, lib.history(), "开始阅读后会在这里留下记录。", false)
             }
             Section::Explore | Section::Local => {
@@ -597,13 +616,17 @@ impl Ui {
                 self.empty(
                     body,
                     section,
-                    "本地 PDF 没有连载更新。接入网络漫画源后可在这里查看。",
+                    "本地漫画没有连载更新。接入网络漫画源后可在这里查看。",
                 );
                 self.link(body, Section::Sources);
             }
             Section::Pictures => self.empty(body, section, "暂未支持从阅读器收藏单页。"),
             Section::Sources => {
-                self.empty(body, section, "当前支持本地 PDF，网络漫画源尚未接入。");
+                self.empty(
+                    body,
+                    section,
+                    "当前支持本地 PDF 和漫画压缩包，网络漫画源尚未接入。",
+                );
                 self.link(body, Section::Local);
             }
             Section::Settings => unreachable!("preferences own their scroll view"),
