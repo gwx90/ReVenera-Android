@@ -13,9 +13,10 @@ import com.github.gwx90.revenera.feature.favorites.ui.FolderEditorMode
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -50,9 +51,15 @@ class FavoritesViewModelTest {
 
     @After
     fun tearDown() {
-        viewModel.viewModelScope.cancel()
-        environment.close()
-        Dispatchers.resetMain()
+        try {
+            // Room can still be dispatching a result to Main when the assertion finishes.
+            if (::viewModel.isInitialized) runBlocking {
+                viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+            }
+            if (::environment.isInitialized) environment.close()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     private fun comic(id: String, title: String = "comic-$id") = Comic(
@@ -222,7 +229,7 @@ class FavoritesViewModelTest {
         val record = viewModel.resolveResume(favorite("a"))
         assertEquals(5, record!!.ep)
         assertEquals(3, record.page)
-        job.cancel()
+        job.cancelAndJoin()
     }
 
     @Test

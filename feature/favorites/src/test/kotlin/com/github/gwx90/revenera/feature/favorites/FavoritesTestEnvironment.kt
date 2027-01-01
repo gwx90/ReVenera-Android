@@ -15,7 +15,9 @@ import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
 
 /** In-memory Room + real settings store so the ViewModel sees production wiring. */
 class FavoritesTestEnvironment(context: Context) : AutoCloseable {
@@ -41,7 +43,7 @@ class FavoritesTestEnvironment(context: Context) : AutoCloseable {
     val history = HistoryRepository(database.historyDao())
 
     override fun close() {
-        scope.cancel()
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         database.close()
         directory.deleteRecursively()
     }
