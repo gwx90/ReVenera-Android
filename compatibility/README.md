@@ -25,6 +25,8 @@ python3 -B -m unittest discover -s compatibility -v
 
 Android 脚本需要 Bash、完整 Git 历史和[安卓构建环境](../README.md#从源码构建)。CI 检出设置 `fetch-depth: 0`。缺少历史基线时脚本会报错退出。Gradle 依赖已缓存时可追加 `--offline`。
 
+[持续集成](../.github/workflows/shared-core.yml)按 Gradle 版本目录缓存 Robolectric 运行时和依赖，减少重复下载。遇到 Maven Central 限流、临时网关错误或 Robolectric 运行时下载中断时，[测试命令](./gradle_ci.py)等待 60 秒后重试一次。报告中同时出现其他断言失败时直接报错。
+
 ```sh
 compatibility/android.sh --max-workers=2
 ```
@@ -49,7 +51,7 @@ compatibility/android.sh --max-workers=2
 - 兼容矩阵检查构建版本、协议声明、签名样例和离线结果。
 - Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。
 - macOS 在 Swift 消费端重放相同的漫画源请求，再构建并链接 iOS 设备和模拟器的框架。三个架构的链接检查不覆盖设备运行。
-- Android 先复查 A3 数据，再跑默认 Kotlin、QuickJS JNI、搜索、排行、详情、首页和阅读器用例。最后开启 `-PreveneraRustRules=true`，编译两种 ABI 并在 JVM 直接比较 Kotlin 与原生 Rust 返回值。
+- Android 先复查 A3 数据，再跑默认 Kotlin、QuickJS JNI、搜索、排行、详情、首页、收藏、追更、下载和阅读器用例。最后开启 `-PreveneraRustRules=true`，编译两种 ABI 并在 JVM 直接比较 Kotlin 与原生 Rust 返回值。
 
 ## Android 模拟器切换测试
 
