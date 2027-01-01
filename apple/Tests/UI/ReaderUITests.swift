@@ -305,6 +305,23 @@ final class ReaderUITests: XCTestCase {
         capture(app, "OnlineReopened")
     }
 
+    private func addToDefaultFolder(_ app: XCUIApplication) {
+        let favorite = app.buttons["saved.favorite"].firstMatch
+        XCTAssertTrue(favorite.waitForExistence(timeout: 10), app.debugDescription)
+        if !favorite.isHittable { app.swipeUp() }
+        XCTAssertTrue(favorite.isHittable)
+        XCTAssertGreaterThanOrEqual(favorite.frame.height, 44)
+        favorite.tap()
+        // A confirmation dialog can expose just its action labels.
+        let folder = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "saved.add.默认收藏", "加入默认收藏")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 10), app.debugDescription)
+        folder.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "默认收藏"),
+                                               object: favorite)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 12), .completed, app.debugDescription)
+    }
+
     func testOfflineDownloadsAndPictureAfterRestart() {
         let app = launch(["-browseReview"], isolated: true)
         func element(_ id: String) -> XCUIElement {
@@ -326,6 +343,7 @@ final class ReaderUITests: XCTestCase {
 
         tab(app, "explore", "发现")
         tap("browse.book.f5_a.007")
+        addToDefaultFolder(app)
         tap("saved.download")
         tap("download.all")
         tap("download.confirm")
@@ -433,13 +451,7 @@ final class ReaderUITests: XCTestCase {
         tap("browse.book.xkcd.614", online: true)
         tap("browse.read", online: true)
         page("PublicOnline", online: true)
-        tap("saved.favorite")
-        // UIKit can present SwiftUI Menu actions as menu items without the
-        // Button identifier. Select the actual default folder in either tree.
-        let folder = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "saved.add.默认收藏", "加入默认收藏")).firstMatch
-        XCTAssertTrue(folder.waitForExistence(timeout: 10), app.debugDescription)
-        folder.tap()
+        addToDefaultFolder(app)
         tap("saved.download")
         // This issue has only one chapter. DownloadSelection checks it on
         // appearance, so tapping Select All would deselect it.

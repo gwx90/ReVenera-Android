@@ -480,3 +480,6 @@
 "默认倒序显示章节" = "Reverse chapter order by default";
 "默认搜索语言" = "Default search language";
 "默认收藏夹" = "Default favorites folder";
+"加入%@" = "Add to %@";
+"移出%@" = "Remove from %@";
+"已收藏 · %@" = "Saved in %@";

@@ -35,28 +35,25 @@ struct FavoriteMenu: View {
     @State private var creating = false
     @State private var folder = ""
 
+    @State private var choosing = false
+
     var body: some View {
         if let library = store.value {
             let folders = library.containing(book)
-            Menu {
-                let preferred = store.defaultFolder
-                ForEach([preferred] + library.folders.filter { $0 != preferred }, id: \.self) { name in
-                    if folders.contains(name) {
-                        Button(role: .destructive) {
-                            store.send(SourceRequest(op: "unfavorite", key: book.key, id: book.id, folder: name))
-                        } label: { Label("移出" + name, systemImage: "star.slash") }
-                    } else {
-                        Button { add(name) } label: {
-                            Label("加入" + name, systemImage: "folder")
-                        }.accessibilityIdentifier("saved.add." + name)
-                    }
+            Group {
+                #if os(iOS)
+                Button { choosing = true } label: {
+                    title(folders)
+                        .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                Button { folder = ""; creating = true } label: {
-                    Label("新建文件夹并收藏", systemImage: "folder.badge.plus")
+                .confirmationDialog("收藏到文件夹", isPresented: $choosing, titleVisibility: .visible) {
+                    actions(library, folders)
+                    Button("取消", role: .cancel) {}
                 }
-            } label: {
-                Label(folders.isEmpty ? "收藏到文件夹" : "已收藏 · " + folders.joined(separator: "、"),
-                      systemImage: folders.isEmpty ? "star" : "star.fill")
+                #else
+                Menu { actions(library, folders) } label: { title(folders) }
+                #endif
             }
             .accessibilityIdentifier("saved.favorite")
             .alert("新建文件夹并收藏", isPresented: $creating) {
@@ -69,6 +66,43 @@ struct FavoriteMenu: View {
             }
         }
         SavedStatus()
+    }
+
+    @ViewBuilder private func title(_ folders: [String]) -> some View {
+        if folders.isEmpty { Label("收藏到文件夹", systemImage: "star") }
+        else { Label("已收藏 · \(folders.joined(separator: "、"))", systemImage: "star.fill") }
+    }
+
+    @ViewBuilder private func actions(_ library: SavedLibrary, _ folders: [String]) -> some View {
+        let preferred = store.defaultFolder
+        ForEach([preferred] + library.folders.filter { $0 != preferred }, id: \.self) { name in
+            if folders.contains(name) {
+                Button(role: .destructive) {
+                    store.send(SourceRequest(op: "unfavorite", key: book.key, id: book.id, folder: name))
+                } label: {
+                    #if os(iOS)
+                    Text("移出\(name)")
+                    #else
+                    Label("移出\(name)", systemImage: "star.slash")
+                    #endif
+                }
+            } else {
+                Button { add(name) } label: {
+                    #if os(iOS)
+                    Text("加入\(name)")
+                    #else
+                    Label("加入\(name)", systemImage: "folder")
+                    #endif
+                }.accessibilityIdentifier("saved.add." + name)
+            }
+        }
+        Button { folder = ""; creating = true } label: {
+            #if os(iOS)
+            Text("新建文件夹并收藏")
+            #else
+            Label("新建文件夹并收藏", systemImage: "folder.badge.plus")
+            #endif
+        }
     }
 
     private func add(_ folder: String) {
