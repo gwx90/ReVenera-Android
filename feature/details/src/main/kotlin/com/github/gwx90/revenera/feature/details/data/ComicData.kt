@@ -7,6 +7,7 @@ import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LanguageFilter
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.repeatedChapterIds
+import com.github.gwx90.revenera.core.model.withContentRules
 
 /** Explore page shape declared by a source script. */
 enum class ExploreKind {
@@ -336,12 +337,8 @@ private fun Any?.texts(): List<String> = asList().orEmpty().mapNotNull { it.text
 private fun Any?.number(): Int? = (this as? Number)?.toInt()
 
 /** Positional merge of incoming jump options with the declared defaults. */
-fun mergeSelection(defaults: List<String>, initial: List<String>): List<String> {
-    if (defaults.isEmpty()) return initial
-    return defaults.mapIndexed { index, value ->
-        initial.getOrNull(index)?.takeIf { it.isNotBlank() } ?: value
-    }
-}
+fun mergeSelection(defaults: List<String>, initial: List<String>): List<String> =
+    withContentRules { searchSelection(defaults, initial) }
 
 /**
  * v1 appends the language filter to the search keyword for the two English-native
@@ -351,11 +348,4 @@ fun applyLanguageFilterKeyword(
     sourceKey: String,
     keyword: String,
     filter: LanguageFilter,
-): String {
-    if (filter == LanguageFilter.NONE || sourceKey !in LANGUAGE_FILTER_SOURCES) return keyword
-    val trimmed = keyword.trim()
-    if (trimmed.isEmpty() || trimmed.contains("language:")) return trimmed
-    return trimmed + " language:" + filter.key
-}
-
-private val LANGUAGE_FILTER_SOURCES = setOf("nhentai", "ehentai")
+): String = withContentRules { searchKeyword(sourceKey, keyword, filter) }

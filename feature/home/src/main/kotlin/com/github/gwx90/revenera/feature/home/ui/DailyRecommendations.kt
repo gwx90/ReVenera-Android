@@ -7,11 +7,17 @@ import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.datastore.AppSettings
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.ContentRules.Companion.CANDIDATE_LIMIT
+import com.github.gwx90.revenera.core.model.ContentRules.Companion.DISPLAY_COUNT
+import com.github.gwx90.revenera.core.model.RuleBookKey
+import com.github.gwx90.revenera.core.model.ruleKey
+import com.github.gwx90.revenera.core.model.withContentRules
 import com.github.gwx90.revenera.feature.details.data.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.random.Random
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,8 +25,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val CACHE_LIMIT = 1024 * 1024
-private const val DISPLAY_COUNT = 10
-private const val CANDIDATE_LIMIT = 24
 
 // Resolve login and source versions once, before deciding whether to touch the cache.
 internal data class DailyFeed(val sources: List<ComicSource>, val prefs: AppSettings, val cacheKey: String)
@@ -70,9 +74,9 @@ class DailyRecommendations @Inject constructor(
             val (sources, prefs, key) = feed
             val selection = prefs.dailyRecommendations
             if (!selection.enabled || sources.isEmpty()) return@withLock emptyList()
-            val allowed = sources.mapTo(mutableSetOf()) { it.key }
+            val allowed = sources.map { it.key }
             if (previous.isEmpty()) {
-                val hits = read(key).filter { it.sourceKey in allowed && eligible(it, prefs.blockedWords) }
+                val hits = picks(read(key), allowed, prefs.blockedWords)
                 if (hits.isNotEmpty()) return@withLock hits
                 // Let the dashboard use local history before the first network request.
                 onCacheMiss()
@@ -103,7 +107,7 @@ class DailyRecommendations @Inject constructor(
                 searches.mapNotNull { it.firstOrNull() } + searches.flatMap { it.drop(1) }
             }
             // A second wave is useful only when the first did not fill the candidate pool.
-            val candidates = linkedMapOf<Pair<String, String>, Comic>()
+            val candidates = mutableListOf<Comic>()
             for (batch in jobs.take(6).chunked(3)) {
                 val pages = batch.map { action ->
                     async {
@@ -117,28 +121,37 @@ class DailyRecommendations @Inject constructor(
                         }
                     }
                 }.awaitAll()
-                for (item in pages.flatten().shuffled()) {
-                    if (item.sourceKey !in allowed) continue
-                    candidates.putIfAbsent(item.sourceKey to item.id, item)
-                    if (candidates.size == CANDIDATE_LIMIT) break
+                val wave = pages.flatten()
+                val seed = Random.nextInt()
+                val additions = withContentRules {
+                    dailyCandidates(wave.map { it.ruleKey }, candidates.map { it.ruleKey }, allowed, seed)
                 }
+                additions.mapTo(candidates) { wave[it] }
                 if (candidates.size == CANDIDATE_LIMIT) break
             }
-            val seen = previous.map { it.sourceKey to it.id }.toSet()
-            val chosen = candidates.values.sortedBy { (it.sourceKey to it.id) in seen }
-                .filter { eligible(it, prefs.blockedWords) }.take(DISPLAY_COUNT)
-                .ifEmpty { previous.filter { it.sourceKey in allowed && eligible(it, prefs.blockedWords) } }
+            val chosen = picks(candidates, allowed, prefs.blockedWords, previous.map { it.ruleKey })
+                .ifEmpty { picks(previous, allowed, prefs.blockedWords) }
             ensureActive()
             if (chosen.isNotEmpty()) write(key, chosen) { ensureActive() }
             chosen
         }
     }
 
-    private suspend fun eligible(comic: Comic, blocked: List<String>): Boolean {
-        val values = listOf(comic.title, comic.subtitle.orEmpty(), comic.description) + comic.tags
-        return comic.id.isNotBlank() && comic.title.isNotBlank() && !comic.isLocal &&
-            blocked.none { word -> word.isNotBlank() && values.any { it.contains(word, ignoreCase = true) } } &&
-            history.find(comic.id, comic.sourceKey) == null && local.find(comic.id, comic.sourceKey) == null
+    private suspend fun picks(
+        comics: List<Comic>, allowed: List<String>, blocked: List<String>,
+        previous: List<RuleBookKey> = emptyList(),
+    ): List<Comic> {
+        if (comics.isEmpty()) return emptyList()
+        val order = withContentRules { dailyEligible(comics, allowed, blocked, previous) }
+        val keys = order.map { comics[it].ruleKey }
+        // Ask Room only about allowed, unblocked titles. No storage crosses the native boundary.
+        val read = mutableListOf<RuleBookKey>()
+        val downloaded = mutableListOf<RuleBookKey>()
+        for (key in keys) {
+            if (history.find(key.id, key.sourceKey) != null) read += key
+            else if (local.find(key.id, key.sourceKey) != null) downloaded += key
+        }
+        return withContentRules { dailyPicks(keys, read, downloaded) }.map { comics[order[it]] }
     }
 
     private fun read(key: String): List<Comic> = runCatching {

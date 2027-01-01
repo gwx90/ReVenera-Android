@@ -22,6 +22,7 @@ import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.LanguageFilter
+import com.github.gwx90.revenera.core.model.withContentRules
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
 import com.github.gwx90.revenera.feature.details.data.OptionGroup
 import com.github.gwx90.revenera.feature.details.data.mergeSelection
@@ -165,8 +166,9 @@ class SearchViewModel @Inject constructor(
             languageFilter = preferences.autoAddLanguageFilter
             ensureActive()
             variant = tagVariantFor(preferences.language)
-            aggregateSources = preferences.searchSources?.distinct()?.mapNotNull { key ->
-                sources.find { it.key == key }
+            aggregateSources = preferences.searchSources?.let { selected ->
+                val keys = withContentRules { searchSources(sources.map { it.key }, selected) }
+                keys.mapNotNull { key -> sources.find { it.key == key } }
             } ?: sources
             fun available(key: String) = key == AGGREGATED || sources.any { it.key == key }
             val preferred = initialSourceKey?.takeIf(::available)
@@ -403,7 +405,9 @@ class SearchViewModel @Inject constructor(
                         page = page,
                         next = next,
                         maxPage = maxPage,
-                        hasMore = if (cursorPaged) next != null else morePages(page, maxPage, result.comics),
+                        hasMore = withContentRules {
+                            searchHasMore(cursorPaged, next, page, maxPage, result.comics.isNotEmpty())
+                        },
                     )
                 }
             } catch (error: CancellationException) {
@@ -431,7 +435,3 @@ class SearchViewModel @Inject constructor(
 
     fun dismissError() = _state.update { it.copy(error = null) }
 }
-
-/** A page list continues while a known max page allows it, or while pages stay non-empty. */
-private fun morePages(page: Int, maxPage: Int?, comics: List<Comic>): Boolean =
-    if (maxPage != null) page < maxPage else comics.isNotEmpty()

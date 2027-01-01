@@ -5,7 +5,9 @@ import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LocalComic
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.ReaderMode
+import com.github.gwx90.revenera.core.model.RuleChapter
 import com.github.gwx90.revenera.core.model.repeatedChapterIds
+import com.github.gwx90.revenera.core.model.withContentRules
 
 internal val ReaderMode.vertical: Boolean
     get() = this == ReaderMode.GALLERY_TOP_TO_BOTTOM || this == ReaderMode.CONTINUOUS_TOP_TO_BOTTOM
@@ -67,16 +69,14 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
         if (isEmpty()) add(Chapter(null, "全一话", 1))
     }
 
+    private val directory = this.chapters.map { RuleChapter(it.id, it.ep, it.group) }
+
     fun byId(id: String, group: Int?): Chapter? =
-        chapters.firstOrNull { it.id.orEmpty() == id && (!it.repeated || it.group == group) }
+        withContentRules { locateChapter(directory, id, 1, group) }?.let(chapters::get)
 
     fun resolve(ep: Int, group: Int?): Chapter {
-        val index = ep.coerceAtLeast(1) - 1
-        if (group == null) return chapters[index.coerceAtMost(chapters.lastIndex)]
-        // Prefer group-local numbering. Older history can contain a flat position.
-        return chapters.firstOrNull { it.group == group && it.ep == index + 1 }
-            ?: chapters.getOrNull(index)?.takeIf { it.group == group }
-            ?: chapters.lastOrNull { it.group == group } ?: chapters.first()
+        val index = withContentRules { locateChapter(directory, null, ep, group) }
+        return chapters[checkNotNull(index)]
     }
 
     /** A missing shelf chapter must not donate its page number to a different download. */
