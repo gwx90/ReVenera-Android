@@ -83,6 +83,9 @@
                 ? source.account.loginWithWebview.url : "",
             register: source.account?.registerWebsite ?? "",
             capabilities: {
+                remote: (typeof source.favorites?.loadComics === "function" ||
+                         typeof source.favorites?.loadNext === "function") &&
+                         (!source.favorites.multiFolder || typeof source.favorites.loadFolders === "function"),
                 search: typeof source.search?.load === "function",
                 searchNext: typeof source.search?.loadNext === "function",
                 ranking: typeof ranking?.load === "function",
@@ -94,6 +97,50 @@
                 login: typeof source.account?.login === "function",
             }
         };
+    }
+
+    // Use the same callbacks and argument order as Android RemoteFavorites.
+    // An unsupported folder operation never falls back to local data.
+    async function remote(operation, id, folder, enabled, page, cursor, favoriteId, name) {
+        const f = source.favorites;
+        if (!f) throw denied;
+        const multi = f.multiFolder === true;
+        const all = typeof f.allFavoritesId === 'string' ? f.allFavoritesId : null;
+        const writable = typeof f.addOrDelFavorite === 'function';
+        const call = (method, ...params) => invoke("favorites." + method, params);
+        if (operation === "remoteFolders") {
+            const folders = [];
+            if (multi) {
+                const raw = await call("loadFolders", id || null);
+                const ids = raw.favorited ?? raw.favoritedFolders ?? raw.favoriteFolders ?? [];
+                const members = new Set(Array.isArray(ids) ? ids.map(String) : []);
+                const titles = new Map(all === null ? [] : [[all, '全部']]);
+                for (const [key, value] of raw.folders instanceof Map ? raw.folders : Object.entries(raw.folders))
+                    titles.set(String(key), String(value));
+                for (const [key, title] of titles) folders.push({id:key, title, selected:members.has(key)});
+            } else {
+                const selected = id && typeof source.comic?.loadInfo === 'function'
+                    ? (await invoke('comic.loadInfo', [id])).isFavorite === true : false;
+                folders.push({id:'', title:'网络收藏', selected});
+            }
+            return {folders, multiple:multi, canModify:writable, allId:all,
+                canCreate:multi && typeof f.addFolder === 'function',
+                canDelete:multi && typeof f.deleteFolder === 'function'};
+        }
+        if (operation === "remoteList") {
+            const numeric = typeof f.loadComics === 'function';
+            const data = await call(numeric ? "loadComics" : "loadNext",
+                numeric ? page : (cursor || null), multi ? folder : null);
+            return {comics:data.comics, maxPage:data.maxPage, next:data.next, cursorPaged:!numeric};
+        }
+        let result;
+        if (operation === "remoteCreate" && multi && name) result = await call("addFolder", name);
+        else if (operation === "remoteDelete" && multi && folder !== all) result = await call("deleteFolder", folder);
+        else if (operation === "remoteFavorite" && writable && id && typeof enabled === 'boolean')
+            result = await call("addOrDelFavorite", id, multi ? folder : '', enabled, favoriteId || null);
+        else throw denied;
+        if (result === false) throw new Error();
+        return {saved:enabled ?? true};
     }
 
     // Mirror SourceSettingSpecs. Only scalar values and option labels cross
@@ -146,6 +193,7 @@
     // dispatch. Never hand the client raw VM handles or arbitrary callbacks.
     async function invoke(operation, args) {
         if (["#menu", "#feed", "#detail", "#media"].includes(operation)) return browse(operation, args);
+        if (operation === "#remote") return remote(...args);
         if (operation === "#settings") return preferences();
         if (operation === "#setting") return changePreference(...args);
         if (operation === "#snapshot") return Object.fromEntries(data);

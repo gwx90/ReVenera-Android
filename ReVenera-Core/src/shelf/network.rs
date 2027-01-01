@@ -308,7 +308,22 @@ impl Transport {
         if image {
             request.extensions_mut().insert(ImageRequest);
         }
-        let reply = self.backend.send(request, cancel)?;
+        // Only retry idempotent reads, never a remote favorite or login POST.
+        let retry =
+            (request.method() == "GET" && request.body().is_empty()).then(|| request.clone());
+        let first = self.backend.send(request, cancel);
+        let transient = matches!(first, Err("timeout" | "offline"))
+            || matches!(&first, Ok(r) if matches!(r.status().as_u16(),502..=504));
+        let reply = match retry {
+            Some(again) if transient && !cancel.is_cancelled() => {
+                std::thread::sleep(Duration::from_millis(150));
+                if cancel.is_cancelled() {
+                    return Err("cancelled");
+                }
+                self.backend.send(again, cancel)?
+            }
+            _ => first?,
+        };
         let status = reply.status().as_u16();
         if status == 401 {
             return Err("login_required");

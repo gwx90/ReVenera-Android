@@ -14,8 +14,8 @@ pub(super) const MAX_IMAGE: usize = 16 << 20;
 pub(super) struct Media {
     key: String,
     pub url: String,
-    id: String,
-    chapter: Option<String>,
+    pub id: String,
+    pub chapter: Option<String>,
 }
 
 impl Media {
@@ -36,6 +36,8 @@ pub(super) struct References {
     fifo: VecDeque<String>,
     items: HashMap<String, Media>,
     bytes: usize,
+    cached: VecDeque<(String, Value)>,
+    pub cache_bytes: usize,
 }
 
 impl References {
@@ -47,7 +49,36 @@ impl References {
             .ok_or("stale")
     }
 
+    pub fn cached(&self, ticket: &str) -> Option<Value> {
+        self.cached
+            .iter()
+            .find(|(id, _)| id == ticket)
+            .map(|(_, v)| v.clone())
+    }
+
+    pub fn cache(&mut self, ticket: &str, data: &Value) {
+        let Some(bytes) = data["bytes"].as_str() else {
+            return;
+        };
+        if !self.items.contains_key(ticket) || self.cached.iter().any(|(id, _)| id == ticket) {
+            return;
+        }
+        self.cache_bytes += bytes.len();
+        self.cached.push_back((ticket.into(), data.clone()));
+        while self.cache_bytes > 32 << 20 || self.cached.len() > 128 {
+            if let Some((_, v)) = self.cached.pop_front() {
+                self.cache_bytes -= v["bytes"].as_str().unwrap_or_default().len();
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.cached.clear();
+        self.cache_bytes = 0;
+    }
+
     pub fn revoke(&mut self, key: &str) {
+        self.clear();
         self.items.retain(|_, m| m.key != key);
         self.fifo.retain(|ticket| self.items.contains_key(ticket));
         self.bytes = self.items.values().map(Media::size).sum();

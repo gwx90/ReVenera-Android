@@ -47,6 +47,41 @@ class BrowseShelf extends ComicSource {
         },
         ranking: { options: ['day-日榜'], load: (period, page) => this.list('', [], page) }
     }
+    // No account or network. Re-mounting restores the same folder state.
+    shelf = () => this.loadData("shelf") ?? {
+        folders: {main: "书架", later: "稍后读"}, members: {main: [], later: []}, next: 0
+    }
+    favorites = {
+        multiFolder: true,
+        loadFolders: id => {
+            const {folders, members} = this.shelf()
+            return {folders: Object.fromEntries(["main", "later", ...Object.keys(folders)].filter(k => k in folders).map(k => [k, folders[k]])), favorited: Object.keys(folders).filter(key => members[key].includes(id))}
+        },
+        addFolder: name => {
+            const shelf = this.shelf(), key = 'custom-' + ++shelf.next
+            shelf.folders[key] = name
+            shelf.members[key] = []
+            this.saveData('shelf', shelf)
+        },
+        deleteFolder: key => {
+            const shelf = this.shelf()
+            delete shelf.folders[key]
+            delete shelf.members[key]
+            this.saveData('shelf', shelf)
+        },
+        loadComics: (page, key) => {
+            const ids = this.shelf().members[key]
+            const comics = ids.slice(page - 1, page).map(id => this.books.find(book => book.id === id))
+            return {comics, maxPage: ids.length}
+        },
+        addOrDelFavorite: (id, key, enabled) => {
+            const shelf = this.shelf()
+            if (!this.books.some(book => book.id === id)) throw new Error()
+            shelf.members[key] = shelf.members[key].filter(value => value !== id)
+            if (enabled) shelf.members[key].unshift(id)
+            this.saveData('shelf', shelf)
+        }
+    }
     comic = {
         loadInfo: id => {
             const book = this.books.find(b => b.id === id)

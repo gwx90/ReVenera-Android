@@ -4,6 +4,7 @@ mod browse;
 mod catalog;
 mod media;
 mod network;
+mod personal;
 mod storage;
 
 use crate::{SourceCancellation, SourceError, SourceSession};
@@ -135,7 +136,11 @@ impl Inner {
     fn cancel(&mut self, key: &str) {
         let prefix = format!("@read:{key}:");
         self.active.retain(|k, token| {
-            if key.is_empty() || k == key || k.starts_with(&prefix) {
+            if (key.is_empty() && !k.starts_with("@work:"))
+                || k == key
+                || k.starts_with(&prefix)
+                || k.starts_with(&format!("@work:{key}:"))
+            {
                 token.cancel();
                 return false;
             }
@@ -147,6 +152,7 @@ impl Inner {
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct SourceShelf {
     vault: Vault,
+    personal: personal::Store,
     external: bool,
     inner: Mutex<Inner>,
     backend: Arc<dyn Backend>,
@@ -165,6 +171,7 @@ impl SourceShelf {
         registry.select_available(external);
         Ok(Arc::new(Self {
             external,
+            personal: personal::Store::new(vault.path.with_file_name("personal")),
             vault,
             backend: Arc::new(Http::new()),
             inner: Mutex::new(Inner {
@@ -220,6 +227,9 @@ impl SourceShelf {
     fn execute(&self, req: &Value) -> Result<Value> {
         let op = text(req, "op");
         let key = text(req, "key");
+        if personal::handles(op) || (op == "image" && text(req, "url").starts_with("offline:")) {
+            return self.personal_request(req);
+        }
         let mut inner = self.inner.lock().map_err(|_| "storage")?;
         match op {
             "state" => return Ok(self.summary(&inner.registry)),
@@ -276,12 +286,22 @@ impl SourceShelf {
         }
         if matches!(
             op,
-            "browseInfo" | "suggest" | "feed" | "detail" | "pages" | "image"
+            "browseInfo"
+                | "suggest"
+                | "feed"
+                | "detail"
+                | "pages"
+                | "image"
+                | "remoteFolders"
+                | "remoteFavorite"
+                | "remoteList"
+                | "remoteCreate"
+                | "remoteDelete"
         ) {
             if !inner.registry.items[index].enabled {
                 return Err("disabled");
             }
-            return self.browse(inner, index, req);
+            return self.browse(inner, index, req, false);
         }
         let mut registry = inner.registry.clone();
         let item = &mut registry.items[index];

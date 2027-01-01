@@ -41,7 +41,7 @@ fn context(item: &Item) -> Aad<Vec<u8>> {
 }
 
 pub(super) struct Vault {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     key: Option<LessSafeKey>,
 }
 impl Vault {
@@ -130,21 +130,25 @@ impl Vault {
         if bytes.len() > LIMIT {
             return Err("limit");
         }
-        let tmp = self.path.with_extension(ticket()?);
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&tmp).map_err(|_| "storage")?;
-        let result = file.write_all(&bytes).and_then(|_| file.sync_all());
-        drop(file);
-        if result.and_then(|_| fs::rename(&tmp, &self.path)).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err("storage");
-        }
-        Ok(())
+        atomic(&self.path, &bytes)
     }
+}
+
+pub(super) fn atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension(ticket()?);
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&tmp).map_err(|_| "storage")?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if result.and_then(|_| fs::rename(&tmp, path)).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("storage");
+    }
+    Ok(())
 }

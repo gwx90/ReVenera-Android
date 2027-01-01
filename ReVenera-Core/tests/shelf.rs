@@ -459,3 +459,165 @@ fn browse_opens_original_pages_by_chapter_and_rejects_cross_source_assets() {
         "no_source"
     );
 }
+
+#[test]
+fn favorite_order_folders_and_updated_chapters_keep_book_and_source_identity() {
+    let (dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    ok(&s, json!({"op":"folder","folder":"追更"}));
+    for (key, id) in [("@local", "007"), ("f5_a", "007"), ("f5_a", "卷/二")] {
+        ok(
+            &s,
+            json!({"op":"favorite","folder":"追更",
+            "book":{"key":key,"id":id,"title":"同名"},"chapters":[detail["chapters"][0]]}),
+        );
+    }
+    let added = ok(
+        &s,
+        json!({"op":"favorite","book":detail["book"],"folder":"默认收藏","copy":true}),
+    );
+    assert_eq!(added["favorites"].as_array().unwrap().len(), 4);
+    for (order, index) in [("first", 0), ("last", 2), ("keep", 2)] {
+        ok(&s, json!({"op":"order","order":order}));
+        let state = ok(&s, json!({"op":"read","key":"f5_a","id":"007"}));
+        let f = state["favorites"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["folder"] == "追更")
+            .collect::<Vec<_>>();
+        assert_eq!(f[index]["book"]["key"], "f5_a");
+        assert_eq!(f[index]["book"]["id"], "007");
+    }
+    let checked = ok(&s, json!({"op":"checkUpdates"}));
+    assert_eq!(checked["failures"], 0);
+    let row = checked["favorites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["book"]["key"] == "f5_a" && v["book"]["id"] == "007" && v["folder"] == "追更")
+        .unwrap();
+    assert_eq!(row["updated"], true);
+    let fresh = open(&dir, true, vec![7; 32]);
+    let state = ok(&fresh, json!({"op":"read","key":"f5_a","id":"007"}));
+    assert!(state["favorites"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["updated"] == (v["book"]["id"] == "卷/二")));
+    let moved = ok(
+        &fresh,
+        json!({"op":"favorite","book":detail["book"],"folder":"默认收藏","from":"追更"}),
+    );
+    assert_eq!(moved["favorites"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        call(&fresh, json!({"op":"folder","folder":"  "}))["ok"],
+        false
+    );
+    ok(&fresh, json!({"op":"removeFolder","folder":"追更"}));
+    assert_eq!(
+        ok(&fresh, json!({"op":"library"}))["favorites"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn download_checkpoints_offline_reopen_and_saved_page_survive_cache_eviction() {
+    let (dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    let chapter = &detail["chapters"][1];
+    let enqueue = json!({"op":"enqueue","book":detail["book"],"chapters":[chapter,chapter]});
+    let state = ok(&s, enqueue.clone());
+    let job = &state["downloads"][0]["job"];
+    let step = json!({"op":"step","job":job});
+    let pages = json!({"op":"offlinePages","key":"f5_a","id":"007","chapter":"e/2","group":"下卷"});
+    assert_eq!(ok(&s, enqueue)["downloads"].as_array().unwrap().len(), 1);
+    let half = ok(&s, step.clone());
+    assert_eq!(half["downloads"][0]["done"], 1);
+    assert_eq!(half["downloads"][0]["total"], 2);
+    assert_eq!(call(&s, pages.clone())["ok"], false);
+    ok(&s, json!({"op":"pause","job":job}));
+    drop(s);
+    let s = open(&dir, true, vec![7; 32]);
+    assert_eq!(
+        ok(&s, json!({"op":"library"}))["downloads"][0]["status"],
+        "paused"
+    );
+    ok(&s, json!({"op":"resume","job":job}));
+    let complete = ok(&s, step);
+    assert_eq!(complete["downloads"][0]["status"], "complete");
+    assert!(complete["cacheBytes"].as_u64().unwrap() > 0);
+    let original = ok(
+        &s,
+        json!({"op":"pages","key":"f5_a","id":"007","chapter":"e/2"}),
+    );
+    let image = ok(
+        &s,
+        json!({"op":"image","key":"f5_a","url":original["images"][1]}),
+    );
+    let state = ok(
+        &s,
+        json!({"op":"picture","book":detail["book"],"chapter":chapter,"page":1,"url":original["images"][1]}),
+    );
+    let cover = &state["pictures"][0]["cover"];
+    ok(&s, json!({"op":"remove","key":"f5_a"}));
+    assert_eq!(ok(&s, json!({"op":"clearCache"}))["cacheBytes"], 0);
+    drop(s);
+    let s = open(&dir, false, vec![]);
+    let offline = ok(&s, json!({"op":"offlineDetail","key":"f5_a","id":"007"}));
+    assert_eq!(offline["chapters"], json!([chapter]));
+    let saved = ok(&s, pages);
+    let read = json!({"op":"image","key":"f5_a","url":saved["images"][1]});
+    assert_eq!(ok(&s, read.clone()), image);
+    assert_eq!(
+        call(&s, json!({"op":"image","key":"other","url":cover}))["ok"],
+        false
+    );
+    ok(&s, json!({"op":"cancelDownload","job":job}));
+    assert_eq!(call(&s, read)["ok"], false);
+    assert_eq!(
+        ok(&s, json!({"op":"image","key":"f5_a","url":cover})),
+        image
+    );
+    ok(
+        &s,
+        json!({"op":"removePicture","key":"f5_a","id":"007","chapter":chapter,"page":1}),
+    );
+    assert_eq!(
+        call(&s, json!({"op":"image","key":"f5_a","url":cover}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn remote_favorites_use_android_folder_and_page_callbacks() {
+    let (dir, s) = browse_fixture();
+    assert_eq!(
+        ok(&s, json!({"op":"browseInfo","key":"f5_a"}))["remote"],
+        true
+    );
+    let folders = json!({"op":"remoteFolders","key":"f5_a","id":"007"});
+    let page = json!({"op":"remoteList","key":"f5_a","folder":"later","page":1});
+    assert_eq!(ok(&s, folders.clone())["folders"][1]["selected"], false);
+    let change =
+        json!({"op":"remoteFavorite","key":"f5_a","folder":"later","id":"007","enabled":true});
+    ok(&s, change.clone());
+    drop(s);
+    let s = open(&dir, true, vec![7; 32]);
+    assert_eq!(ok(&s, folders.clone())["folders"][1]["selected"], true);
+    assert_eq!(ok(&s, page.clone())["comics"][0]["id"], "007");
+    let mut remove = change;
+    remove["enabled"] = json!(false);
+    ok(&s, remove);
+    assert_eq!(ok(&s, page)["comics"], json!([]));
+    ok(&s, json!({"op":"remoteCreate","key":"f5_a","name":"旅行"}));
+    let extra = ok(&s, folders);
+    assert_eq!(extra["folders"][2]["title"], "旅行");
+    ok(
+        &s,
+        json!({"op":"remoteDelete","key":"f5_a","folder":extra["folders"][2]["id"]}),
+    );
+}

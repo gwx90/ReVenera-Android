@@ -89,10 +89,12 @@ impl Browser<'_> {
             scalar(&row["subtitle"])
         };
         let cover = self.media.add(self.key, id, None, text(row, "cover"))?;
-        Ok(
-            json!({"key":self.key,"id":id,"title":if title.is_empty(){id}else{&title},
-            "subtitle":subtitle,"tags":tags(&row["tags"]),"cover":cover,"details":self.capabilities["info"]==true}),
-        )
+        let mut book = json!({"key":self.key,"id":id,"title":if title.is_empty(){id}else{&title},
+            "subtitle":subtitle,"tags":tags(&row["tags"]),"cover":cover,"details":self.capabilities["info"]==true});
+        if !row["favoriteId"].is_null() {
+            book["favoriteId"] = json!(scalar(&row["favoriteId"]));
+        }
+        Ok(book)
     }
 
     fn books(&mut self, rows: &Value) -> Result<Vec<Value>> {
@@ -175,10 +177,71 @@ impl Browser<'_> {
         Ok(json!({"comics":comics,"more":more,"cursor":next.unwrap_or_default()}))
     }
 
+    fn remote(&mut self, req: &Value) -> Result<Value> {
+        let op = text(req, "op");
+        if self.capabilities["remote"] != true {
+            return Err("unsupported");
+        }
+        if op == "remoteFavorite" {
+            field(req, "id")?;
+        }
+        if op == "remoteCreate" {
+            field(req, "name")?;
+        }
+        let page = req
+            .get("page")
+            .map_or(Some(1), Value::as_i64)
+            .filter(|v| (1..=i32::MAX as i64).contains(v))
+            .ok_or("invalid_arguments")?;
+        let cursor = text(req, "cursor");
+        if cursor.len() > 16384 || (page == 1 && !cursor.is_empty()) {
+            return Err("invalid_arguments");
+        }
+        let result = (self.invoke)(
+            "#remote",
+            json!([
+                op,
+                text(req, "id"),
+                text(req, "folder"),
+                req["enabled"],
+                page,
+                cursor,
+                text(req, "favoriteId"),
+                text(req, "name").trim()
+            ]),
+        )?;
+        if op != "remoteList" {
+            return Ok(result);
+        }
+        if !result["comics"].is_array() {
+            return Err("source_error");
+        }
+        let comics = self.books(&result["comics"])?;
+        let by_cursor = result["cursorPaged"] == true;
+        let next = scalar(&result["next"]);
+        let next = if by_cursor && next != cursor && next.len() <= 16384 {
+            next
+        } else {
+            String::new()
+        };
+        let more = !comics.is_empty()
+            && if by_cursor {
+                !next.trim().is_empty()
+            } else {
+                page < scalar(&result["maxPage"]).parse().unwrap_or(1)
+            };
+        Ok(json!({"comics":comics,"more":more,"cursor":next}))
+    }
+
     fn detail(&mut self, req: &Value) -> Result<Value> {
         let id = field(req, "id")?;
         let info = (self.invoke)("#detail", json!([id]))?;
         let book = self.book(&info, id)?;
+        if req["checkOnly"] == true {
+            return Ok(
+                json!({"chapters":info["chapters"],"updateTime":scalar(&info["updateTime"])}),
+            );
+        }
         let author = ["author", "authors", "uploader"]
             .iter()
             .map(|name| &info[name])
@@ -249,7 +312,7 @@ impl Browser<'_> {
         }
         Ok(
             json!({"book":book,"author":author,"description":text(&info,"description"),"rating":rating,
-            "chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
+            "remote":self.capabilities["remote"],"updateTime":scalar(&info["updateTime"]),"chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
         )
     }
 
@@ -285,6 +348,7 @@ impl SourceShelf {
         mut inner: MutexGuard<'_, Inner>,
         index: usize,
         req: &Value,
+        background: bool,
     ) -> Result<Value> {
         let item = &inner.registry.items[index];
         let op = text(req, "op");
@@ -301,7 +365,12 @@ impl SourceShelf {
             }
         }
         let asset = if op == "image" {
-            Some(inner.media.get(&item.key, field(req, "url")?)?)
+            let ticket = field(req, "url")?;
+            let asset = inner.media.get(&item.key, ticket)?;
+            if let Some(value) = inner.media.cached(ticket) {
+                return Ok(value);
+            }
+            Some(asset)
         } else {
             None
         };
@@ -314,7 +383,8 @@ impl SourceShelf {
         } else {
             lane.to_owned()
         };
-        let job = format!("@read:{}:{}", item.key, lane);
+        let scope = if background { "work" } else { "read" };
+        let job = format!("@{scope}:{}:{}", item.key, lane);
         let item = item.clone();
         let token = inner.begin(&job);
         drop(inner);
@@ -348,6 +418,9 @@ impl SourceShelf {
             }
         }
         inner.media.publish(batch);
+        if op == "image" {
+            inner.media.cache(text(req, "url"), &data);
+        }
         Ok(data)
     }
 
@@ -396,7 +469,12 @@ impl SourceShelf {
                     _ if !channel.is_empty() => "category",
                     _ => "menu",
                 };
-                invoke("#menu", json!([scope, channel]))?
+                let mut menu = invoke("#menu", json!([scope, channel]))?;
+                menu["remote"] = browser.capabilities["remote"].clone();
+                menu
+            }
+            "remoteList" | "remoteFolders" | "remoteCreate" | "remoteDelete" | "remoteFavorite" => {
+                browser.remote(req)?
             }
             "suggest" => {
                 let result = invoke("search.suggest", json!([text(req, "keyword")]))?;
