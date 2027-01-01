@@ -102,7 +102,7 @@ jobs:
             :feature:search:testDebugUnitTest \
             :core:database:testDebugUnitTest --tests '*Favorite*' --tests '*DownloadTask*' \
             :feature:favorites:testDebugUnitTest \
-            :feature:follow:testDebugUnitTest --tests '*FollowUpdatesTest*' \
+            :feature:follow:testDebugUnitTest --tests '*FollowUpdatesTest*' --tests '*FollowChecksTest*' \
             :feature:library:testDebugUnitTest --tests '*Download*' \
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
             --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
