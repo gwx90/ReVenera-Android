@@ -204,3 +204,38 @@ fn converts_other_supported_formats_for_native_decoders() {
         assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 144);
     }
 }
+
+#[test]
+fn folder_import_copies_only_book_members_without_overwriting_or_leaving_partial_copies() {
+    use revenera_core::comic_from_folder;
+    use std::fs;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("图书");
+    let source = root.join(KEY);
+    let out = temp.path().join("book.cbz");
+    let import = || comic_from_folder(root.to_string_lossy().into(), out.to_string_lossy().into());
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, b"broken").unwrap();
+    assert_eq!(import(), Err(ComicError::InvalidImage));
+    assert!(!out.exists());
+    fs::write(&source, picture()).unwrap();
+    fs::write(root.join("personal.txt"), b"unrelated").unwrap();
+    fs::write(root.join(".hidden.png"), b"not a page").unwrap();
+    fs::write(root.join("metadata.json"), br#"{"title":"Test"}"#).unwrap();
+    #[cfg(unix)]
+    {
+        let link = root.join("outside");
+        std::os::unix::fs::symlink(temp.path(), &link).unwrap();
+        assert_eq!(import(), Err(ComicError::InvalidArchive));
+        assert!(!out.exists());
+        fs::remove_file(link).unwrap();
+    }
+    import().unwrap();
+    let book = index(out.to_str().unwrap(), KEY, 1);
+    assert_eq!(book["title"], "Test");
+    assert_eq!(book["pages"][0]["key"], KEY);
+    assert_eq!(import(), Err(ComicError::Unavailable));
+    let zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+    assert_eq!(zip.len(), 2);
+    assert_eq!(fs::read(source).unwrap(), picture());
+}

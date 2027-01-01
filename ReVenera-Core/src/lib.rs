@@ -2,7 +2,7 @@
 #[cfg(feature = "comics")]
 mod comics;
 #[cfg(feature = "comics")]
-pub use comics::{comic_index, comic_page, ComicError};
+pub use comics::{comic_from_folder, comic_index, comic_page, ComicError};
 use std::collections::HashSet;
 
 #[cfg(feature = "ffi")]

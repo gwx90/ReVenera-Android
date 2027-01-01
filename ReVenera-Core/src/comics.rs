@@ -1,4 +1,7 @@
 //! Read members in place. Neither the archive nor a saved position supplies a filesystem path.
+mod folder;
+pub use folder::comic_from_folder;
+
 use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use sevenz_rust2::{Archive, BlockDecoder, Password};
