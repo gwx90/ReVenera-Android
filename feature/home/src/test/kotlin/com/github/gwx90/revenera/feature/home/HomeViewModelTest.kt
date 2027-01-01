@@ -1997,7 +1997,12 @@ class HomeViewModelTest {
             }
             records.forEachIndexed { index, record ->
                 runBlocking { environment.history.recordVisit(record) }
-                awaitUntil { root.frame(); viewModel.state.value.historyCount == index + 1 }
+                // Count and visible covers come from independent Room collectors.
+                awaitUntil {
+                    root.frame()
+                    val state = viewModel.state.value
+                    state.historyCount == index + 1 && state.recent.firstOrNull() == record
+                }
                 root.frame(80)
                 root.scrollToModule(2)
                 awaitUntil { root.frame(); root.shows(record.title) }

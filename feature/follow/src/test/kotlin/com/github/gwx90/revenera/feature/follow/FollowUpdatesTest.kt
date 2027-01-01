@@ -824,9 +824,11 @@ class FollowUpdatesTest {
     private fun button(text: String) = checkNotNull(label(text)) { text }
 
     private fun awaitUi(ready: () -> Boolean) {
-        repeat(40) {
+        // Advancing the test clock alone can starve real DataStore and source IO.
+        repeat(200) {
             frames()
             if (ready()) return
+            Thread.sleep(10)
         }
         error("Follow options did not settle")
     }
