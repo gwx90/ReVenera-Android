@@ -97,7 +97,8 @@ internal sealed partial class ReaderWindow
                     "正在加载 " + item.Name));
                 try
                 {
-                    feed.Info ??= await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key }, request);
+                    var kind = category ? "category" : search ? "search" : "discover";
+                    feed.Info ??= await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key, kind }, request);
                     request.ThrowIfCancellationRequested();
                     var info = feed.Info;
                     Channel[] channels = search ? [] : category

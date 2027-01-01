@@ -30,7 +30,7 @@ python3 -B ReVenera-Core/build_swift.py --sources
 | `select`、`enable`、`remove`、`grant` | 设置当前来源、启停、移除、授予或撤销该源的排行权限 |
 | `login`、`cookies`、`web`、`logout` | 执行源声明的账号流程。本地退出先清理账号与 Cookie，保留用户设置 |
 | `probe`、`rank` | 主动测试连接返回一部作品，排行按已授权的源和指定周期返回首屏标题与 ID |
-| `browseInfo`、`suggest` | 读取来源提供的栏目、分类、排序和建议。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
+| `browseInfo`、`suggest` | 用 `kind` 标明搜索、发现、详情或分类。只在分类入口加载动态分类列表。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
 | `feed` | 按 `kind` 读取 `discover`、`category`、`rank` 或 `search`。排行要求授权。请求含源键、频道或关键词、筛选值和从 1 开始的页码。仅当 `more` 为真时继续，成功后才递增页码并传回原样的 `cursor` |
 | `detail`、`pages`、`image` | 用来源和作品 ID 打开详情。按章节 ID 获取有序图片引用。把引用作为 `url` 交回同一来源，成功时 `bytes` 为 Base64 编码的 PNG 或 JPEG |
 

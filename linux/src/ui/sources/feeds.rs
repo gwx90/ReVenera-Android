@@ -118,8 +118,14 @@ impl Ui {
         let loading = label("正在读取漫画源…", "dim-label");
         slot.append(&loading);
         let source = s.clone();
+        let kind = match self.nav.borrow().page {
+            Page::List(Section::Categories) => "category",
+            Page::List(Section::Explore) => "discover",
+            Page::Online(_) => "detail",
+            _ => "search",
+        };
         self.request(
-            json!({"op":"browseInfo","key":s.key,"channel":channel}),
+            json!({"op":"browseInfo","key":s.key,"channel":channel,"kind":kind}),
             move |ui, result: Result<Info, String>| {
                 slot.remove(&loading);
                 match result {

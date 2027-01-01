@@ -92,7 +92,7 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 | 范围 | 已核对的行为 |
 |---|---|
 | Android | [QuickJS 对照](../feature/details/src/test/kotlin/com/github/gwx90/revenera/feature/details/DetailsContractTest.kt)检查发现游标、分类参数、搜索排序、日榜、详情与上下卷，解码下卷第 1 页并与原 CBZ 字节比对。发现、搜索、详情、阅读器共 249 项在单线程复跑通过 |
-| 共享核心 | [接口](../ReVenera-Core/tests/shelf.rs)和[模拟传输](../ReVenera-Core/src/shelf/tests.rs)验证重复游标、旧版分类链接、选项、同源并发、迟到响应、图片引用跨源与重装失效。34 项离线测试通过，另有 xkcd 联网测试 |
+| 共享核心 | [接口](../ReVenera-Core/tests/shelf.rs)和[模拟传输](../ReVenera-Core/src/shelf/tests.rs)验证重复游标、旧版分类链接、选项、同源并发、迟到响应、图片引用跨源与重装失效。动态分类故障不影响发现和搜索。35 项离线测试通过，另有 xkcd 联网测试 |
 | iPhone、iPad 和 Mac | [Swift 模型](../apple/Tests/Sources/main.swift)与[实际绑定](../apple/Tests/SourceShelf/main.swift)验证筛选、过期响应、分页重试、跨源隔离、选章与四张 PNG |
 | Windows | [C# 与 Rust 互调](../windows/Checks/BrowseChecks.cs)验证两源搜索、筛选、取消、排行、分卷、页图字节、进度重开与清空历史 |
 | Linux | [Wayland 实窗](../linux/tests/wayland.py)通过 20 项 F5 离线检查，覆盖分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点。重启前后下卷第 2 页截图一致。[KWin](../linux/tests/kwin.py) 的 Wayland 和 X11 各通过 7 项 |

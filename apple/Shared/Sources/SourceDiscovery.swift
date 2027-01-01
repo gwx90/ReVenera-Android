@@ -103,7 +103,7 @@ private struct SourceChannels: View {
     @State private var ranking = false
 
     var body: some View {
-        BrowseCapabilities(source: source) { info, revision in
+        BrowseCapabilities(source: source, kind: categories ? .category : .discover) { info, revision in
             if categories {
                 channels(info.categories, revision: revision)
             } else {
@@ -138,7 +138,7 @@ private struct SourceChannels: View {
                 Text(current.title).font(ReadingFont.title)
             }
             if categories {
-                BrowseCapabilities(source: source, channel: current.id) { info, revision in
+                BrowseCapabilities(source: source, kind: .category, channel: current.id) { info, revision in
                     BrowseFeed(source: source, revision: revision, kind: .category,
                                channel: current.id, filters: info.categoryFilters)
                 }.id(current.id)

@@ -3,6 +3,7 @@ import SwiftUI
 /// Metadata and content can fail independently for each source in a search.
 struct BrowseCapabilities<Content: View>: View {
     let source: ManagedSource
+    var kind: BrowseKind = .search
     var channel: String?
     @ViewBuilder let content: (BrowseInfo, Int) -> Content
     @ObservedObject private var store = SourceStore.shared
@@ -14,13 +15,15 @@ struct BrowseCapabilities<Content: View>: View {
 
     private struct Query: Equatable {
         let key: String
+        let kind: BrowseKind
         let channel: String?
         let revision: Int
         let retry: Int
     }
 
     var body: some View {
-        let query = Query(key: source.key, channel: channel, revision: store.revision(source.key), retry: retry)
+        let query = Query(key: source.key, kind: kind, channel: channel,
+                          revision: store.revision(source.key), retry: retry)
         if store.expired.contains(source.key) {
             BrowseProblem(key: source.key, problem: SourceFailure("login_expired")) { retry += 1 }
         } else if completed == query, let info {
@@ -31,7 +34,8 @@ struct BrowseCapabilities<Content: View>: View {
             ProgressView("正在读取" + source.name)
                 .task(id: query) {
                     do {
-                        let request = SourceRequest(op: "browseInfo", key: source.key, channel: channel, lane: lane)
+                        let request = SourceRequest(op: "browseInfo", key: source.key, kind: kind.rawValue,
+                                                    channel: channel, lane: lane)
                         let response: BrowseInfo = try await store.browse(request, revision: query.revision)
                         guard !Task.isCancelled else { return }
                         info = response

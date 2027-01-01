@@ -386,7 +386,18 @@ impl SourceShelf {
             media: batch,
         };
         let response = match op {
-            "browseInfo" => invoke("#menu", json!(["menu", text(req, "channel")]))?,
+            "browseInfo" => {
+                // Some sources load categories over the network. Only the
+                // category picker needs the list. Opening a saved category
+                // needs its filters, even if the listing itself is offline.
+                let channel = text(req, "channel");
+                let scope = match text(req, "kind") {
+                    "search" | "discover" | "detail" => "basic",
+                    _ if !channel.is_empty() => "category",
+                    _ => "menu",
+                };
+                invoke("#menu", json!([scope, channel]))?
+            }
             "suggest" => {
                 let result = invoke("search.suggest", json!([text(req, "keyword")]))?;
                 json!({"tags":tags(&result)})

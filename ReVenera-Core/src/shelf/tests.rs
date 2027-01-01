@@ -369,3 +369,29 @@ fn browsing_applies_language_defaults_and_stops_repeated_cursors() {
         .unwrap();
     assert_eq!(mixed["comics"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn unavailable_dynamic_categories_do_not_block_search_or_discovery() {
+    let (_dir, s) = setup(|_, _| Err("offline"));
+    let script = r#"class Demo extends ComicSource {
+        key="library"; name="Library"; version="1.0.0";
+        search={load:()=>({comics:[],maxPage:1})}
+        explore=[{title:"New",type:"multiPageComicList",load:()=>({comics:[],maxPage:1})}]
+        category={parts:[{type:"dynamic",loader:()=>{ throw new Error("offline") }}]}
+        categoryComics={load:()=>({comics:[],maxPage:1})}
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    for kind in ["search", "discover", "detail"] {
+        let info = s
+            .execute(&json!({"op":"browseInfo","key":"library","kind":kind}))
+            .unwrap();
+        assert_eq!(info["search"], true);
+        assert_eq!(info["discover"][0]["title"], "New");
+    }
+    let grid = json!({"op":"browseInfo","key":"library","kind":"category"});
+    assert_eq!(s.execute(&grid), Err("source_error"));
+    // Reading the filters of an already selected category must not fetch the list again.
+    let mut menu = grid;
+    menu["channel"] = json!(r#"["category","saved",null]"#);
+    assert_eq!(s.execute(&menu).unwrap()["categoryFilters"], json!([]));
+}
