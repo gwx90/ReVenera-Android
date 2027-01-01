@@ -30,8 +30,15 @@ python3 -B ReVenera-Core/build_swift.py --sources
 | `select`、`enable`、`remove`、`grant` | 设置当前来源、启停、移除、授予或撤销该源的排行权限 |
 | `login`、`cookies`、`web`、`logout` | 执行源声明的账号流程。本地退出先清理账号与 Cookie，保留用户设置 |
 | `probe`、`rank` | 主动测试连接返回一部作品，排行按已授权的源和指定周期返回首屏标题与 ID |
+| `browseInfo`、`suggest` | 读取来源提供的栏目、分类、排序和建议。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
+| `feed` | 按 `kind` 读取 `discover`、`category`、`rank` 或 `search`。排行要求授权。请求含源键、频道或关键词、筛选值和从 1 开始的页码。仅当 `more` 为真时继续，成功后才递增页码并传回原样的 `cursor` |
+| `detail`、`pages`、`image` | 用来源和作品 ID 打开详情。按章节 ID 获取有序图片引用。把引用作为 `url` 交回同一来源，成功时 `bytes` 为 Base64 编码的 PNG 或 JPEG |
 
-[传输](./src/shelf/network.rs)按来源和 HTTPS 源站隔离 Cookie，不自动跳转，网络超时 10 秒，响应上限 4 MiB。Linux 优先使用系统 PEM 根证书，其余使用 WebPKI 根证书。[存储](./src/shelf/storage.rs)使用 ring 的 AES-256-GCM 和系统随机数，凭据和用户设置以密文保存，脚本、来源信息和授权状态保存在应用私有目录。版本未知或文件损坏时拒绝覆盖。详细输入输出可核对[管理器测试](./tests/shelf.rs)、[传输用例](./src/shelf/tests.rs)和 [Swift 调用](../apple/Tests/SourceShelf/main.swift)。
+[浏览请求](./src/shelf/browse.rs)的可选 `lane` 在同一漫画源内标识一次可被替换的操作。重新使用同一值会取消前一个请求。不同窗口、查询和图片要使用不同值或省略它。界面更新前仍需核对本地请求版本。按来源、作品、分组、章节和页码恢复阅读，重开时重新获取目录和图片引用。
+
+[图片引用](./src/shelf/media.rs)只在内存中有效，退出、禁用或替换来源后失效。最多保留 16,384 项或 16 MiB，先淘汰最早的引用。网络取图限获准的 HTTPS 站点，单张图片上限 16 MiB。脚本的 GET 地址和请求头在宿主内处理。详见 [F5 验证步骤](../docs/browse.md#离线复查)。
+
+[传输](./src/shelf/network.rs)按来源和 HTTPS 源站隔离 Cookie，不自动跳转，网络超时 10 秒，普通请求响应上限 4 MiB。Linux 优先使用系统 PEM 根证书，其余使用 WebPKI 根证书。[存储](./src/shelf/storage.rs)使用 ring 的 AES-256-GCM 和系统随机数，凭据和用户设置以密文保存，脚本、来源信息和授权状态保存在应用私有目录。版本未知或文件损坏时拒绝覆盖。详细输入输出可核对[管理器测试](./tests/shelf.rs)、[传输用例](./src/shelf/tests.rs)和 [Swift 调用](../apple/Tests/SourceShelf/main.swift)。
 
 ## 本地漫画
 

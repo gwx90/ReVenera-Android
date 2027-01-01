@@ -7,14 +7,14 @@
 | 客户端 | 管理入口 | 查看榜单 |
 |---|---|---|
 | [Android](../feature/sources/) | 首页的漫画源菜单或设置 | 首页已授权的排行模块。遇到登录提示点「去登录」，返回后重试原周期 |
-| [iPhone、iPad](../apple/README.md#f4-漫画源与账号) | 设置，或 iPad 侧栏的「管理漫画源」 | 从「发现」打开漫画源排行榜 |
+| [iPhone、iPad](../apple/README.md#f4-漫画源与账号) | 设置，或 iPad 侧栏的「管理漫画源」 | 从「发现」打开在线发现与排行 |
 | [Mac](../apple/macOS/README.md#f4-漫画源与账号) | 侧栏的「管理漫画源」 | 从「发现」打开排行榜。各窗口可以使用不同周期 |
 | [Windows](../windows/README.md#漫画源与账号) | 导航窗格或设置中的「漫画源与账号」 | 「发现」里的漫画源排行 |
 | [Linux](../linux/README.md#漫画源与账号) | 侧栏的「管理漫画源」，或在「发现」中打开管理页 | 按 Ctrl+3 打开「发现」，选择漫画源和榜单 |
 
 Apple、Windows、Linux 提供两个随包源。打开「管理漫画源」后添加，核对站点并确认。
 
-- **xkcd** 通过[公开接口](https://xkcd.com/json.html)读取最新一期的标题和原始编号。添加后在详情中测试连接。此源无需登录，也没有排行榜。
+- **xkcd** 通过[公开接口](https://xkcd.com/json.html)读取最新一期和指定期号。按[试读步骤](./browse.md#试读一部漫画)查找第 614 期。旧版用户需要重新添加，才能授权图片站点。此源无需登录，也没有排行榜。
 - **Komga** 使用自己的 HTTPS 服务器地址，可以包含端口和部署子路径。不要在地址中填写用户名、密码或令牌。账号密码用于[核对当前用户](https://komga.org/docs/openapi/get-current-user/)。测试连接用[系列列表](https://komga.org/docs/openapi/get-series/)，授权排行后可以选[最近入库](https://komga.org/docs/openapi/get-series-new/)或[最近更新](https://komga.org/docs/openapi/get-series-updated/)。当前可配置一台服务器，替换时需要重新登录、重新授权。
 
 在[允许外部脚本的渠道](./distribution.md)，还可以打开随包的原版、社区目录，输入自定义 HTTPS 目录或脚本地址，或选择本机 UTF-8 JS 文件。两个随包目录是 Android 的离线快照。选择条目时才会下载脚本。安装前查看标识、版本和允许访问的站点。**只给信任的脚本提供账号和 Cookie。** 网站列表是从脚本文本中提取的建议，按实际需要核对。脚本可以接触交给它的登录信息，并向获准站点发出请求。
@@ -47,7 +47,7 @@ Apple 钥匙串、Windows 用户级数据保护和 Linux Secret Service 保护�
 - [Android 首页回归](../feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomePackageRuntimeTest.kt)核对登录提示、重试、翻页、同一包的多份实例与切源。Android 使用原有宿主和模块权限。其余平台当前对内置的「发现」排行逐源授权，本地首页推荐和阅读榜继续使用个人书库。
 - [共享核心](../ReVenera-Core/tests/shelf.rs)验证凭据隔离、重启、错误密钥、更新、撤权、站点限制和受限渠道。[网络测试](../ReVenera-Core/src/shelf/tests.rs)模拟 Komga、目录、离线和延迟响应。公开 xkcd 另有自愿联网测试。没有使用私人账号。
 - [Swift](../apple/Tests/SourceShelf/main.swift)、[Windows](../windows/Checks/SourceChecks.cs) 与 [Linux](../linux/tests/wayland.py) 使用[同一离线源](../protocol/source/v1/source.js)。授权后用测试账号 `fixture` 和密码 `accept` 登录，日榜首项应为「风向」。切到[另一个源](../protocol/source/v1/second.js)，同为 `007` 的作品应显示「另一部」。测试数据仅用于离线脚本。
-- 脚本须提供可在执行前读取的名称、标识与版本。当前适配 [B2 接口](../protocol/source/v1/README.md)，不支持依赖完整 Android 宿主、任意原生回调、HTTP 明文或自动重定向的脚本。目录可浏览不代表其中每个站点均已验证。联网找书、分页、详情与选章在 F5，下载及离线阅读在 F7，安装包和实际服务验收见 [C6](../TODO.md#客户端功能与验收)。
+- 脚本须提供可在执行前读取的名称、标识与版本。当前适配 [B2 接口](../protocol/source/v1/README.md)，不支持依赖完整 Android 宿主、任意原生回调、HTTP 明文或自动重定向的脚本。目录可浏览不代表其中每个站点均已验证。[在线找书、分页、详情与选章](./browse.md)已接入 F5，下载及离线阅读在 F7，安装包和实际服务验收见 [C6](../TODO.md#客户端功能与验收)。
 
 ## 复查命令
 

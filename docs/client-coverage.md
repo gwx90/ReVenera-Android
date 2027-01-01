@@ -62,7 +62,7 @@
 
 ### 从样例过渡到真实页面
 
-[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。Apple、Windows 和 Linux 通过共享核心管理漫画源，Android 继续使用 Kotlin 宿主。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
+[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。Apple、Windows 和 Linux 通过共享核心管理漫画源，Android 继续使用 Kotlin 宿主。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
 
 ### F4 验证记录
 
@@ -84,6 +84,21 @@ iPad 的[首次运行](https://github.com/gwx90/ReVenera-Android/actions/runs/53
 iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/actions/runs/53139417499/job/164553534936)中，旧样例的后台状态检查失败。录屏显示已回到系统主屏幕。保留原断言，在同一提交上单独复跑通过。未确定首次失败的原因。
 
 共享核心已联网读取 xkcd，Komga 按公开接口用受控响应验证。目录内各第三方站点的兼容性、真实私人账号、完整联网阅读和离线重开由 C6 分别记录。
+
+### F5 验证记录
+
+先按[离线步骤](./browse.md#离线复查)复查同一批作品，核对作品归属与正文图片。联网验证另列。
+
+| 范围 | 已核对的行为 |
+|---|---|
+| Android | [QuickJS 对照](../feature/details/src/test/kotlin/com/github/gwx90/revenera/feature/details/DetailsContractTest.kt)检查发现游标、分类参数、搜索排序、日榜、详情与上下卷，解码下卷第 1 页并与原 CBZ 字节比对。发现、搜索、详情、阅读器共 249 项在单线程复跑通过 |
+| 共享核心 | [接口](../ReVenera-Core/tests/shelf.rs)和[模拟传输](../ReVenera-Core/src/shelf/tests.rs)验证重复游标、旧版分类链接、选项、同源并发、迟到响应、图片引用跨源与重装失效。34 项离线测试通过，另有 xkcd 联网测试 |
+| iPhone、iPad 和 Mac | [Swift 模型](../apple/Tests/Sources/main.swift)与[实际绑定](../apple/Tests/SourceShelf/main.swift)验证筛选、过期响应、分页重试、跨源隔离、选章与四张 PNG |
+| Windows | [C# 与 Rust 互调](../windows/Checks/BrowseChecks.cs)验证两源搜索、筛选、取消、排行、分卷、页图字节、进度重开与清空历史 |
+| Linux | [Wayland 实窗](../linux/tests/wayland.py)用宽窄窗口检查分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点 |
+
+公开联网检查在共享核心中从 xkcd 读取第 614 期、详情和 PNG。Komga 使用受控响应核对书库、搜索、分册和图片请求。未连接真实私人服务器。在线收藏、下载和离线重开分别见 F6、F7。实际发行包和各渠道联网能力留在 C6。
+
 
 ### 后续页面检查
 

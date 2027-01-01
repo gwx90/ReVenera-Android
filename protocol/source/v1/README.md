@@ -32,12 +32,17 @@
 
 这组测试覆盖上表操作。[F4 管理器](../../../docs/sources.md)另行验证真实站点、账号持久化、网页登录回传和安装更新。参见 [D3 分发范围](../../../docs/distribution.md)。脚本接口没有开放文件、剪贴板或系统界面访问。
 
+## F5 找书与阅读样本
+
+[云帆](./browse.js)与[第二个源](./second.js)共享作品 ID `007`。前者提供游标发现、分类、按页搜索、日榜、详情和两个分卷。四张正文取自[测试漫画](../../reading/chapters.cbz)，可逐字节核对下卷的第一张图片。后者只返回搜索标题。具体步骤见[离线复查](../../../docs/browse.md#离线复查)。这组检查独立于 B2 的 38 个用例。
+
 ## 复跑
 
 从仓库根目录分别运行 [Rust 用例](../../../ReVenera-Core/tests/sources.rs)、[Swift 消费测试](../../../ReVenera-Core/tests/sources.swift) 和 Android JNI 测试。运行 Rust 用例需要 C11 编译器，绑定与 Android 工具链见[核心构建说明](../../../ReVenera-Core/README.md#验证)。
 
 ```sh
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,sources --test sources
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf --test shelf
 python3 -B ReVenera-Core/build_swift.py --sources
 ./gradlew :core:jsengine:testDebugUnitTest :feature:details:testDebugUnitTest :feature:search:testDebugUnitTest
 ```

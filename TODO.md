@@ -14,10 +14,10 @@
 | 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
 | 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通。Windows C4、C4.1 自动化验收通过，物理键鼠与双屏复查暂缓。Linux 已完成 C5、C5.1 的 x86_64 Wayland 验证 |
-| 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | F1–F3 已接入本地书库和多章节归档。[B1、B2 和 B5 基础测试](#b--按业务逐步共享)已就绪。[F4](./docs/sources.md) 已接入漫画源与账号，[D3](./docs/distribution.md) 已完成渠道初评。下一步在 F5 接入找书与详情 |
+| 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | F1–F3 已接入本地书库和多章节归档。[B1、B2 和 B5 基础测试](#b--按业务逐步共享)已就绪。[F4](./docs/sources.md) 已接入漫画源与账号，[D3](./docs/distribution.md) 已完成渠道初评。[F5](./docs/browse.md) 已接入在线找书、详情与选章阅读。下一步是 F6 收藏与追更 |
 | 6 | S1–S2，可编程扩展 | 仅在有声明式模块无法满足的用例时启动 |
 
-**目前可以验证什么。** 在 [iPhone、iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 上用自己的书库配置首页，导入 PDF 或多章节漫画，读到指定图片后从首页续读。也可添加 xkcd 测试连接，或在支持外部源的构建中用离线样本核对登录与排行。C2 [真机验收](./apple/README.md#设备验收)暂缓。按 Android 逐项核对的入口与限制见[跨端功能对照表](./docs/client-coverage.md)。
+**目前可以验证什么。** 在 [iPhone、iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 上用自己的书库配置首页，导入 PDF 或多章节漫画，读到指定图片后从首页续读。也可添加 xkcd 搜索期号 `614` 并打开正文，或用[离线样本](./docs/browse.md#离线复查)核对同 ID 作品、分页和跨卷续读。C2 [真机验收](./apple/README.md#设备验收)暂缓。按 Android 逐项核对的入口与限制见[跨端功能对照表](./docs/client-coverage.md)。
 
 ## 已有基础
 
@@ -176,6 +176,11 @@ F1–F3 使用本机真实书目，F4–F7 逐步接入在线数据。F8 里的�
   - [x] [离线用例](./ReVenera-Core/tests/shelf.rs)验证账号密码、Cookie、网页回传、会话过期、密钥错误和渠道隔离。[传输测试](./ReVenera-Core/src/shelf/tests.rs)核对 Komga 请求、目录下限、断网与切换时丢弃旧结果。xkcd 已单独联网验证。
   - [ ] **C6 联网复查。** 在拟发布包中使用自有 Komga 服务和受支持的外部源，检查账号恢复、网页验证与长期使用。按渠道分别记录结果，真机暂缓。
 
+- [x] **F5 找书与详情。** [操作与测试步骤](./docs/browse.md)和[分平台记录](./docs/client-coverage.md#f5-验证记录)涵盖发现、分类、排行、单源与多源搜索、标签跳转、筛选、分页、详情、分卷阅读和进度恢复。
+  - [x] Android 和[共享核心](./ReVenera-Core/src/shelf/browse.rs)读取[同一本漫画](./protocol/source/v1/browse.js)。检查两源同 ID、不同排序、页码和游标、分组与图片内容。用延迟响应检查查询被替换和并行请求。
+  - [x] [xkcd](./ReVenera-Core/src/shelf/xkcd.js) 已联网核对期号、详情和正文。[Komga](./ReVenera-Core/src/shelf/komga.js) 用模拟服务核对书库、搜索、系列、选书和受保护的图片。
+  - [ ] **C6 联网复查。** 用拟发行客户端连接实际书库，验证登录过期后返回原处、长章节与慢网重试。另按渠道核对外部源和图像处理兼容性。
+
 [本地读取器](./ReVenera-Core/README.md#本地漫画)支持 ZIP、CBZ、7z 和 CB7，原生客户端按各自平台呈现阅读控件。当前五端支持 JPEG、PNG，GIF、WebP、BMP 按静态图读取。加密包、AVIF、HEIC 和 HEIF 暂不支持。Android 继续用系统图片解码器。存档备份恢复与跨设备同步另按 F8 验收。
 
 **阅读方向。** 向左、向右、向下均可分页或连续滚动。横向分页可开启双页，同一组画面不会跨章节。书库内副本暂时不可读时保留进度，恢复权限后可重试。
@@ -188,11 +193,11 @@ F1–F3 使用本机真实书目，F4–F7 逐步接入在线数据。F8 里的�
 
 | 平台 | 主导航 | 本地导入与重启续读 | 真实源与离线阅读 | 可安装版本验收 |
 |---|---|---|---|---|
-| iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [管理与授权](./apple/README.md#f4-漫画源与账号)，F5–F7 待做 | 真机暂缓 |
-| iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [共享账号与分窗排行](./apple/Shared/Sources/SourceDiscovery.swift)，F5–F7 待做 | 真机暂缓 |
-| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | F4 [管理与排行](./apple/macOS/README.md#f4-漫画源与账号)，F5–F7 待做 | 本机临时签名，未公证 |
-| Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | F4 [登录与授权](./windows/README.md#漫画源与账号)，F5–F7 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
-| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5–F7 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
+| iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [管理与授权](./apple/README.md#f4-漫画源与账号)，F5 [搜索与选章](./apple/README.md#f5-在线找书与阅读)，F6–F7 待做 | 真机暂缓 |
+| iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [共享账号与分窗排行](./apple/Shared/Sources/SourceDiscovery.swift)，F5 [分类与续读](./apple/README.md#f5-在线找书与阅读)，F6–F7 待做 | 真机暂缓 |
+| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | F4 [管理与排行](./apple/macOS/README.md#f4-漫画源与账号)，F5 [分窗浏览与阅读](./apple/macOS/README.md#f5-在线找书与阅读)，F6–F7 待做 | 本机临时签名，未公证 |
+| Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | F4 [登录与授权](./windows/README.md#漫画源与账号)，F5 [在线找书与阅读](./windows/README.md#在线找书与阅读)，F6–F7 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
+| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5 [筛选、选章与续读](./linux/tests/wayland.py)，F6–F7 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
 
 - [ ] **C6 按平台验收可用客户端。** 分别记录 iPhone、iPad、Mac、Windows 和已启动的 Linux 端，保留构建、系统版本、操作记录、已知差异和复测结果。
   - [ ] **本地阅读。** 在无网络、无漫画源、无样例的全新安装中导入一本多章漫画，读到第二章中间一页，结束进程后从首页续读，核对书、分组、章节和画面。
