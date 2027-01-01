@@ -8,7 +8,7 @@ Android 默认使用 [Kotlin 实现](../../feature/home/src/main/kotlin/com/gith
 2. `HomeLayoutResolver.resolve` 和 Rust 的 `resolve_layout` 接收已去重且按默认顺序排列的 ID、各项默认隐藏标记和已保存的配置。计算过程不访问存储、网络或界面。
 3. 比较 `order`、`hidden`、`visibleIds`、`addableIds`、`canSave`。只有 `hidden` 按集合比较。仅出现在隐藏列表里的 ID 按首次出现顺序补入布局。暂时不可用的 ID 保留位置。未来版本仅展示默认布局，禁止覆盖。
 
-[共享样例](../../protocol/home/layout-v1-cases.json)中的 `input` 包含候选模块与配置，`expected` 是手工固定的预期结果。常规 Android 首页测试会用真实注册表核对这些样例，无需 Rust。Rust 测试独立读取同一文件。
+[共享样例](../../protocol/home/layout-v1-cases.json)中的 `input` 包含候选模块与配置，`expected` 是手工固定的预期结果。常规 Android 首页测试会用真实注册表核对这些样例。构建时会编译共享 Rust 核心，只有开启布局对照才会启动独立的命令行工具。Rust 测试独立读取同一文件。
 
 ## 运行
 

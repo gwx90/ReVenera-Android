@@ -1,7 +1,7 @@
 package com.github.gwx90.revenera.core.model
 
 import java.io.File
-import java.util.concurrent.CancellationException
+import java.security.MessageDigest
 import kotlin.random.Random
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -11,11 +11,9 @@ class ContentRulesTest {
     private val fixtures = Json.parseToJsonElement(
         File(checkNotNull(System.getProperty("content.rules.cases"))).readText()
     ).jsonObject
-    private val rust = System.getProperty("content.rules.rust").toBoolean()
 
     private fun JsonObject.cases(name: String): List<JsonObject> {
         assertEquals(1, getValue("version").jsonPrimitive.int)
-        assertEquals(rust, platformContentRules !== KotlinContentRules)
         return getValue(name).jsonArray.map { it.jsonObject }.also { assertTrue(it.isNotEmpty()) }
     }
 
@@ -29,9 +27,6 @@ class ContentRulesTest {
         RuleBookKey(pair[0].jsonPrimitive.content, pair[1].jsonPrimitive.content)
     }
 
-    // Call the native backend directly. A missing library must fail this test, never silently fall back.
-    private val backends = listOf(KotlinContentRules, platformContentRules).distinct()
-
     @Test fun dailySelection() {
         for (case in fixtures.cases("daily")) with(case) {
             val name = text("name")
@@ -44,36 +39,32 @@ class ContentRulesTest {
                     tags = row["tags"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
                 )
             }
-            for (rules in backends) {
-                val allowed = strings("allowed")
-                val candidates = rules.dailyCandidates(wave.map { it.ruleKey }, keys("selected"), allowed, int("seed"))
-                assertEquals(name, indices("candidates"), candidates)
-                val eligible = rules.dailyEligible(
-                    candidates.map(wave::get), allowed, strings("blocked"), keys("previous")
-                ).map(candidates::get)
-                assertEquals(name, indices("eligible"), eligible)
-                val picked = rules.dailyPicks(
-                    eligible.map { wave[it].ruleKey }, keys("read"), keys("downloaded")
-                ).map(eligible::get)
-                assertEquals(name, indices("picks"), picked)
-            }
+            val allowed = strings("allowed")
+            val candidates = ContentRules.dailyCandidates(wave.map { it.ruleKey }, keys("selected"), allowed, int("seed"))
+            assertEquals(name, indices("candidates"), candidates)
+            val eligible = ContentRules.dailyEligible(
+                candidates.map(wave::get), allowed, strings("blocked"), keys("previous")
+            ).map(candidates::get)
+            assertEquals(name, indices("eligible"), eligible)
+            val picked = ContentRules.dailyPicks(
+                eligible.map { wave[it].ruleKey }, keys("read"), keys("downloaded")
+            ).map(eligible::get)
+            assertEquals(name, indices("picks"), picked)
         }
     }
 
     @Test fun searchFiltersAndPagination() {
         for (case in fixtures.cases("search")) with(case) {
             val name = text("name")
-            for (rules in backends) {
-                val selected = if (getValue("selected") == JsonNull) null else strings("selected")
-                assertEquals(name, strings("sources"), rules.searchSources(strings("available"), selected))
-                val language = LanguageFilter.fromKey(text("language"))
-                assertEquals(name, text("keyword"), rules.searchKeyword(text("source"), text("query"), language))
-                assertEquals(name, strings("selection"), rules.searchSelection(strings("defaults"), strings("initial")))
-                assertEquals(name, bool("more"), rules.searchHasMore(
-                    bool("cursor"), getValue("next").jsonPrimitive.contentOrNull, int("page"),
-                    getValue("maxPage").jsonPrimitive.intOrNull, bool("items"),
-                ))
-            }
+            val selected = if (getValue("selected") == JsonNull) null else strings("selected")
+            assertEquals(name, strings("sources"), ContentRules.searchSources(strings("available"), selected))
+            val language = LanguageFilter.fromKey(text("language"))
+            assertEquals(name, text("keyword"), ContentRules.searchKeyword(text("source"), text("query"), language))
+            assertEquals(name, strings("selection"), ContentRules.searchSelection(strings("defaults"), strings("initial")))
+            assertEquals(name, bool("more"), ContentRules.searchHasMore(
+                bool("cursor"), getValue("next").jsonPrimitive.contentOrNull, int("page"),
+                getValue("maxPage").jsonPrimitive.intOrNull, bool("items"),
+            ))
         }
     }
 
@@ -85,41 +76,31 @@ class ContentRulesTest {
             }
             for (query in getValue("lookups").jsonArray) {
                 val row = query.jsonArray
-                for (rules in backends) {
-                    val found = rules.locateChapter(
-                        chapters, row[0].jsonPrimitive.contentOrNull, row[1].jsonPrimitive.int, row[2].jsonPrimitive.intOrNull,
-                    )
-                    assertEquals("${text("name")} $row", row[3].jsonPrimitive.intOrNull, found)
-                }
+                val found = ContentRules.locateChapter(
+                    chapters, row[0].jsonPrimitive.contentOrNull, row[1].jsonPrimitive.int, row[2].jsonPrimitive.intOrNull,
+                )
+                assertEquals("${text("name")} $row", row[3].jsonPrimitive.intOrNull, found)
             }
         }
     }
 
-    @Test fun cancellationPropagatesAndUnavailableBridgeFallsBackOnlyOnce() {
-        val rollout = ContentRuleRollout(platformContentRules)
-        assertThrows(CancellationException::class.java) {
-            rollout.evaluate<Nothing> { throw CancellationException() }
-        }
-        assertSame(platformContentRules, rollout.evaluate { this })
-        var calls = 0
-        val result = rollout.evaluate {
-            calls++
-            if (this !== KotlinContentRules) throw UnsatisfiedLinkError()
-            searchSelection(listOf("default"), listOf(""))
-        }
-        assertEquals(listOf("default"), result)
-        assertEquals(if (rust) 2 else 1, calls)
-        assertSame(KotlinContentRules, rollout.evaluate { this })
+    @Test fun sourceAndCacheLimitsMatchTheCore() {
+        val keys = List(30) { RuleBookKey("a", it.toString()) }
+        val candidates = ContentRules.dailyCandidates(keys, emptyList(), listOf("a"), 42)
+        val picks = ContentRules.dailyPicks(candidates.map(keys::get), emptyList(), emptyList())
+        assertEquals(ContentRules.CANDIDATE_LIMIT, candidates.size)
+        assertEquals(ContentRules.DISPLAY_COUNT, picks.size)
     }
 
-    @Test fun seededDifferential() {
+    @Test fun seededResultsMatchKotlinBaseline() {
         val random = Random(0x425231)
         val values = listOf("", " ", "　", "a", "B", "i", "İ", "中文", "🔥", "xß", "xss", "Σ", "ς")
         fun text() = values.random(random)
         fun number() = random.nextInt(-1, 6)
         fun group() = if (random.nextBoolean()) null else number()
         fun options() = List(random.nextInt(6)) { text() }
-        repeat(1_000) { iteration ->
+        val digest = MessageDigest.getInstance("SHA-256")
+        repeat(1_000) {
             val allowed = listOf("a", "b", "c")
             val rows = List(random.nextInt(73)) {
                 Comic(
@@ -148,21 +129,27 @@ class ContentRulesTest {
             val ep = number()
             val group = group()
 
-            fun run(rules: ContentRules) = with(rules) {
+            val result = with(ContentRules) {
                 val pool = dailyCandidates(keys, prior, allowed, seed)
                 val eligible = dailyEligible(pool.map(rows::get), allowed, blocked, old).map(pool::get)
                 val picks = dailyPicks(eligible.map(keys::get), read, local).map(eligible::get)
                 assertTrue(pool.size + prior.distinct().size <= 24)
                 assertEquals(pool.size, pool.map(keys::get).distinct().size)
                 assertTrue(picks.size <= 10 && picks.none { keys[it] in read || keys[it] in local })
-                listOf(
-                    pool, eligible, picks, searchSources(defaults, initial),
-                    searchKeyword("ehentai", query, language), searchSelection(defaults, initial),
-                    searchHasMore(cursor, next, page, last, items), locateChapter(chapters, id, ep, group),
-                )
+                buildJsonArray {
+                    add(Json.encodeToJsonElement(pool))
+                    add(Json.encodeToJsonElement(eligible))
+                    add(Json.encodeToJsonElement(picks))
+                    add(Json.encodeToJsonElement(searchSources(defaults, initial)))
+                    add(searchKeyword("ehentai", query, language))
+                    add(Json.encodeToJsonElement(searchSelection(defaults, initial)))
+                    add(searchHasMore(cursor, next, page, last, items))
+                    add(JsonPrimitive(locateChapter(chapters, id, ep, group)))
+                }
             }
-            val expected = run(KotlinContentRules)
-            if (rust) assertEquals("iteration=$iteration seed=$seed", expected, run(platformContentRules))
+            digest.update(result.toString().encodeToByteArray())
         }
+        // Kotlin at 85789e1, SHA-256 over 1,000 consecutive UTF-8 JSON arrays in call order.
+        assertEquals("073e2d651592ceda3161601e4aeba2f7051f34a9f3e6f387d983792071377546", digest.digest().toHexString())
     }
 }

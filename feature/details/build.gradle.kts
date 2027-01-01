@@ -41,7 +41,6 @@ tasks.withType<Test>().configureEach {
     inputs.file(rootProject.file("protocol/reading/chapters.cbz"))
     systemProperty("source.fixture", fixture.absolutePath)
     systemProperty("java.library.path", rootProject.file("core/jsengine/build/host/quickjs").absolutePath)
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {

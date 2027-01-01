@@ -52,7 +52,7 @@ compatibility/android.sh --max-workers=2
 - 兼容矩阵检查构建版本、协议声明、签名样例和离线结果。
 - Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。
 - macOS 在 Swift 消费端重放相同的漫画源请求，再构建并链接 iOS 设备和模拟器的框架。三个架构的链接检查不覆盖设备运行。
-- Android 先复查 A3 数据，再跑默认 Kotlin、QuickJS JNI、搜索、排行、详情、首页、收藏、追更、下载和阅读器用例。最后开启 `-PreveneraRustRules=true`，编译两种 ABI 并在 JVM 直接比较 Kotlin 与原生 Rust 返回值。
+- Android 先复查 A3 数据，再跑共享 Rust 规则、QuickJS JNI、搜索、排行、详情、首页、收藏、追更、下载和阅读器用例。JVM 直接调用原生绑定，对照迁移前的 1,000 轮输出。最后分别编译默认和 Rust 首页布局的 FOSS 调试包，检查两种 ABI 的动态库及绑定类。
 
 ## Android 模拟器切换测试
 
@@ -64,14 +64,18 @@ compatibility/emulator.sh emulator-5554 --max-workers=2
 
 [切换脚本](./emulator.sh)检查模拟器、网络与安装状态。若设备已有 FOSS 调试版或其测试包，脚本在安装前退出。每次安装后核对应用与测试包的 SHA-256。覆盖前再次核对，确保只替换本次安装的包。
 
-1. 同时开启 Rust 布局和规则，在设备运行[八项内容规则](../app/src/androidTest/kotlin/com/github/gwx90/revenera/SharedCoreDeviceTest.kt)。检查实际生效的实现，绑定失败后即使 Kotlin 返回相同结果也会报错。只给第一个模拟源登录，用两个源搜索同为 `007` 的作品，分别核对书名、账号状态、排行和章节图片。
-2. 关闭两个开关，覆盖安装同版本的 Kotlin 构建。冷启动后先从磁盘恢复模拟源和登录状态，重跑规则与源请求，最后退出模拟账号并移除两个测试源。脚本保留调试版应用与测试包，方便排查。
+1. 安装默认 FOSS 调试包。在启动首页前运行[八项 Rust 内容规则](../app/src/androidTest/kotlin/com/github/gwx90/revenera/SharedCoreDeviceTest.kt)，再给第一个模拟源登录。用两个源搜索同为 `007` 的作品，分别核对书名、账号状态、排行和章节图片。
+2. 只开启 `-PreveneraRustLayout=true`，覆盖安装同版本调试包。重跑八项 Rust 规则并从磁盘恢复模拟源与登录状态，复查各源请求，最后退出模拟账号并移除两个测试源。脚本保留调试版应用与测试包，方便排查。
 
-CI 只编译这组设备测试。实际运行需要空白模拟器。此项覆盖同版本的实现切换，针对历史发布版的数据升级和降级仍需另行验收。
+两轮都会检查 ARM64 与 x86_64 APK 中的 Rust 和 JNA 库、实际定义的绑定类及选用的布局。日常 CI 编译并检查安装包。需要实际运行时，在 [Android library acceptance](../.github/workflows/android-acceptance.yml) 单独勾选 `rules`，或运行下方命令。跨版本安装用例另用空白模拟器。
+
+```sh
+gh workflow run android-acceptance.yml --ref main -f rules=true
+```
 
 ## Android 历史安装包和跨版本恢复
 
-[单独运行安装验收](../.github/workflows/android-acceptance.yml)使用一次性 Android 13 x86_64 模拟器。也可在已断网、空白的同类模拟器上复跑。主机需要 Git、GitHub CLI、JDK 25、Android SDK 和构建工具。替换下方序列号，保证旧版和当前调试版由同一把调试密钥签名。
+[单独运行安装验收](../.github/workflows/android-acceptance.yml)使用一次性 Android 13 x86_64 模拟器。也可在已断网、空白的同类模拟器上复跑。主机需要 Git、GitHub CLI 和[完整的 Android 构建工具链](../README.md#从源码构建)。替换下方序列号，保证旧版和当前调试版由同一把调试密钥签名。
 
 ```bash
 export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify Rust and rollback on the same fresh offline emulator. Never clear user data.
+# Verify Rust rules across a home layout change on one fresh offline emulator. Never clear user data.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
@@ -28,17 +28,20 @@ verify_package() {
     [[ $path == package:/*/base.apk ]] || fail "Expected a single APK for $1"
     [[ $(device shell sha256sum "${path#package:}" | cut -d' ' -f1) == "$2" ]] || fail "Unexpected package for $1"
 }
-for enabled in true false; do
-    ./gradlew "$@" "-PreveneraRustLayout=$enabled" "-PreveneraRustRules=$enabled" \
-        :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+for phase in install restore; do
+    # Use the actual default build first, then opt into Rust home layout.
+    build=(./gradlew "$@")
+    if [[ $phase == restore ]]; then build+=(-PreveneraRustLayout=true); fi
+    "${build[@]}" :app:assembleFossDebug :app:assembleFossDebugAndroidTest
     check_device
-    if [[ $enabled == true ]]; then
-        backend=RustContentRules
+    if [[ $phase == install ]]; then
+        python3 -B scripts/android_bridge.py foss
         device install -t "$apk"
         device install -t "$tests"
     else
+        python3 -B scripts/android_bridge.py --rust foss
         # Replace only the APKs this run installed. The source directory and login survive.
-        backend=KotlinContentRules
+        [[ $(digest "$apk") != "$app_sha" ]] || fail "Layout change produced an identical APK"
         verify_package "$app" "$app_sha"
         verify_package "$app.test" "$test_sha"
         device install -t -r "$apk"
@@ -50,11 +53,12 @@ for enabled in true false; do
     verify_package "$app.test" "$test_sha"
     device shell am force-stop "$app"
     output=$(device shell am instrument -w -r \
-        -e class com.github.gwx90.revenera.SharedCoreDeviceTest -e expectedRules "$backend" \
+        -e class com.github.gwx90.revenera.SharedCoreDeviceTest -e rulesPhase "$phase" \
         "$app.test/androidx.test.runner.AndroidJUnitRunner") || fail "$output"
     echo "$output"
-    grep -Fq "verifiedRules=$backend" <<< "$output" || fail "Missing completion for $backend"
-    grep -Fq 'OK (1 test)' <<< "$output" || fail "Failed for $backend"
-    grep -q '^INSTRUMENTATION_CODE: -1$' <<< "$output" || fail "Runner failed for $backend"
+    grep -Fq "verifiedRules=$phase" <<< "$output" || fail "Missing completion for $phase"
+    grep -Fq 'OK (1 test)' <<< "$output" || fail "Failed for $phase"
+    grep -q '^INSTRUMENTATION_CODE: -1$' <<< "$output" || fail "Runner failed for $phase"
     check_device
 done
+echo "PASS Rust rules and offline source isolation across default and Rust home layouts"

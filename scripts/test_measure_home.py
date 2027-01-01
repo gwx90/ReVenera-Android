@@ -1,10 +1,39 @@
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from measure_home import cold_time, first_frame_time, measure, package_sizes
+from android_bridge import BRIDGE_CLASSES
+from measure_home import cold_time, compare, first_frame_time, measure, package_sizes
+
+
+def dex_table(names, define=True):
+    """Small DEX string, type and class tables. All names in this fixture fit one length byte."""
+    count = len(names)
+    strings, types, classes = 112, 112 + count * 4, 112 + count * 8
+    data = bytearray(classes + count * 32)
+    struct.pack_into("<4I", data, 56, count, strings, count, types)
+    struct.pack_into("<2I", data, 96, count if define else 0, classes)
+    for i, cls in enumerate(sorted(names)):
+        struct.pack_into("<I", data, strings + i * 4, len(data))
+        struct.pack_into("<I", data, types + i * 4, i)
+        struct.pack_into("<I", data, classes + i * 32, i)
+        name = b"L" + cls.replace(".", "/").encode() + b";"
+        data.extend(bytes([len(name)]) + name + b"\0")
+    return data
+
+
+def write_split(apk, abi, rust_layout, jna=True, define=True):
+    with ZipFile(apk, "w") as z:
+        z.writestr(f"lib/{abi}/librevenera_core.so", b"core")
+        if jna:
+            z.writestr(f"lib/{abi}/libjnidispatch.so", b"jna")
+        native = {"com.sun.jna.Native"}
+        z.writestr("classes.dex", dex_table(BRIDGE_CLASSES - native) + b"ReVeneraLayoutKt;\0")
+        tag = b"\x0eReVeneraLayout\0" if rust_layout else b""
+        z.writestr("classes2.dex", dex_table(native, define) + tag)
 
 
 class MeasurementTest(unittest.TestCase):
@@ -53,18 +82,26 @@ class MeasurementTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cold_time(invalid, component)
 
-    def test_size_comparison_rejects_mixed_builds_or_missing_splits(self):
+    def test_size_comparison_requires_the_bridge_in_both_layouts_and_rejects_mixed_splits(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            for flavor in ("foss", "fcm"):
-                for abi in ("arm64-v8a", "x86_64"):
-                    apk = root / f"app-{flavor}-{abi}-release-unsigned.apk"
-                    with ZipFile(apk, "w") as z:
-                        z.writestr(f"lib/{abi}/librevenera_core.so", b"core")
-                        z.writestr(f"lib/{abi}/libjnidispatch.so", b"jna")
-            self.assertEqual(4, len(package_sizes(root, rust=True)))
-            with self.assertRaises(ValueError):
-                package_sizes(root, rust=False)
-            apk.unlink()
-            with self.assertRaises(ValueError):
-                package_sizes(root, rust=True)
+            kotlin, rust = Path(folder) / "kotlin", Path(folder) / "rust"
+            for root, rust_layout in ((kotlin, False), (rust, True)):
+                root.mkdir()
+                for flavor in ("foss", "fcm"):
+                    for abi in ("arm64-v8a", "x86_64"):
+                        apk = root / f"app-{flavor}-{abi}-release-unsigned.apk"
+                        write_split(apk, abi, rust_layout)
+            self.assertEqual(4, len(compare(kotlin, rust)))
+            with self.assertRaisesRegex(ValueError, "home layout"):
+                compare(rust, kotlin)
+            for root, rust_layout in ((kotlin, False), (rust, True)):
+                apk = root / "app-fcm-x86_64-release-unsigned.apk"
+                write_split(apk, "x86_64", rust_layout, define=False)
+                with self.assertRaisesRegex(ValueError, "com.sun.jna.Native"):
+                    package_sizes(root, rust=rust_layout)
+                write_split(apk, "x86_64", rust_layout, jna=False)
+                with self.assertRaisesRegex(ValueError, "bridge libraries"):
+                    package_sizes(root, rust=rust_layout)
+                apk.unlink()
+                with self.assertRaisesRegex(ValueError, "expected one split"):
+                    package_sizes(root, rust=rust_layout)

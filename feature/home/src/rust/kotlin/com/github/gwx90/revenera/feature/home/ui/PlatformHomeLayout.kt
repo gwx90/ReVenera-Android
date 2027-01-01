@@ -8,7 +8,7 @@ import java.util.logging.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 
-/** Only the opt-in build links the bridge. Persistence and editing remain in the Android host. */
+/** Use the shared bridge for layout too. Persistence and editing remain in the Android host. */
 private val rustHomeLayoutResolver = HomeLayoutResolver { entries, config ->
     val result = resolveLayout(
         entries.map { LayoutEntry(it.id, it.hiddenByDefault) },

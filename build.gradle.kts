@@ -7,6 +7,24 @@ plugins {
     alias(libs.plugins.hilt.android) apply false
 }
 
+// The APK uses JNA's Android AAR. JVM and Robolectric callers of ContentRules
+// load the host dispatcher and the library generated with the same bindings.
+val hostJna = libs.jna
+subprojects {
+    if (path == ":app" || path == ":core:model" || path.startsWith(":feature:")) {
+        val host = rootProject.file("core/rustbridge/build/generated/uniffi/host")
+        pluginManager.withPlugin(if (path == ":app") "com.android.application" else "com.android.library") {
+            dependencies.add("testRuntimeOnly", hostJna)
+            tasks.withType<Test>().configureEach {
+                dependsOn(":core:rustbridge:generateBridge")
+                inputs.dir(host)
+                systemProperty("jna.library.path", host.absolutePath)
+                jvmArgs("--enable-native-access=ALL-UNNAMED")
+            }
+        }
+    }
+}
+
 tasks.register("verifyShiftLeft") {
     group = "verification"
     description = "Check production Android sources and build configuration against the migration rules."

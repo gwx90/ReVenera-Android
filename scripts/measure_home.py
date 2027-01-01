@@ -9,6 +9,8 @@ import subprocess
 import time
 from zipfile import ZipFile
 
+from android_bridge import check_apk
+
 
 def package_sizes(root, rust):
     sizes = {}
@@ -19,11 +21,8 @@ def package_sizes(root, rust):
             if len(files) != 1:
                 raise ValueError(f"expected one split for {name} under {root}")
             apk = files[0]
-            libs = ("librevenera_core.so", "libjnidispatch.so")
-            expected = {f"lib/{abi}/{lib}" for lib in libs} if rust else set()
             with ZipFile(apk) as z:
-                if {n for n in z.namelist() if n.endswith(libs)} != expected:
-                    raise ValueError(f"unexpected bridge libraries in {apk}")
+                check_apk(z, abi, rust_layout=rust)
             sizes[apk.name] = apk.stat().st_size
     return sizes
 
@@ -127,14 +126,14 @@ def measure(serial, flavor, runs, rust, frame=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    sizes = commands.add_parser("sizes")
+    sizes = commands.add_parser("sizes", help="compare Kotlin and Rust home layouts")
     sizes.add_argument("kotlin", type=Path)
     sizes.add_argument("rust", type=Path)
     cold = commands.add_parser("cold", help="force-stop and launch an installed test build")
     cold.add_argument("--serial", required=True)
     cold.add_argument("--flavor", choices=["foss", "fcm"], default="foss")
     cold.add_argument("--runs", type=int, default=3)
-    cold.add_argument("--rust", action="store_true")
+    cold.add_argument("--rust", action="store_true", help="expect the Rust home layout")
     cold.add_argument("--frame", action="store_true", help="measure process start to first frame instead of TotalTime")
     args = parser.parse_args()
     result = (compare(args.kotlin, args.rust) if args.command == "sizes"

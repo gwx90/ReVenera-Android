@@ -1,6 +1,6 @@
 # 内容规则 v1
 
-[固定样本](cases.json)供 [Rust 核心](../../../ReVenera-Core/src/rules.rs) 和 [Android Kotlin 实现](../../../core/model/src/main/kotlin/com/github/gwx90/revenera/core/model/ContentRules.kt) 共用。每个函数只接收本次计算所需的值并返回结果。网络请求、登录状态、缓存、历史和下载记录的读写仍由宿主处理。样本使用虚构数据。
+[固定样本](cases.json)供 [Rust 核心](../../../ReVenera-Core/src/rules.rs) 和 [Android 适配器](../../../core/model/src/main/kotlin/com/github/gwx90/revenera/core/model/ContentRules.kt) 共用。每个函数只接收本次计算所需的值并返回结果。网络请求、登录状态、缓存、历史和下载记录的读写仍由宿主处理。样本使用虚构数据。
 
 ## 每日推荐
 
@@ -24,18 +24,19 @@
 - 有 ID 时，唯一匹配优先，重复 ID 需匹配分组。ID 消失时返回 `null`，避免把旧页码应用到另一话。单卷的空字符串可以匹配无 ID 章节。
 - 无 ID 时，无分组按全书位置并限制在有效范围。有分组先找组内序号，再兼容旧版保存的全书位置，仍须属于同组。越界用该组末话，不存在该组时用全书首话。空目录返回 `null`。
 
-## 验证与切换
+## 验证
 
-从仓库根目录运行。默认 Android 构建只需 Kotlin 规则。实测原生绑定需先配置[桥接工具链](../../../ReVenera-Core/README.md#kotlin-和-android)。
+Android 通过 UniFFI 调用 Rust 的八项规则。Kotlin 只负责转换参数和接收结果。所有构建都依赖原生绑定，加载或调用失败时不会改用另一套算法。`reveneraRustLayout` 只控制首页布局。
+
+按[构建说明](../../../README.md#从源码构建)准备工具链，再从仓库根目录运行以下命令。
 
 ```sh
 cargo test --manifest-path ReVenera-Core/Cargo.toml --locked --no-default-features --test rules
 cargo test --manifest-path ReVenera-Core/Cargo.toml --locked --no-default-features --features ffi --test rules
-./gradlew :core:model:testDebugUnitTest --tests '*ContentRulesTest*'
-./gradlew -PreveneraRustRules=true :core:model:testDebugUnitTest --tests '*ContentRulesTest*'
-./gradlew -PreveneraRustRules=true :app:assembleFossDebug
+./gradlew :core:rustbridge:testDebugUnitTest :core:model:testDebugUnitTest --tests '*ContentRulesTest*'
+./gradlew :app:assembleFossDebug
 ```
 
-`reveneraRustRules` 与首页布局的 `reveneraRustLayout` 独立。启用后，[Android 适配器](../../../core/model/src/rust/kotlin/com/github/gwx90/revenera/core/model/PlatformRules.kt) 通过 UniFFI 调用 Rust。若绑定加载失败或调用抛出异常，本次纯计算由 Kotlin 重试，本进程后续调用沿用 Kotlin。取消操作直接向上传播。移除该构建参数即可恢复默认实现。
+[回归测试](../../../core/model/src/test/kotlin/com/github/gwx90/revenera/core/model/ContentRulesTest.kt)先核对固定样本和推荐上限，再以 `0x425231` 为种子生成 1,000 轮输入。迁移前已逐轮比对 [Kotlin 旧实现](https://github.com/gwx90/ReVenera-Android/blob/85789e1/core/model/src/main/kotlin/com/github/gwx90/revenera/core/model/ContentRules.kt) 和 Rust 的八项返回值。每轮按上文函数顺序写成紧凑 JSON 数组，对连续的 UTF-8 字节计算 SHA-256。现在直接把 Rust 结果与保存的旧版摘要比较。若校验失败，先排查输入生成、序列化和规则变化。
 
-[对照测试](../../../core/model/src/test/kotlin/com/github/gwx90/revenera/core/model/ContentRulesTest.kt) 直接调用所选实现，避免回退掩盖绑定问题。除固定样本外，还以 `0x425231` 为种子生成 1,000 轮输入。启用 Rust 后逐轮比较两个实现的所有返回值。
+[模拟器测试](../../../compatibility/README.md#android-模拟器切换测试)用两种首页布局的 APK 分别运行全部八项规则。

@@ -26,7 +26,6 @@ tasks.withType<Test>().configureEach {
     val nativeDir = project(":core:jsengine").layout.buildDirectory.dir("host/quickjs").get().asFile
     inputs.file(nativeDir.resolve(System.mapLibraryName("revenera_qjs")))
     systemProperty("java.library.path", nativeDir.absolutePath)
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {

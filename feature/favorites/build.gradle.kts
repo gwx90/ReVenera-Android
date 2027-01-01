@@ -42,7 +42,6 @@ tasks.withType<Test>().configureEach {
     systemProperty("favorite.fixture", browse.absolutePath)
     inputs.file(nativeDir.resolve(System.mapLibraryName("revenera_qjs")))
     systemProperty("java.library.path", nativeDir.absolutePath)
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {

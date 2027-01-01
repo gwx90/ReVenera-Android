@@ -13,6 +13,8 @@ import zlib
 from itertools import product
 from pathlib import Path
 
+from android_bridge import ApkDex, has_bridge
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = 'com.github.gwx90.revenera'
 ABIS = {'arm64-v8a': 183, 'x86_64': 62}
@@ -72,17 +74,10 @@ def check_elf(data, name):
     require(loads, f'no PT_LOAD in {name}')
 
 
-def check_bridge(libs, abi, rust):
-    names = ('librevenera_core.so', 'libjnidispatch.so')
-    found = {path for path in libs if path.endswith(names)}
-    expected = {f'lib/{abi}/{name}' for name in names} if rust else set()
-    require(found == expected, f'{abi} bridge libraries: expected {expected}, found {found}')
-
-
-def native_libs(apk, z, flavor, abi, rust):
+def native_libs(apk, z, flavor, abi):
     run(TOOLS / 'zipalign', '-c', '-P', '16', '4', apk)
     libs = {n for n in z.namelist() if n.endswith('.so')}
-    check_bridge(libs, abi, rust)
+    require(has_bridge(libs, abi), f'{apk.name} missing or wrong-ABI Rust/JNA libraries')
     require({n.split('/')[1] for n in libs if n.startswith('lib/')} == {abi}, f'{apk.name} ABI')
     for lib in ('librevenera_qjs.so', 'librevenera_7z.so'):
         require(f'lib/{abi}/{lib}' in libs, f'{abi} {lib}')
@@ -160,18 +155,6 @@ def check_graph(graph):
         return {n[:-6].replace('/', '.') for n in classes.namelist() if n.endswith('.class')}
 
 
-def dex_types(data):
-    _, strings, count, types = struct.unpack_from('<4I', data, 56)
-    for i in range(count):
-        index, = struct.unpack_from('<I', data, types + 4 * i)
-        pos, = struct.unpack_from('<I', data, strings + 4 * index)
-        while data[pos] & 128:  # skip the ULEB128 UTF-16 length
-            pos += 1
-        name = data[pos + 1:data.index(b'\0', pos + 1)].lstrip(b'[')
-        if name.startswith(b'L'):
-            yield name[1:-1].decode('utf-8', 'replace').replace('/', '.')
-
-
 def dump_profile(z, apk, dex):
     # AGP emits the P-format profile with matching S metadata. Bind it to these DEX files.
     prof = z.read('assets/dexopt/baseline.prof')
@@ -198,20 +181,25 @@ def dump_profile(z, apk, dex):
     return classes, hot
 
 
-def check_dex(apk, z, mapping, icons, dragon, rust):
+def check_dex(apk, z, mapping, icons, dragon, rust_layout):
     dex = sorted((n for n in z.namelist() if n.endswith('.dex')), key=lambda n: (len(n), n))
     require(dex and all(re.fullmatch(r'classes\d*\.dex', n) for n in dex), 'unexpected DEX layout')
     classes, hot = dump_profile(z, apk, dex)
-    types, ids = set(), set()
+    apk_dex, ids = ApkDex(), set()
     for name in dex:
         data = z.read(name)
-        types.update(dex_types(data))
+        apk_dex.add(data)
         ids.update(re.findall(rb'~~R8\{[^}]*"pg-map-id":"([^"]+)"', data))
         if not dragon:
             for marker in (b'LauncherDragon', '白龙娘'.encode(), b'\x06dragon\0', b'ic_dragon', b'SplashDragon'):
                 require(marker not in data, f'disabled icon in {name}')
         if icons is not None:
             require(b'material-icons-extended' not in data, 'extended icons')
+    try:
+        apk_dex.check_bridge(rust_layout)
+    except ValueError as error:
+        raise SystemExit(f'FAIL: {apk.name} after R8: {error}') from error
+    types = apk_dex.types
     # Match source owners as well as method names. A different load() must not
     # satisfy the cover-loading check after R8 has renamed or moved methods.
     required = {APP + '.' + symbol for symbol in (
@@ -254,8 +242,6 @@ def check_dex(apk, z, mapping, icons, dragon, rust):
         require(key in hot, component)
         targets.add(key)
     require(not callbacks, f'missing JNI callbacks: {callbacks}')
-    for cls in (APP + '.core.rustbridge.Revenera_coreKt', 'com.sun.jna.Native'):
-        require((cls in types) == rust, f'unexpected bridge state for {cls}, rust={rust}')
     for cls in (APP + '.core.jsengine.QuickJsNative', APP + '.core.storage.SevenZipNative',
                 'org.chromium.net.impl.NativeCronetProvider',
                 'coil3.network.okhttp.internal.OkHttpNetworkFetcherServiceLoaderTarget'):
@@ -272,7 +258,7 @@ def check_dex(apk, z, mapping, icons, dragon, rust):
           f'profile={len(app_classes)} app classes, {len(targets)} mapped hot entries')
 
 
-def verify(out, rust=False):
+def verify(out, rust_layout=False):
     native_flags()
     expected = {}
     artwork = set()
@@ -300,21 +286,23 @@ def verify(out, rust=False):
                 else:
                     signature = run(TOOLS / 'apksigner', 'verify', '--print-certs', apk)
                     signing.add(re.search(r'certificate SHA-256 digest: (\w+)', signature)[1])
-                total += native_libs(apk, z, flavor, abi, rust)
+                total += native_libs(apk, z, flavor, abi)
                 check_resources(apk, z, flavor, mode == 'default', artwork)
-                check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default', rust)
+                check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default', rust_layout)
     require(len(signing) == 1, 'inconsistent signing')
     apks = {out / name for name in expected if name.endswith('.apk')}
     require(set(out.glob('*/*/*.apk')) == apks, 'unexpected release APK')
     sums = (out / 'SHA256SUMS').read_text().splitlines()
     require(sorted(sums) == sorted(f'{v}  {p}' for p, v in expected.items()), 'invalid SHA256SUMS')
-    print(f'PASS: {len(apks)} APKs ({signing.pop()}, rust={rust}), {total} packaged + {total} pre-strip ELF64, '
+    print(f'PASS: {len(apks)} APKs ({signing.pop()}, Rust rules, Rust layout={rust_layout}), '
+          f'{total} packaged + {total} pre-strip ELF64, '
           'ZIP/ELF 16 KiB, FOSS DEX & graphs clean, stdlib 2.4.21, icons, network, profiles and SHA-256')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--rust', action='store_true', help='Require Rust and JNA in every release APK')
+    parser.add_argument('--rust', action='store_true',
+                        help='Expect the Rust home layout. All APKs require Rust content rules and JNA.')
     parser.add_argument('out', type=Path, nargs='?')
     args = parser.parse_args()
     default = 'phase5-release-rust' if args.rust else 'phase5-release'

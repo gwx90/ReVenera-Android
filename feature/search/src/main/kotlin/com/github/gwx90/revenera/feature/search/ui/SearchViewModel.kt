@@ -21,8 +21,8 @@ import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.LanguageFilter
-import com.github.gwx90.revenera.core.model.withContentRules
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
 import com.github.gwx90.revenera.feature.details.data.OptionGroup
 import com.github.gwx90.revenera.feature.details.data.mergeSelection
@@ -167,7 +167,7 @@ class SearchViewModel @Inject constructor(
             ensureActive()
             variant = tagVariantFor(preferences.language)
             aggregateSources = preferences.searchSources?.let { selected ->
-                val keys = withContentRules { searchSources(sources.map { it.key }, selected) }
+                val keys = ContentRules.searchSources(sources.map { it.key }, selected)
                 keys.mapNotNull { key -> sources.find { it.key == key } }
             } ?: sources
             fun available(key: String) = key == AGGREGATED || sources.any { it.key == key }
@@ -405,9 +405,9 @@ class SearchViewModel @Inject constructor(
                         page = page,
                         next = next,
                         maxPage = maxPage,
-                        hasMore = withContentRules {
-                            searchHasMore(cursorPaged, next, page, maxPage, result.comics.isNotEmpty())
-                        },
+                        hasMore = ContentRules.searchHasMore(
+                            cursorPaged, next, page, maxPage, result.comics.isNotEmpty(),
+                        ),
                     )
                 }
             } catch (error: CancellationException) {

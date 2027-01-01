@@ -34,7 +34,7 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
-    // A shadow build must never enable Rust or its dependencies in a release APK.
+    // Shadow layout comparison only runs in debug builds.
     for (type in listOf("debug", "release")) {
         val bridge = useRustLayout || (type == "debug" && compareLayout)
         sourceSets.getByName(type).kotlin.directories.add(
@@ -53,7 +53,6 @@ kotlin {
 tasks.withType<Test>().configureEach {
     dependsOn(":core:jsengine:compileHostQuickJsJni")
     systemProperty("java.library.path", rootProject.file("core/jsengine/build/host/quickjs").absolutePath)
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 
     val cases = rootProject.file("protocol/home/layout-v1-cases.json")
     inputs.file(cases)
@@ -75,9 +74,8 @@ tasks.withType<Test>().configureEach {
     if (useRustLayout || (compareLayout && name.contains("Debug"))) {
         systemProperty("home.layout.native", useRustLayout.toString())
         systemProperty("home.layout.shadow", compareLayout.toString())
-        systemProperty("jna.library.path", rootProject.file("core/rustbridge/build/generated/uniffi/host").absolutePath)
     }
-    // Ordinary Android tests only need the shared cases. Opt in to a live Rust process.
+    // Optionally compare layout with the standalone Rust CLI.
     if (providers.gradleProperty("verifyRustLayout").orNull.toBoolean()) {
         systemProperty("home.layout.rust", rootProject.file("tools/home-layout").absolutePath)
         systemProperty("home.layout.report", layout.buildDirectory.dir("reports/home-layout").get().asFile.absolutePath)
@@ -90,7 +88,6 @@ dependencies {
         val scope = if (compareLayout) "debugImplementation" else "implementation"
         add(scope, project(mapOf("path" to ":core:rustbridge", "configuration" to "bridgeAar")))
         add(scope, "net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
-        add(if (compareLayout) "testDebugRuntimeOnly" else "testRuntimeOnly", libs.jna)
     }
     implementation(project(":core:model"))
     implementation(project(":core:common"))

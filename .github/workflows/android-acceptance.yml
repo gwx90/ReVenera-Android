@@ -7,6 +7,10 @@ on:
         description: Use a fresh emulator for public xkcd, offline reading and reconnect instead of upgrade checks
         type: boolean
         default: false
+      rules:
+        description: Check Rust content rules with both home layouts on a fresh offline emulator
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -14,9 +18,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
       PREVIOUS: b2a8baa382742b718c0965949da825dee166db7b
       SERIAL: emulator-5556
     steps:
+      - name: Require a separate emulator for each suite
+        if: ${{ inputs.rules && inputs.live }}
+        run: |
+          echo 'Select only one of rules or live.' >&2
+          exit 1
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -29,6 +40,7 @@ jobs:
       - name: Prepare SDK and hardware acceleration
         run: |
           set -euo pipefail
+          rustup target add aarch64-linux-android x86_64-linux-android
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
             'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1' \
@@ -69,14 +81,17 @@ jobs:
           adb -s "$SERIAL" shell svc data disable
           adb -s "$SERIAL" shell wm dismiss-keyguard
           sleep 5
+      - name: Exercise Rust content rules before and after switching home layout
+        if: ${{ inputs.rules }}
+        run: compatibility/emulator.sh "$SERIAL" --max-workers=1
       - name: Verify certificate, installed bytes and UID across signed upgrades
-        if: ${{ !inputs.live }}
+        if: ${{ !inputs.rules && !inputs.live }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: compatibility/android-releases.sh "$SERIAL"
       - name: Build the previous FOSS application
         id: previous
-        if: ${{ !cancelled() && !inputs.live && steps.device.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.rules && !inputs.live && steps.device.outcome == 'success' }}
         run: |
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
@@ -85,16 +100,16 @@ jobs:
           git worktree remove "$RUNNER_TEMP/previous"
       - name: Build the application and instrumentation
         id: builds
-        if: ${{ !cancelled() && steps.device.outcome == 'success' && (inputs.live || steps.previous.outcome == 'success') }}
+        if: ${{ !cancelled() && !inputs.rules && steps.device.outcome == 'success' && (inputs.live || steps.previous.outcome == 'success') }}
         run: ./gradlew --max-workers=1 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
       - name: Search xkcd, read, download, restart offline and reconnect
         if: ${{ inputs.live }}
         run: compatibility/library-emulator.sh "$SERIAL" --live
       - name: Read, restore, restart, roll back and reopen in a separate debug app
-        if: ${{ !cancelled() && !inputs.live && steps.builds.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.rules && !inputs.live && steps.builds.outcome == 'success' }}
         run: compatibility/library-emulator.sh "$SERIAL" "$RUNNER_TEMP/prior.apk"
       - name: Show application diagnostics and stop the disposable emulator
-        if: always()
+        if: ${{ always() && steps.device.outcome != 'skipped' }}
         run: |
           tail -45 "$RUNNER_TEMP/emulator.log" || true
           timeout 10 adb devices || true

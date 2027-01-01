@@ -92,14 +92,14 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 - [x] **P4**　提供「继续阅读」和「本周热门」两个[离线交互样例](./protocol/home/v1/README.md#离线交互样例)。可点按续读卡核对第 12 话第 38 页，同时查看 A 源列表和 B 源网格，切换 13 个测试场景。
 - [x] **R1**　提取首页布局计算接口。Kotlin 与 Rust 在 [14 组固定样例和 10,000 组随机输入](./tools/home-layout/README.md)上结果一致。
 - [x] **R2**　Android 可通过 AAR 试用 [ReVenera-Core](./ReVenera-Core/README.md) 计算首页布局。Kotlin 和 Swift 绑定通过了[同一组样例](./ReVenera-Core/tests/bindings.json)。
-- [x] **R3**　调试版可在后台对照两种布局结果。已检查 FOSS 和 FCM 的 ARM64、x86_64 发布包，并在 Android 模拟器上验证 Rust 加载、冷启动和切回 Kotlin。[查看包体与启动实测](./ReVenera-Core/README.md#r3-验证记录)。
+- [x] **R3**　调试版可在后台对照两种布局结果。已检查 FOSS 和 FCM 的 ARM64、x86_64 发布包，并在 Android 模拟器上验证 Rust 布局加载、冷启动和切回 Kotlin 布局。[查看包体与启动实测](./ReVenera-Core/README.md#r3-验证记录)。
 - [x] **A1**　[升级本机布局](./TODO.md#a--android-首个可安装模块)。三个内置模块各有固定的默认实例，全部隐藏也能保留。新注册的扩展默认隐藏，由用户启用。
 - [x] **A2**　[从文件安装模块](#安装本地模块包)，查看包信息并管理授权。更新前检查发布者、版本和文件内容，失败时保留已安装版本。
 - [x] **A3**　安装后即可添加多份，分别排序、隐藏或移除。停用和重装可保留位置，离线可恢复默认布局。
 - [x] **A4**　接入最近阅读、快捷计数、每日推荐和漫画源排行。每份模块独立授权和选择视图，排行可单独选源、选周期和翻页。
 - [x] **A5**　在同一 APK 上验证双实例互不干扰、重启保留布局、更新失败保留旧版、重装需重新授权。断网且没有外部模块时仍能编辑首页、导入并阅读本地漫画。
 
-Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TODO.md#验证首页协议与布局)检查协议，或按[调试对照和回退说明](./ReVenera-Core/README.md#调试对照和回退)试用 Rust。
+Android 默认用 Kotlin 计算首页布局。开发者可按[验证说明](./TODO.md#验证首页协议与布局)检查协议，或按[调试对照和回退说明](./ReVenera-Core/README.md#调试对照和回退)试用 Rust 布局。每日推荐、搜索和章节定位始终使用 Rust。
 
 Android 关闭「快捷入口」后仍可从首页的「书库」打开本地漫画、历史、追更和图片收藏。下载队列在本地漫画的工具栏中。[体验优化](./TODO.md#android-体验优化)记录了排行登录提示和待优化的插件图标、首页动画。
 
@@ -135,13 +135,13 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 
 - [ ] **D1–D2**　提供模块模板、校验、预览和打包工具，支持签名验证、更新与回滚。
 - [ ] **D3**　[各平台渠道初评](./docs/distribution.md)已完成。iOS 与 iPadOS 的 Release 仅开放随包源。Mac、Windows 和 Linux 提供受限构建选项。商店提交和最终签名包验收待完成。
-- [x] **B1**　[共享每日推荐、搜索和章节定位规则](./protocol/rules/v1/README.md)。Android 默认使用 Kotlin，可在构建时切换到 Rust。固定样例和 1,000 轮随机对照结果一致。
+- [x] **B1**　[共享每日推荐、搜索和章节定位规则](./protocol/rules/v1/README.md)。Android 直接调用共享 Rust 核心，八项规则只维护一份实现。固定样例和 1,000 轮随机输入的结果与旧版 Kotlin 一致。
 - [x] **B2**　[漫画源接口 v1](./protocol/source/v1/README.md)用两个离线模拟源验证搜索、分页、排行、章节和登录。Android、Rust 和 Swift 通过同一批 38 个用例。F4 在此基础上增加有站点限制的网络请求和账号存储。
 - [x] **B3**　[阅读、下载与存储](./ReVenera-Core/README.md#收藏与离线存储)。Apple、Windows 和 Linux 共享逐页保存、断点恢复、网络重试和图片缓存。各端保留自己的文件选择、阅读手势、任务调度和通知。
 - [x] **B4**　[书库交换 v1](./protocol/library/v1/README.md)迁移阅读进度、收藏、下载计划和可移植偏好。Android 的数据库仍由 Room 独占写入。发生冲突时重新预览，写入失败时回退。
 - [ ] **B5**　[稳定版本兼容性](./compatibility/README.md)。[Android 13](https://github.com/gwx90/ReVenera-Android/actions/runs/53205731906) 已核对 FOSS 正式签名包从 v0.1.0 到 v0.2.0 的覆盖升级。Android 调试版、iPhone 和 iPad 模拟器、Mac、Windows 和 Linux 已复查书库升级与回退。保留旧版读取路径和回退开关。
   - [x] [基础测试](./compatibility/README.md)覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](https://github.com/gwx90/ReVenera-Android/actions/runs/53203462866)同时检查规则和漫画源。
-  - [x] [Android 离线切换测试](./compatibility/README.md#android-模拟器切换测试)验证了同版本从 Rust 切回 Kotlin 后，两个模拟源与各自的登录状态仍能恢复。
+  - [x] [Android 离线切换测试](./compatibility/README.md#android-模拟器切换测试)已验证两个模拟源及各自登录状态在覆盖安装后仍能恢复。现有脚本还会在切换首页布局前后分别调用八项 Rust 规则。
 - [ ] **S1–S2**　如果现有组件无法满足实际需求，再评估带权限隔离的自定义脚本。
 
 欢迎在 [Issues](https://github.com/gwx90/ReVenera-Android/issues) 分享你想放在首页的内容、使用的平台和具体阅读场景。
@@ -194,7 +194,10 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 
 使用 JDK 17 或更高版本启动 Gradle，项目指定 Gradle 守护进程使用 JDK 25。安装 Android SDK 37、NDK 28.2.13676358 和 CMake 3.22.1，配置 `ANDROID_HOME` 或在 `local.properties` 中设置 `sdk.dir`。
 
+Android 的调试版和发布版都包含 [Rust 核心](./ReVenera-Core/README.md#kotlin-和-android)。安装 Python 3、Rust 1.89 或更高版本及 Cargo，添加两个 Android 编译目标。首次构建会下载依赖，Gradle 会自动生成绑定并打包动态库。
+
 ```sh
+rustup target add aarch64-linux-android x86_64-linux-android
 ./gradlew :app:assembleFossRelease :app:assembleFcmRelease
 ```
 

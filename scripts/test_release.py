@@ -8,19 +8,32 @@ release = runpy.run_path(str(Path(__file__).with_name("verify-release.py")))
 
 
 class ReleaseTest(unittest.TestCase):
-    def test_rust_requires_both_libraries_for_the_selected_abi_and_rollback_requires_neither(self):
-        check = release["check_bridge"]
+    def test_every_apk_requires_both_libraries_for_the_selected_abi(self):
+        has_bridge = release["has_bridge"]
         for abi in release["ABIS"]:
             core = f"lib/{abi}/librevenera_core.so"
             jna = f"lib/{abi}/libjnidispatch.so"
-            check({core, jna}, abi, True)
-            check({"lib/unrelated.so"}, abi, False)
-            for libs in (set(), {core}, {jna}, {core, "lib/other/libjnidispatch.so"}):
-                with self.subTest(abi=abi, libs=libs), self.assertRaises(SystemExit):
-                    check(libs, abi, True)
-            for libs in ({core}, {jna}, {core, jna}):
-                with self.assertRaises(SystemExit):
-                    check(libs, abi, False)
+            wrong = "lib/other/libjnidispatch.so"
+            self.assertTrue(has_bridge({core, jna, f"lib/{abi}/unrelated.so"}, abi))
+            for libs in (set(), {core}, {jna}, {core, wrong}, {core, jna, wrong}):
+                with self.subTest(abi=abi, libs=libs):
+                    self.assertFalse(has_bridge(libs, abi))
+
+    def test_both_layouts_require_the_unobfuscated_uniffi_and_jna_classes(self):
+        dex = release["ApkDex"]()
+        types = {release["APP"] + ".core.rustbridge." + name for name in
+                 ("Revenera_coreKt", "RuleBookKey", "RuleComic", "RuleChapter", "LayoutEntry")}
+        types.add("com.sun.jna.Native")
+        for rust_layout in (False, True):
+            dex.rust_layout = rust_layout
+            dex.defined = types
+            dex.check_bridge(rust_layout)
+            with self.assertRaisesRegex(ValueError, "home layout"):
+                dex.check_bridge(not rust_layout)
+            for missing in types:
+                dex.defined = types - {missing}
+                with self.subTest(layout=rust_layout, missing=missing), self.assertRaisesRegex(ValueError, missing):
+                    dex.check_bridge(rust_layout)
 
     def test_misaligned_load_segment_and_wrong_machine_fail(self):
         for abi, machine in release["ABIS"].items():

@@ -7,11 +7,11 @@ import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.datastore.AppSettings
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.model.Comic
-import com.github.gwx90.revenera.core.model.ContentRules.Companion.CANDIDATE_LIMIT
-import com.github.gwx90.revenera.core.model.ContentRules.Companion.DISPLAY_COUNT
+import com.github.gwx90.revenera.core.model.ContentRules
+import com.github.gwx90.revenera.core.model.ContentRules.CANDIDATE_LIMIT
+import com.github.gwx90.revenera.core.model.ContentRules.DISPLAY_COUNT
 import com.github.gwx90.revenera.core.model.RuleBookKey
 import com.github.gwx90.revenera.core.model.ruleKey
-import com.github.gwx90.revenera.core.model.withContentRules
 import com.github.gwx90.revenera.feature.details.data.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
@@ -123,9 +123,9 @@ class DailyRecommendations @Inject constructor(
                 }.awaitAll()
                 val wave = pages.flatten()
                 val seed = Random.nextInt()
-                val additions = withContentRules {
-                    dailyCandidates(wave.map { it.ruleKey }, candidates.map { it.ruleKey }, allowed, seed)
-                }
+                val additions = ContentRules.dailyCandidates(
+                    wave.map { it.ruleKey }, candidates.map { it.ruleKey }, allowed, seed,
+                )
                 additions.mapTo(candidates) { wave[it] }
                 if (candidates.size == CANDIDATE_LIMIT) break
             }
@@ -142,7 +142,7 @@ class DailyRecommendations @Inject constructor(
         previous: List<RuleBookKey> = emptyList(),
     ): List<Comic> {
         if (comics.isEmpty()) return emptyList()
-        val order = withContentRules { dailyEligible(comics, allowed, blocked, previous) }
+        val order = ContentRules.dailyEligible(comics, allowed, blocked, previous)
         val keys = order.map { comics[it].ruleKey }
         // Ask Room only about allowed, unblocked titles. No storage crosses the native boundary.
         val read = mutableListOf<RuleBookKey>()
@@ -151,7 +151,7 @@ class DailyRecommendations @Inject constructor(
             if (history.find(key.id, key.sourceKey) != null) read += key
             else if (local.find(key.id, key.sourceKey) != null) downloaded += key
         }
-        return withContentRules { dailyPicks(keys, read, downloaded) }.map { comics[order[it]] }
+        return ContentRules.dailyPicks(keys, read, downloaded).map { comics[order[it]] }
     }
 
     private fun read(key: String): List<Comic> = runCatching {

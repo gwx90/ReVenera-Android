@@ -3,11 +3,11 @@ package com.github.gwx90.revenera.feature.details.data
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
+import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LanguageFilter
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.repeatedChapterIds
-import com.github.gwx90.revenera.core.model.withContentRules
 
 /** Explore page shape declared by a source script. */
 enum class ExploreKind {
@@ -338,7 +338,7 @@ private fun Any?.number(): Int? = (this as? Number)?.toInt()
 
 /** Positional merge of incoming jump options with the declared defaults. */
 fun mergeSelection(defaults: List<String>, initial: List<String>): List<String> =
-    withContentRules { searchSelection(defaults, initial) }
+    ContentRules.searchSelection(defaults, initial)
 
 /**
  * v1 appends the language filter to the search keyword for the two English-native
@@ -348,4 +348,4 @@ fun applyLanguageFilterKeyword(
     sourceKey: String,
     keyword: String,
     filter: LanguageFilter,
-): String = withContentRules { searchKeyword(sourceKey, keyword, filter) }
+): String = ContentRules.searchKeyword(sourceKey, keyword, filter)

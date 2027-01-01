@@ -37,7 +37,6 @@ kotlin {
 tasks.withType<Test>().configureEach {
     dependsOn(":core:jsengine:compileHostQuickJsJni")
     systemProperty("java.library.path", rootProject.file("core/jsengine/build/host/quickjs").absolutePath)
-    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 dependencies {

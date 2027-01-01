@@ -1,13 +1,13 @@
 package com.github.gwx90.revenera.feature.reader
 
 import com.github.gwx90.revenera.core.model.ComicChapters
+import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LocalComic
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.ReaderMode
 import com.github.gwx90.revenera.core.model.RuleChapter
 import com.github.gwx90.revenera.core.model.repeatedChapterIds
-import com.github.gwx90.revenera.core.model.withContentRules
 
 internal val ReaderMode.vertical: Boolean
     get() = this == ReaderMode.GALLERY_TOP_TO_BOTTOM || this == ReaderMode.CONTINUOUS_TOP_TO_BOTTOM
@@ -72,10 +72,10 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
     private val directory = this.chapters.map { RuleChapter(it.id, it.ep, it.group) }
 
     fun byId(id: String, group: Int?): Chapter? =
-        withContentRules { locateChapter(directory, id, 1, group) }?.let(chapters::get)
+        ContentRules.locateChapter(directory, id, 1, group)?.let(chapters::get)
 
     fun resolve(ep: Int, group: Int?): Chapter {
-        val index = withContentRules { locateChapter(directory, null, ep, group) }
+        val index = ContentRules.locateChapter(directory, null, ep, group)
         return chapters[checkNotNull(index)]
     }
 

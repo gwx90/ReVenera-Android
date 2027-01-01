@@ -103,11 +103,12 @@ jobs:
           rustup target add aarch64-linux-android x86_64-linux-android
       - name: Compare A3 and current package stores
         run: python3 -B compatibility/gradle_ci.py compatibility/android.sh --max-workers=2
-      - name: Exercise Kotlin rules, real QuickJS JNI and their callers
+      - name: Exercise shared Rust rules, UniFFI, real QuickJS JNI and their callers
         env:
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2
         run: |
           python3 -B compatibility/gradle_ci.py ./gradlew --max-workers=2 \
+            :core:rustbridge:testDebugUnitTest \
             :core:model:testDebugUnitTest --tests '*ContentRulesTest*' \
             :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' \
             :feature:settings:testDebugUnitTest \
@@ -126,12 +127,10 @@ jobs:
             :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
             --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*' \
             --tests '*HomeViewModelTest*routeSignedCopiesKeep*' --tests '*recentBooksRetainTheirOwnSource*'
-      - name: Compare Kotlin with the Rust binding and compile both ABIs
+      - name: Build both ABIs with default and Rust home layouts
         run: |
-          ./gradlew --max-workers=2 -PreveneraRustRules=true \
-            :core:rustbridge:testDebugUnitTest \
-            :core:model:testDebugUnitTest --tests '*ContentRulesTest*'
-      - name: Build the emulator checks with Rust layout and content rules together
-        run: |
-          ./gradlew --max-workers=2 -PreveneraRustLayout=true -PreveneraRustRules=true \
+          ./gradlew --max-workers=2 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+          python3 -B scripts/android_bridge.py foss
+          ./gradlew --max-workers=2 -PreveneraRustLayout=true \
             :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+          python3 -B scripts/android_bridge.py --rust foss

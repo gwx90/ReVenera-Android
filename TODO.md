@@ -11,7 +11,7 @@
 | 顺序 | 交付物 | 启动条件 |
 |---|---|---|
 | 1 | H1–H3，Android 首页按需加载 | 已完成，保留现有 Kotlin 实现 |
-| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，Android 默认保留 Kotlin |
+| 2 | P1–P4，模块协议与两个样例。R1–R3，Rust 布局验证 | 已完成，首页布局默认由 Kotlin 计算 |
 | 3 | A1–A5，Android 离线安装与多实例 | 已完成，见[首版验收](#复跑-a5-首版验收) |
 | 4 | C1–C5，原型与主导航 | C1 和 C3 原型已完成，C2 真机验收暂缓。移动端主导航 C2.1 和 Mac 主导航 C3.1 已接通。Windows C4、C4.1 自动化验收通过，物理键鼠与双屏复查暂缓。Linux 已完成 C5、C5.1 的 x86_64 Wayland 验证 |
 | 5 | [F1–F8，逐端实现阅读功能](#客户端功能与验收)。C6 逐端验收 | F1–F3 已接入本地书库和多章节归档。[B1、B2 和 B5 基础测试](#b--按业务逐步共享)已就绪。[F4](./docs/sources.md) 已接入漫画源与账号，[D3](./docs/distribution.md) 已完成渠道初评。[F5](./docs/browse.md) 已接入在线找书、详情与选章阅读。[B3、F6 和 F7](./docs/collections.md) 已接入收藏、追更和离线阅读。[B4、F8](./docs/library-transfer.md) 已支持跨平台书库和手动同步，[B5、C6](./docs/client-coverage.md#b4f8b5c6-验证记录) 已验证指定版本的升级、回退与公开源离线阅读，设备和发行渠道继续分项验收 |
@@ -21,7 +21,7 @@
 
 ## 已有基础
 
-以 Android 提交 [`6015e34`](https://github.com/gwx90/ReVenera-Android/commit/6015e34) 为起点。当前 [Gradle 工程][modules] 有 21 个模块。Android 默认用 Kotlin 计算布局，开发者可以在构建时通过 `:core:rustbridge` 试用 Rust。两条路径共用原来的编辑器和布局存储。
+以 Android 提交 [`6015e34`](https://github.com/gwx90/ReVenera-Android/commit/6015e34) 为起点。当前 [Gradle 工程][modules] 有 21 个模块。Android 通过 `:core:rustbridge` 调用共享 Rust 内容规则。首页布局另有独立的构建选项，默认用 Kotlin，两种布局实现共用编辑器和布局存储。
 
 - [x] [模块注册表][registry] 已检查 ID、API 版本和冲突。[三个内置模块][builtins] 按每日推荐、快捷入口、继续阅读的顺序注册。
 - [x] [布局算法][layout] 支持排序、隐藏、全部隐藏和恢复默认。测试已覆盖第四个模块移除后重新注册时恢复原位置。
@@ -58,12 +58,12 @@
 ## R · 用首页布局验证 Rust 共享核心
 
 - [x] **R1 先定替换边界。** 为 `resolveLayout` 提取[纯计算接口与 Kotlin 参考实现](./feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeLayoutResolver.kt)。从[注册与布局测试][registry-tests]提炼 [14 组共享样例](./protocol/home/layout-v1-cases.json)。[对照测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutContractTest.kt)还用固定种子 `0x52455631` 生成 10,000 组输入。两端的注册结果、顺序、隐藏集合、可见项、可添加项和保存权限全部一致。故意注入保存权限差异的测试验证了缩减与重放。
-- [x] **R2 接入真实客户端。** [ReVenera-Core 0.1.0](./ReVenera-Core/README.md) 用 [UniFFI][uniffi] 0.29.5 生成 Kotlin、Swift 绑定。布局计算不访问网络或数据库。Android 首页可选择引用 [`:core:rustbridge` 的 AAR](./core/rustbridge/build.gradle.kts)。
+- [x] **R2 接入真实客户端。** [ReVenera-Core 0.1.0](./ReVenera-Core/README.md) 用 [UniFFI][uniffi] 0.29.5 生成 Kotlin、Swift 绑定。布局计算不访问网络或数据库。Android 已通过 [`:core:rustbridge` 的 AAR](./core/rustbridge/build.gradle.kts)接入内容规则，首页可选用其中的布局算法。
   - Kotlin/JVM 和 Linux Swift 通过[同一组 5 个用例](./ReVenera-Core/tests/bindings.json)，覆盖空配置、中文和结构化错误。在 Android 13 x86_64 模拟器上，单独用 ART 加载 AAR 中的绑定和调试 APK 中的动态库，复跑这 5 个用例也全部通过。
-  - 开启桥接后，14 组固定样例及 10,000 组生成输入与 Kotlin 一致。FOSS、FCM 的 ARM64 和 x86_64 调试 APK 均含核心库和 JNA。
-- [x] **R3 验证并灰度切换。** [调试对照](./ReVenera-Core/README.md#调试对照和回退)只在后台重复布局计算，网络和持久化仍由宿主执行一次。按构建版本试用 Rust，默认用 Kotlin。加载或调用失败时在当前进程切回 Kotlin。
-  - [对照与回退测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutRolloutTest.kt)覆盖输入快照、计算差异、库缺失和两种实现交替读写。三种构建模式均已验证，调试对照不会给发布版引入 Rust 依赖。
-  - [发布检查][release]验证核心库、JNA、绑定类与 [16 KB 对齐][android-pages]。FOSS、FCM 的 ARM64 和 x86_64 各有 Kotlin 与 Rust 两种默认图标发布包，八个包全部通过。[实测记录](./ReVenera-Core/README.md#r3-验证记录)列出包体增量和设备验证范围。
+  - 开启 Rust 布局后，14 组固定样例及 10,000 组生成输入与 Kotlin 一致。FOSS、FCM 的 ARM64 和 x86_64 调试 APK 均含核心库和 JNA。
+- [x] **R3 验证并灰度切换。** [调试对照](./ReVenera-Core/README.md#调试对照和回退)只在后台重复布局计算，网络和持久化仍由宿主执行一次。首页布局默认用 Kotlin。试用 Rust 布局时，若加载或计算失败，当前进程的布局改用 Kotlin。
+  - [对照与回退测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutRolloutTest.kt)覆盖输入快照、计算差异、库缺失和两种实现交替读写。三种构建模式均已验证，发布版不运行后台布局对照。
+  - [发布检查][release]验证核心库、JNA、绑定类与 [16 KB 对齐][android-pages]。R3 阶段，FOSS、FCM 的 ARM64 和 x86_64 各有两种布局的默认图标发布包，八个包全部通过。[实测记录](./ReVenera-Core/README.md#r3-验证记录)列出包体增量和设备验证范围。
   - Android 13 x86_64 模拟器上用同一测试签名覆盖安装 FOSS 版，按 Kotlin、Rust、Kotlin 的顺序测量冷启动。三个 Rust 样本均确认原生计算成功，切回后能重新打开首页。扩大试用前仍需在 ARM64 真机上复测。
 
 ## A · Android 首个可安装模块
@@ -234,7 +234,8 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 
 ## B · 按业务逐步共享
 
-- [x] **B1 纯规则。** [内容规则 v1](./protocol/rules/v1/README.md)覆盖每日推荐的候选去重、屏蔽词、已读和下载过滤、搜索源与选项、语言过滤、分页和分组章节定位。固定样本与 1,000 轮随机输入直接对照 Kotlin 和 Rust。Android 默认用 Kotlin，设置 `-PreveneraRustRules=true` 可启用 Rust，加载或调用失败时自动回退。该开关独立于首页布局。网络、缓存和用户数据仍由宿主负责。
+- [x] **B1 纯规则。** [内容规则 v1](./protocol/rules/v1/README.md)覆盖每日推荐的候选去重、屏蔽词、已读和下载过滤、搜索源与选项、语言过滤、分页和分组章节定位。Android 通过 UniFFI 调用共享 Rust 实现，已移除 Kotlin 副本、切换开关和运行时回退。网络、缓存和用户数据仍由宿主负责。
+  - [x] [回归测试](./core/model/src/test/kotlin/com/github/gwx90/revenera/core/model/ContentRulesTest.kt)核对固定样例，重放 1,000 轮随机输入并比对迁移前 Kotlin 的输出摘要。另核对取样和缓存上限。
 - [x] **B2 漫画源。** [Android 宿主](./core/jsengine/SOURCE-HOST.md)和[可选的跨平台宿主](./protocol/source/v1/README.md)使用同一份 QuickJS-NG 和初始化脚本。Android、Rust、Swift 通过 38 个顺序用例，覆盖搜索、页码和游标、排行、详情、章节、登录退出、错误及取消。两个源中同为 `007` 的作品与账号状态分别隔离。B2 用例保持离线，真实数据、授权与页面恢复见 [F4](./docs/sources.md)。
 - [x] **B3 阅读、下载与存储。** 在 F3 的归档校验、章节排序和位置恢复基础上，[共享层](./ReVenera-Core/README.md#收藏与离线存储)负责网络重试、逐页写入、进度恢复和缓存上限。各端保留手势、渲染、文件授权、调度和通知。已验证超时、断网、重启、暂停时的迟到响应、来源停用、写入限额、图片损坏和大图内存占用。Android 保留 Room 与现有下载服务。
 - [x] **B4 数据迁移和写入边界。** [书库交换 v1](./protocol/library/v1/README.md)采用数据副本迁移，Room 独占 [revenera.db v3][db] 写入，其他端在自己的应用目录合并。每个数据库只有一个迁移负责人。
@@ -244,7 +245,7 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 - [ ] **B5 稳定版本。** 跨端结果与回退方案验收后，再逐项删除重复实现。
   - [x] **基础测试。** [版本矩阵](./compatibility/matrix.json)核对核心、绑定、协议、引擎与各端构建目标。模块 SDK 尚未独立发布。[持续集成](./.github/workflows/shared-core.yml)运行离线协议、规则对照、漫画源、Swift 和 Android 回归。
   - [x] **模块包与配置迁移。** [复跑说明](./compatibility/README.md)记录协议矩阵检查和 27 项 Android 测试。当前实现可安装周榜 1.2.0，A3 可安装 1.3.0。升级需重新授权。A3 无法读取新版分实例配置，尝试写入后原文件仍逐字节相同，切回新版可恢复。
-  - [x] **同版本切换。** 在断网的 Android 13 x86_64 模拟器上同时启用 Rust 布局和内容规则，确认八项规则实际调用 Rust。覆盖安装关闭两个开关的同版 FOSS 调试包，核对 Kotlin 结果、源脚本与登录隔离。见[设备复跑步骤](./compatibility/README.md#android-模拟器切换测试)。
+  - [x] **同版本切换。** 迁移前已在断网的 Android 13 x86_64 模拟器上验证同版覆盖安装的源脚本与登录隔离。迁移后的用例先安装默认 FOSS 调试包，再覆盖安装同版本的 Rust 首页布局包。两次都在启动首页前调用八项 Rust 规则。见[设备复跑步骤](./compatibility/README.md#android-模拟器切换测试)。
   - [x] **Android 跨主机复查。** Apple 芯片 Mac 上用 JDK 25、SDK 37 重跑 c1201fb 的全部库模块和 FOSS Debug，1,281 项通过，未跳过。公共 [共享核心检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53203462866)另覆盖 Android 双 ABI、Swift 和 Rust。
   - [x] **Android 正式签名包升级。** Android 13 x86_64 模拟器断网，从 FOSS v0.1.0 升级到 v0.2.0。核对签名证书、已安装 APK 摘要、版本与应用 UID。正式版只查覆盖安装，未执行降级。见[复跑方法](./compatibility/README.md#android-历史安装包和跨版本恢复)。
   - [x] **Android 调试包回退。** [五次启动](https://github.com/gwx90/ReVenera-Android/actions/runs/53205731906/job/164762903725)验证旧版导入、新版合并前后页码、冷启动、换回旧版和再升级。后三次均由首页打开第二话第 2 页。
@@ -260,7 +261,7 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 
 ## 验证首页协议与布局
 
-先按[构建说明](./README.md#从源码构建)准备 Android 工具链，再准备 Python 3、Rust 和 Cargo。在仓库根目录运行以下命令。
+先按[构建说明](./README.md#从源码构建)准备 Android、Python 及 Rust 工具链。在仓库根目录运行以下命令。
 
 ```sh
 python3 -m pip install -r protocol/home/v1/requirements.txt
@@ -279,11 +280,11 @@ scripts/verify-rustbridge.sh
 ReVenera-Core/verify-swift.sh
 ```
 
-在下方的 Android 命令中加上 `-PreveneraRustLayout=shadow` 可用 Kotlin 展示并在调试版后台对照 Rust。改成 `true` 试用 Rust 主路径，改成 `false` 重新构建即可切回 Kotlin。默认的应用构建和首页单元测试无需 Rust。发布检查和设备复测见[发布与测量](./ReVenera-Core/README.md#发布与测量)。
+在下方的 Android 命令中加上 `-PreveneraRustLayout=shadow` 可用 Kotlin 展示并在调试版后台对照 Rust。改成 `true` 试用 Rust 主路径，改成 `false` 重新构建即可切回 Kotlin。这三个选项仅控制首页布局，应用和首页单元测试都依赖 Rust 内容规则。发布检查和设备复测见[发布与测量](./ReVenera-Core/README.md#发布与测量)。
 
 ## 复跑 Android 基线
 
-按[构建说明](./README.md#从源码构建)配置 Android SDK、NDK、CMake 和 JDK 后，在仓库根目录运行以下命令。首页测试使用模拟漫画源，无需导入个人数据。
+按[构建说明](./README.md#从源码构建)配置 Android、Python 及 Rust 工具链后，在仓库根目录运行以下命令。首页测试使用模拟漫画源，无需导入个人数据。
 
 ```sh
 ./gradlew :feature:home:testDebugUnitTest :feature:settings:testDebugUnitTest :core:datastore:testDebugUnitTest :verifyShiftLeft

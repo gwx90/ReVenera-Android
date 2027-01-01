@@ -5,11 +5,11 @@ import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gwx90.revenera.core.jsengine.SourceHost
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.LanguageFilter
 import com.github.gwx90.revenera.core.model.RuleBookKey
 import com.github.gwx90.revenera.core.model.RuleChapter
 import com.github.gwx90.revenera.core.model.ruleKey
-import com.github.gwx90.revenera.core.model.withContentRules
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -20,11 +20,11 @@ class SharedCoreDeviceTest {
     private val instrument = InstrumentationRegistry.getInstrumentation()
 
     @Test fun packagedRulesAndSources() {
-        val backend = InstrumentationRegistry.getArguments().getString("expectedRules")
-        assumeTrue(backend != null)
+        val phase = InstrumentationRegistry.getArguments().getString("rulesPhase")
+        assumeTrue(phase != null)
+        require(phase == "install" || phase == "restore")
+        // Exercise every UniFFI call before the activity or layout can load the bridge.
         verifyRules()
-        // Check after the calls. A broken binding could have silently used the Kotlin fallback.
-        assertEquals(backend, withContentRules { this.javaClass.simpleName })
 
         val intent = Intent(instrument.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
@@ -38,11 +38,11 @@ class SharedCoreDeviceTest {
             instrument.removeMonitor(launch)
         }
         try {
-            runBlocking { verifySources(activity, restoring = backend == "KotlinContentRules") }
+            runBlocking { verifySources(activity, restoring = phase == "restore") }
         } finally {
             instrument.runOnMainSync { activity.finish() }
         }
-        instrument.sendStatus(0, Bundle().apply { putString("verifiedRules", backend) })
+        instrument.sendStatus(0, Bundle().apply { putString("verifiedRules", phase) })
     }
 
     private fun verifyRules() {
@@ -54,19 +54,22 @@ class SharedCoreDeviceTest {
             a, RuleBookKey("a", "3"), held, RuleBookKey("off", "2"),
         )
         val allowed = listOf("a", "b")
-        val candidates = withContentRules { dailyCandidates(wave, listOf(held), allowed, 42) }
+        val candidates = ContentRules.dailyCandidates(wave, listOf(held), allowed, 42)
         assertEquals(listOf(4, 3, 2, 5, 1), candidates)
         val books = candidates.map { Comic(wave[it].id, "漫画", wave[it].sourceKey) }
-        val order = withContentRules { dailyEligible(books, allowed, emptyList(), listOf(a)) }
+        val order = ContentRules.dailyEligible(books, allowed, emptyList(), listOf(a))
+        assertEquals(listOf(1, 2, 3, 4, 0), order)
         val keys = order.map { books[it].ruleKey }
-        val picks = withContentRules { dailyPicks(keys, listOf(wave[3]), listOf(wave[2])) }
+        val picks = ContentRules.dailyPicks(keys, listOf(wave[3]), listOf(wave[2]))
         assertEquals(listOf(wave[5], b, a), picks.map(keys::get))
-        assertEquals(listOf("b", "a"), withContentRules { searchSources(allowed, listOf("b", "a", "off", "a")) })
-        assertEquals(listOf("day"), withContentRules { searchSelection(listOf("day"), listOf("")) })
-        assertEquals("风 language:chinese", withContentRules { searchKeyword("nhentai", "风", LanguageFilter.CHINESE) })
-        check(!withContentRules { searchHasMore(true, null, 1, 3, true) })
+        assertEquals(listOf("b", "a"), ContentRules.searchSources(allowed, listOf("b", "a", "off", "a")))
+        assertEquals(listOf("day"), ContentRules.searchSelection(listOf("day"), listOf("")))
+        assertEquals("风 language:chinese", ContentRules.searchKeyword("nhentai", "风", LanguageFilter.CHINESE))
+        check(!ContentRules.searchHasMore(true, null, 1, 3, true))
+        check(ContentRules.searchHasMore(false, null, 1, 3, false))
         val chapters = listOf(RuleChapter("007", 1, 1), RuleChapter("007", 1, 2))
-        assertEquals(1, withContentRules { locateChapter(chapters, "007", 1, 2) })
+        assertEquals(1, ContentRules.locateChapter(chapters, "007", 1, 2))
+        check(ContentRules.locateChapter(chapters, "removed", 1, 2) == null)
     }
 
     private suspend fun verifySources(activity: MainActivity, restoring: Boolean) {
