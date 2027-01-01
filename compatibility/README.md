@@ -41,3 +41,12 @@ compatibility/android.sh --max-workers=2
 | 未来清单或宿主 API | 两版解析器均拒绝。 |
 
 同时运行 Android 现有的包存储和布局迁移测试，检查安装失败、权限隔离、写入中断和旧布局迁移。以上回归覆盖存储和协议层。完整 APK 覆盖安装、设备断网与降级体验、其他平台的安装迁移和跨端发布兼容性仍需单独验收。
+
+## 持续集成
+
+[Shared core compatibility](../.github/workflows/shared-core.yml) 在主分支推送、拉取请求和手动运行时复查。只改 Markdown 文档或文档插图时跳过自动运行。
+
+- 兼容矩阵检查构建版本、协议声明、签名样例和离线结果。
+- Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。
+- macOS 在 Swift 消费端重放相同的漫画源请求，再构建并链接 iOS 设备和模拟器的框架。三个架构的链接检查不覆盖设备运行。
+- Android 先复查 A3 数据，再跑默认 Kotlin、QuickJS JNI、搜索、排行、详情、首页和阅读器用例。最后开启 `-PreveneraRustRules=true`，编译两种 ABI 并在 JVM 直接比较 Kotlin 与原生 Rust 返回值。

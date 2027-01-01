@@ -62,6 +62,8 @@
 
 ### 从样例过渡到真实页面
 
+[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。Apple、Windows 和 Linux 默认构建仍未接入在线漫画源。F4 要用实际客户端逐项验证下列入口，保留未安装源时的本地阅读路径。
+
 | 现有行为 | 实施时怎么检查 |
 |---|---|
 | [本地书库](../apple/App/LibraryScreens.swift)读取独立封面、第一张正文或 PDF 首页。[样例封面](../apple/App/ReadingStyle.swift)用来源与作品 ID 选择[内置插画](../apple/App/CoverArt.swift) | F2、F5 加载本地和远程封面。使用两本 ID 相同但封面不同的书快速滚动、断网和重试，确认缓存不串图，失败有占位，样例插画不出现在用户书库 |

@@ -2,6 +2,19 @@
 
 首页的纯计算入口是 [`resolve_layout`](./src/lib.rs)。宿主按默认顺序传入已注册模块和一份可空的布局 v1，得到顺序、隐藏项、可见项、可添加项和保存权限。注册、权限、编辑和持久化都留在客户端。计算不访问网络或数据库。
 
+## 内容规则和漫画源
+
+[规则 v1](../protocol/rules/v1/README.md)将每日推荐、搜索和章节定位拆为八个[纯计算函数](./src/rules.rs)。输入为当前数据和随机种子，返回候选下标、查询条件或章节位置。Android 的 `-PreveneraRustRules=true` 和布局的 `-PreveneraRustLayout=true` 可独立启用。默认保留 Kotlin。
+
+[漫画源接口 v1](../protocol/source/v1/README.md)通过可选的 `sources` 特性编译仓库已有的 QuickJS-NG。使用 C11 编译器，在仓库根目录运行下列命令。生成的绑定与库要使用相同的特性组合。Android 继续用原有 JNI 宿主。
+
+```sh
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,sources
+python3 -B ReVenera-Core/build_swift.py --sources
+```
+
+使用 `SourceSession` 加载可信的模拟源，按源保持独立状态。调用方在后台线程传入操作名、参数 JSON 和取消令牌。默认不提供网络、Cookie 或持久化。客户端接入真实源前，还需实现受授权的传输和账号管理。Swift [测试程序](./tests/sources.swift)展示了请求、取消及反向调用宿主的流程。
+
 ## 本地漫画
 
 Apple、Windows 和 Linux 用[同一个读取器](./src/comics.rs)打开宿主选定的 ZIP、CBZ、7z、CB7 副本。Android 已使用 [ComicPages](../core/storage/src/main/kotlin/com/github/gwx90/revenera/core/storage/ComicPages.kt)，布局工具和 Android 绑定关闭默认的 `comics` 特性。文件选择、导入、删除和持久化由宿主处理。
@@ -21,7 +34,7 @@ Apple、Windows 和 Linux 用[同一个读取器](./src/comics.rs)打开宿主�
 | UniFFI 库及绑定生成器 | `0.29.5` | 同一份 [Cargo.lock](./Cargo.lock) 与 [绑定配置](./uniffi.toml) |
 | JNA | `5.17.0` | Android 使用 AAR，JVM 测试另加开发机的 JAR |
 
-升级核心时同步更新三处版本和两个 Cargo 锁文件。[生成脚本](./build_bindings.py)先检查 Android 请求的版本，再从同一份库生成 Kotlin 和 Swift 代码。生成的代码、动态库和 AAR 仅写入构建目录。
+升级核心时按[兼容矩阵](../compatibility/README.md)同步检查各端声明，以及核心、布局工具、Windows 和 Linux 的四份 Cargo 锁文件。[生成脚本](./build_bindings.py)先检查 Android 请求的版本，再从同一份库生成 Kotlin 和 Swift 代码。生成的代码、动态库和 AAR 仅写入构建目录。
 
 没有已保存的布局时，传入 `null` 或 `nil` 即可采用默认值。未来版本只读。遇到注册表中的无效 ID 或重复 ID，返回 `InvalidId` 或 `DuplicateId`，包含从 0 开始的位置和原始 ID。旧配置里的无效 ID 按 Android 布局 v1 规则忽略，暂时不可用的合法 ID 保留位置。
 
