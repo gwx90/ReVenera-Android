@@ -91,3 +91,22 @@ rmdir "$work"
 - [发布包检查](./android-releases.sh)从本仓库下载 FOSS v0.1.0 和 v0.2.0，核对文件摘要与签名证书。安装后逐次核对设备上的 APK、版本号和 UID。此项只查官方包的覆盖安装，不启动账号、申请权限或降级正式版。
 - [调试包检查](./library-emulator.sh)使用独立包名。旧版从书库导入[分卷漫画](../protocol/reading/chapters.cbz)，当前版本在设置中预览[跨端备份](../protocol/library/v1/reading.json)，确认合并前查原位置，随后重启并由首页恢复至第二话第 2 页。再换回旧版和当前版本，分别从新进程核对页码。只替代系统文件选择器，书库、确认和阅读均使用应用原有流程。
 - 两种测试都拒绝接管现有安装。调试包验收与上面的实现切换测试需要各自的空白模拟器。同版本号的调试包往返只验证仓库中指定的版本组合。不要在个人设备上强制降级或卸载有书库数据的客户端。
+
+## Android 公开源与断网阅读
+
+在 [Android library acceptance](../.github/workflows/android-acceptance.yml) 手动选择 `live=true`。默认关闭，关闭时只执行上面的离线安装与升级检查。两个流程使用各自的一次性模拟器。公开源检查会在设备上开关飞行模式、Wi-Fi 和移动数据，请使用没有个人数据、已断网的全新模拟器。也可以在模拟器启动后执行以下命令。
+
+```sh
+./gradlew --max-workers=1 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+compatibility/library-emulator.sh emulator-5556 --live
+```
+
+[测试代码](../app/src/androidTest/kotlin/com/github/gwx90/revenera/HomeAcceptanceTest.kt)通过漫画源管理器安装与其他平台相同的 [xkcd 脚本](../ReVenera-Core/src/shelf/xkcd.js)。脚本只进入测试 APK，运行前会与仓库原件逐字节对比。按以下顺序从五个新进程检查同一本书。
+
+1. 分享期号 `614` 到应用的搜索页，进入《Woodpecker》详情并阅读，快速收藏后下载。比对在线缓存和下载文件，检查收藏夹、章节和页码是否已写入书库。
+2. 关闭模拟器网络，重启应用后从设置清理图片缓存，确认在线缓存里已找不到原图。
+3. 从收藏页把点击行为切换为直接阅读，打开离线页。
+4. 再次重启，从「本地漫画」打开同一页。
+5. 恢复网络，重新搜索并核对详情页的续读进度，再从该处打开正文。
+
+脚本在每一步检查网络状态与 APK 摘要，并比对五次读取的下载文件 SHA-256。界面检查使用阅读器的页码和无障碍信息，未做 Android 屏幕像素比对。测试使用公开 HTTPS 接口，无需登录漫画源。
