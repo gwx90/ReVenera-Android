@@ -117,14 +117,15 @@ struct DownloadSelection: View {
 
     var body: some View {
         let choices = available
-        let chapters = choices.filter { selection.contains($0) }.map { detail.chapters[$0] }
+        let positions = choices.filter { selection.contains($0) }
+        let chapters = positions.map { detail.chapters[$0] }
         List {
             Section {
                 if choices.isEmpty {
                     Label("所有章节已加入下载", systemImage: "checkmark.circle")
                 } else {
                     SourcePrimary(title: "下载所选章节（\(chapters.count)）", symbol: "arrow.down.circle") {
-                        let request = SourceRequest(op: "enqueue", book: detail.book, chapters: chapters)
+                        let request = SourceRequest(op: "enqueue", book: detail.book, chapters: chapters, positions: positions)
                         job.start({ try await store.apply(request) }) { _ in dismiss() }
                     }
                     .disabled(chapters.isEmpty || job.busy)

@@ -126,17 +126,31 @@ struct Favorite {
     stamp: String,
     revision: u64,
 }
-// Android sources publish both YYYY-M-D and YYYY-MM-DD. Comparing the
-// original strings would treat 2-10 as older than 2-9.
-fn newer(next: &str, old: &str) -> bool {
-    fn calendar(value: &str) -> Option<(u16, u8, u8)> {
-        let mut parts = value.split(['T', ' ']).next()?.split('-');
-        let year = parts.next()?.parse().ok()?;
-        let month = parts.next()?.parse().ok()?;
-        let day = parts.next()?.parse().ok()?;
-        ((1..=12).contains(&month) && (1..=31).contains(&day) && parts.next().is_none())
-            .then_some((year, month, day))
+// Match FollowChecks.kt. Some sources put the day in a localized tag
+// and some use non-padded numbers, so plain string comparison is unsafe.
+pub(super) fn calendar(value: &str) -> Option<(u16, u8, u8)> {
+    if value.len() > 32 {
+        return None;
     }
+    static DAY: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+        regex_lite::Regex::new(r"([0-9]{4})[-/.年]([0-9]{1,2})[-/.月]([0-9]{1,2})(?:$|[^0-9])")
+            .expect("calendar pattern")
+    });
+    let parts = DAY.captures(value)?;
+    let year: u16 = parts[1].parse().ok()?;
+    let month: u8 = parts[2].parse().ok()?;
+    let day: u8 = parts[3].parse().ok()?;
+    let max = match month {
+        2 if year % 400 == 0 || year % 4 == 0 && year % 100 != 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return None,
+    };
+    (1..=max).contains(&day).then_some((year, month, day))
+}
+
+fn newer(next: &str, old: &str) -> bool {
     if let (Some(a), Some(b)) = (calendar(next), calendar(old)) {
         return a > b;
     }

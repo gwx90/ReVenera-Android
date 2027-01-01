@@ -236,10 +236,12 @@ impl Store {
                 json!({"images":job.pages.iter().map(Blob::reference).collect::<Vec<_>>() }),
             );
         }
-        let first = jobs.clone().next().ok_or("not_downloaded")?;
+        let mut ordered: Vec<_> = jobs.collect();
+        ordered.sort_by_key(|j| j.position);
+        let &first = ordered.first().ok_or("not_downloaded")?;
         let mut book = first.book.view();
         book["cover"] = json!(first.pages[0].reference());
-        let list: Vec<_> = jobs.map(|j| &j.chapter).collect();
+        let list: Vec<_> = ordered.into_iter().map(|j| &j.chapter).collect();
         Ok(
             json!({"book":book,"author":first.book.subtitle,"description":"","rating":"","chapters":list,
             "related":[],"thumbnails":[],"comments":[],"remote":false,"offline":true}),

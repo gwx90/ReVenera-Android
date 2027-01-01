@@ -873,3 +873,62 @@ fn failed_sync_does_not_claim_a_local_folder_and_dates_follow_android_calendar_o
         false
     );
 }
+
+#[test]
+fn offline_chapter_order_ignores_selection_batches_and_download_priority() {
+    let (dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    let enqueue = |i: usize| json!({"op":"enqueue","book":detail["book"],"chapters":[detail["chapters"][i]],"positions":[i]});
+    for id in [1, 0] {
+        ok(&s, enqueue(id));
+    }
+    let state = ok(&s, json!({"op":"library"}));
+    for chapter in state["downloads"].as_array().unwrap() {
+        for _ in 0..2 {
+            ok(&s, json!({"op":"step","job":chapter["job"]}));
+        }
+    }
+    drop(s);
+    let s = open(&dir, true, vec![7; 32]);
+    let offline = json!({"op":"offlineDetail","key":"f5_a","id":"007"});
+    assert_eq!(ok(&s, offline.clone())["chapters"], detail["chapters"]);
+    for chapter in state["downloads"].as_array().unwrap() {
+        ok(&s, json!({"op":"cancelDownload","job":chapter["job"]}));
+    }
+    let state = ok(
+        &s,
+        json!({"op":"enqueue","book":detail["book"],"chapters":detail["chapters"]}),
+    );
+    ok(
+        &s,
+        json!({"op":"prioritize","job":state["downloads"][1]["job"]}),
+    );
+    for chapter in state["downloads"].as_array().unwrap().iter().rev() {
+        for _ in 0..2 {
+            ok(&s, json!({"op":"step","job":chapter["job"]}));
+        }
+    }
+    assert_eq!(ok(&s, offline)["chapters"], detail["chapters"]);
+}
+
+#[test]
+fn follow_date_uses_android_tag_aliases_and_rejects_invalid_days() {
+    let (_dir, s) = browse_fixture();
+    let script = r#"class Dates extends ComicSource {
+        key="almanac";name="Dates";version="1.0.0";
+        comic={loadInfo:id=>({title:"书",updateTime:id==="new"?"不可用":"2026-02-30",
+                 tags:{"更新时间":[id==="new"?"2026年02月10日":"2026/02/09"]}}),
+                 loadEp:()=>({images:[]})}
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    for id in ["new", "old"] {
+        ok(
+            &s,
+            json!({"op":"favorite","folder":"默认收藏","book":{"key":"almanac","id":id,"title":"书"},
+                  "chapters":[],"updateTime":"2026-02-09"}),
+        );
+    }
+    let result = ok(&s, json!({"op":"checkUpdates"}));
+    assert_eq!(result["favorites"][0]["updated"], true);
+    assert_eq!(result["favorites"][1]["updated"], false);
+}

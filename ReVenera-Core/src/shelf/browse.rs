@@ -16,6 +16,34 @@ fn scalar(v: &Value) -> String {
     }
 }
 
+fn update_time(info: &Value) -> String {
+    let stamp = scalar(&info["updateTime"]);
+    if super::personal::calendar(&stamp).is_some() || stamp.parse::<u64>().is_ok() {
+        return stamp;
+    }
+    info["tags"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find_map(|(name, values)| {
+            if !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "更新"
+                    | "更新时间"
+                    | "更新時間"
+                    | "最后更新"
+                    | "最後更新"
+                    | "update"
+                    | "last update"
+            ) {
+                return None;
+            }
+            let first = values.as_str().or_else(|| values[0].as_str())?;
+            super::personal::calendar(first).map(|_| first.to_owned())
+        })
+        .unwrap_or_default()
+}
+
 fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .into_iter()
@@ -241,9 +269,7 @@ impl Browser<'_> {
         let info = (self.invoke)("#detail", json!([id]))?;
         let book = self.book(&info, id)?;
         if req["checkOnly"] == true {
-            return Ok(
-                json!({"chapters":info["chapters"],"updateTime":scalar(&info["updateTime"])}),
-            );
+            return Ok(json!({"chapters":info["chapters"],"updateTime":update_time(&info)}));
         }
         let author = ["author", "authors", "uploader"]
             .iter()
@@ -315,7 +341,7 @@ impl Browser<'_> {
         }
         Ok(
             json!({"book":book,"author":author,"description":text(&info,"description"),"rating":rating,
-            "remote":self.capabilities["remote"],"updateTime":scalar(&info["updateTime"]),"chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
+            "remote":self.capabilities["remote"],"updateTime":update_time(&info),"chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
         )
     }
 

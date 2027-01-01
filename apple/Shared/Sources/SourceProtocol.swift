@@ -37,6 +37,7 @@ struct SourceRequest: Encodable {
     var lane: String?
     var book: BrowseBook?
     var chapters: [BrowseChapter]?
+    var positions: [Int]?
     var folder: String?
     var name: String?
     var order: String?

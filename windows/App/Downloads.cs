@@ -20,7 +20,8 @@ internal sealed partial class ReaderWindow
             var state = await shelf.Collection(new { op = "library" }, token);
             var jobs = state.Downloads.Where(d => d.Book.Same(detail.Book))
                 .Select(d => (d.Chapter.Id, d.Chapter.Group)).ToHashSet();
-            var chapters = detail.Chapters.Where(c => !jobs.Contains((c.Id, c.Group))).ToArray();
+            var chapters = detail.Chapters.Select((chapter, position) => (chapter, position))
+                .Where(item => !jobs.Contains((item.chapter.Id, item.chapter.Group))).ToArray();
             if (chapters.Length == 0)
             {
                 Report(detail.Chapters.Length == 0 ? "这部作品没有可下载的章节。" : "全部章节都已加入下载队列。");
@@ -30,7 +31,7 @@ internal sealed partial class ReaderWindow
             {
                 SelectionMode = ListViewSelectionMode.Multiple,
                 MaxHeight = Math.Clamp(owner.nav.ActualHeight - 312, 152, 400),
-                ItemsSource = chapters.Select(c => c.Label).ToArray()
+                ItemsSource = chapters.Select(c => c.chapter.Label).ToArray()
             }, "download.chapters", "选择要下载的章节");
             var select = new Button { Content = "全选" };
             select.Click += (_, _) =>
@@ -51,7 +52,13 @@ internal sealed partial class ReaderWindow
             var selected = chapters.Where((_, i) => list.SelectedRanges.Any(range =>
                 i >= range.FirstIndex && i <= range.LastIndex)).ToArray();
             if (selected.Length == 0) return;
-            await shelf.Collection(new { op = "enqueue", detail.Book, chapters = selected }, owner.lifetime.Token);
+            await shelf.Collection(new
+            {
+                op = "enqueue",
+                detail.Book,
+                chapters = selected.Select(item => item.chapter).ToArray(),
+                positions = selected.Select(item => item.position).ToArray()
+            }, owner.lifetime.Token);
             owner.RunDownloads();
             if (!token.IsCancellationRequested) Report($"已加入 {selected.Length} 章，请在「下载」中查看进度。", true);
         }

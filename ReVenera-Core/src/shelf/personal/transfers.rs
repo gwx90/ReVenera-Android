@@ -6,6 +6,9 @@ pub(super) struct Job {
     job: String,
     pub book: Book,
     pub chapter: Chapter,
+    // Queue operations may move a job. They must never move the chapter in the reader.
+    #[serde(default)]
+    pub position: usize,
     status: String,
     error: String,
     total: usize,
@@ -50,18 +53,29 @@ impl Library {
             if list.is_empty() || book.key == "@local" {
                 return Err("invalid_arguments");
             }
+            let positions = if req["positions"].is_null() {
+                (0..list.len()).collect::<Vec<_>>()
+            } else {
+                let positions: Vec<usize> = serde_json::from_value(req["positions"].clone())
+                    .map_err(|_| "invalid_arguments")?;
+                if positions.len() != list.len() || positions.iter().any(|&i| i >= 65536) {
+                    return Err("invalid_arguments");
+                }
+                positions
+            };
             let mut exists: HashSet<_> = self
                 .downloads
                 .iter()
                 .filter(|j| j.book.matches(&book.key, &book.id))
                 .map(|j| (j.chapter.id.clone(), j.chapter.group.clone()))
                 .collect();
-            for chapter in list {
+            for (chapter, position) in list.into_iter().zip(positions) {
                 if exists.insert((chapter.id.clone(), chapter.group.clone())) {
                     self.downloads.push(Job {
                         job: storage::ticket()?,
                         book: book.clone(),
                         chapter,
+                        position,
                         status: "queued".into(),
                         total: 0,
                         error: String::new(),
