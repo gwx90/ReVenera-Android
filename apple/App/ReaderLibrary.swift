@@ -271,7 +271,7 @@ final class ReaderLibrary: ObservableObject {
                 // Folder conversion already validates all entries in the core.
                 let catalog = try ComicFile.index(staging, verify: !folder)
                 _ = try ComicFile.image(staging, key: catalog.cover, pixels: 480)
-                if !folder && !catalog.title.isEmpty { title = catalog.title }
+                if !catalog.title.isEmpty { title = catalog.title }
             }
             try manager.moveItem(at: staging, to: destination)
             return title

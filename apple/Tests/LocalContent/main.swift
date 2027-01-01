@@ -83,9 +83,10 @@ for (index, item) in catalog.pages.enumerated() {
     try manager.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
     try images[index].write(to: source)
 }
+try Data(#"{"title":"目录标题"}"#.utf8).write(to: originals.appendingPathComponent("metadata.json"))
 try ComicFile.collect(originals, to: destination)
 let assembled = try ComicFile.index(destination)
-precondition(assembled.pages == catalog.pages)
+precondition(assembled.pages == catalog.pages && assembled.title == "目录标题")
 let collected = try assembled.pages.map { try ComicFile.bytes(destination, key: $0.key) }
 precondition(collected == images)
 let untouched = try Data(contentsOf: originals.appendingPathComponent(catalog.pages[2].key))
