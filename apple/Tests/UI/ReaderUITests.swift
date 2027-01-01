@@ -159,6 +159,25 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
     }
 
+    func testInstallBuiltinWithoutNetwork() {
+        let app = launch(isolated: true)
+        tab(app, "explore", "发现")
+        func press(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 8), id)
+            button.tap()
+        }
+        press("link.sources")
+        press("source.add")
+        press("source.xkcd")
+        press("source.confirm")
+        let installed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'source.detail.'")).firstMatch
+        XCTAssertTrue(installed.waitForExistence(timeout: 8), app.debugDescription)
+        installed.tap()
+        XCTAssertTrue(app.switches["source.enable"].firstMatch.waitForExistence(timeout: 5))
+        capture(app, "Source")
+    }
+
     func testSearchAndBackgroundReturn() {
         let app = launch()
         tab(app, "explore", "发现")

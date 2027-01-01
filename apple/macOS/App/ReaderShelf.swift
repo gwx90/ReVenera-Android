@@ -103,6 +103,9 @@ struct ReaderShelf: View {
                     .disabled(reader.page + 1 == pdf.pageCount).keyboardShortcut(.rightArrow, modifiers: [])
             }
         } else if reader.archive == nil {
+            if reader.location.section == .explore, reader.current == nil, !library.isDemo, !library.visible.isEmpty {
+                ToolbarItem { SourceRankingButton() }
+            }
             if reader.location.section == .history, reader.current == nil, !library.recent.isEmpty {
                 ToolbarItem { Button("管理阅读历史", systemImage: "checklist") { cleaning = true } }
             }
@@ -181,7 +184,10 @@ struct ReaderShelf: View {
         case .history:
             if library.recent.isEmpty { empty("还没有阅读记录", "clock", "开始阅读后，可以从这里继续。") }
             else { books(library.recent) }
-        case .explore, .local:
+        case .explore:
+            if library.visible.isEmpty { SourceDiscovery() }
+            else { books(library.visible) }
+        case .local:
             if library.visible.isEmpty { welcome }
             else { books(library.visible) }
         case .categories:
@@ -207,10 +213,8 @@ struct ReaderShelf: View {
             }
         case .pictures: empty("还没有收藏图片", "photo.on.rectangle", "暂未支持从阅读器收藏单页。")
         case .sources:
-            ContentUnavailableView {
-                Label("尚未接入网络漫画源", systemImage: "globe")
-            } description: { Text("可先导入本地漫画，离线阅读和收藏。") } actions: {
-                Button("打开漫画…", action: reader.importBook)
+            SourceManager {
+                Button("浏览本地漫画") { reader.select(.local) }
             }
         }
     }

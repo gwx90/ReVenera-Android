@@ -3,7 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 -B prepare_samples.py
-../ReVenera-Core/build-apple.sh
+../ReVenera-Core/build-apple.sh --shelf
+./test-sources.sh
 
 assets=build/Assets.xcassets
 icons="$assets/AppIcon.appiconset"

@@ -7,13 +7,15 @@ if [[ "$(uname -s)" == Darwin ]]; then
 fi
 python3 -B -m unittest discover -s Tests
 python3 -B prepare_samples.py
-swiftc -frontend -parse App/*.swift Tests/UI/*.swift
-swiftc -frontend -parse -target arm64-apple-ios16.0-simulator -D C2_SIMULATOR_INPUT -D C2_HARDWARE_KEYS App/*.swift Tests/UI/*.swift
-swiftc -frontend -parse -D DEBUG -target arm64-apple-macosx14.0 macOS/App/*.swift
+swiftc -frontend -parse App/*.swift Shared/Sources/*.swift Tests/UI/*.swift
+swiftc -frontend -parse -target arm64-apple-ios16.0-simulator -D C2_SIMULATOR_INPUT -D C2_HARDWARE_KEYS App/*.swift Shared/Sources/*.swift Tests/UI/*.swift
+swiftc -frontend -parse -D DEBUG -target arm64-apple-macosx14.0 macOS/App/*.swift Shared/Sources/*.swift
 swiftc -swift-version 5 -warnings-as-errors Shared/ReadingLayout.swift Tests/Layout/main.swift -o build/Layout
 build/Layout
 swiftc -swift-version 5 -warnings-as-errors App/ReaderNavigation.swift Tests/Navigation/main.swift -o build/Navigation
 build/Navigation
+swiftc -swift-version 5 -warnings-as-errors Shared/Sources/SourceProtocol.swift Tests/Sources/main.swift -o build/Sources
+build/Sources
 ../ReVenera-Core/verify-swift.sh
 host="$(cd ../ReVenera-Core/target/bindings/host && pwd)"
 compile() {

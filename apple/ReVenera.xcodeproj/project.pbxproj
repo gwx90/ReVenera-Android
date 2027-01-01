@@ -23,6 +23,12 @@
 		A0000000000000000000001A /* HomeLibrary.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000006 /* HomeLibrary.swift */; };
 		B0000000000000000000001A /* ReadingLayout.swift in Sources */ = { isa = PBXBuildFile; fileRef = B00000000000000000000006 /* ReadingLayout.swift */; };
 		E40000000000000000000000 /* LocalContent.swift in Sources */ = { isa = PBXBuildFile; fileRef = E40000000000000000000001 /* LocalContent.swift */; };
+		F41000000000000000000000 /* SourceClient.swift in Sources */ = { isa = PBXBuildFile; fileRef = F41000000000000000000001 /* SourceClient.swift */; };
+		F42000000000000000000000 /* SourceDiscovery.swift in Sources */ = { isa = PBXBuildFile; fileRef = F42000000000000000000001 /* SourceDiscovery.swift */; };
+		F43000000000000000000000 /* SourceLogin.swift in Sources */ = { isa = PBXBuildFile; fileRef = F43000000000000000000001 /* SourceLogin.swift */; };
+		F44000000000000000000000 /* SourceManagement.swift in Sources */ = { isa = PBXBuildFile; fileRef = F44000000000000000000001 /* SourceManagement.swift */; };
+		F45000000000000000000000 /* SourceProtocol.swift in Sources */ = { isa = PBXBuildFile; fileRef = F45000000000000000000001 /* SourceProtocol.swift */; };
+		F46000000000000000000000 /* SourceStore.swift in Sources */ = { isa = PBXBuildFile; fileRef = F46000000000000000000001 /* SourceStore.swift */; };
 		A0000000000000000000001B /* HomeSession.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000007 /* HomeSession.swift */; };
 		A0000000000000000000001D /* ReVeneraCore.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; };
 		A0000000000000000000001F /* HomeSamples in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000C /* HomeSamples */; };
@@ -75,6 +81,12 @@
 		A00000000000000000000006 /* HomeLibrary.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeLibrary.swift"; sourceTree = "<group>"; };
 		B00000000000000000000006 /* ReadingLayout.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadingLayout.swift"; sourceTree = "<group>"; };
 		E40000000000000000000001 /* LocalContent.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalContent.swift"; sourceTree = "<group>"; };
+		F41000000000000000000001 /* SourceClient.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceClient.swift"; path = "Sources/SourceClient.swift"; sourceTree = "<group>"; };
+		F42000000000000000000001 /* SourceDiscovery.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceDiscovery.swift"; path = "Sources/SourceDiscovery.swift"; sourceTree = "<group>"; };
+		F43000000000000000000001 /* SourceLogin.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceLogin.swift"; path = "Sources/SourceLogin.swift"; sourceTree = "<group>"; };
+		F44000000000000000000001 /* SourceManagement.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceManagement.swift"; path = "Sources/SourceManagement.swift"; sourceTree = "<group>"; };
+		F45000000000000000000001 /* SourceProtocol.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceProtocol.swift"; path = "Sources/SourceProtocol.swift"; sourceTree = "<group>"; };
+		F46000000000000000000001 /* SourceStore.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SourceStore.swift"; path = "Sources/SourceStore.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
 		D10000000000000000000008 /* ReaderUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderUITests.swift"; sourceTree = "<group>"; };
@@ -132,6 +144,12 @@
 				A00000000000000000000006 /* HomeLibrary.swift */,
 				B00000000000000000000006 /* ReadingLayout.swift */,
 				E40000000000000000000001 /* LocalContent.swift */,
+				F41000000000000000000001 /* SourceClient.swift */,
+				F42000000000000000000001 /* SourceDiscovery.swift */,
+				F43000000000000000000001 /* SourceLogin.swift */,
+				F44000000000000000000001 /* SourceManagement.swift */,
+				F45000000000000000000001 /* SourceProtocol.swift */,
+				F46000000000000000000001 /* SourceStore.swift */,
 				A00000000000000000000007 /* HomeSession.swift */,
 			);
 			path = Shared;
@@ -285,6 +303,12 @@
 				A0000000000000000000001A /* HomeLibrary.swift in Sources */,
 				B0000000000000000000001A /* ReadingLayout.swift in Sources */,
 				E40000000000000000000000 /* LocalContent.swift in Sources */,
+				F41000000000000000000000 /* SourceClient.swift in Sources */,
+				F42000000000000000000000 /* SourceDiscovery.swift in Sources */,
+				F43000000000000000000000 /* SourceLogin.swift in Sources */,
+				F44000000000000000000000 /* SourceManagement.swift in Sources */,
+				F45000000000000000000000 /* SourceProtocol.swift in Sources */,
+				F46000000000000000000000 /* SourceStore.swift in Sources */,
 				A0000000000000000000001B /* HomeSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

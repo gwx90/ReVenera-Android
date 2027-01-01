@@ -53,11 +53,14 @@ struct LibraryScreens: View {
             }
         case .explore:
             if library.visible.isEmpty {
-                EmptyShelf(icon: "safari", title: "发现漫画", text: "添加漫画源后，在这里浏览推荐和排行。") {
-                    ShelfButton(.sources)
-                }
+                SourceDiscovery()
             } else {
                 TitleList(books: library.visible, trail: $trail)
+                    .toolbar {
+                        if !library.isDemo {
+                            ToolbarItem(placement: .primaryAction) { SourceRankingButton() }
+                        }
+                    }
             }
         case .categories:
             List {
@@ -270,9 +273,7 @@ struct ShelfScreen: View {
                     }
                 }
             } else {
-                EmptyShelf(icon: "globe", title: "暂无漫画源", text: "可在首页模块中选择本地书库、收藏或历史。尚未开放网络漫画源。") {
-                    ShelfButton(.local)
-                }
+                SourceManager { ShelfButton(.local) }
             }
         case .local:
             let local = library.visible.filter { $0.file != nil }

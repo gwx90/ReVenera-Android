@@ -8,11 +8,9 @@ case "$configuration" in
     *) echo "Usage: $0 [Debug|Release]" >&2; exit 2 ;;
 esac
 
-host=../../ReVenera-Core/target/bindings/host
-if [[ ! -f "$host/libReVeneraCore.dylib" || ! -f "$host/ReVeneraCore.swiftmodule" ]]; then
-    echo "Run apple/verify.sh on this Mac to build the native Swift and Rust bindings." >&2
-    exit 1
-fi
+export MACOSX_DEPLOYMENT_TARGET=14.0
+python3 -B ../../ReVenera-Core/build_swift.py --shelf
+../test-sources.sh
 python3 -B ../prepare_samples.py
 python3 -B - <<'PY'
 import json
