@@ -75,8 +75,11 @@ final class ReaderLibrary: ObservableObject {
     }
 
     private static func local(_ url: URL) -> ShelfTitle {
-        ShelfTitle(id: TitleID(source: "local", comic: url.lastPathComponent),
-                   name: url.deletingPathExtension().lastPathComponent, file: url)
+        // Enumeration can return a URL relative to its directory, whereas a
+        // fresh import uses an absolute URL. Keep both titles tied to one path.
+        let file = URL(fileURLWithPath: url.resolvingSymlinksInPath().path, isDirectory: false)
+        return ShelfTitle(id: TitleID(source: "local", comic: file.lastPathComponent),
+                          name: file.deletingPathExtension().lastPathComponent, file: file)
     }
 
     var visible: [ShelfTitle] { books.filter { !disabledSources.contains($0.id.source) } }
@@ -118,6 +121,7 @@ final class ReaderLibrary: ObservableObject {
         return Array(items.prefix(10))
     }
 
+    func hasRead(_ id: TitleID) -> Bool { preferences.history.contains(id) }
     func opens(_ id: TitleID) -> Int { preferences.opens?[id] ?? 0 }
 
     func count(for link: ShelfLink) -> Int {
@@ -193,9 +197,9 @@ final class ReaderLibrary: ObservableObject {
     }
 
     func removeCopy(_ title: ShelfTitle) throws {
-        guard let directory, let file = title.file, book(title.id) == title,
-              file == directory.appendingPathComponent(title.id.comic),
-              file.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
+        guard let directory = directory?.resolvingSymlinksInPath(), let file = title.file,
+              book(title.id) == title, file.path == directory.appendingPathComponent(title.id.comic).path,
+              file.deletingLastPathComponent().path == directory.path else {
             throw CocoaError(.fileWriteNoPermission)
         }
         do {
