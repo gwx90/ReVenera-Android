@@ -311,3 +311,36 @@ do {
     precondition(unmarked.pictures.isEmpty)
 }
 print("Collections: local and online order, remote folder, partial restart, offline chapter and persistent picture passed.")
+
+do {
+    let shelf = try SourceClient(directory: directory.appendingPathComponent("exchange"), external: true, vaultKey: key)
+    let preview: SourcePreview = try shelf.perform(SourceRequest.read(fixtures.appendingPathComponent("browse.js")))
+    let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+    let member = SourceRequest(op: "remoteFavorite", key: cloud, id: "007", folder: "later", enabled: true)
+    let _: RemoteSaved = try shelf.perform(member)
+    let _: RemoteSaved = try shelf.perform(SourceRequest(op: "remoteFavorite", key: cloud, id: "卷/二",
+                                                        folder: "later", enabled: true))
+    let first: SavedLibrary = try shelf.perform(SourceRequest(op: "syncFolder", key: cloud, folder: "later",
+                                                            name: "远行", limit: 1))
+    precondition(first.added == 1)
+    let remainder: SavedLibrary = try shelf.perform(SourceRequest(op: "syncFolder", key: cloud, folder: "later", name: "远行"))
+    precondition(remainder.added == 1 && remainder.inFolder("远行").count == 2)
+    try expect("conflict", SourceRequest(op: "syncFolder", key: cloud, folder: "main", name: "远行"), on: shelf)
+    let items = remainder.inFolder("远行").map { SavedBookID($0.book.identity) }
+    let copy: SavedLibrary = try shelf.perform(SourceRequest(op: "transfer", folder: "默认收藏", copy: true,
+                                                           from: "远行", books: items))
+    precondition(copy.favorites.count == 4 && copy.inFolder("").count == 2)
+    let moved: SavedLibrary = try shelf.perform(SourceRequest(op: "transfer", folder: "默认收藏", copy: false,
+                                                            from: "远行", books: items))
+    precondition(moved.favorites.count == 2)
+    let folder: ExportedFolder = try shelf.perform(SourceRequest(op: "exportFolder", folder: "默认收藏"))
+    let restored: SavedLibrary = try shelf.perform(SourceRequest(op: "importFolder", content: folder.content))
+    precondition(restored.imported != nil && restored.imported != "默认收藏")
+    precondition(restored.inFolder(restored.imported!).allSatisfy { !$0.following })
+    let ordered: SavedLibrary = try shelf.perform(SourceRequest(op: "insert", value: .position("first")))
+    precondition(ordered.insert == "first")
+    let checked: SavedLibrary = try shelf.perform(SourceRequest(op: "checkUpdates", folder: "远行"))
+    let read: SavedLibrary = try shelf.perform(SourceRequest(op: "markRead", folder: "默认收藏"))
+    precondition(checked.favorites.map { $0.book.identity } == read.favorites.map { $0.book.identity })
+}
+print("Collection actions: capped sync, conflict, multiselect transfer, JSON round trip, insertion and marking read passed.")

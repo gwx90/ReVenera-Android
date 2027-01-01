@@ -82,6 +82,15 @@ struct FavoriteSettings: View {
 
     var body: some View {
         if let library = store.value {
+            Picker("默认收藏夹", selection: Binding(get: { store.defaultFolder }, set: store.prefer)) {
+                ForEach(library.folders, id: \.self) { Text($0).tag($0) }
+            }.pickerStyle(.menu)
+            Picker("新收藏位置", selection: Binding(get: { library.insert ?? "last" }, set: {
+                store.send(SourceRequest(op: "insert", value: .position($0)))
+            })) {
+                Text("开头").tag("first")
+                Text("末尾").tag("last")
+            }.pickerStyle(.menu)
             Picker("阅读后移动到", selection: Binding(get: { library.order }, set: {
                 store.send(SourceRequest(op: "order", order: $0))
             })) {
@@ -106,13 +115,18 @@ struct SavedFavorites: View {
     @AppStorage("saved.openBook") private var direct = false
     @State private var selected = ""
     @State private var query = ""
-    @State private var sortByTitle = false
+    @State private var sorting = "自定顺序"
+    @State private var download: BrowseBook?
     @State private var reading: SavedLaunch?
     @State private var detail: BrowseIdentity?
     @State private var editing = false
     @State private var deleting = false
     @State private var original = ""
     @State private var input = ""
+    @State private var moving: String?
+    @State private var importing = false
+    @State private var exporting: String?
+    @State private var unavailable = false
 
     var body: some View {
         List {
@@ -134,7 +148,7 @@ struct SavedFavorites: View {
                         Text(query.isEmpty ? "还没有收藏" : "没有找到匹配的收藏").foregroundStyle(.secondary)
                     }
                     ForEach(entries, id: \.book.identity) { item in
-                        row(item, library: library, canSort: !sortByTitle && query.isEmpty && !folder.isEmpty)
+                        row(item, library: library, canSort: sorting == "自定顺序" && query.isEmpty && !folder.isEmpty)
                     }
                 }
                 Section("收藏设置") { FavoriteSettings() }
@@ -145,6 +159,17 @@ struct SavedFavorites: View {
             }
         }
         .savedReader($reading)
+        .modifier(FolderExchange(importing: $importing, exporting: $exporting, selected: $selected))
+        .sheet(isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } })) {
+            if let moving {
+                SourceSheet(title: "批量整理收藏") { FavoriteTransfer(folder: moving) }
+            }
+        }
+        .sheet(isPresented: Binding(get: { download != nil }, set: { if !$0 { download = nil } })) {
+            if let download {
+                SourceSheet(title: "下载章节") { FavoriteDownload(book: download) }
+            }
+        }
         .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { detail = nil } })) {
             if let detail { SourceSheet(title: "作品详情") { BrowseDetailPage(identity: detail) } }
         }
@@ -154,6 +179,9 @@ struct SavedFavorites: View {
                 .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("取消", role: .cancel) {}
         }
+        .alert("此书尚未导入本机", isPresented: $unavailable) {
+            Button("好") {}
+        } message: { Text("收藏夹只包含书目信息。请先将原文件导入本地书库。") }
         .alert("删除文件夹？", isPresented: $deleting) {
             Button("删除", role: .destructive) {
                 store.send(SourceRequest(op: "removeFolder", folder: original))
@@ -175,15 +203,19 @@ struct SavedFavorites: View {
     private func filtered(_ library: SavedLibrary, _ folder: String) -> [SavedFavorite] {
         let rows = library.inFolder(folder).filter { item in
             if item.book.local {
-                guard let title = local.book(item.book.localID), local.isFavorite(title.id) else { return false }
+                guard let title = local.book(item.book.localID) else {
+                    return item.book.matches(query, origin: "本地漫画")
+                }
                 return title.savedBook.matches(query, origin: title.origin)
             }
             return item.book.matches(query, origin: sources.state?.item(item.book.key)?.name ?? item.book.key)
         }
-        if sortByTitle {
-            return rows.sorted { title($0.book).localizedStandardCompare(title($1.book)) == .orderedAscending }
+        switch sorting {
+        case "按书名": return rows.sorted { title($0.book).localizedStandardCompare(title($1.book)) == .orderedAscending }
+        case "按来源": return rows.sorted { origin($0.book).localizedStandardCompare(origin($1.book)) == .orderedAscending }
+        case "更新优先": return rows.sorted { $0.updated && !$1.updated }
+        default: return rows
         }
-        return rows
     }
 
     private func title(_ book: BrowseBook) -> String {
@@ -198,10 +230,14 @@ struct SavedFavorites: View {
             }.pickerStyle(.menu)
             Spacer()
             Menu {
-                Picker("排序", selection: $sortByTitle) {
-                    Text("自定顺序").tag(false)
-                    Text("按书名").tag(true)
+                Picker("排序", selection: $sorting) {
+                    ForEach(["自定顺序", "按书名", "按来源", "更新优先"], id: \.self) { Text($0).tag($0) }
                 }
+                if !folder.isEmpty && library.folders.count > 1 {
+                    Button("批量整理收藏") { moving = folder }
+                }
+                Button("导入收藏夹") { importing = true }
+                if !folder.isEmpty { Button("导出收藏夹") { exporting = folder } }
                 Button("新建文件夹") { input = ""; original = ""; editing = true }
                 if !folder.isEmpty && folder != library.folders.first {
                     Button("重命名文件夹") { input = folder; original = folder; editing = true }
@@ -238,6 +274,9 @@ struct SavedFavorites: View {
                 Button("直接阅读") { open(book, read: true) }
                 Button("查看详情") { open(book, read: false) }
                 if !book.local {
+                    if sources.state?.item(book.key)?.enabled == true {
+                        Button("下载章节") { download = book }
+                    }
                     if library.offline(book) != nil {
                         Button("离线阅读") { reading = SavedLaunch(book: book, offline: true) }
                     }
@@ -295,7 +334,8 @@ struct SavedFavorites: View {
     }
 
     private func open(_ book: BrowseBook, read: Bool) {
-        if book.local, let copy = local.book(book.localID) {
+        if book.local {
+            guard let copy = local.book(book.localID) else { unavailable = true; return }
             if read { readLocal(copy) } else { showLocal(copy) }
         } else if read {
             let preferOffline = sources.state?.item(book.key)?.enabled != true && store.value?.offline(book) != nil

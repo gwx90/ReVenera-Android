@@ -30,6 +30,7 @@
 		F65000000000000000000000 /* SavedRemote.swift in Sources */ = {isa = PBXBuildFile; fileRef = F65000000000000000000001 /* SavedRemote.swift */; };
 		F66000000000000000000000 /* SavedPictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = F66000000000000000000001 /* SavedPictures.swift */; };
 		F67000000000000000000000 /* SavedUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = F67000000000000000000001 /* SavedUpdates.swift */; };
+		F68000000000000000000000 /* SavedExchange.swift in Sources */ = {isa = PBXBuildFile; fileRef = F68000000000000000000001 /* SavedExchange.swift */; };
 		C00000000000000000000014 /* ReadingStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000004 /* ReadingStyle.swift */; };
 		C00000000000000000000015 /* HomePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000005 /* HomePanel.swift */; };
 		C00000000000000000000016 /* BookView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000006 /* BookView.swift */; };
@@ -84,6 +85,7 @@
 		F65000000000000000000001 /* SavedRemote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SavedRemote.swift; path = ../Shared/Sources/SavedRemote.swift; sourceTree = "<group>"; };
 		F66000000000000000000001 /* SavedPictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SavedPictures.swift; path = ../Shared/Sources/SavedPictures.swift; sourceTree = "<group>"; };
 		F67000000000000000000001 /* SavedUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SavedUpdates.swift; path = ../Shared/Sources/SavedUpdates.swift; sourceTree = "<group>"; };
+		F68000000000000000000001 /* SavedExchange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SavedExchange.swift; path = ../Shared/Sources/SavedExchange.swift; sourceTree = "<group>"; };
 		C00000000000000000000004 /* ReadingStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadingStyle.swift; path = ../App/ReadingStyle.swift; sourceTree = "<group>"; };
 		C00000000000000000000005 /* HomePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomePanel.swift; path = ../App/HomePanel.swift; sourceTree = "<group>"; };
 		C00000000000000000000006 /* BookView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BookView.swift; path = ../App/BookView.swift; sourceTree = "<group>"; };
@@ -160,6 +162,7 @@
 				F65000000000000000000001 /* SavedRemote.swift */,
 				F66000000000000000000001 /* SavedPictures.swift */,
 				F67000000000000000000001 /* SavedUpdates.swift */,
+				F68000000000000000000001 /* SavedExchange.swift */,
 				C00000000000000000000004 /* ReadingStyle.swift */,
 				C00000000000000000000005 /* HomePanel.swift */,
 				C00000000000000000000006 /* BookView.swift */,
@@ -268,6 +271,7 @@
 				F65000000000000000000000 /* SavedRemote.swift in Sources */,
 				F66000000000000000000000 /* SavedPictures.swift in Sources */,
 				F67000000000000000000000 /* SavedUpdates.swift in Sources */,
+				F68000000000000000000000 /* SavedExchange.swift in Sources */,
 				C00000000000000000000014 /* ReadingStyle.swift in Sources */,
 				C00000000000000000000015 /* HomePanel.swift in Sources */,
 				C00000000000000000000016 /* BookView.swift in Sources */,

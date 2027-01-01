@@ -52,6 +52,7 @@ private struct ComicPages: View {
     let chapters: [Int]
     @State private var page: Int
     @State private var lastDisplayed: Int?
+    @State private var displayedPair = Set<Int>()
     @State private var jumping = false
     @State private var zoom: CGFloat = 1
     @State private var pending: Int?
@@ -124,6 +125,7 @@ private struct ComicPages: View {
             if delta != 0 { seek(targetPage(forward: delta > 0), scroll) }
         })
         .onPreferenceChange(PageCenters.self) { centers in
+            displayedPair = Set(visiblePages.filter { centers[$0]?.loaded == true })
             if centers[page]?.loaded == true { remember(page) }
         }
     }
@@ -208,9 +210,12 @@ private struct ComicPages: View {
             .accessibilityHint("选择章节或页码")
             arrow(left: false, scroll: scroll)
             Menu {
-                PageStar(library: library, mark: library.mark(book, page: page, key: catalog.pages[page].key,
-                                                          label: catalog.position(at: page, chapters: chapters)))
-                    .disabled(lastDisplayed != page)
+                ForEach(visiblePages, id: \.self) { index in
+                    let point = library.mark(book, page: index, key: catalog.pages[index].key,
+                                             label: catalog.position(at: index, chapters: chapters))
+                    PageStar(library: library, mark: point, showPage: showsPair)
+                        .disabled(showsPair ? !displayedPair.contains(index) : lastDisplayed != page)
+                }
                 Picker("阅读方向", selection: $flow) {
                     ForEach(ReadingFlow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }

@@ -84,6 +84,7 @@ private struct RemoteList: View {
     @State private var creating = false
     @State private var name = ""
     @State private var deleting = false
+    @State private var syncing = false
 
     var body: some View {
         Section {
@@ -92,6 +93,9 @@ private struct RemoteList: View {
                     Picker("文件夹", selection: Binding(get: { folder }, set: open)) {
                         ForEach(info.folders) { Text($0.title).tag($0.id) }
                     }.pickerStyle(.menu)
+                }
+                if folder != nil {
+                    Button("同步到本地收藏") { syncing = true }.disabled(job.busy)
                 }
                 if info.canCreate {
                     Button("新建网络文件夹") { name = ""; creating = true }
@@ -107,6 +111,13 @@ private struct RemoteList: View {
         }
         .onAppear { reload() }
         .onDisappear(perform: job.stop)
+        .sheet(isPresented: $syncing) {
+            if let folder, let title = info?.folders.first(where: { $0.id == folder })?.title {
+                SourceSheet(title: "同步到本地收藏") {
+                    RemoteSync(key: key, folder: folder, title: title)
+                }
+            }
+        }
         .alert("新建网络文件夹", isPresented: $creating) {
             TextField("文件夹名称", text: $name)
             Button("创建") {
@@ -173,5 +184,41 @@ private struct RemoteList: View {
             more = result.more
             page += 1
         }
+    }
+}
+
+private struct RemoteSync: View {
+    let key, folder, title: String
+    @ObservedObject private var store = SavedStore.shared
+    @StateObject private var job = SourceJob()
+    @State private var name = ""
+    @State private var limited = false
+    @State private var count = 20
+    @State private var added: Int?
+
+    var body: some View {
+        let target = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        List {
+            Section {
+                LabeledContent("网络收藏夹", value: title)
+                TextField("本地收藏夹名称", text: $name)
+                Toggle("限制数量", isOn: $limited)
+                if limited { Stepper("最多同步 \(count) 页", value: $count, in: 1...200) }
+            } footer: {
+                Text("仅添加新书，不会修改服务器或删除本地收藏。若已有同名文件夹，只有关联同一网络收藏夹时才会合并。")
+            }
+            Section {
+                SourcePrimary(title: "确认同步", symbol: "arrow.down.circle") {
+                    let request = SourceRequest(op: "syncFolder", key: key, folder: folder, name: target,
+                                                limit: limited ? count : nil)
+                    added = nil
+                    job.start({ try await store.apply(request) }) { result in added = result.added }
+                }
+                .disabled(target.isEmpty || job.busy)
+                SourceActivity(job: job)
+                if let added { Text("同步完成，新增 \(added) 部作品。") }
+            }
+        }
+        .onAppear { name = title }
     }
 }

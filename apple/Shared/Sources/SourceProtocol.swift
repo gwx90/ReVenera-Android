@@ -14,7 +14,7 @@ struct SourceRequest: Encodable {
     var server: String?
     var ticket: String?
     var origins: [String]?
-    var value: Bool?
+    var value: SettingValue?
     var username: String?
     var password: String?
     var values: [String]?
@@ -47,6 +47,23 @@ struct SourceRequest: Encodable {
     var from: String?
     var favoriteId: String?
     var updateTime: String?
+    var content: String?
+    var limit: Int?
+    var books: [SavedBookID]?
+
+    enum SettingValue: Encodable, ExpressibleByBooleanLiteral {
+        case flag(Bool)
+        case position(String)
+
+        init(booleanLiteral value: Bool) { self = .flag(value) }
+
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .flag(let enabled): try enabled.encode(to: encoder)
+            case .position(let order): try order.encode(to: encoder)
+            }
+        }
+    }
 
     enum ChapterArgument: Encodable {
         case id(String)
@@ -117,6 +134,8 @@ struct SourceFailure: Error, Equatable {
         case "invalid_arguments": return "输入格式不正确，请检查后重试。"
         case "unsupported": return "此版本不支持这项操作。"
         case "limit": return "内容超出限制，请减少所选内容后重试。"
+        case "conflict": return "已有同名文件夹，请换一个名称。只有同一来源关联的文件夹可以合并。"
+        case "missing_folder": return "文件夹已移除，请重新选择。"
         case "duplicate": return "名称已存在，请换一个名称。"
         case "no_space": return "存储空间不足，释放空间后可重试。"
         case "missing_page", "not_downloaded", "incomplete": return "这一话还未下载完成，请在下载管理中继续下载。"

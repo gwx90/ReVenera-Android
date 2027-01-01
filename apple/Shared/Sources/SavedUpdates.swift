@@ -9,8 +9,10 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
     static let shared = SavedAlerts()
     @Published private(set) var pending: String?
     @Published private(set) var denied = false
-    @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "saved.alerts")
+    @Published private(set) var enabled = false
+    @Published private(set) var automatic = false
     private var checked: Date?
+    private var configured = false
 
     private func identifier(_ book: BrowseBook) -> String {
         let key = Data("\(book.key.utf8.count):\(book.key)\(book.id)".utf8)
@@ -18,7 +20,23 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     func configure() {
+        guard !configured else { return }
+        configured = true
+        #if DEBUG && os(macOS)
+        if ReaderReview.enabled || MacReview.enabled { return }
+        #elseif DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"] != nil { return }
+        #endif
+        enabled = UserDefaults.standard.bool(forKey: "saved.alerts")
+        automatic = UserDefaults.standard.bool(forKey: "saved.autoCheck")
+        checked = UserDefaults.standard.object(forKey: "saved.checked") as? Date
         UNUserNotificationCenter.current().delegate = self
+    }
+
+    func setAutomatic(_ active: Bool) {
+        automatic = active
+        UserDefaults.standard.set(active, forKey: "saved.autoCheck")
+        if active { foreground() }
     }
 
     func request(_ active: Bool) {
@@ -32,15 +50,15 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
             enabled = allowed == true
             denied = !enabled
             UserDefaults.standard.set(enabled, forKey: "saved.alerts")
-            if enabled { foreground() }
         }
     }
 
     func foreground() {
-        guard enabled, let favorites = SavedStore.shared.value?.favorites,
+        guard automatic, let favorites = SavedStore.shared.value?.favorites,
               favorites.contains(where: { $0.following }), !SavedStore.shared.checking,
               checked.map({ Date().timeIntervalSince($0) >= 3600 }) ?? true else { return }
         checked = Date()
+        UserDefaults.standard.set(checked, forKey: "saved.checked")
         SavedStore.shared.checkUpdates()
     }
 
@@ -60,7 +78,7 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
     func consume(_ value: SavedLibrary?) -> BrowseIdentity? {
         guard let pending, let value else { return nil }
         self.pending = nil
-        return value.favorites.first { identifier($0.book) == pending }?.book.identity
+        return value.updates.first { identifier($0.book) == pending }?.book.identity
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -93,6 +111,13 @@ struct SavedSession: ViewModifier {
                 if next == .active { store.active(); visit() }
                 if next == .background { store.background() }
             }
+            .task(id: alerts.automatic) {
+                guard alerts.automatic, !local.isDemo else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(3600)) } catch { return }
+                    alerts.foreground()
+                }
+            }
             .onChange(of: alerts.pending) { _ in visit() }
             .onChange(of: store.value != nil) { _ in visit() }
             .sheet(isPresented: Binding(get: { open != nil }, set: { if !$0 { open = nil } })) {
@@ -106,6 +131,7 @@ struct SavedSession: ViewModifier {
 }
 
 struct SavedUpdates: View {
+    @State private var selection = ""
     @ObservedObject private var store = SavedStore.shared
     @ObservedObject private var sources = SourceStore.shared
     @ObservedObject private var alerts = SavedAlerts.shared
@@ -116,7 +142,7 @@ struct SavedUpdates: View {
             Section {
                 if store.checking { ProgressView("正在检查更新") }
                 else {
-                    Button(action: store.checkUpdates) {
+                    Button(action: { store.checkUpdates(folder: store.value?.folders.contains(selection) == true ? selection : "") }) {
                         Label("检查更新", systemImage: "arrow.clockwise")
                     }.disabled(store.value == nil).accessibilityIdentifier("updates.check")
                 }
@@ -124,21 +150,36 @@ struct SavedUpdates: View {
                     Text(count == 0 ? "检查完成" : "有 \(count) 部未能检查，请确认漫画源和登录状态。")
                         .font(ReadingFont.metadata).foregroundStyle(.secondary)
                 }
+                Toggle("自动检查更新", isOn: Binding(get: { alerts.automatic }, set: alerts.setAutomatic))
                 Toggle("更新通知", isOn: Binding(get: { alerts.enabled }, set: alerts.request))
                 if alerts.denied { Text("未获通知权限，仍可手动检查。").foregroundStyle(.secondary) }
             } footer: {
-                Text("开启通知后，进入应用时会检查关注的作品，每小时最多自动检查一次。")
+                Text("开启自动检查后，应用运行时每小时最多检查一次。通知会显示书名和最新章节。")
             }
             if let library = store.value {
+                let folder = library.folders.contains(selection) ? selection : ""
+                let books = library.inFolder(folder).filter { $0.following }
+                let updates = books.filter { $0.updated }
+                if library.folders.count > 1 {
+                    Picker("文件夹", selection: Binding(get: { folder }, set: { selection = $0 })) {
+                        Text("全部收藏").tag("")
+                        ForEach(library.folders, id: \.self) { Text($0).tag($0) }
+                    }.pickerStyle(.menu)
+                }
                 Section("有更新") {
-                    if library.updates.isEmpty { Text("暂无更新").foregroundStyle(.secondary) }
-                    ForEach(library.updates, id: \.book.identity) { item in
+                    if updates.isEmpty { Text("暂无更新").foregroundStyle(.secondary) }
+                    else {
+                        Button("全部标为已读（\(updates.count)）") {
+                            store.send(SourceRequest(op: "markRead", folder: folder))
+                        }
+                    }
+                    ForEach(updates, id: \.book.identity) { item in
                         update(item)
                     }
                 }
                 Section("关注中的漫画") {
-                    let following = library.inFolder("").filter { $0.following && !$0.updated }
-                    if following.isEmpty && library.updates.isEmpty {
+                    let following = books.filter { !$0.updated }
+                    if books.isEmpty {
                         Text("收藏在线漫画后，可在这里查看连载更新。").foregroundStyle(.secondary)
                     }
                     ForEach(following, id: \.book.identity) { item in update(item) }
@@ -160,6 +201,9 @@ struct SavedUpdates: View {
         }
         .accessibilityIdentifier("updates.book." + item.book.key + "." + item.book.id)
         .contextMenu {
+            if item.updated {
+                Button("标为已读") { store.send(SourceRequest(op: "markRead", key: item.book.key, id: item.book.id)) }
+            }
             Button("取消追更") {
                 store.send(SourceRequest(op: "follow", key: item.book.key, id: item.book.id, enabled: false))
             }

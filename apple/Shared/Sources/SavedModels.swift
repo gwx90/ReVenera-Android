@@ -1,5 +1,12 @@
 import Foundation
 
+struct SavedBookID: Encodable {
+    let key, id: String
+    init(_ item: BrowseIdentity) { key = item.source; id = item.comic }
+}
+
+struct ExportedFolder: Decodable { let content: String }
+
 struct SavedLibrary: Decodable {
     let revision: Int
     let folders: [String]
@@ -9,6 +16,9 @@ struct SavedLibrary: Decodable {
     let downloads: [SavedDownload]
     let cacheBytes: Int
     var failures: Int?
+    var insert: String?
+    var imported: String?
+    var added: Int?
 
     func inFolder(_ folder: String) -> [SavedFavorite] {
         if !folder.isEmpty { return favorites.filter { $0.folder == folder } }

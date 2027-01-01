@@ -30,6 +30,18 @@ final class SavedStore: ObservableObject {
     private var allowance: UIBackgroundTaskIdentifier = .invalid
     #endif
 
+    @Published private(set) var preferredFolder = UserDefaults.standard.string(forKey: "saved.folder") ?? ""
+
+    var defaultFolder: String {
+        if let value, value.folders.contains(preferredFolder) { return preferredFolder }
+        return value?.folders.first ?? "默认收藏"
+    }
+
+    func prefer(_ folder: String) {
+        preferredFolder = folder
+        UserDefaults.standard.set(folder, forKey: "saved.folder")
+    }
+
     func connect(_ local: ReaderLibrary) {
         guard !local.isDemo, library !== local else { return }
         library = local
@@ -37,7 +49,7 @@ final class SavedStore: ObservableObject {
             guard let self, self.value != nil else { return }
             if starred {
                 self.send(SourceRequest(op: "favorite", book: book.savedBook, chapters: [],
-                                        folder: self.value?.folders.first))
+                                        folder: self.defaultFolder))
             } else {
                 for item in self.value?.favorites ?? [] where item.book.identity == book.savedBook.identity {
                     self.send(item.removal)
@@ -74,14 +86,22 @@ final class SavedStore: ObservableObject {
         if request.op == "clearCache" || request.op == "cancelDownload" || request.op == "removePicture" {
             BrowseImages.shared.clear()
         }
-        if let value, fresh.revision < value.revision { return value }
-        if let book = request.book, book.local, request.op == "favorite" {
-            library?.setFavorite(book.localID, to: true)
+        // An import can reference a local book already present on this device.
+        // Reflect only local IDs, never file paths or remote titles.
+        let current = value.flatMap { $0.revision > fresh.revision ? $0 : nil } ?? fresh
+        if let library, ["favorite", "unfavorite", "importFolder"].contains(request.op) {
+            let starred = Set(current.favorites.filter { $0.book.local }.map { $0.book.localID })
+            for id in starred where library.book(id) != nil { library.setFavorite(id, to: true) }
+            if request.key == "@local", request.op == "unfavorite", let id = request.id {
+                let item = TitleID(source: "local", comic: id)
+                if !starred.contains(item) { library.setFavorite(item, to: false) }
+            }
         }
-        if request.key == "@local", request.op == "unfavorite", let id = request.id,
-           !fresh.favorites.contains(where: { $0.book.local && $0.book.id == id }) {
-            library?.setFavorite(TitleID(source: "local", comic: id), to: false)
+        if request.folder == preferredFolder {
+            if request.op == "folder", let name = request.name { prefer(name) }
+            if request.op == "removeFolder" { prefer("") }
         }
+        if current.revision > fresh.revision { return fresh }
         problem = nil
         value = fresh
         schedule()
@@ -99,14 +119,14 @@ final class SavedStore: ObservableObject {
         problem = error as? SourceFailure ?? SourceFailure("storage")
     }
 
-    func checkUpdates() {
+    func checkUpdates(folder: String = "") {
         guard !checking, let value else { return }
         checking = true
         failures = nil
         Task {
             defer { checking = false }
             do {
-                let fresh = try await apply(SourceRequest(op: "checkUpdates"))
+                let fresh = try await apply(SourceRequest(op: "checkUpdates", folder: folder))
                 failures = fresh.failures ?? 0
                 SavedAlerts.shared.notify(new: fresh.updates, previous: value.updates)
             } catch { report(error) }

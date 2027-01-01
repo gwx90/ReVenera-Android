@@ -72,6 +72,33 @@ private struct SavedReader: View {
     }
 }
 
+struct FavoriteDownload: View {
+    let book: BrowseBook
+    @ObservedObject private var source = SourceStore.shared
+    @StateObject private var job = SourceJob()
+    @State private var detail: BrowseDetail?
+
+    var body: some View {
+        let revision = source.revision(book.key)
+        Group {
+            if let detail { DownloadSelection(detail: detail) }
+            else if let error = job.problem {
+                BrowseProblem(key: book.key, problem: error) { load(revision) }
+            } else { ProgressView("正在读取章节") }
+        }
+        .onAppear { load(revision) }
+        .onChange(of: revision) { value in detail = nil; load(value) }
+        .onDisappear(perform: job.stop)
+    }
+
+    private func load(_ revision: Int) {
+        let request = SourceRequest(op: "detail", key: book.key, id: book.id)
+        job.start({ try await source.browse(request, revision: revision) }) { (value: BrowseDetail) in
+            if value.book.identity == book.identity { detail = value }
+        }
+    }
+}
+
 struct DownloadSelection: View {
     let detail: BrowseDetail
     @Environment(\.dismiss) private var dismiss

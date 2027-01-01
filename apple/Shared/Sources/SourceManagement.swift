@@ -272,7 +272,7 @@ struct SourceDetail: View {
     }
 
     private func toggle(_ op: String, _ value: Bool) -> Binding<Bool> {
-        Binding(get: { value }, set: { job.change(SourceRequest(op: op, key: key, value: $0)) })
+        Binding(get: { value }, set: { job.change(SourceRequest(op: op, key: key, value: .flag($0))) })
     }
 }
 
