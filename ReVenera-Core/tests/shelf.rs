@@ -255,6 +255,32 @@ fn public_xkcd() {
         json!({"op":"image","key":"xkcd","url":pages["images"][0]}),
     );
     assert!(!page["bytes"].as_str().unwrap().is_empty());
+    let favorite = ok(
+        &s,
+        json!({"op":"favorite","book":info["book"],"chapters":info["chapters"],"folder":"默认收藏"}),
+    );
+    assert_eq!(favorite["favorites"][0]["book"]["id"], "614");
+    let state = ok(
+        &s,
+        json!({"op":"enqueue","book":info["book"],"chapters":info["chapters"]}),
+    );
+    let finished = ok(&s, json!({"op":"step","job":state["downloads"][0]["job"]}));
+    assert_eq!(finished["downloads"][0]["status"], "complete");
+    ok(&s, json!({"op":"clearCache"}));
+    ok(&s, json!({"op":"remove","key":"xkcd"}));
+    drop(s);
+    let s = open(&dir, false, vec![]);
+    let refs = ok(
+        &s,
+        json!({"op":"offlinePages","key":"xkcd","id":"614","chapter":"","group":""}),
+    );
+    assert_eq!(
+        ok(
+            &s,
+            json!({"op":"image","key":"xkcd","url":refs["images"][0]})
+        ),
+        page
+    );
 }
 
 #[test]
@@ -620,4 +646,113 @@ fn remote_favorites_use_android_folder_and_page_callbacks() {
         &s,
         json!({"op":"remoteDelete","key":"f5_a","folder":extra["folders"][2]["id"]}),
     );
+}
+
+#[test]
+fn corrupted_or_missing_page_is_not_offered_and_can_be_repaired() {
+    let (dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    let state = ok(
+        &s,
+        json!({"op":"enqueue","book":detail["book"],"chapters":detail["chapters"]}),
+    );
+    let job = &state["downloads"][1]["job"];
+    let ordered = ok(&s, json!({"op":"prioritize","job":job}));
+    assert_eq!(&ordered["downloads"][0]["job"], job);
+    let step = json!({"op":"step","job":job});
+    ok(&s, step.clone());
+    ok(&s, step.clone());
+    let pages = json!({"op":"offlinePages","key":"f5_a","id":"007","chapter":"e/2","group":"下卷"});
+    let refs = ok(&s, pages.clone());
+    let file = |n: usize| {
+        dir.path().join("personal").join(format!(
+            "page_{}",
+            refs["images"][n]
+                .as_str()
+                .unwrap()
+                .strip_prefix("offline:")
+                .unwrap()
+        ))
+    };
+    let mut data = std::fs::read(file(1)).unwrap();
+    data[0] ^= 255;
+    std::fs::write(file(1), data).unwrap();
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"image","key":"f5_a","url":refs["images"][1]})
+        )["error"],
+        "missing_page"
+    );
+    assert_eq!(call(&s, pages.clone())["ok"], false);
+    let retry = ok(&s, json!({"op":"resume","job":job}));
+    assert_eq!(retry["downloads"][0]["done"], 1);
+    assert_eq!(ok(&s, step)["downloads"][0]["status"], "complete");
+    std::fs::remove_file(file(0)).unwrap();
+    drop(s);
+    let s = open(&dir, true, vec![7; 32]);
+    assert_eq!(call(&s, pages)["ok"], false);
+    let state = ok(&s, json!({"op":"library"}));
+    assert_eq!(state["downloads"][0]["status"], "failed");
+    assert_eq!(state["downloads"][0]["done"], 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn write_quota_preserves_the_previous_checkpoint() {
+    // Run the real write path in a separate process with a file size quota.
+    // This needs neither a full machine disk nor elevated privileges.
+    if let Some(path) = std::env::var_os("REVENERA_B3_QUOTA_CHILD") {
+        let s = SourceShelf::new(path.into_string().unwrap(), true, vec![7; 32]).unwrap();
+        let state = ok(&s, json!({"op":"library"}));
+        let retry = ok(&s, json!({"op":"step","job":state["downloads"][0]["job"]}));
+        assert_eq!(retry["downloads"][0]["error"], "storage");
+        assert_eq!(retry["downloads"][0]["done"], 1);
+        return;
+    }
+    let (dir, s) = browse_fixture();
+    let info = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    let state = ok(
+        &s,
+        json!({"op":"enqueue","book":info["book"],"chapters":info["chapters"]}),
+    );
+    let step = json!({"op":"step","job":state["downloads"][0]["job"]});
+    ok(&s, step.clone());
+    drop(s);
+    let manifest = dir.path().join("personal/library.json");
+    let before = std::fs::read(&manifest).unwrap();
+    let ran=std::process::Command::new("sh").args(["-c",r#"trap "" XFSZ; ulimit -f 1; exec "$0" --exact write_quota_preserves_the_previous_checkpoint"#])
+        .arg(std::env::current_exe().unwrap()).env("REVENERA_B3_QUOTA_CHILD",dir.path()).output().unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stdout)
+    );
+    assert_eq!(std::fs::read(manifest).unwrap(), before);
+    let fresh = open(&dir, true, vec![7; 32]);
+    assert_eq!(ok(&fresh, step)["downloads"][0]["status"], "complete");
+}
+
+#[test]
+fn favorite_cover_reuses_only_an_already_loaded_image_and_survives_logout() {
+    let (dir, s) = browse_fixture();
+    let info = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    let image = json!({"op":"image","key":"f5_a","url":info["book"]["cover"]});
+    ok(&s, image);
+    let state = ok(
+        &s,
+        json!({"op":"favorite","folder":"默认收藏","book":info["book"]}),
+    );
+    let cover = &state["favorites"][0]["book"]["cover"];
+    assert!(cover.as_str().unwrap().starts_with("offline:"));
+    ok(&s, json!({"op":"logout","key":"f5_a"}));
+    drop(s);
+    let s = open(&dir, true, vec![7; 32]);
+    let read = json!({"op":"image","key":"f5_a","url":cover});
+    assert!(!ok(&s, read.clone())["bytes"].as_str().unwrap().is_empty());
+    ok(
+        &s,
+        json!({"op":"unfavorite","key":"f5_a","id":"007","folder":"默认收藏"}),
+    );
+    assert_eq!(call(&s, read)["error"], "stale");
 }

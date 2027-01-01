@@ -80,6 +80,7 @@ impl Library {
         self.pictures
             .iter()
             .map(|p| &p.blob)
+            .chain(self.favorites.iter().filter_map(|f| f.cover.as_ref()))
             .chain(self.downloads.iter().flat_map(|j| j.pages.iter()))
     }
     fn image(&self, key: &str, url: &str) -> Result<&Blob> {
@@ -88,6 +89,12 @@ impl Library {
             .iter()
             .filter(|p| p.book.key == key)
             .map(|p| &p.blob)
+            .chain(
+                self.favorites
+                    .iter()
+                    .filter(|f| f.book.key == key)
+                    .filter_map(|f| f.cover.as_ref()),
+            )
             .chain(
                 self.downloads
                     .iter()
@@ -241,6 +248,29 @@ impl Store {
 }
 
 impl SourceShelf {
+    // Save only already displayed, validated cover bytes. Opening Favorites
+    // does not send a list of previously read books to any source.
+    pub(super) fn saved_cover(&self, req: &Value) -> Option<Vec<u8>> {
+        let book = &req["book"];
+        let url = text(book, "cover");
+        let data = {
+            let inner = self.inner.lock().ok()?;
+            let media = inner.media.get(text(book, "key"), url).ok()?;
+            if media.id != text(book, "id") || media.chapter.is_some() {
+                return None;
+            }
+            inner.media.cached(url)?
+        };
+        let bytes = STANDARD.decode(text(&data, "bytes")).ok()?;
+        let img = image::load_from_memory(&bytes).ok()?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.thumbnail(320, 480)
+            .to_rgb8()
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .ok()?;
+        Some(out.into_inner())
+    }
+
     pub(super) fn save_picture(&self, req: &Value) -> Result<()> {
         let book = book(req)?;
         let (chapter, page) = picture_location(req)?;

@@ -395,3 +395,164 @@ fn unavailable_dynamic_categories_do_not_block_search_or_discovery() {
     menu["channel"] = json!(r#"["category","saved",null]"#);
     assert_eq!(s.execute(&menu).unwrap()["categoryFilters"], json!([]));
 }
+
+fn chapter_job(s: &SourceShelf) -> Value {
+    let script = r#"class NetworkPages extends ComicSource {
+        key="pages";name="Pages";version="1.0.0"
+        comic={loadEp:()=>({images:["https://pages.invalid/one","https://pages.invalid/two"]})}
+    }"#;
+    let preview = s.execute(&json!({"op":"prepare","script":script})).unwrap();
+    s.execute(
+        &json!({"op":"commit","ticket":preview["ticket"],"origins":["https://pages.invalid"]}),
+    )
+    .unwrap();
+    let state = s
+        .execute(
+            &json!({"op":"enqueue","book":{"key":"pages","id":"../series","title":"book"},
+        "chapters":[{"id":"../chapter","group":"卷一","title":"start"}]}),
+        )
+        .unwrap();
+    state["downloads"][0]["job"].clone()
+}
+
+fn png_response() -> Result<Response<Vec<u8>>> {
+    use image::ImageEncoder;
+    let mut data = vec![];
+    image::codecs::png::PngEncoder::new(&mut data)
+        .write_image(&[80; 64], 8, 8, image::ExtendedColorType::L8)
+        .unwrap();
+    Ok(Response::new(data))
+}
+
+#[test]
+fn transient_read_retries_once_and_offline_failure_keeps_first_page() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let (dir, s) = setup(move |request, _| {
+        let i = calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(request.uri().path(), if i < 2 { "/one" } else { "/two" });
+        match i {
+            0 => Err("timeout"),
+            2 | 3 => Err("offline"),
+            _ => png_response(),
+        }
+    });
+    let id = chapter_job(&s);
+    let step = json!({"op":"step","job":id});
+    let first = s.execute(&step).unwrap();
+    assert_eq!(first["downloads"][0]["done"], 1);
+    let failed = s.execute(&step).unwrap();
+    assert_eq!(failed["downloads"][0]["error"], "offline");
+    assert_eq!(failed["downloads"][0]["status"], "failed");
+    assert_eq!(failed["downloads"][0]["done"], 1);
+    assert_eq!(count.load(Ordering::SeqCst), 4);
+    s.execute(&json!({"op":"resume","job":id})).unwrap();
+    assert_eq!(
+        s.execute(&step).unwrap()["downloads"][0]["status"],
+        "complete"
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 5);
+    let saved = std::fs::read_to_string(dir.path().join("personal/library.json")).unwrap();
+    assert!(!saved.contains("https://"));
+    assert!(!dir.path().join("chapter").exists());
+}
+
+#[test]
+fn pause_removal_and_source_revocation_win_over_late_images() {
+    for command in ["pause", "cancelDownload", "enable", "navigate"] {
+        let (start, ready) = mpsc::sync_channel(1);
+        let (release, wait) = mpsc::sync_channel(1);
+        let wait = Mutex::new(wait);
+        let (_dir, s) = setup(move |_, _| {
+            start.send(()).unwrap();
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            png_response()
+        });
+        let id = chapter_job(&s);
+        let in_flight = s.clone();
+        let step = json!({"op":"step","job":id});
+        let join = thread::spawn(move || in_flight.execute(&step));
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        if command == "navigate" {
+            s.cancel(String::new());
+        } else {
+            s.execute(&json!({"op":command,"key":"pages","job":id,"value":false}))
+                .unwrap();
+        }
+        release.send(()).unwrap();
+        let value = join.join().unwrap().unwrap();
+        let job = &value["downloads"][0];
+        match command {
+            "pause" => {
+                assert_eq!(job["status"], "paused");
+                assert_eq!(job["done"], 0);
+            }
+            "cancelDownload" => assert_eq!(value["downloads"], json!([])),
+            "enable" => {
+                assert_eq!(job["status"], "failed");
+                assert_eq!(job["done"], 0);
+            }
+            _ => assert_eq!(job["done"], 1),
+        }
+    }
+}
+
+#[test]
+fn never_replay_failed_writes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let (_dir, s) = setup(move |req, _| {
+        assert_eq!(req.method(), "POST");
+        calls.fetch_add(1, Ordering::SeqCst);
+        Err("timeout")
+    });
+    let script = r#"class Remote extends ComicSource{
+        name="Remote";key="remote";version="1.0.0"
+        favorites={loadComics:()=>({comics:[]}),addOrDelFavorite:async()=>Network.sendRequest("POST","https://write.invalid/",{},null)}
+    }"#;
+    let preview = s.execute(&json!({"op":"prepare","script":script})).unwrap();
+    s.execute(
+        &json!({"op":"commit","ticket":preview["ticket"],"origins":["https://write.invalid"]}),
+    )
+    .unwrap();
+    assert!(s
+        .execute(&json!({"op":"remoteFavorite","key":"remote","id":"1","enabled":true}))
+        .is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn large_pages_are_decoded_individually_and_cache_is_bounded() {
+    use image::{ExtendedColorType, ImageEncoder};
+    let mut png = vec![];
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            &vec![120; 4096 * 4096 * 3],
+            4096,
+            4096,
+            ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    assert!(media::response(png).is_ok());
+    let mut wide = vec![];
+    image::codecs::png::PngEncoder::new(&mut wide)
+        .write_image(&[0; 32769], 32769, 1, ExtendedColorType::L8)
+        .unwrap();
+    assert!(media::response(wide).is_err());
+    let mut refs = media::References::default();
+    let payload = json!({"bytes":"A".repeat(2<<20)});
+    for i in 0..24 {
+        let mut batch = media::Batch::default();
+        let ticket = batch.add("key", "book", Some("c"), &i.to_string()).unwrap();
+        refs.publish(batch);
+        refs.cache(&ticket, &payload);
+    }
+    assert_eq!(refs.cache_bytes, 32 << 20);
+    refs.revoke("key");
+    assert_eq!(refs.cache_bytes, 0);
+}

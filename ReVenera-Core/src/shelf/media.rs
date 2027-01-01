@@ -151,6 +151,14 @@ pub(super) fn response(bytes: Vec<u8>) -> Result<Value> {
         return Err("limit");
     }
     let format = image::guess_format(&bytes).map_err(|_| "source_error")?;
+    // Some compressed inputs have tiny payloads but enormous decoded
+    // surfaces. Bound pixel count even for decoders with partial limit support.
+    let (w, h) = image::ImageReader::with_format(Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(|_| "source_error")?;
+    if w > 32_768 || h > 32_768 || u64::from(w) * u64::from(h) > 32 * 1024 * 1024 {
+        return Err("limit");
+    }
     let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), format);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(128 << 20);
@@ -159,6 +167,7 @@ pub(super) fn response(bytes: Vec<u8>) -> Result<Value> {
     reader.limits(limits);
     let decoded = reader.decode().map_err(|_| "source_error")?;
     let data = if matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
+        drop(decoded);
         bytes
     } else {
         let mut out = Cursor::new(Vec::new());

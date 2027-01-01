@@ -108,6 +108,8 @@ fn chapters(v: &Value) -> Result<Vec<Chapter>> {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Favorite {
+    #[serde(default)]
+    cover: Option<Blob>,
     book: Book,
     folder: String,
     following: bool,
@@ -180,7 +182,11 @@ impl Default for Library {
 }
 impl Library {
     fn view(&self, cache: usize) -> Value {
-        let favorites:Vec<_>=self.favorites.iter().map(|f|json!({"book":f.book.view(),"folder":f.folder,"updated":f.updated,"following":f.following,"latest":f.latest})).collect();
+        let favorites:Vec<_>=self.favorites.iter().map(|f|{
+            let mut book=f.book.view();
+            if let Some(blob)=&f.cover {book["cover"]=json!(blob.reference());}
+            json!({"book":book,"folder":f.folder,"updated":f.updated,"following":f.following,"latest":f.latest})
+        }).collect();
         let pictures:Vec<_>=self.pictures.iter().map(|p|json!({"book":p.book.view(),"chapter":p.chapter,"page":p.page,"cover":p.blob.reference()})).collect();
         let downloads: Vec<_> = self.downloads.iter().map(Job::view).collect();
         json!({"revision":self.revision,"folders":self.folders,"order":self.order,"favorites":favorites,"pictures":pictures,"downloads":downloads,"cacheBytes":cache})
@@ -267,6 +273,7 @@ impl Library {
             entry
         } else {
             let mut new = Favorite {
+                cover: None,
                 folder: folder.into(),
                 following: book.key != "@local" && book.details,
                 book,
@@ -427,6 +434,11 @@ impl SourceShelf {
             "picture" => self.save_picture(req)?,
             "step" => self.step(id)?,
             _ => {
+                let cover = if op == "favorite" {
+                    self.saved_cover(req)
+                } else {
+                    None
+                };
                 let mut work = self.personal.lock()?;
                 if op == "read"
                     && !work
@@ -439,7 +451,24 @@ impl SourceShelf {
                 }
                 let mut state = work.library().clone();
                 state.change(req)?;
-                self.personal.commit(&mut work, state)?;
+                let mut saved = None;
+                if let Some(bytes) = cover {
+                    if let Some(f) = state.favorites.iter_mut().find(|f| {
+                        f.folder == text(req, "folder")
+                            && f.book
+                                .matches(text(&req["book"], "key"), text(&req["book"], "id"))
+                            && f.cover.is_none()
+                    }) {
+                        saved = Blob::write(&self.personal, &bytes).ok();
+                        f.cover = saved.clone();
+                    }
+                }
+                if let Err(reason) = self.personal.commit(&mut work, state) {
+                    if let Some(blob) = saved {
+                        blob.remove(&self.personal);
+                    }
+                    return Err(reason);
+                }
                 if op == "cancelDownload" || op == "pause" {
                     work.active.remove(id);
                     work.plans.remove(id);
