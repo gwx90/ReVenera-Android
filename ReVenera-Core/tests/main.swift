@@ -55,3 +55,23 @@ for fixture in cases {
     }
 }
 print("Swift: \(cases.count) shared layout cases passed")
+
+struct LocalComic: Decodable {
+    struct Page: Decodable {
+        let key, group, chapter: String
+    }
+    let pages: [Page]
+    let resume: Int
+    let missing: Bool
+}
+
+let bookPath = "../protocol/reading/chapters.cbz"
+let key = "卷二/第10话/2.png"
+let directory = try comicIndex(path: bookPath, verify: true, savedKey: key, fallback: 0)
+let book = try JSONDecoder().decode(LocalComic.self, from: Data(directory.utf8))
+precondition(book.pages.count == 4 && book.resume == 2 && !book.missing)
+let page = book.pages[book.resume]
+precondition(page.group == "卷二" && page.chapter == "第10话" && page.key == key)
+let png = try comicPage(path: bookPath, key: page.key)
+precondition(png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+print("Swift: reopened grouped comic at page 3")

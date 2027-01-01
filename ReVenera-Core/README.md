@@ -1,6 +1,16 @@
 # ReVenera-Core
 
-这个独立的 Rust crate 目前只通过 UniFFI 导出 [`resolve_layout`](./src/lib.rs)。宿主按默认顺序传入已注册模块和一份可空的布局 v1，得到顺序、隐藏项、可见项、可添加项和保存权限。注册、权限、编辑和持久化都留在客户端。计算不访问网络或数据库。
+首页的纯计算入口是 [`resolve_layout`](./src/lib.rs)。宿主按默认顺序传入已注册模块和一份可空的布局 v1，得到顺序、隐藏项、可见项、可添加项和保存权限。注册、权限、编辑和持久化都留在客户端。计算不访问网络或数据库。
+
+## 本地漫画
+
+Apple、Windows 和 Linux 用[同一个读取器](./src/comics.rs)打开宿主选定的 ZIP、CBZ、7z、CB7 副本。Android 已使用 [ComicPages](../core/storage/src/main/kotlin/com/github/gwx90/revenera/core/storage/ComicPages.kt)，布局工具和 Android 绑定关闭默认的 `comics` 特性。文件选择、导入、删除和持久化由宿主处理。
+
+- `comic_index(path, verify, saved_key, fallback)` 在导入时传入 `verify=true` 逐图解码，打开时只读目录和元数据。返回 JSON 含 `title`、`cover`、`pages`、`resume` 和 `missing`。页键是完整成员名。先按目录再按文件名自然排序，根目录或公共外层的独立封面不计入正文。支持连续页段及能完整覆盖正文的旧版章节序号。
+- `resume` 和 `fallback` 从 0 开始。找不到非空键时标记 `missing` 并把旧位置限制在现有页数内。界面应提示读者确认。分组取上层目录，章名取末级目录或元数据。
+- `comic_page(path, key)` 只返回选定图片的字节，不在磁盘展开归档。JPEG、PNG 保留原编码，GIF、WebP 和 BMP 取首帧转为 PNG。暂不支持加密归档、AVIF、HEIC 和 HEIF。文件和累计解压量分别限制为 8 GiB，最多 65,536 个条目，单个成员 256 MiB，单个 7z 块 1 GiB，元数据 4 MiB，索引 32 MiB。固实压缩包随机跳页需要先解码同块前面的数据。
+
+[测试用书](../protocol/reading/chapters.cbz)由 [Python 脚本](../protocol/reading/fixtures.py)生成。第 3 页是卷二第 10 话第 1 页，有三条浅色横线。用[读取测试](./tests/comics.rs)复查颜色、目录、损坏、重排及固实 7z，再用 [Swift 消费测试](./tests/main.swift)复查跨语言读取。
 
 ## 版本与兼容性
 

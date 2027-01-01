@@ -31,15 +31,17 @@ def build_android(ndk, api, output):
         key = "CARGO_TARGET_" + target.upper().replace("-", "_")
         env = {**CARGO_ENV, key + "_LINKER": str(linker),
                key + "_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384"}
-        cargo("build", "--release", "--lib", "--features", "ffi", "--target", target, env=env)
+        cargo("build", "--release", "--no-default-features", "--lib", "--features", "ffi", "--target", target, env=env)
         dest = output / "jni" / abi
         dest.mkdir(parents=True)
         shutil.copy2(TARGET / target / "release/librevenera_core.so", dest)
 
 
-def generate(output):
-    cargo("build", "--lib", "--features", "ffi")
-    cargo("build", "--features", "cli", "--bin", "uniffi-bindgen")
+def generate(output, android):
+    # Android already has ComicPages. Match the host binding API to the NDK libraries.
+    features = ["--no-default-features"] if android else []
+    cargo("build", *features, "--lib", "--features", "ffi")
+    cargo("build", *features, "--features", "cli", "--bin", "uniffi-bindgen")
     filename = {"Linux": "librevenera_core.so", "Darwin": "librevenera_core.dylib",
                 "Windows": "revenera_core.dll"}[platform.system()]
     lib = TARGET / "debug" / filename
@@ -69,7 +71,7 @@ def main():
     dest.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         stage = Path(tmp)
-        generate(stage)
+        generate(stage, android=bool(args.ndk))
         if args.ndk:
             build_android(args.ndk.resolve(), args.api, stage)
         # Replace only the files produced by this build, even for a custom output directory.

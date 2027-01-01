@@ -1,7 +1,7 @@
 [package]
 name = "revenera-core"
 version = "0.1.0"
-description = "Shared home layout computation for ReVenera clients"
+description = "Shared home layout and local comic reader for ReVenera clients"
 repository = "https://github.com/gwx90/ReVenera-Android"
 edition = "2021"
 rust-version = "1.89"
@@ -16,13 +16,24 @@ path = "src/bindgen.rs"
 required-features = ["cli"]
 
 [features]
+default = ["comics"]
+comics = ["dep:image", "dep:serde", "dep:serde_json", "dep:sevenz-rust2", "dep:zip"]
 ffi = ["dep:uniffi"]
 cli = ["ffi", "uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["deflate"], optional = true }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 thiserror = "2"
 uniffi = { version = "=0.29.5", optional = true, default-features = false }
 
 [profile.release]
 opt-level = "s"
 strip = "debuginfo"
+
+[dev-dependencies]
+tempfile = "3"
+sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["compress"] }

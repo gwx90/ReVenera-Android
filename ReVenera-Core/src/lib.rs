@@ -1,4 +1,8 @@
-//! Layout computation over a trusted, ordered catalog. No callback, I/O or device state.
+//! Layout resolution is pure. The optional reader only opens a host-selected local book.
+#[cfg(feature = "comics")]
+mod comics;
+#[cfg(feature = "comics")]
+pub use comics::{comic_index, comic_page, ComicError};
 use std::collections::HashSet;
 
 #[cfg(feature = "ffi")]
