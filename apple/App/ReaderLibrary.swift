@@ -1,7 +1,6 @@
 import Foundation
 import ImageIO
 import PDFKit
-import ReVeneraCore
 import UniformTypeIdentifiers
 import SwiftUI
 
@@ -196,7 +195,7 @@ final class ReaderLibrary: ObservableObject {
     func removeCopy(_ title: ShelfTitle) throws {
         guard let directory, let file = title.file, book(title.id) == title,
               file == directory.appendingPathComponent(title.id.comic),
-              file.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL else {
+              file.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
             throw CocoaError(.fileWriteNoPermission)
         }
         do {
@@ -261,28 +260,11 @@ final class ReaderLibrary: ObservableObject {
     }
 }
 
-enum ComicFile {
-    static let extensions = ["pdf", "zip", "cbz", "7z", "cb7"]
+extension ComicFile {
     static var types: [UTType] { extensions.compactMap { UTType(filenameExtension: $0) } }
 
-    static func regular(_ url: URL) throws -> Bool {
-        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        return info.isRegularFile == true && info.isSymbolicLink != true
-    }
-
-    static func supports(_ url: URL) -> Bool {
-        extensions.contains(url.pathExtension.lowercased()) && (try? regular(url)) == true
-    }
-
-    static func index(_ file: URL, verify: Bool = false, key: String = "", fallback: Int = 0) throws -> ComicIndex {
-        let json = try comicIndex(path: file.path, verify: verify, savedKey: key, fallback: UInt32(clamping: fallback))
-        let index = try JSONDecoder().decode(ComicIndex.self, from: Data(json.utf8))
-        guard index.pages.indices.contains(index.resume) else { throw CocoaError(.fileReadCorruptFile) }
-        return index
-    }
-
     static func image(_ file: URL, key: String, pixels: Int) throws -> CGImage {
-        let data = try comicPage(path: file.path, key: key)
+        let data = try bytes(file, key: key)
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

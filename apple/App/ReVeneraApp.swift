@@ -6,6 +6,17 @@ struct ReVeneraApp: App {
 
     @MainActor private static func makeLibrary() -> ReaderLibrary {
         #if DEBUG && targetEnvironment(simulator)
+        if let key = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"],
+           let id = UUID(uuidString: key) {
+            let suite = "ArchiveReview-" + id.uuidString
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+            if let encoded = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_DATA"],
+               let data = Data(base64Encoded: encoded) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try? data.write(to: directory.appendingPathComponent("分卷.cbz"), options: .atomic)
+            }
+            return ReaderLibrary(directory: directory, defaults: UserDefaults(suiteName: suite)!)
+        }
         if let key = ProcessInfo.processInfo.environment["REVENERA_PDF_TEST"],
            let id = UUID(uuidString: key) {
             // An isolated two-page document survives the app restart in the UI test.

@@ -1,0 +1,49 @@
+import Foundation
+
+var layout = LocalLayout()
+layout.add(.shortcuts)
+layout.add(.daily)
+layout.add(.ranking)
+layout.add(.ranking)
+precondition(layout.slots.count == 5 && layout.valid)
+let first = layout.slots[3].id
+let second = layout.slots[4].id
+precondition(first != second && !layout.slots[3].authorized && !layout.slots[4].authorized)
+layout.slots[3].collection = .favorites
+layout.slots[4].collection = .history
+layout.slots[4].style = .grid
+layout.slots[3].authorize(true)
+layout.slots[4].authorize(true)
+layout.move(first, by: -1)
+precondition(layout.slots[2].id == first)
+layout.slots[2].collection = .library
+precondition(!layout.slots[2].authorized && layout.slots[4].authorized)
+layout.slots[2].authorize(true)
+layout.slots[2].authorize(false)
+layout.slots[2].enabled = false
+let saved = try JSONEncoder().encode(layout)
+let restored = try JSONDecoder().decode(LocalLayout.self, from: saved)
+precondition(restored == layout && restored.visible.count == 4)
+precondition(restored.slots[4].style == .grid && restored.slots[4].collection == .history)
+precondition(!LocalLayout([layout.slots[0], layout.slots[0]]).valid)
+for index in layout.slots.indices { layout.slots[index].enabled = false }
+precondition(layout.visible.isEmpty)
+print("Local modules: order, grants, source switches, restart and all hidden passed")
+
+let file = URL(fileURLWithPath: CommandLine.arguments[1])
+let catalog = try ComicFile.index(file, verify: true)
+precondition(catalog.cover == "cover.png" && catalog.pages.count == 4 && catalog.chapters == [0, 2])
+precondition(catalog.pages.map(\.key) == ["卷一/第2话/1.png", "卷一/第2话/2.png", "卷二/第10话/2.png", "卷二/第10话/10.png"])
+precondition(catalog.position(at: 2, chapters: catalog.chapters) == "卷二 · 第10话 · 第 1 / 2 页")
+let images = try catalog.pages.map { try ComicFile.bytes(file, key: $0.key) }
+precondition(Set(images).count == 4)
+let resumed = try ComicFile.index(file, key: catalog.pages[2].key, fallback: 0)
+precondition(!resumed.missing && resumed.resume == 2)
+let page = try ComicFile.bytes(file, key: resumed.pages[resumed.resume].key)
+precondition(page == images[2])
+let missing = try ComicFile.index(file, key: "deleted.png", fallback: Int.max)
+precondition(missing.missing && missing.resume == 3)
+precondition((try? ComicFile.bytes(file, key: "deleted.png")) == nil)
+let retry = try ComicFile.bytes(file, key: catalog.pages[2].key)
+precondition(retry == page)
+print("Swift reader: two groups, four distinct pages, stable key, missing fallback and retry passed")

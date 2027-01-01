@@ -154,3 +154,23 @@ for slot in allOff.order { allOff.setHidden(true, for: slot) }
 try local.save(allOff)
 let restoredLocal = try MacLayoutStore(defaults: ["local.shortcuts", "local.recent"], file: personal)
 precondition(restoredLocal.current.visibleIDs.isEmpty)
+
+var custom = local.current
+var slots = custom.modules
+slots.add(.daily)
+slots.add(.ranking)
+slots.add(.ranking)
+slots.slots[3].authorize(true)
+slots.slots[4].collection = .history
+custom.configure(slots)
+try local.save(custom)
+let refreshed = try MacLayoutStore(defaults: MacLayoutDraft.personalIDs, file: personal)
+precondition(refreshed.current.modules == slots)
+let privateBytes = try Data(contentsOf: personal)
+rejects({ _ = try refreshed.importDraft(privateBytes) }, as: .invalid)
+let portable = try refreshed.current.encoded()
+let portableText = String(decoding: portable, as: UTF8.self)
+precondition(!portableText.contains("grant") && !portableText.contains(slots.slots[3].id))
+let preview = try refreshed.importDraft(portable)
+precondition(preview.modules.slots[3].authorized && !preview.modules.slots[4].authorized)
+print("Mac modules: private grants persist and are excluded from placement exchange")

@@ -32,6 +32,42 @@ final class ReaderUITests: XCTestCase {
         item.tap()
     }
 
+    func testResumeComicAfterProcessRestart() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let sample = try XCTUnwrap(Bundle(for: ReaderUITests.self).url(forResource: "chapters", withExtension: "cbz"))
+        app.launchArguments = ["-freshScene"]
+        app.launchEnvironment["REVENERA_ARCHIVE_TEST"] = UUID().uuidString
+        app.launchEnvironment["REVENERA_ARCHIVE_DATA"] = try Data(contentsOf: sample).base64EncodedString()
+        func seePage(_ number: Int) {
+            let image = app.images["comic.page.\(number)"].firstMatch
+            XCTAssertTrue(image.waitForExistence(timeout: 10), app.debugDescription)
+            if number == 3 { XCTAssertEqual(image.label, "卷二 · 第10话 · 第 1 / 2 页") }
+        }
+        app.launch()
+        let book = app.buttons["work.local.分卷.cbz"].firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout: 10), app.debugDescription)
+        book.tap()
+        app.buttons["work.open"].firstMatch.tap()
+        seePage(1)
+        app.buttons["comic.next"].firstMatch.tap()
+        seePage(2)
+        app.buttons["comic.next"].firstMatch.tap()
+        seePage(3)
+        capture(app, "ThirdComicPage")
+        app.buttons["reader.close"].firstMatch.tap()
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "REVENERA_ARCHIVE_DATA")
+        app.launch()
+        let resume = app.buttons["home.resume"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
+        resume.tap()
+        seePage(3)
+        capture(app, "ReopenedComicPage")
+        app.buttons["comic.previous"].firstMatch.tap()
+        seePage(2)
+    }
+
     func testResumeLocalPDFPageAfterProcessRestart() {
         continueAfterFailure = false
         let app = XCUIApplication()

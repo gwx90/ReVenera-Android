@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 
 /// A ranking grant belongs to exactly one module and its current local collection.
 struct LocalModule: Identifiable, Codable, Equatable {
@@ -87,7 +88,8 @@ struct ComicIndex: Decodable, Equatable {
         var heading: String { [group, chapter].filter { !$0.isEmpty }.joined(separator: " · ") }
     }
 
-    let cover: String
+    let title, cover: String
+    let missing: Bool
     let resume: Int
     let pages: [Page]
 
@@ -103,5 +105,29 @@ struct ComicIndex: Decodable, Equatable {
         let end = chapters.first(where: { $0 > index }) ?? pages.count
         let name = pages[index].heading
         return (name.isEmpty ? "" : name + " · ") + "第 \(index - start + 1) / \(end - start) 页"
+    }
+}
+
+enum ComicFile {
+    static let extensions = ["pdf", "zip", "cbz", "7z", "cb7"]
+
+    static func regular(_ url: URL) throws -> Bool {
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        return info.isRegularFile == true && info.isSymbolicLink != true
+    }
+
+    static func supports(_ url: URL) -> Bool {
+        extensions.contains(url.pathExtension.lowercased()) && (try? regular(url)) == true
+    }
+
+    static func index(_ file: URL, verify: Bool = false, key: String = "", fallback: Int = 0) throws -> ComicIndex {
+        let json = try comicIndex(path: file.path, verify: verify, savedKey: key, fallback: UInt32(clamping: fallback))
+        let index = try JSONDecoder().decode(ComicIndex.self, from: Data(json.utf8))
+        guard index.pages.indices.contains(index.resume) else { throw CocoaError(.fileReadCorruptFile) }
+        return index
+    }
+
+    static func bytes(_ file: URL, key: String) throws -> Data {
+        try comicPage(path: file.path, key: key)
     }
 }

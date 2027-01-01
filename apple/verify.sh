@@ -26,6 +26,8 @@ if [[ "$(uname -s)" == Darwin ]]; then
     compile ReaderLibrary -parse-as-library App/ReaderNavigation.swift App/ReaderLibrary.swift App/ReadingStyle.swift App/CoverArt.swift
     build/ReaderLibrary
 fi
+compile LocalContent
+build/LocalContent ../protocol/reading/chapters.cbz
 compile Replay
 build/Replay build/HomeSamples > build/client-results.json
 python3 -B ../protocol/home/v1/acceptance.py --check build/client-results.json

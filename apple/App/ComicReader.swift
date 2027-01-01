@@ -217,6 +217,7 @@ private struct ComicImage: View {
         Color.clear.overlay {
             if let image {
                 Image(image, scale: 1, label: Text(label)).resizable().scaledToFit()
+                    .accessibilityIdentifier("comic.page.\(index + 1)")
             } else if failed {
                 VStack(spacing: Space.item) {
                     Label("页面加载失败", systemImage: "exclamationmark.triangle")

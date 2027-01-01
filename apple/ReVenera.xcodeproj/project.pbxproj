@@ -6,6 +6,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E40300000000000000000000 /* chapters.cbz in Resources */ = { isa = PBXBuildFile; fileRef = E40300000000000000000001 /* chapters.cbz */; };
 		A00000000000000000000015 /* ReVeneraApp.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000001 /* ReVeneraApp.swift */; };
 		A00000000000000000000016 /* HomeView.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000002 /* HomeView.swift */; };
 		D10000000000000000000016 /* ReaderNavigation.swift in Sources */ = { isa = PBXBuildFile; fileRef = D10000000000000000000002 /* ReaderNavigation.swift */; };
@@ -57,6 +58,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		E40300000000000000000001 /* chapters.cbz */ = { isa = PBXFileReference; lastKnownFileType = file; name = chapters.cbz; path = "../protocol/reading/chapters.cbz"; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000001 /* ReVeneraApp.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReVeneraApp.swift"; sourceTree = "<group>"; };
 		A00000000000000000000002 /* HomeView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeView.swift"; sourceTree = "<group>"; };
 		D10000000000000000000002 /* ReaderNavigation.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderNavigation.swift"; sourceTree = "<group>"; };
@@ -160,6 +162,7 @@
 				A00000000000000000000010 /* App */,
 				A00000000000000000000011 /* Shared */,
 				A00000000000000000000012 /* UITests */,
+				E40300000000000000000001 /* chapters.cbz */,
 				A0000000000000000000000C /* HomeSamples */,
 				A0000000000000000000000D /* Assets.xcassets */,
 				A0000000000000000000000A /* ReVeneraCore.xcframework */,
@@ -254,7 +257,9 @@
 		A00000000000000000000028 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = ();
+			files = (
+				E40300000000000000000000 /* chapters.cbz in Resources */,
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
