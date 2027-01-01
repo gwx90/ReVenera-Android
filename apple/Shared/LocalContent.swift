@@ -131,3 +131,19 @@ enum ComicFile {
         try comicPage(path: file.path, key: key)
     }
 }
+
+enum ReadingFlow: String, CaseIterable {
+    case forward = "向右分页", reversed = "向左分页", downward = "向下分页"
+    case continuous = "向下连续", across = "向右连续", backwards = "向左连续"
+
+    var vertical: Bool { self == .downward || self == .continuous }
+    var mirrored: Bool { self == .reversed || self == .backwards }
+    var strip: Bool { self == .continuous || self == .across || self == .backwards }
+
+    func index(at offset: Int, count: Int) -> Int { mirrored ? count - offset - 1 : offset }
+
+    func swipe(x: CGFloat, y: CGFloat) -> Int {
+        guard !strip, vertical ? abs(y) > abs(x) : abs(x) > abs(y) else { return 0 }
+        return ((vertical ? y : x) < 0) != mirrored ? 1 : -1
+    }
+}

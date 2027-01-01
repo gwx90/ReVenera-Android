@@ -72,18 +72,29 @@ struct MacLayoutDraft: Equatable {
     }
 
     mutating func move(_ id: String, by offset: Int) {
+        if var local {
+            local.move(id, by: offset)
+            configure(local)
+            return
+        }
         guard let index = order.firstIndex(of: id), offset >= -index, offset < order.count - index else { return }
         order.remove(at: index)
         order.insert(id, at: index + offset)
     }
 
     mutating func setHidden(_ value: Bool, for id: String) {
+        if var local, let index = local.slots.firstIndex(where: { $0.id == id }) {
+            local.slots[index].enabled = !value
+            configure(local)
+            return
+        }
         guard order.contains(id) else { return }
         if value { hidden.insert(id) }
         else { hidden.remove(id) }
     }
 
     mutating func reset() {
+        local = nil
         order = defaults
         hidden.removeAll()
     }
@@ -95,6 +106,7 @@ struct MacLayoutDraft: Equatable {
     }
 
     var visibleIDs: [String] {
+        if let local { return local.visible.map(\.id) }
         let entries = defaults.map { LayoutEntry(id: $0, hiddenByDefault: false) }
         let config = LayoutConfig(schemaVersion: 1, orderedIds: order, hiddenIds: Array(hidden), isCustomized: true)
         guard let result = try? resolveLayout(entries: entries, config: config) else { return [] }

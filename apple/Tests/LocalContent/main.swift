@@ -47,3 +47,23 @@ precondition((try? ComicFile.bytes(file, key: "deleted.png")) == nil)
 let retry = try ComicFile.bytes(file, key: catalog.pages[2].key)
 precondition(retry == page)
 print("Swift reader: two groups, four distinct pages, stable key, missing fallback and retry passed")
+
+for flow in ReadingFlow.allCases {
+    let indices = (0..<4).map { flow.index(at: $0, count: 4) }
+    precondition(indices == (flow.mirrored ? [3, 2, 1, 0] : [0, 1, 2, 3]))
+    if !flow.strip {
+        let horizontal: CGFloat = flow.vertical ? 0 : (flow.mirrored ? 50 : -50)
+        let vertical: CGFloat = flow.vertical ? -50 : 0
+        precondition(flow.swipe(x: horizontal, y: vertical) == 1)
+        precondition(flow.swipe(x: -horizontal, y: -vertical) == -1)
+        precondition(flow.swipe(x: vertical, y: horizontal) == 0)
+    }
+}
+print("Reader modes: three directions for paging and continuous scrolling passed")
+
+let inserted = URL(fileURLWithPath: CommandLine.arguments[2])
+let shifted = try ComicFile.index(inserted, key: catalog.pages[2].key, fallback: 2)
+precondition(shifted.resume == 3 && shifted.chapters == [0, 1, 3])
+let shiftedPage = try ComicFile.bytes(inserted, key: shifted.pages[shifted.resume].key)
+precondition(shiftedPage == page)
+print("Reader position: same image bytes after inserting a chapter before the saved page")

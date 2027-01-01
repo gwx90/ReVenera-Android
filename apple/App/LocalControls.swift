@@ -35,16 +35,18 @@ struct ModuleForm: View {
                     }
                     HStack {
                         Button { layout.move(slot.id, by: -1) } label: {
-                            Label("上移", systemImage: "arrow.up")
+                            Label("上移", systemImage: "arrow.up").frame(minWidth: Metric.target, minHeight: Metric.target)
                         }.disabled(layout.slots.first?.id == slot.id)
                         Button { layout.move(slot.id, by: 1) } label: {
-                            Label("下移", systemImage: "arrow.down")
+                            Label("下移", systemImage: "arrow.down").frame(minWidth: Metric.target, minHeight: Metric.target)
                         }.disabled(layout.slots.last?.id == slot.id)
                         Spacer()
                         Button(role: .destructive) {
                             let id = slot.id
                             layout.slots.removeAll { $0.id == id }
-                        } label: { Label("移除", systemImage: "trash") }
+                        } label: {
+                            Label("移除", systemImage: "trash").frame(minWidth: Metric.target, minHeight: Metric.target)
+                        }
                     }
                     .buttonStyle(.borderless)
                     .labelStyle(.iconOnly)
@@ -216,7 +218,7 @@ struct BookManagement: View {
 
     var body: some View {
         VStack(spacing: Space.item) {
-            if library.recent.contains(book) || library.lastPage(book) > 0 {
+            if library.hasRead(book.id) || library.lastPage(book) > 0 {
                 Button("清除阅读记录", role: .destructive) { clear = true }
                     .confirmationDialog("清除《\(book.name)》的阅读历史、次数和进度？书库文件与收藏都会保留。",
                                         isPresented: $clear, titleVisibility: .visible) {

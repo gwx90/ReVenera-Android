@@ -8,6 +8,7 @@ struct ComicReader: View {
     @ObservedObject var library: ReaderLibrary
     @State private var catalog: ComicIndex?
     @State private var failure = false
+    @State private var missing = false
     @State private var attempt = 0
 
     var body: some View {
@@ -30,14 +31,16 @@ struct ComicReader: View {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ComicFile.index(file, key: key, fallback: fallback)
                 }.value
-                if !Task.isCancelled { catalog = result }
+                if !Task.isCancelled {
+                    missing = result.missing
+                    catalog = result
+                }
             } catch { if !Task.isCancelled { failure = true } }
         }
+        .alert("上次阅读的页面已移除", isPresented: $missing) {
+            Button("好") {}
+        } message: { Text("已按之前保存的页码打开最接近的页面。") }
     }
-}
-
-private enum ReadingFlow: String, CaseIterable {
-    case forward = "从左向右翻页", reversed = "从右向左翻页", continuous = "上下滚动"
 }
 
 private struct ComicPages: View {
@@ -47,10 +50,13 @@ private struct ComicPages: View {
     let catalog: ComicIndex
     let chapters: [Int]
     @State private var page: Int
-    @State private var recorded = false
+    @State private var lastDisplayed: Int?
     @State private var jumping = false
     @State private var zoom: CGFloat = 1
     @State private var pending: Int?
+    @State private var centered: Int?
+    @GestureState private var magnification: CGFloat = 1
+    private var scale: CGFloat { min(3, max(1, zoom * magnification)) }
     @AppStorage("comic.readingFlow") private var flow = ReadingFlow.forward
     @Environment(\.opaqueControls) private var opaque
 
@@ -66,47 +72,14 @@ private struct ComicPages: View {
     var body: some View {
         ScrollViewReader { scroll in
             GeometryReader { size in
-                if flow == .continuous {
-                    ScrollView([.horizontal, .vertical]) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(catalog.pages.indices, id: \.self) { index in
-                                image(index)
-                                    .frame(width: size.size.width * zoom, height: size.size.width * 1.38 * zoom)
-                                    .id(index)
-                            }
-                        }
-                    }
-                    .coordinateSpace(name: "comicStrip")
-                    .onAppear { seek(page, scroll) }
-                    .onChange(of: size.size) { _ in seek(page, scroll) }
-                    .onChange(of: zoom) { _ in seek(page, scroll) }
-                    .onPreferenceChange(PageCenters.self) { centers in
-                        let middle = size.size.height / 2
-                        guard let visible = centers.min(by: {
-                            abs($0.value.y - middle) < abs($1.value.y - middle)
-                        }), pending == nil || pending == visible.key else { return }
-                        pending = nil
-                        if page != visible.key { page = visible.key }
-                        if visible.value.loaded { remember(visible.key) }
-                    }
-                } else {
-                    ScrollView([.horizontal, .vertical]) {
-                        image(page)
-                            .frame(width: size.size.width * zoom, height: size.size.height * zoom)
-                    }
-                    .id(page)
-                    .scrollDisabled(zoom == 1)
-                    .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
-                        guard zoom == 1, abs(value.translation.width) > abs(value.translation.height) else { return }
-                        let next = (value.translation.width < 0) != (flow == .reversed)
-                        seek(page + (next ? 1 : -1), scroll)
-                    })
-                    .onPreferenceChange(PageCenters.self) { centers in
-                        if centers[page]?.loaded == true { remember(page) }
-                    }
-                }
+                if flow.strip {
+                    strip(in: size.size, scroll: scroll)
+                        .id(flow)
+                } else { single(in: size.size, scroll: scroll) }
             }
-            .simultaneousGesture(MagnificationGesture().onEnded { zoom = min(3, max(1, zoom * $0)) })
+            .simultaneousGesture(MagnificationGesture()
+                .updating($magnification) { value, state, _ in state = value }
+                .onEnded { zoom = min(3, max(1, zoom * $0)) })
             .background(ReadingColors.page)
             .safeAreaInset(edge: .bottom) {
                 controls(scroll).padding(.horizontal, Space.item).padding(.vertical, Space.related)
@@ -120,6 +93,69 @@ private struct ComicPages: View {
         }
     }
 
+    private func single(in size: CGSize, scroll: ScrollViewProxy) -> some View {
+        ScrollView([.horizontal, .vertical]) {
+            image(page)
+                .frame(width: size.width * scale, height: size.height * scale)
+        }
+        .id(page)
+        .coordinateSpace(name: "comicStrip")
+        .scrollDisabled(scale == 1)
+        .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { value in
+            guard scale == 1 else { return }
+            let delta = flow.swipe(x: value.translation.width, y: value.translation.height)
+            if delta != 0 { seek(page + delta, scroll) }
+        })
+        .onPreferenceChange(PageCenters.self) { centers in
+            if centers[page]?.loaded == true { remember(page) }
+        }
+    }
+
+    private func strip(in size: CGSize, scroll: ScrollViewProxy) -> some View {
+        let vertical = flow.vertical
+        let width = (vertical ? size.width : size.height * Metric.coverRatio) * scale
+        let height = (vertical ? size.width / Metric.coverRatio : size.height) * scale
+        let middle = (vertical ? size.height : size.width) / 2
+        // Center even the first and last pages on a tall phone or a wide desktop.
+        let inset = max(0, middle - (vertical ? height : width) / 2)
+        return ScrollView([.horizontal, .vertical]) {
+            if vertical {
+                LazyVStack(spacing: 0) {
+                    stripPages(width: width, height: height)
+                }.padding(.vertical, inset)
+            } else {
+                LazyHStack(spacing: 0) {
+                    stripPages(width: width, height: height)
+                }.padding(.horizontal, inset)
+            }
+        }
+        .coordinateSpace(name: "comicStrip")
+        .environment(\.layoutDirection, .leftToRight)
+        .onAppear { centered = nil; seek(page, scroll) }
+        .onChange(of: size) { _ in seek(page, scroll) }
+        .onChange(of: scale) { _ in seek(page, scroll) }
+        .onPreferenceChange(PageCenters.self) { centers in
+            func distance(_ center: PageCenter) -> CGFloat {
+                abs((vertical ? center.point.y : center.point.x) - middle)
+            }
+            guard let visible = centers.min(by: { distance($0.value) < distance($1.value) }),
+                  pending == nil || pending == visible.key else { return }
+            pending = nil
+            centered = visible.key
+            if page != visible.key { page = visible.key }
+            if visible.value.loaded { remember(visible.key) }
+        }
+    }
+
+    private func stripPages(width: CGFloat, height: CGFloat) -> some View {
+        ForEach(catalog.pages.indices, id: \.self) { offset in
+            let index = flow.index(at: offset, count: catalog.pages.count)
+            image(index)
+                .frame(width: width, height: height)
+                .id(offset)
+        }
+    }
+
     private func image(_ index: Int) -> some View {
         ComicImage(file: file, index: index, page: catalog.pages[index],
                    label: catalog.position(at: index, chapters: chapters))
@@ -129,18 +165,17 @@ private struct ComicPages: View {
     private func seek(_ index: Int, _ scroll: ScrollViewProxy) {
         guard catalog.pages.indices.contains(index) else { return }
         page = index
-        if flow == .continuous {
-            pending = index
-            scroll.scrollTo(index, anchor: .center)
+        if flow.strip {
+            pending = centered == index ? nil : index
+            scroll.scrollTo(flow.index(at: index, count: catalog.pages.count), anchor: .center)
         } else { pending = nil }
     }
 
     private func remember(_ index: Int) {
         guard index == page, library.book(book.id) == book else { return }
-        if !recorded {
-            recorded = true
-            library.record(book.id)
-        }
+        guard lastDisplayed != index else { return }
+        if lastDisplayed == nil || !library.hasRead(book.id) { library.record(book.id) }
+        lastDisplayed = index
         library.rememberPage(index, count: catalog.pages.count, in: book, pageKey: catalog.pages[index].key,
                              label: catalog.position(at: index, chapters: chapters))
     }
@@ -180,20 +215,22 @@ private struct ComicPages: View {
     }
 
     private func arrow(left: Bool, scroll: ScrollViewProxy) -> some View {
-        let forward = left == (flow == .reversed)
+        let forward = left == flow.mirrored
+        let icon = flow.vertical ? (left ? "chevron.up" : "chevron.down") : (left ? "chevron.left" : "chevron.right")
+        let key: KeyEquivalent = flow.vertical ? (left ? .upArrow : .downArrow) : (left ? .leftArrow : .rightArrow)
         let target = page + (forward ? 1 : -1)
         return Button { seek(target, scroll) } label: {
-            Label(forward ? "下一页" : "上一页", systemImage: left ? "chevron.left" : "chevron.right")
+            Label(forward ? "下一页" : "上一页", systemImage: icon)
                 .frame(minWidth: Metric.target, minHeight: Metric.target)
         }
-        .keyboardShortcut(left ? .leftArrow : .rightArrow, modifiers: [])
+        .keyboardShortcut(key, modifiers: [])
         .accessibilityIdentifier(forward ? "comic.next" : "comic.previous")
         .disabled(!catalog.pages.indices.contains(target))
     }
 }
 
 private struct PageCenter: Equatable {
-    let y: CGFloat
+    let point: CGPoint
     let loaded: Bool
 }
 
@@ -201,6 +238,16 @@ private enum PageCenters: PreferenceKey {
     static let defaultValue = [Int: PageCenter]()
     static func reduce(value: inout [Int: PageCenter], nextValue: () -> [Int: PageCenter]) {
         value.merge(nextValue()) { _, newest in newest }
+    }
+}
+
+// Skip offscreen work before opening an archive. In particular, avoid decoding
+// several solid 7z blocks at once during a long flick through the strip.
+private actor PageDecoder {
+    static let shared = PageDecoder()
+    func decode(_ file: URL, key: String) throws -> CGImage {
+        try Task.checkCancellation()
+        return try ComicFile.image(file, key: key, pixels: 2880)
     }
 }
 
@@ -227,8 +274,9 @@ private struct ComicImage: View {
         }
         .background {
             GeometryReader { proxy in
+                let frame = proxy.frame(in: .named("comicStrip"))
                 Color.clear.preference(key: PageCenters.self, value: [
-                    index: PageCenter(y: proxy.frame(in: .named("comicStrip")).midY, loaded: image != nil)
+                    index: PageCenter(point: CGPoint(x: frame.midX, y: frame.midY), loaded: image != nil)
                 ])
             }
         }
@@ -236,9 +284,7 @@ private struct ComicImage: View {
             guard image == nil else { return }
             failed = false
             do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try ComicFile.image(file, key: page.key, pixels: 2880)
-                }.value
+                let result = try await PageDecoder.shared.decode(file, key: page.key)
                 if !Task.isCancelled { image = result }
             } catch { if !Task.isCancelled { failed = true } }
         }

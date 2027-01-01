@@ -27,7 +27,15 @@ if [[ "$(uname -s)" == Darwin ]]; then
     build/ReaderLibrary
 fi
 compile LocalContent
-build/LocalContent ../protocol/reading/chapters.cbz
+python3 -B - <<'PYTHON'
+from zipfile import ZipFile
+
+with ZipFile("../protocol/reading/chapters.cbz") as original, ZipFile("build/inserted.cbz", "w") as changed:
+    changed.writestr("卷一/第1话/1.png", original.read("cover.png"))
+    for item in original.infolist():
+        changed.writestr(item.filename, original.read(item))
+PYTHON
+build/LocalContent ../protocol/reading/chapters.cbz build/inserted.cbz
 compile Replay
 build/Replay build/HomeSamples > build/client-results.json
 python3 -B ../protocol/home/v1/acceptance.py --check build/client-results.json
