@@ -42,12 +42,17 @@ internal static class CollectionChecks
             // First save an older one-chapter listing. The unchanged fixture
             // now reports an additional chapter to the normal check path.
             await Call<CollectionState>(new { op = "favorite", folder, book, chapters = detail.Chapters[..1] });
-            state = await Call<CollectionState>(new { op = "checkUpdates" });
+            state = await Call<CollectionState>(new { op = "checkUpdates", folder = local.Folder });
+            Check(!state.Favorites.Any(f => f.Updated));
+            state = await Call<CollectionState>(new { op = "checkUpdates", folder });
             string alert = Library.NotificationId(book);
             Check(state.AlertTarget(alert)?.Same(book) == true &&
                 state.AlertTarget(Library.NotificationId(book with { Key = "b2_other" })) == null);
-            state = await Call<CollectionState>(new { op = "read", key, id });
-            Check(state.AlertTarget(alert) == null);
+            state = await Call<CollectionState>(new { op = "markRead", folder = local.Folder });
+            Check(state.AlertTarget(alert)?.Same(book) == true);
+            await Call<CollectionState>(new { op = "order", order = "first" });
+            state = await Call<CollectionState>(new { op = "markRead", folder, key, id });
+            Check(state.AlertTarget(alert) == null && state.Favorites.First().Book.Local);
             await Call<CollectionState>(new { op = "favorite", folder = local.Folder, from = folder, book, copy = true });
             state = await Call<CollectionState>(new { op = "unfavorite", folder = local.Folder, key, id });
             Check(state.Favorites.Single(f => f.Book.Id == id).Folder == folder);
@@ -85,7 +90,7 @@ internal static class CollectionChecks
             await Call<RemoteChange>(new { op = "remoteFavorite", key, id, folder = "later", enabled = false });
             var exported = await Call<ExportedFolder>(new { op = "exportFolder", folder });
             state = await Call<CollectionState>(new { op = "importFolder", exported.Content });
-            Check(state.Imported != folder && state.Favorites.Any(f => f.Folder == state.Imported && f.Book.Id == id));
+            Check(state.Imported != folder && state.Favorites.Any(f => f.Folder == state.Imported && f.Book.Id == id && !f.Following));
             library.LinkLocalStars(state, []);
             var unknown = """{"name":"缺失的原件","comics":[{"id":"../private.pdf","sourceKey":"local","name":"未导入"}]}""";
             var detached = await Call<CollectionState>(new { op = "importFolder", content = unknown });
@@ -95,6 +100,17 @@ internal static class CollectionChecks
             try { _ = library.FileFor("../private.pdf"); throw new InvalidOperationException("Untrusted file ID accepted"); }
             catch (FileNotFoundException) { }
             await Call<CollectionState>(new { op = "unfavorite", key = "@local", id = "../private.pdf", folder = detached.Imported });
+            var pending = """{"name":"先导入书单","comics":[{"id":"later.cbz","sourceKey":"local","name":"稍后导入的漫画"}]}""";
+            await Call<CollectionState>(new { op = "importFolder", content = pending });
+            Check((await shelf.SyncLocal(library, default)).Favorites.Any(f => f.Book.Id == "later.cbz"));
+            var original = Path.Combine(root, "later.cbz");
+            File.Copy(library.FileFor(imported), original);
+            var added = await library.ImportAsync(original, _ => Task.FromResult(false), default);
+            var linked = await shelf.SyncLocal(library, default);
+            Check(linked.Favorites.Single(f => f.Book.Id == added).Folder == "先导入书单");
+            Check(new Library(directory).Favorites.Contains(added));
+            library.Remove(added);
+            Check((await shelf.SyncLocal(library, default)).Favorites.All(f => f.Book.Id != added) && File.Exists(original));
             library.ConfigureFavorites(folder, true);
             library.SetFollowFolder(folder);
             var restored = new Library(directory);
@@ -117,8 +133,14 @@ internal static class CollectionChecks
             expected = (await Call<OnlineImage>(new { op = "image", key, url })).Bytes;
             state = await Call<CollectionState>(new { op = "picture", book, chapter, page = 1, url });
             Check(state.Pictures.Single() is { Page: 1, Chapter.Group: "下卷" });
-            state = await Call<CollectionState>(new { op = "enqueue", book, chapters = new[] { chapter } });
-            job = state.Downloads.Single().Job;
+            state = await Call<CollectionState>(new { op = "enqueue", book, chapters = detail.Chapters });
+            Check(state.Downloads.Length == 2);
+            var unwanted = state.Downloads[0].Job;
+            job = state.Downloads[1].Job;
+            state = await Call<CollectionState>(new { op = "prioritize", job });
+            Check(state.Downloads[0].Chapter == chapter);
+            state = await Call<CollectionState>(new { op = "cancelDownload", job = unwanted });
+            Check(state.Downloads.Single().Job == job);
             state = await Call<CollectionState>(new { op = "step", job });
             Check(state.Downloads.Single() is { Done: 1, Total: 2, Status: "queued" } && !state.Downloaded(book, chapter));
             state = await Call<CollectionState>(new { op = "pause", job });
@@ -147,8 +169,13 @@ internal static class CollectionChecks
                 chapter = chapter.Id, group = chapter.Group }, default);
             var image = await shelf.Browse<OnlineImage>(new { op = "image", key, url = pages.Images[1] }, default);
             Check(expected.SequenceEqual(image.Bytes));
-            var state = await shelf.Collection(new { op = "cancelDownload", job });
+            var state = await shelf.Collection(new { op = "picture", detail.Book, chapter, page = 0, url = pages.Images[0] });
+            Check(state.Pictures.Length == 2 && state.Pictures.First().Page == 0);
+            state = await shelf.Collection(new { op = "cancelDownload", job });
             Check(state.Downloads.Length == 0);
+            var independent = await shelf.Browse<OnlineImage>(new { op = "image", key, url = state.Pictures.First().Cover }, default);
+            Check(independent.Bytes.Length > 0 && !independent.Bytes.SequenceEqual(expected));
+            state = await shelf.Collection(new { op = "removePicture", key, id, chapter, page = 0 });
             var saved = state.Pictures.Single();
             image = await shelf.Browse<OnlineImage>(new { op = "image", key, url = saved.Cover }, default);
             Check(expected.SequenceEqual(image.Bytes));
