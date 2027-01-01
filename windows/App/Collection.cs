@@ -40,10 +40,14 @@ internal sealed partial class ReaderWindow
         catch (Exception e) { if (!lifetime.IsCancellationRequested) Warn(e.Message); }
     }
 
-    private async void MarkRead(OnlineBook book)
+    // A rapid Back followed by opening another title must observe visits in
+    // display order, even if the first disk write is still in progress.
+    private Task lastRead = Task.CompletedTask;
+    private async Task MarkRead(Task previous, OnlineBook book)
     {
         try
         {
+            await previous;
             var shelf = await OpenShelf();
             if (book.Local) await shelf.SyncLocal(library, lifetime.Token);
             await shelf.Collection(new { op = "read", book.Key, book.Id }, lifetime.Token);
@@ -134,6 +138,8 @@ internal sealed partial class ReaderWindow
     {
         private async Task ShowCollection(StackPanel body, ShelfState sources, CancellationToken active)
         {
+            await owner.lastRead;
+            active.ThrowIfCancellationRequested();
             switch (owner.here.Section)
             {
                 case Section.Favorites:
@@ -190,7 +196,7 @@ internal sealed partial class ReaderWindow
             var panel = new Grid { ColumnSpacing = 12 };
             panel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             panel.ColumnDefinitions.Add(new ColumnDefinition());
-            panel.Children.Add(artwork ?? (book.Local ? owner.Cover(book.Id, 64) :
+            panel.Children.Add(artwork ?? (book.Local ? LocalArtwork(book.Id, null, 64, token) :
                 Artwork(book.Key, book.Cover, 64, token)));
             var caption = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             caption.Children.Add(Text(book.Title, "BodyStrongTextBlockStyle"));

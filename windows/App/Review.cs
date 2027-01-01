@@ -357,9 +357,20 @@ internal sealed partial class ReaderWindow
         Select(Section.Favorites);
         var filter = (TextBox)await Ready("saved.find");
         filter.Text = "海洋";
+        for (int i = 0; i < 50 && controls.ContainsKey("saved.item.1"); i++) await Task.Delay(50);
         await Ready("saved.item.0");
         Require(!controls.ContainsKey("saved.item.1"), "Filter favorites by tag");
         await Capture("Favorites");
+        var orderAfterRead = (ComboBox)await Ready("saved.order");
+        orderAfterRead.SelectedIndex = 1;
+        for (int i = 0; i < 50 && controls.GetValueOrDefault("saved.order") == orderAfterRead; i++) await Task.Delay(50);
+        await Invoke(await Ready("saved.item.0.read"));
+        await Ready("jump");
+        Back();
+        await Ready("saved.find");
+        var reordered = await shelf.Collection(new { op = "library" });
+        Require(reordered.Order == "first" && reordered.Favorites[0].Book.Key == "f5_a",
+            "Back waits for the selected book to move to the front");
         await Invoke(await Ready("saved.remote"));
         ((ComboBox)await Ready("saved.remote.folder")).SelectedIndex = 1;
         await Invoke(await Ready("saved.remote.item.0"));

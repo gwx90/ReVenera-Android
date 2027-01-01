@@ -180,7 +180,7 @@ internal sealed partial class ReaderWindow
                     var card = new StackPanel { Spacing = 8 };
                     var caption = string.Join(" · ", new[] { "本地漫画", p.Label, $"第 {p.Page + 1} 页" }.Where(v => v != ""));
                     card.Children.Add(BookCard(book, caption, id, () => owner.Navigate(new(Section.Pictures, Book: p.Book,
-                        Reading: true, GoToPage: p.Page, PageKey: p.Key), id), owner.LocalPageArt(p, active)));
+                        Reading: true, GoToPage: p.Page, PageKey: p.Key), id), LocalArtwork(p.Book, p, 100, active)));
                     card.Children.Add(Command("取消收藏", id + ".remove", async () =>
                     {
                         if (!await Confirm("移除这张图片收藏？", Text(caption), "移除")) return;
@@ -197,9 +197,7 @@ internal sealed partial class ReaderWindow
                     card.Children.Add(BookCard(p.Book, caption, id, () => OpenSaved(p.Book, id, true,
                         state.Downloaded(p.Book, p.Chapter), p.Chapter, p.Page), Artwork(p.Book.Key, p.Cover, 100, active)));
                     var actions = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
-                    var preview = CommandImage("查看图片", p.Cover, p.Book.Key, id + ".preview", active);
-                    preview.Content = "查看图片";
-                    actions.Children.Add(preview);
+                    actions.Children.Add(CommandImage("查看图片", p.Cover, p.Book.Key, id + ".preview", active, caption: true));
                     actions.Children.Add(Command("取消收藏", id + ".remove", async () =>
                     {
                         if (await Confirm("移除这张图片收藏？", Text(caption), "移除"))
@@ -218,22 +216,5 @@ internal sealed partial class ReaderWindow
             body.Children.Add(panel);
             List();
         }
-    }
-
-    private Image LocalPageArt(LocalPicture picture, CancellationToken token)
-    {
-        var image = new Image { Width = 100, Height = 132 };
-        image.Loaded += async (_, _) =>
-        {
-            try
-            {
-                var path = library.FileFor(picture.Book);
-                image.Source = Library.IsPdf(picture.Book)
-                    ? (await PdfSource.Render(path, picture.Page, 480, token)).Image
-                    : await ComicSource.Render(path, picture.Key, token, thumbnail: true);
-            }
-            catch (Exception) { } // A thumbnail failure must not remove the bookmark.
-        };
-        return image;
     }
 }

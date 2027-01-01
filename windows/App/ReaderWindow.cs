@@ -40,7 +40,7 @@ internal sealed partial class ReaderWindow : Window
     private sealed record Location(Section Section, string Query = "", string? Book = null, bool Reading = false,
                                    bool Origin = false, BrowseView? Browse = null, Work? Online = null,
                                    OnlineChapter? Chapter = null, bool FromEnd = false,
-                                   uint? GoToPage = null, string PageKey = "");
+                                   uint? GoToPage = null, string PageKey = "", bool Recorded = false);
     private Location here = new(Section.Home);
     private readonly Stack<(Location Place, double Offset, string? Focus)> trail = new();
     private readonly Dictionary<string, Control> controls = [];
@@ -123,7 +123,12 @@ internal sealed partial class ReaderWindow : Window
         if (Review.Enabled) nav.Style = (Style)Application.Current.Resources["SolidNavigation"];
 #endif
         Shortcut(VirtualKey.O, VirtualKeyModifiers.Control, Pick);
-        Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () => search.Focus(FocusState.Keyboard));
+        Shortcut(VirtualKey.F, VirtualKeyModifiers.Control, () =>
+        {
+            var find = InCollection ? controls.GetValueOrDefault("saved.find") ??
+                controls.GetValueOrDefault("saved.pictures.find") : null;
+            (find ?? search).Focus(FocusState.Keyboard);
+        });
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
         Shortcut(VirtualKey.Escape, VirtualKeyModifiers.None, Back);
         Closed += (_, _) =>

@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace ReVenera;
 
@@ -9,12 +10,26 @@ internal sealed partial class ReaderWindow
 {
     private sealed partial class SourcePane
     {
-        private Grid Artwork(string key, string reference, double width, CancellationToken active)
+        private Grid Artwork(string key, string reference, double width, CancellationToken active) =>
+            Thumbnail(width, active, reference.Length == 0 ? null :
+                t => ComicSource.Online(shelf, key, reference, true, t));
+
+        private Grid LocalArtwork(string name, LocalPicture? page, double width, CancellationToken active) =>
+            Thumbnail(width, active, async t =>
+            {
+                var path = owner.library.FileFor(name);
+                return Library.IsPdf(name)
+                    ? (await PdfSource.Render(path, page?.Page ?? 0, 480, t)).Image
+                    : await ComicSource.Render(path, page?.Key, t, thumbnail: true);
+            });
+
+        private static Grid Thumbnail(double width, CancellationToken active,
+                                      Func<CancellationToken, Task<WriteableBitmap>>? fetch)
         {
             var frame = new Grid { Width = width, Height = width * 4 / 3 };
             var placeholder = Icon("\uE8F1");
             frame.Children.Add(placeholder);
-            if (reference.Length == 0) return frame;
+            if (fetch == null) return frame;
             var image = new Image { Stretch = Stretch.Uniform };
             frame.Children.Add(image);
             // A long list should only fetch covers near the viewport. Never give
@@ -27,6 +42,7 @@ internal sealed partial class ReaderWindow
                 if (bounds.Bottom < -240 || bounds.Top > frame.Height + 240 || bounds.Height <= 0)
                 {
                     loading?.Cancel();
+                    loading = null;
                     image.Source = null;
                     placeholder.Visibility = Visibility.Visible;
                     return;
@@ -36,7 +52,7 @@ internal sealed partial class ReaderWindow
                 loading = scope;
                 try
                 {
-                    var bitmap = await ComicSource.Online(shelf, key, reference, true, scope.Token);
+                    var bitmap = await fetch(scope.Token);
                     scope.Token.ThrowIfCancellationRequested();
                     image.Source = bitmap;
                     placeholder.Visibility = Visibility.Collapsed;
@@ -44,7 +60,12 @@ internal sealed partial class ReaderWindow
                 catch (Exception) { } // Titles and navigation survive missing covers.
                 finally { if (loading == scope) loading = null; }
             };
-            image.Unloaded += (_, _) => loading?.Cancel();
+            image.Unloaded += (_, _) =>
+            {
+                loading?.Cancel();
+                loading = null;
+                image.Source = null;
+            };
             return frame;
         }
 
@@ -232,9 +253,9 @@ internal sealed partial class ReaderWindow
             }));
         }
 
-        private Button CommandImage(string label, string reference, string key, string id, CancellationToken active)
+        private Button CommandImage(string label, string reference, string key, string id, CancellationToken active, bool caption = false)
         {
-            return owner.ButtonFor(Artwork(key, reference, 112, active), label, () => Run(async () =>
+            return owner.ButtonFor(caption ? label : Artwork(key, reference, 112, active), label, () => Run(async () =>
             {
                 var bitmap = await ComicSource.Online(shelf, key, reference, false, active);
                 var view = new ScrollViewer

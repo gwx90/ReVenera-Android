@@ -21,8 +21,12 @@ internal sealed partial class ReaderWindow
             };
             var form = new StackPanel { Spacing = 12, Children = { Text(book.Title), choices } };
             var dialog = Dialog("网络收藏", form, "");
-            void Refresh() => dialog.PrimaryButtonText =
-                targets[choices.SelectedIndex].Selected ? "取消网络收藏" : "加入网络收藏";
+            void Refresh()
+            {
+                dialog.IsPrimaryButtonEnabled = choices.SelectedIndex >= 0;
+                if (dialog.IsPrimaryButtonEnabled)
+                    dialog.PrimaryButtonText = targets[choices.SelectedIndex].Selected ? "取消网络收藏" : "加入网络收藏";
+            }
             choices.SelectionChanged += (_, _) => Refresh();
             Refresh();
             if (!await Show(dialog)) return;

@@ -290,11 +290,11 @@ internal sealed partial class ReaderWindow
                 status.Text = (span == 2 ? $"–{index + 2} " : "") + $"/ {reading.Total}";
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 bool firstPage = !opened;
-                if (firstPage)
+                opened = true;
+                if (!here.Recorded && (online != null || library.Favorites.Contains(book)))
                 {
-                    opened = true;
-                    if (online != null || library.Favorites.Contains(book))
-                        MarkRead(online?.Detail.Book ?? library.LocalBook(book));
+                    here = here with { Recorded = true };
+                    lastRead = MarkRead(lastRead, online?.Detail.Book ?? library.LocalBook(book));
                 }
                 if (missing == requested)
                     Warn("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。");

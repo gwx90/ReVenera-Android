@@ -36,6 +36,7 @@ internal sealed partial class ReaderWindow
 
     private async Task<CollectionState> RefreshFollows()
     {
+        await lastRead;
         var shelf = await OpenShelf();
         var old = await shelf.Collection(new { op = "library" }, lifetime.Token);
         var state = await shelf.Collection(new { op = "checkUpdates" }, lifetime.Token);
