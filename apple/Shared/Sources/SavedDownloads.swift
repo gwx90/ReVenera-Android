@@ -62,8 +62,8 @@ private struct SavedReader: View {
                     throw SourceFailure("stale")
                 }
                 index = found
-            } else { index = history.last(in: info)?.index ?? 0 }
-            let position = launch.page ?? history.page(book.identity, chapter: info.chapters[index])
+            } else { index = history.last(in: info, fullCatalog: !launch.offline)?.index ?? 0 }
+            let position = launch.page ?? history.page(book.identity, chapter: info.chapters[index], catalog: launch.offline ? nil : info.chapters)
             start = BrowseStart(chapter: index, page: position)
             detail = info
         } catch {

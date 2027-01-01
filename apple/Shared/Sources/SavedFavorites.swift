@@ -230,7 +230,7 @@ struct SavedFavorites: View {
             Spacer()
             Menu {
                 Picker("排序", selection: $sorting) {
-                    ForEach(["自定顺序", "按书名", "按来源", "更新优先"], id: \.self) { Text($0).tag($0) }
+                    ForEach(["自定顺序", "按书名", "按来源", "更新优先"], id: \.self) { Text(LocalizedStringKey($0)).tag($0) }
                 }
                 if !folder.isEmpty && library.folders.count > 1 {
                     Button("批量整理收藏") { moving = folder }

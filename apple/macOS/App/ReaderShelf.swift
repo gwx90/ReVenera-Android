@@ -35,7 +35,7 @@ struct ReaderShelf: View {
             content
                 // The split view hosts its detail in a separate AppKit view.
                 .environment(\.accessibilityEnabled, accessibilityActive)
-                .navigationTitle(reader.heading)
+                .navigationTitle(reader.current == nil && reader.location.origin == nil ? Text(LocalizedStringKey(reader.heading)) : Text(reader.heading))
                 .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                 .toolbar { toolbar }
                 .searchable(text: Binding(get: { reader.location.query }, set: reader.search),

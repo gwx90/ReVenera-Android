@@ -256,3 +256,27 @@ precondition(afterSync.page(sampleBook.identity, chapter: two) == 1)
 precondition(afterSync.page(copyBook.identity, chapter: one) == 3)
 precondition(afterSync.page(sampleBook.identity, chapter: one) == 0)
 print("Portable progress: prior Apple archive, one-based backup and merged source/group/chapter positions passed.")
+
+let unknownGroup = BrowseChapter(id: one.id, title: one.title, group: "")
+let unambiguous = BrowseDetail(book: sampleBook, author: "", description: "", rating: "",
+                               chapters: [one], related: [], thumbnails: [], comments: [])
+let ambiguous = BrowseDetail(book: sampleBook, author: "", description: "", rating: "",
+                             chapters: [one, two], related: [], thumbnails: [], comments: [])
+var fromRoom = BrowsePreferences(digest: digest32)
+fromRoom.record(sampleBook.identity, chapter: unknownGroup, page: 9)
+let android = fromRoom.positions[0]
+let extensionJSON = """
+{"book":"\(android.book)","chapter":"\(android.chapter)","page":10,"android":{"eid":"01"}}
+"""
+let extensionRecord = try JSONDecoder().decode(OnlinePosition.self, from: Data(extensionJSON.utf8))
+var imported = BrowsePreferences(digest: digest32)
+imported.merge(positions: [extensionRecord])
+precondition(imported.last(in: unambiguous)?.page == 9)
+precondition(imported.page(sampleBook.identity, chapter: one, catalog: unambiguous.chapters) == 9)
+precondition(imported.last(in: ambiguous) == nil && imported.last(in: unambiguous, fullCatalog: false) == nil)
+precondition(imported.page(sampleBook.identity, chapter: one, catalog: ambiguous.chapters) == 0)
+imported.record(sampleBook.identity, chapter: one, page: 2)
+imported.merge(positions: [extensionRecord])
+precondition(imported.last(in: unambiguous)?.page == 2)
+precondition(imported.page(sampleBook.identity, chapter: one, catalog: unambiguous.chapters) == 2)
+print("Android positions: unique chapter fallback, repeated IDs, partial offline lists and exact group priority passed.")

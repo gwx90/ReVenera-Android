@@ -24,7 +24,7 @@ struct PictureStar: View {
                 catch { message = (error as? SourceFailure ?? SourceFailure("storage")).message }
             }
         } label: {
-            Label(mark == nil ? "收藏本页图片" : "取消图片收藏", systemImage: mark == nil ? "heart" : "heart.fill")
+            Label(LocalizedStringKey(mark == nil ? "收藏本页图片" : "取消图片收藏"), systemImage: mark == nil ? "heart" : "heart.fill")
         }
         .disabled(busy || store.value == nil)
         .accessibilityIdentifier(mark == nil ? "picture.save" : "picture.remove")

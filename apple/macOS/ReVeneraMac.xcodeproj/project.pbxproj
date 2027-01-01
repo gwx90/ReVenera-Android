@@ -49,6 +49,7 @@
 		C00000000000000000000019 /* Mac.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000009 /* Mac.xcassets */; };
 		C0000000000000000000001A /* libReVeneraCore.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* libReVeneraCore.dylib */; };
 		C0000000000000000000001B /* libReVeneraCore.dylib in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = C0000000000000000000000A /* libReVeneraCore.dylib */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		AB8100000000000000000000 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = AB8100000000000000000004 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -111,6 +112,9 @@
 		C0000000000000000000000B /* ReVenera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReVenera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0000000000000000000000C /* ReVeneraMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ReVeneraMac.entitlements; sourceTree = "<group>"; };
 		C0000000000000000000000D /* ReVeneraMac.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = ReVeneraMac.xcconfig; sourceTree = "<group>"; };
+		AB8100000000000000000001 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "../Shared/zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		AB8100000000000000000002 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "../Shared/en.lproj/Localizable.strings"; sourceTree = "<group>"; };
+		AB8100000000000000000003 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "../Shared/zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -174,6 +178,7 @@
 				F67000000000000000000001 /* SavedUpdates.swift */,
 				F68000000000000000000001 /* SavedExchange.swift */,
 				F81000000000000000000001 /* ReaderPreferences.swift */,
+				AB8100000000000000000004 /* Localizable.strings */,
 				F82000000000000000000001 /* PreferenceCenter.swift */,
 				F83000000000000000000001 /* AppProtection.swift */,
 				F84000000000000000000001 /* LibraryTransfer.swift */,
@@ -222,6 +227,19 @@
 		};
 /* End PBXNativeTarget section */
 
+/* Begin PBXVariantGroup section */
+		AB8100000000000000000004 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AB8100000000000000000001 /* zh-Hans */,
+				AB8100000000000000000002 /* en */,
+				AB8100000000000000000003 /* zh-Hant */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
 /* Begin PBXProject section */
 		C00000000000000000000041 /* Project object */ = {
 			isa = PBXProject;
@@ -235,7 +253,7 @@
 			buildConfigurationList = C00000000000000000000054 /* Project configurations */;
 			developmentRegion = "zh-Hans";
 			hasScannedForEncodings = 0;
-			knownRegions = ("zh-Hans", en, Base, );
+			knownRegions = ("zh-Hans", "zh-Hant", en, Base, );
 			mainGroup = C00000000000000000000032;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = C00000000000000000000034 /* Products */;
@@ -251,6 +269,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C00000000000000000000018 /* HomeSamples in Resources */,
+				AB8100000000000000000000 /* Localizable.strings in Resources */,
 				C00000000000000000000019 /* Mac.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

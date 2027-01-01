@@ -24,7 +24,7 @@ struct MigrationSettings: View {
         Form {
             Section {
                 if busy || transfer.applying { ProgressView("正在处理书库") }
-                if let notice { Text(notice).accessibilityIdentifier("backup.notice") }
+                if let notice { Text(LocalizedStringKey(notice)).accessibilityIdentifier("backup.notice") }
                 Button("导出备份") {
                     run {
                         let json = try await transfer.export(library, excluding: excluded)
@@ -79,8 +79,8 @@ struct MigrationSettings: View {
                 }
             }.interactiveDismissDisabled(transfer.applying)
         }
-        .alert(etag == nil ? "新建远程备份？" : "替换远程备份？", isPresented: $pushing) {
-            Button(etag == nil ? "新建" : "替换", role: .destructive) { push() }
+        .alert(LocalizedStringKey(etag == nil ? "新建远程备份？" : "替换远程备份？"), isPresented: $pushing) {
+            Button(LocalizedStringKey(etag == nil ? "新建" : "替换"), role: .destructive) { push() }
             Button("取消", role: .cancel) {}
         } message: {
             Text("远程文件将包含所选数据，系统不会自动合并未导入的远程内容。")
@@ -111,7 +111,7 @@ struct MigrationSettings: View {
             .onChange(of: password) { _ in etag = nil }
             Group {
                 Button("拉取并预览") { pull() }
-                Button(etag == nil ? "上传为新文件" : "更新远程备份") { pushing = true }
+                Button(LocalizedStringKey(etag == nil ? "上传为新文件" : "更新远程备份")) { pushing = true }
             }
             .disabled(!ReaderPreferences.validCatalog(webAddress) || settings.model.offline)
         } header: { Text("WebDAV") } footer: {
@@ -195,7 +195,7 @@ private struct RestoreConfirmation: View {
         let totals = plan.preview.summary
         List {
             Section {
-                if let problem { Text(problem) }
+                if let problem { Text(LocalizedStringKey(problem)) }
                 else {
                     Button("确认合并书库") { restore() }
                         .disabled(transfer.applying).accessibilityIdentifier("backup.apply")

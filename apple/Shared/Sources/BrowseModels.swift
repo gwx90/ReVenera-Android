@@ -246,26 +246,40 @@ struct BrowsePreferences {
         if storage.progress.count > Self.limit { storage.progress.removeLast() }
     }
 
-    func last(in detail: BrowseDetail) -> (index: Int, page: Int)? {
+    func last(in detail: BrowseDetail, fullCatalog: Bool = true) -> (index: Int, page: Int)? {
         let book = key(detail.book.key, detail.book.id)
         let saved = storage.progress.filter { $0.book == book }
-        guard let latest = saved.first else { return nil }
+        guard !saved.isEmpty else { return nil }
+        let exact = Set(saved.map(\.chapter))
         var indices = [Data: Int]()
+        var unique = [String: Int]()
         for (index, chapter) in detail.chapters.enumerated() {
             let id = key(chapter.group, chapter.id)
-            if id == latest.chapter { return (index, latest.page) }
             indices[id] = index
+            if id == saved.first?.chapter { return (index, saved[0].page) }
+            if fullCatalog { unique[chapter.id] = unique[chapter.id] == nil ? index : -1 }
         }
-        // A source can remove a chapter between visits.
-        for point in saved.dropFirst() {
+        // Android Room can supply the chapter ID without its group. Only
+        // accept this alias for an unambiguous ID in a complete catalogue.
+        // A downloaded subset cannot establish uniqueness across volumes.
+        for (id, index) in unique where index >= 0 {
+            let chapter = detail.chapters[index]
+            if !chapter.group.isEmpty && !exact.contains(key(chapter.group, id)) {
+                indices[key("", id)] = index
+            }
+        }
+        for point in saved {
             if let index = indices[point.chapter] { return (index, point.page) }
         }
         return nil
     }
 
-    func page(_ identity: BrowseIdentity, chapter: BrowseChapter) -> Int {
+    func page(_ identity: BrowseIdentity, chapter: BrowseChapter, catalog: [BrowseChapter]? = nil) -> Int {
         let book = key(identity.source, identity.comic)
         let id = key(chapter.group, chapter.id)
-        return storage.progress.first { $0.book == book && $0.chapter == id }?.page ?? 0
+        if let point = storage.progress.first(where: { $0.book == book && $0.chapter == id }) { return point.page }
+        guard let catalog, !chapter.group.isEmpty, catalog.filter({ $0.id == chapter.id }).count == 1 else { return 0 }
+        let unknown = key("", chapter.id)
+        return storage.progress.first { $0.book == book && $0.chapter == unknown }?.page ?? 0
     }
 }

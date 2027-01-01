@@ -208,7 +208,7 @@ private struct BrowseDetailContent: View {
     }
 
     private func read(_ index: Int) {
-        let page = history.value.page(book.identity, chapter: detail.chapters[index])
+        let page = history.value.page(book.identity, chapter: detail.chapters[index], catalog: detail.chapters)
         reading = BrowseStart(chapter: index, page: page)
     }
 }

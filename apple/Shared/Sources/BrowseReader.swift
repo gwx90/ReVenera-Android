@@ -205,7 +205,7 @@ struct BrowseReader: View {
                     ForEach(detail.chapters.indices, id: \.self) { index in
                         Button(detail.chapters[index].label.isEmpty ? book.title : detail.chapters[index].label) {
                             chapter = index
-                            page = history.value.page(book.identity, chapter: detail.chapters[index])
+                            page = history.value.page(book.identity, chapter: detail.chapters[index], catalog: offline ? nil : detail.chapters)
                             zoom = 1
                             jumping = false
                         }

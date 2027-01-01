@@ -15,7 +15,7 @@ struct LibraryScreens: View {
 
     var body: some View {
         content
-            .navigationTitle(tab == .home && !wide ? "ReVenera" : tab.title)
+            .navigationTitle(LocalizedStringKey(tab == .home && !wide ? "ReVenera" : tab.title))
             .toolbar {
                 if tab == .home {
                     ToolbarItem(placement: .primaryAction) {
@@ -131,7 +131,9 @@ struct LibraryScreens: View {
                             LazyVGrid(columns: columns, spacing: Space.item) {
                                 ForEach([ShelfLink.local, .history, .updates, .pictures]) { link in
                                     NavigationLink(value: ReaderRoute.shelf(link)) {
-                                        Label("\(link.title) · \(saved.count(link, in: library))", systemImage: link.icon)
+                                        Label {
+                                            Text(LocalizedStringKey(link.title)) + Text(" · \(saved.count(link, in: library))")
+                                        } icon: { Image(systemName: link.icon) }
                                             .labelStyle(.titleAndIcon)
                                             .font(ReadingFont.title)
                                             .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
@@ -183,7 +185,7 @@ struct LibraryScreens: View {
         NavigationLink(value: ReaderRoute.shelf(link)) {
             HStack(spacing: Space.item) {
                 Image(systemName: link.icon).foregroundStyle(.tint)
-                Text(link.title)
+                Text(LocalizedStringKey(link.title))
                 Spacer()
                 Image(systemName: "chevron.forward").font(ReadingFont.note).foregroundStyle(.secondary)
             }
@@ -200,7 +202,7 @@ private struct GroupTitle: View {
     let title: String
     init(_ title: String) { self.title = title }
     var body: some View {
-        Text(title).font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
+        Text(LocalizedStringKey(title)).font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -209,7 +211,7 @@ private struct ShelfButton: View {
     init(_ link: ShelfLink) { self.link = link }
     var body: some View {
         NavigationLink(value: ReaderRoute.shelf(link)) {
-            Label(link.title, systemImage: link.icon)
+            Label(LocalizedStringKey(link.title), systemImage: link.icon)
         }.accessibilityIdentifier("link." + link.rawValue)
     }
 }
@@ -228,7 +230,7 @@ private struct EmptyShelf<Actions: View>: View {
         ReadingPage { _ in
             VStack(spacing: Space.inset) {
                 Image(systemName: icon).font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(title).font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
+                Text(LocalizedStringKey(title)).font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
                 Text(text).foregroundStyle(.secondary)
                 actions().buttonStyle(.bordered).controlSize(.large)
             }
@@ -252,7 +254,7 @@ struct ShelfScreen: View {
     @EnvironmentObject private var library: ReaderLibrary
 
     var body: some View {
-        content.navigationTitle(link.title).navigationBarTitleDisplayMode(.inline)
+        content.navigationTitle(LocalizedStringKey(link.title)).navigationBarTitleDisplayMode(.inline)
             .fullScreenCover(isPresented: Binding(get: { marked != nil }, set: { if !$0 { marked = nil } })) {
                 if let marked, let book = library.book(marked.book) { DocumentScreen(title: book, start: marked) }
             }
@@ -425,7 +427,7 @@ struct WorkScreen: View {
         .toolbar {
             let selected = library.isFavorite(book.id)
             Button { library.toggleFavorite(book.id) } label: {
-                Label(selected ? "取消收藏" : "加入收藏", systemImage: selected ? "star.fill" : "star")
+                Label(LocalizedStringKey(selected ? "取消收藏" : "加入收藏"), systemImage: selected ? "star.fill" : "star")
             }.accessibilityIdentifier("work.favorite")
         }
     }

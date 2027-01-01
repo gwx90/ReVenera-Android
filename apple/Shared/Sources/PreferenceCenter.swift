@@ -53,7 +53,14 @@ final class PreferenceCenter: ObservableObject {
     }
 
     var locale: Locale {
-        model.language == "system" ? .autoupdatingCurrent : Locale(identifier: model.language)
+        guard model.language == "system" else { return Locale(identifier: model.language) }
+        #if DEBUG
+        if CommandLine.arguments.contains("-freshScene") { return Locale(identifier: "zh-Hans") }
+        #if os(macOS)
+        if ReaderReview.enabled || MacReview.enabled { return Locale(identifier: "zh-Hans") }
+        #endif
+        #endif
+        return .autoupdatingCurrent
     }
 
     var colorScheme: ColorScheme? {

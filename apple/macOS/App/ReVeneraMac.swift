@@ -39,7 +39,7 @@ struct ReVeneraMac: App {
         WindowGroup("ReVenera", id: "shelf") {
             #if DEBUG
             if let samples {
-                ShelfView(workspace: samples)
+                ShelfView(workspace: samples).environment(\.locale, Locale(identifier: "zh-Hans"))
             } else if ReaderReview.enabled {
                 // Build the SwiftUI accessibility tree for this test window even
                 // when no assistive technology is running on the host Mac.

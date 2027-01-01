@@ -49,7 +49,7 @@ struct ReVeneraApp: App {
             Group {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-homeSamples") {
-                    HomeWindow()
+                    HomeWindow().environment(\.locale, Locale(identifier: "zh-Hans"))
                 } else {
                     ReaderWindow(demo: library.isDemo).environmentObject(library).modifier(SavedSession(local: library)).modifier(ProtectedWindow())
                 }
