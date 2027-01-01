@@ -25,9 +25,16 @@ def inject(folder, mac, profile):
     source = app / "macOS/App/ReaderReview.swift"
     original = source.read_text()
     if "REVIEW_PID " not in original:
-        original = original.replace("        windows.append((window, reader))",
-                                    '        MacReview.emit("REVIEW_PID " + String(ProcessInfo.processInfo.processIdentifier))\n'
-                                    '        windows.append((window, reader))')
+        # B3 predates the review watchdog. Publish the PID during app startup,
+        # even if the session never opens a visible NSWindow.
+        entry = '    static let enabled = CommandLine.arguments.contains("-reviewReader")'
+        if original.count(entry) != 1:
+            sys.exit("Missing B3 review startup")
+        original = original.replace(entry, """    static let enabled: Bool = {
+        let active = CommandLine.arguments.contains("-reviewReader")
+        if active { MacReview.emit("REVIEW_PID " + String(ProcessInfo.processInfo.processIdentifier)) }
+        return active
+    }()""")
     original, count = re.subn(r'private static let suite = .*',
                               f'private static let suite = "ReVeneraReview-{profile}"', original)
     if count != 1:

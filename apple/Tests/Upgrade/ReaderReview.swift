@@ -8,6 +8,8 @@ extension ReaderReview {
         window.makeKeyAndOrderFront(nil)
         let library = reader.library
         let phase = CommandLine.arguments.last
+        let revision = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        try require(revision == (phase == "Current" ? "4" : "3"), "Loaded the correct app build")
         if phase == "Previous" {
             try require(library.visible.isEmpty, "Install into a clean library")
             let incoming = directory.appendingPathComponent("incoming")

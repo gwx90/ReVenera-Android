@@ -40,9 +40,11 @@ if [[ "$model" == Mac ]]; then
     for path in "$before" "$now"; do
         mkdir -p "$path/apple/build"
         cp -R apple/build/Mac.xcassets apple/build/HomeSamples "$path/apple/build/"
+        version=3
+        if [[ "$path" == "$now" ]]; then version=4; fi
         xcodebuild -project "$path/apple/macOS/ReVeneraMac.xcodeproj" -scheme ReVeneraMac \
             -configuration Debug -destination "platform=macOS,arch=$arch" \
-            -derivedDataPath "$path/derived" CONFIGURATION_BUILD_DIR="$path/output" build
+            -derivedDataPath "$path/derived" CURRENT_PROJECT_VERSION="$version" CONFIGURATION_BUILD_DIR="$path/output" build
         codesign --verify --deep --strict "$path/output/ReVenera.app"
     done
     python3 -B - "$temporary" <<'PY'
@@ -102,15 +104,19 @@ xcrun simctl bootstatus "$device" -b
 if [[ "${REVENERA_WAIT_FOR_DISPLAY:-0}" == 1 ]]; then python3 -B apple/simulator.py --wait-for-display "$device"; fi
 results=$(mktemp -d "$PWD/apple/build/Tests.XXXXXXXX")
 install_and_test() {
-    local path=$1 phase=$2
+    local path=$1 phase=$2 version=3 installed
+    if [[ "$path" == "$now" ]]; then version=4; fi
     xcodebuild -project "$path/apple/ReVenera.xcodeproj" -scheme ReVenera -configuration Debug \
         -derivedDataPath "$path/derived" -destination "platform=iOS Simulator,id=$device" \
-        EXCLUDED_SOURCE_FILE_NAMES=HomeSamples -parallel-testing-enabled NO \
+        CURRENT_PROJECT_VERSION="$version" EXCLUDED_SOURCE_FILE_NAMES=HomeSamples -parallel-testing-enabled NO \
         -only-testing:ReVeneraUITests/ReaderUITests/"test$phase" \
         -resultBundlePath "$results/$phase.xcresult" test
     local app
     app=$(xcrun simctl get_app_container "$device" com.github.gwx90.ReVenera.HomePrototype app)
     test -d "$app" && test ! -e "$app/HomeSamples" || { echo "Unexpected samples in $phase" >&2; exit 1; }
+    installed=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$app/Info.plist")
+    if [[ "$installed" != "$version" ]]; then echo "Incorrect $phase app build $installed" >&2; exit 1; fi
+    echo "$phase installed build $installed without HomeSamples"
 }
 install_and_test "$before" Previous
 install_and_test "$now" Current
