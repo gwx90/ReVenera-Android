@@ -3,15 +3,37 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "$*" >&2; exit 1; }
-[[ $# == 2 && $1 =~ ^emulator-[0-9]+$ ]] || fail "Usage: $0 emulator-5554 path/to/prior-foss-debug.apk"
+[[ $# == 2 && $1 =~ ^emulator-[0-9]+$ ]] || fail "Usage: $0 emulator-5554 {path/to/prior-foss-debug.apk|--live}"
 serial=$1
 prior=$2
 app=com.github.gwx90.revenera.foss.dev
 device() { adb -s "$serial" "$@"; }
+network=none
+check_network() {
+    device shell dumpsys connectivity | grep -E "Active default network: $network[[:space:]]*$"
+}
 check_device() {
     [[ $(device shell getprop ro.kernel.qemu) == 1 ]] || fail "Expected a dedicated emulator"
-    device shell dumpsys connectivity | grep -E 'Active default network: none[[:space:]]*$' ||
-        fail "Disable emulator networking first"
+    check_network || fail "Expected emulator network $network"
+}
+set_network() {
+    device shell am force-stop "$app"
+    if [[ $1 == online ]]; then
+        network='[0-9]+'
+        device shell cmd connectivity airplane-mode disable
+        device shell svc wifi enable
+        device shell svc data enable
+    else
+        network=none
+        device shell cmd connectivity airplane-mode enable
+        device shell svc wifi disable
+        device shell svc data disable
+    fi
+    for _ in {1..30}; do
+        if check_network; then return; fi
+        sleep 2
+    done
+    fail "Emulator failed to go $1"
 }
 digest() {
     if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
@@ -34,6 +56,12 @@ phase() {
     grep -Fq "homePassed=$1 pid=" <<< "$result" || fail "No completion marker for $1"
     grep -Fq 'OK (1 test)' <<< "$result" || fail "Failed $1"
     grep -q '^INSTRUMENTATION_CODE: -1$' <<< "$result" || fail "Runner failed"
+    if [[ $prior == --live ]]; then
+        local hash
+        hash=$(sed -n 's/^INSTRUMENTATION_STATUS: issueDigest=\([0-9a-f]\{64\}\)$/\1/p' <<< "$result")
+        [[ -n $hash && $hash == "${original:-$hash}" ]] || fail "Missing or changed issue digest in $1"
+        original=$hash
+    fi
     check_device
 }
 replace() {
@@ -48,14 +76,35 @@ abi=$(device shell getprop ro.product.cpu.abi)
 [[ -z $(device shell pm list packages "$app") ]] || fail "Use an empty emulator"
 current=app/build/outputs/apk/foss/debug/app-foss-$abi-debug.apk
 tests=app/build/outputs/apk/androidTest/foss/debug/app-foss-debug-androidTest.apk
-for apk in "$prior" "$current" "$tests"; do
+for apk in "$current" "$tests"; do
     [[ -s $apk ]] || fail "Missing $apk"
     echo "$(digest "$apk") $apk"
 done
+suite=$(digest "$tests")
+if [[ $prior == --live ]]; then
+    [[ -z $(device shell pm list packages com.github.gwx90.revenera) ]] || fail "Use a fresh emulator"
+    unzip -p "$tests" assets/xkcd.js | cmp - ReVenera-Core/src/shelf/xkcd.js
+    if unzip -Z1 "$current" | grep -E '(^|/)xkcd[.]js$'; then fail "Test script in app APK"; fi
+    installed=$(digest "$current")
+    device install -t "$current"
+    device install -t "$tests"
+    trap 'set_network offline' EXIT
+    set_network online
+    phase publicRead
+    set_network offline
+    phase publicClear
+    phase publicFavorite
+    phase publicLocal
+    set_network online
+    phase publicReconnect
+    echo 'PASS Android xkcd 614 search, reading, favorite, download, cache clear, cold offline reads and reconnect'
+    exit 0
+fi
+[[ -s $prior ]] || fail "Missing $prior"
+echo "$(digest "$prior") $prior"
 [[ $(digest "$prior") != "$(digest "$current")" ]] || fail "Expected different builds"
 [[ $(aapt2 dump badging "$prior" | sed -n "s/^package: name='\([^']*\)'.*/\1/p") == "$app" ]] || fail "Expected an earlier FOSS Debug APK"
 installed=$(digest "$prior")
-suite=$(digest "$tests")
 device install -t "$prior"
 device install -t "$tests"
 phase beforeUpgrade

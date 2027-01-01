@@ -1,6 +1,12 @@
 name: Android library acceptance
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: Use a fresh emulator for public xkcd, offline reading and reconnect instead of upgrade checks
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -64,22 +70,28 @@ jobs:
           adb -s "$SERIAL" shell wm dismiss-keyguard
           sleep 5
       - name: Verify certificate, installed bytes and UID across signed upgrades
-        id: released
+        if: ${{ !inputs.live }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: compatibility/android-releases.sh "$SERIAL"
-      - name: Build the prior application and today's instrumentation with the same debug key
-        id: builds
-        if: ${{ !cancelled() && steps.device.outcome == 'success' }}
+      - name: Build the previous FOSS application
+        id: previous
+        if: ${{ !cancelled() && !inputs.live && steps.device.outcome == 'success' }}
         run: |
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS"
           (cd "$RUNNER_TEMP/previous" && ./gradlew --max-workers=1 :app:assembleFossDebug)
           cp "$RUNNER_TEMP/previous/app/build/outputs/apk/foss/debug/app-foss-x86_64-debug.apk" "$RUNNER_TEMP/prior.apk"
           git worktree remove "$RUNNER_TEMP/previous"
-          ./gradlew --max-workers=1 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+      - name: Build the application and instrumentation
+        id: builds
+        if: ${{ !cancelled() && steps.device.outcome == 'success' && (inputs.live || steps.previous.outcome == 'success') }}
+        run: ./gradlew --max-workers=1 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
+      - name: Search xkcd, read, download, restart offline and reconnect
+        if: ${{ inputs.live }}
+        run: compatibility/library-emulator.sh "$SERIAL" --live
       - name: Read, restore, restart, roll back and reopen in a separate debug app
-        if: ${{ !cancelled() && steps.builds.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.live && steps.builds.outcome == 'success' }}
         run: compatibility/library-emulator.sh "$SERIAL" "$RUNNER_TEMP/prior.apk"
       - name: Show application diagnostics and stop the disposable emulator
         if: always()

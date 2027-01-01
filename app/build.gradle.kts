@@ -108,7 +108,23 @@ android {
     }
 }
 
+// Keep the public source in the instrumentation APK only. Use exactly the same
+// script as the other clients without including the Rust source directory.
+abstract class PublicSourceAsset : DefaultTask() {
+    @get:InputFile abstract val script: RegularFileProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction fun copyScript() {
+        script.get().asFile.copyTo(assets.file("xkcd.js").get().asFile, overwrite = true)
+    }
+}
+
 androidComponents.onVariants { variant ->
+    variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(
+        tasks.register<PublicSourceAsset>("copy${variant.name.replaceFirstChar { it.uppercase() }}PublicSource") {
+            script.set(rootProject.layout.projectDirectory.file("ReVenera-Core/src/shelf/xkcd.js"))
+        }, PublicSourceAsset::assets,
+    )
     if (withDragonIcon) variant.sources.manifests.addStaticManifestFile("src/dragonIcons/AndroidManifest.xml")
 }
 

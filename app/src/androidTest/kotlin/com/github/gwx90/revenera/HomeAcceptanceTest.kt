@@ -25,10 +25,13 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.FileProvider
 import androidx.core.view.allViews
 import androidx.test.platform.app.InstrumentationRegistry
+import com.github.gwx90.revenera.core.model.FavoriteClickAction
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -94,6 +97,7 @@ class HomeAcceptanceTest {
                     expect("第 2 页")
                     checkPosition(2, 2)
                 }
+                "publicRead", "publicClear", "publicFavorite", "publicLocal", "publicReconnect" -> publicIssue(phase)
                 "hideAll" -> {
                     modules()
                     tap("自定义首页")
@@ -109,6 +113,123 @@ class HomeAcceptanceTest {
             })
         } finally {
             main { activity.finish() }
+        }
+    }
+
+    // An empty emulator, a real bundled test source and a new process per phase.
+    // Only the initial install bypasses the UI. A share intent opens aggregate search.
+    private fun publicIssue(phase: String) {
+        val cache = activity.cacheDir.resolve("image_cache")
+        fun cached(bytes: ByteArray) = cache.walkTopDown().any { file ->
+            file.isFile && file.length() == bytes.size.toLong() && file.readBytes().contentEquals(bytes)
+        }
+        if (phase == "publicRead" || phase == "publicReconnect") {
+            runBlocking {
+                val sources = activity.comicSourceManager.initialize()
+                val script = instrument.context.assets.open("xkcd.js").bufferedReader().use { it.readText() }
+                val source = if (phase == "publicRead") {
+                    check(sources.isEmpty())
+                    activity.comicSourceManager.install(script, "xkcd.js")
+                } else sources.single()
+                check(source.key == "xkcd" && source.filePath.readText() == script)
+            }
+            main {
+                activity.startActivity(Intent(activity, MainActivity::class.java)
+                    .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "614"))
+            }
+            expect("展开")
+            var retries = 0
+            await("xkcd search result") { nodes ->
+                if (retries < 2 && nodes.click("重试")) retries++
+                nodes.none { it.matches("设置") } && nodes.click("Woodpecker")
+            }
+            if (phase == "publicRead") {
+                await("read from details") { it.click("开始阅读") || it.click("继续阅读 第1话") }
+                expect("第 1 页")
+                main { activity.onBackPressedDispatcher.onBackPressed() }
+                expect("下载")
+                await("快速收藏") { nodes ->
+                    nodes.any {
+                        val hold = it.config.getOrNull(SemanticsActions.OnLongClick)
+                        hold?.label == "快速收藏" && hold.action?.invoke() == true
+                    }
+                }
+                toggle("收藏", true)
+                tap("下载")
+                tap("下载全本")
+            } else {
+                expect("第1话 · 1/1")
+                tap("继续阅读 第1话")
+                expect("第 1 页")
+            }
+        }
+        val page = downloadedPage()
+        when (phase) {
+            "publicRead" -> check(cached(page)) { "Downloaded image differs from online image" }
+            "publicClear" -> {
+                check(cached(page))
+                tap("设置")
+                tap("应用")
+                tap("清理图片缓存")
+                val deadline = SystemClock.elapsedRealtime() + 30_000
+                while (cached(page)) {
+                    check(SystemClock.elapsedRealtime() < deadline) { "Image cache still contains the issue" }
+                    Thread.sleep(200)
+                }
+            }
+            "publicFavorite", "publicLocal" -> {
+                check(!cached(page)) { "Expected a cold reader without the online image" }
+                if (phase == "publicFavorite") {
+                    tap("收藏")
+                    expect("Woodpecker")
+                    tap("收藏操作")
+                    tap("点击行为：查看详情")
+                    runBlocking {
+                        withTimeout(30_000) {
+                            activity.appSettingsStore.settings.first { it.onClickFavorite == FavoriteClickAction.READ }
+                        }
+                    }
+                    await("direct reading") { nodes -> nodes.none { it.matches("点击行为：查看详情") } }
+                } else {
+                    tap("本地")
+                    expect("导入")
+                }
+                tap("Woodpecker")
+                expect("第 1 页")
+            }
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(page)
+        instrument.sendStatus(0, Bundle().apply { putString("issueDigest", digest.joinToString("") { "%02x".format(it) }) })
+    }
+
+    // Wait for the queue's Room transaction, not merely a staged file or a notification.
+    private fun downloadedPage(): ByteArray {
+        val path = activity.getDatabasePath("revenera.db").path
+        val deadline = SystemClock.elapsedRealtime() + 120_000
+        val id = "source_key='xkcd' AND comic_id='614'"
+        SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            var last = "no task"
+            do {
+                db.rawQuery("SELECT status,error_message FROM download_tasks WHERE $id", null).use {
+                    if (it.moveToFirst()) {
+                        last = it.getString(0)
+                        check(last != "ERROR") { "Download failed: ${it.getString(1)}" }
+                    }
+                }
+                db.rawQuery(
+                    "SELECT directory FROM local_comics JOIN history USING(source_key,comic_id) " +
+                        "JOIN favorite_items USING(source_key,comic_id) WHERE $id AND history.ep=1 AND history.page=1 " +
+                        "AND history.max_page=1 AND history.title='Woodpecker' AND folder_name='默认'", null,
+                ).use {
+                    if (it.moveToFirst()) {
+                        val folder = File(it.getString(0), "images")
+                        val file = checkNotNull(folder.listFiles()).single { f -> f.nameWithoutExtension == "1" }
+                        return file.readBytes().also { bytes -> check(bytes.isNotEmpty()) }
+                    }
+                }
+                Thread.sleep(500)
+            } while (SystemClock.elapsedRealtime() < deadline)
+            error("Expected xkcd 614 on the shelf, in favorites and history, last task: $last")
         }
     }
 
