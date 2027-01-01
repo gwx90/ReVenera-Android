@@ -40,6 +40,17 @@ struct SourceActivity: View {
     }
 }
 
+struct SourceStatusBar: View {
+    @ObservedObject var job: SourceJob
+
+    var body: some View {
+        if job.busy || job.problem != nil {
+            SourceActivity(job: job).padding(Space.inset)
+                .frame(maxWidth: .infinity).background(ReadingColors.surface)
+        }
+    }
+}
+
 struct SourcePrimary: View {
     let title: String
     let symbol: String
@@ -68,6 +79,7 @@ struct SourceManager<Local: View>: View {
     @ViewBuilder let local: () -> Local
     @ObservedObject private var store = SourceStore.shared
     @State private var adding = false
+    @State private var updates = false
     @State private var selected: ManagedSource?
 
     var body: some View {
@@ -80,6 +92,11 @@ struct SourceManager<Local: View>: View {
                     }
                     SourcePrimary(title: "添加漫画源", symbol: "plus") { adding = true }
                         .accessibilityIdentifier("source.add")
+                    if state.external, state.items.contains(where: { $0.builtin.isEmpty && !$0.url.isEmpty }) {
+                        Button { updates = true } label: {
+                            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
+                        }.accessibilityIdentifier("source.updates")
+                    }
                 } footer: {
                     if !state.external { Text("这个版本仅支持内置漫画源。") }
                 }
@@ -119,6 +136,9 @@ struct SourceManager<Local: View>: View {
         .sheet(isPresented: $adding) {
             SourceSheet(title: "添加漫画源") { SourceAdd() }
         }
+        .sheet(isPresented: $updates) {
+            SourceSheet(title: "检查更新") { SourceUpdateList() }
+        }
         .sheet(item: $selected) { source in
             SourceSheet(title: source.name) { SourceDetail(key: source.key) }
         }
@@ -140,6 +160,7 @@ struct SourceDetail: View {
     @State private var confirming = false
     @State private var login = false
     @State private var update: SourcePreview?
+    @State private var editing: ManagedSource?
     @State private var verification: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -168,6 +189,18 @@ struct SourceDetail: View {
                     }
                 } else {
                     Text("这个漫画源没有排行榜。").foregroundStyle(.secondary)
+                }
+                if state.external && source.builtin.isEmpty {
+                    Section {
+                        NavigationLink {
+                            SourcePreferences(source: source)
+                        } label: {
+                            Label("源设置", systemImage: "slider.horizontal.3")
+                        }.accessibilityIdentifier("source.settings")
+                        Button { editing = source } label: {
+                            Label("编辑脚本", systemImage: "square.and.pencil")
+                        }.accessibilityIdentifier("source.edit")
+                    }.disabled(!source.enabled)
                 }
                 if source.canLogin || source.logged {
                     Section("账号") {
@@ -230,6 +263,9 @@ struct SourceDetail: View {
         .sheet(isPresented: $login) {
             SourceSheet(title: "登录") { SourceLogin(key: key) }
         }
+        .sheet(item: $editing) { source in
+            SourceSheet(title: "编辑脚本") { SourceScriptEditor(source: source) }
+        }
         .sheet(item: $update) { preview in
             SourceSheet(title: "检查更新") { SourceReview(preview: preview, script: true) { update = nil } }
         }
@@ -285,12 +321,7 @@ private struct SourceAdd: View {
         }
         .formStyle(.grouped)
         .disabled(job.busy)
-        .safeAreaInset(edge: .bottom) {
-            if job.busy || job.problem != nil {
-                SourceActivity(job: job).padding(Space.inset)
-                    .frame(maxWidth: .infinity).background(ReadingColors.surface)
-            }
-        }
+        .safeAreaInset(edge: .bottom) { SourceStatusBar(job: job) }
         .onDisappear(perform: job.stop)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.javaScript, .plainText]) { result in
             guard case .success(let url) = result else { job.problem = SourceFailure("storage"); return }
@@ -356,7 +387,7 @@ private struct SourceAdd: View {
     }
 }
 
-private struct SourceReview: View {
+struct SourceReview: View {
     let preview: SourcePreview
     let script: Bool
     let done: () -> Void

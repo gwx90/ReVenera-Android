@@ -82,6 +82,9 @@ do {
     let builtin: SourcePreview = try store.perform(SourceRequest(op: "prepare", builtin: "xkcd"))
     let installed: SourceState = try store.perform(SourceRequest(op: "commit", ticket: builtin.ticket))
     precondition(installed.item(builtin.key)?.builtin == "xkcd")
+    try expect("denied", SourceRequest(op: "updates"), on: store)
+    try expect("denied", SourceRequest(op: "script", key: builtin.key), on: store)
+    try expect("denied", SourceRequest(op: "settings", key: builtin.key), on: store)
 }
 do {
     let shelf = try SourceClient(directory: directory.appendingPathComponent("web"), external: true, vaultKey: Data())
@@ -118,4 +121,47 @@ do {
     let cookies: SourceState = try shelf.perform(SourceRequest(op: "cookies", key: account, values: ["accepted"]))
     precondition(cookies.current?.logged == true && cookies.current?.cookies == ["token"])
 }
-print("Source updates, isolation, login methods, expiry, ranking, restart and store channel passed.")
+do {
+    let shelf = try SourceClient(directory: directory.appendingPathComponent("prefs"), external: true, vaultKey: key)
+    let fixture = """
+    class Preferences extends ComicSource {
+        key = "preferences"
+        name = "源设置"
+        version = "1.0.0"
+        settings = {
+            show: { type: "switch", title: "显示", default: false },
+            layout: { type: "select", options: [{value:"one", text:"一"}, {value:"two", text:"二"}] },
+            page: { type: "input", validator: "^[0-9]+$", default: "5" },
+            apply: { type: "callback", buttonText: "应用", callback: () => this.saveData("applied", true) }
+        }
+        search = { load: () => ({ comics: [{ id: "1", title: this.loadData("applied") ? "done" : "ready" }] }) }
+    }
+    """
+    let preview: SourcePreview = try shelf.perform(SourceRequest(op: "prepare", script: fixture))
+    let source = preview.key
+    let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+    let script: SourceScript = try shelf.perform(SourceRequest(op: "script", key: source))
+    precondition(script.script == fixture)
+    try expect("wrong_source", SourceRequest(op: "prepare", key: source,
+        script: script.script.replacingOccurrences(of: "preferences", with: "changed")), on: shelf)
+    let fields: [SourceSetting] = try shelf.perform(SourceRequest(op: "settings", key: source))
+    precondition(fields.count == 4 && fields[1].options.last?.value == "two")
+    try expect("invalid_arguments", fields[2].saving("invalid", in: source), on: shelf)
+    for (item, input) in zip(fields, ["true", "two", "123"]) {
+        let changed: [SourceSetting] = try shelf.perform(item.saving(input, in: source))
+        precondition(changed.first { $0.key == item.key }?.value == input)
+    }
+    let before: SourceComic = try shelf.perform(SourceRequest(op: "probe", key: source))
+    precondition(before.title == "ready")
+    let _: [SourceSetting] = try shelf.perform(fields[3].saving("", in: source))
+    let after: SourceComic = try shelf.perform(SourceRequest(op: "probe", key: source))
+    precondition(after.title == "done")
+    let checks: SourceUpdates = try shelf.perform(SourceRequest(op: "updates"))
+    precondition(checks.items.isEmpty && checks.failed.isEmpty)
+}
+do {
+    let shelf = try SourceClient(directory: directory.appendingPathComponent("prefs"), external: true, vaultKey: key)
+    let restored: [SourceSetting] = try shelf.perform(SourceRequest(op: "settings", key: "preferences"))
+    precondition(restored.map { $0.value } == ["true", "two", "123", ""])
+}
+print("Source settings, script identity, updates, login methods, expiry, ranking, restart and store channel passed.")

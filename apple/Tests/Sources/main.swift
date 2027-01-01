@@ -46,6 +46,11 @@ precondition(!SourceEntry.isNewer("1.0.0-beta", than: "1.0.0"))
 let request = try SourceRequest(op: "login", key: source.key, username: "a", password: "b\"c").json()
 let json = try JSONSerialization.jsonObject(with: Data(request.utf8)) as! [String: String]
 precondition(json == ["op": "login", "key": "a", "username": "a", "password": "b\"c"])
+let updates = try SourceReply<SourceUpdates>.decode("""
+{"ok":true,"data":{"items":[{"key":"a","name":"来源","version":"1.10","url":"https://example.com/a.js"}],
+"failed":["b"]}}
+""")
+precondition(updates.failed.count == 1 && updates.items.first?.newer(than: source) == true)
 let failures = ["no_source", "disabled", "login_required", "login_expired", "denied", "no_ranking", "offline"]
 precondition(Set(failures.map { SourceFailure($0).message }).count == failures.count)
 do {

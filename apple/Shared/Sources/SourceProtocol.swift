@@ -22,6 +22,8 @@ struct SourceRequest: Encodable {
     var title: String?
     var storage: [String: String]?
     var period: String?
+    var field: String?
+    var input: String?
 
     func json() throws -> String { String(decoding: try JSONEncoder().encode(self), as: UTF8.self) }
 
@@ -77,7 +79,7 @@ struct SourceFailure: Error, Equatable {
         case "timeout": return "请求超时，请稍后重试。"
         case "busy": return "漫画源正在处理其他请求，请稍后重试。"
         case "invalid_source": return "无法读取漫画源，请检查脚本是否有效。"
-        case "invalid_arguments": return "请检查输入的内容。"
+        case "invalid_arguments": return "输入格式不正确，请检查后重试。"
         case "unsupported": return "此版本不支持这项操作。"
         case "limit": return "内容超出限制。脚本最大为 4 MB。"
         case "storage": return "无法读取或保存漫画源，请检查存储空间与访问权限。"
@@ -183,6 +185,29 @@ struct SourceEntry: Decodable {
         }
         return pre.count > prior.count
     }
+}
+
+struct SourceSetting: Decodable, Identifiable {
+    struct Option: Decodable {
+        let value, text: String
+    }
+
+    let key, title, type, value, buttonText: String
+    let options: [Option]
+    var id: String { key }
+
+    func saving(_ input: String, in source: String) -> SourceRequest {
+        SourceRequest(op: "setting", key: source, field: key, input: input)
+    }
+}
+
+struct SourceScript: Decodable {
+    let script: String
+}
+
+struct SourceUpdates: Decodable {
+    let items: [SourceEntry]
+    let failed: [String]
 }
 
 struct SourcePreview: Decodable, Identifiable {
