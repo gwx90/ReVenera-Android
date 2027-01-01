@@ -291,6 +291,22 @@ internal sealed partial class ReaderWindow
         await Ready(first);
         Require(here.Browse is { Keyword: "风", Source: BrowseView.All } && here.Browse.Feeds["f5_a"].Feed.Page == 2,
             "Back restores the multi-source query and both pages");
+        async Task PickSubset(string command)
+        {
+            await Invoke(await Ready("online.scope"));
+            var dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(nav.XamlRoot)
+                .SelectMany(p => Descendants(p.Child)).ToArray();
+            foreach (var box in dialog.OfType<CheckBox>().Where(b => b.Tag is string))
+                box.IsChecked = box.Tag as string is "f5_a" or "b2_other";
+            await Invoke(dialog.OfType<Button>().Single(b => b.Content as string == command));
+        }
+        await PickSubset("取消");
+        Require(here.Browse!.Source == BrowseView.All, "Cancel preserves the current search range");
+        await PickSubset("应用");
+        await Ready("online.refresh.b2_other");
+        await Ready(first);
+        Require(here.Browse!.Source == SearchScope.Custom && !here.Browse.Feeds.ContainsKey("b2_local")
+            && new Library(Review.Temp).State.SearchScope.Keys.Length == 2, "Custom search limits and remembers the chosen sources");
         onlinePane!.Submit("");
         await Ready("online.history.clear");
         await Invoke(controls["online.history.clear"]);

@@ -15,8 +15,9 @@ internal sealed partial class ReaderWindow
 
     private sealed class BrowseView
     {
-        internal const string All = "*";
+        internal const string All = SearchScope.All;
         internal string Source = "";
+        internal string[]? Included;
         internal string Draft = "";
         internal string Keyword = "";
         internal readonly Dictionary<string, (SourceStamp Revision, OnlineFeed Feed)> Feeds = [];
@@ -106,6 +107,51 @@ internal sealed partial class ReaderWindow
             finally { if (typing == current) typing = null; }
         }
 
+        private void ApplyScope(SearchScope scope)
+        {
+            if (token.IsCancellationRequested) return;
+            try { owner.library.SetSearchScope(scope); }
+            catch (Exception)
+            {
+                owner.Show(owner.here);
+                owner.Warn("无法保存搜索范围，已保留原来的选择。");
+                return;
+            }
+            View.Source = scope.Target;
+            View.Included = scope.Keys;
+            View.Feeds.Clear();
+            owner.Show(owner.here);
+            owner.restoreOnline = (0, "sources.selector");
+            owner.RestoreOnline();
+            if (owner.library.ReadOnly) owner.Warn("书库只读，搜索范围仅在本次运行中有效。");
+        }
+
+        private async Task PickSources(SourceItem[] items)
+        {
+            // Keep the original selection and pending requests intact until
+            // the user confirms. In particular, cancellation never means all.
+            var selected = View.Included!;
+            var choices = new StackPanel { Spacing = 8 };
+            var list = new ScrollViewer { MaxHeight = 320, Content = choices };
+            var dialog = Dialog("选择搜索来源", list, "应用");
+            var boxes = items.Select(item => Identify(new CheckBox
+            {
+                Content = Text($"{item.Name} · {item.Key}"), Tag = item.Key,
+                IsChecked = selected.Contains(item.Key) || selected.Length == 0 && item.Key == View.Source
+            }, "online.scope." + item.Key, item.Name + " · " + item.Key)).ToArray();
+            void Validate() => dialog.IsPrimaryButtonEnabled = boxes.Any(box => box.IsChecked == true);
+            foreach (var box in boxes)
+            {
+                box.Checked += (_, _) => Validate();
+                box.Unchecked += (_, _) => Validate();
+                choices.Children.Add(box);
+            }
+            Validate();
+            if (await Show(dialog))
+                ApplyScope(new(SearchScope.Custom, boxes.Where(box => box.IsChecked == true)
+                    .Select(box => (string)box.Tag).ToArray()));
+        }
+
         private void Browse(StackPanel body, ShelfState state, CancellationToken active)
         {
             sourceState = state;
@@ -113,26 +159,36 @@ internal sealed partial class ReaderWindow
             SourceItem[] items = search ? state.Items.Where(i => i.Enabled && i.Search).ToArray() : state.Items;
             var top = new Grid { RowSpacing = 8, ColumnSpacing = 12 };
             body.Children.Add(top);
-            bool aggregate = search && items.Length > 1;
+            var saved = owner.library.State.SearchScope;
+            View.Included ??= saved.Keys;
+            if (search && View.Source.Length == 0) View.Source = saved.Target;
             if (items.Length != 0)
             {
-                if (!search || View.Source == "")
+                // A missing saved choice stays empty. Only first-time searches
+                // default to the active source, and only with readable settings.
+                if (!search || View.Source.Length == 0 && !owner.library.ReadOnly)
                     View.Source = items.FirstOrDefault(i => i.Key == state.Selected)?.Key ?? items[0].Key;
-                if (View.Source == BrowseView.All && !aggregate) View.Source = items[0].Key;
-                string[] labels = items.Select(i => $"{i.Name} · {i.AccountStatus}").ToArray();
-                if (aggregate) labels = [.. labels, $"全部可搜索来源（{items.Length}）"];
-                int selected = View.Source == BrowseView.All ? items.Length : Array.FindIndex(items, i => i.Key == View.Source);
-                top.Children.Add(owner.Choice("sources.selector", "漫画源", labels, selected, index =>
+                var targets = items.Select(i => (Key: i.Key, Label: $"{i.Name} · {i.AccountStatus}")).ToList();
+                if (search)
+                {
+                    targets.Add((SearchScope.All, $"全部可搜索来源（{items.Length}）"));
+                    if (View.Included.Length > 0 || View.Source == SearchScope.Custom)
+                        targets.Add((SearchScope.Custom, $"自选来源（{items.Count(i => View.Included.Contains(i.Key))} 个可用）"));
+                }
+                int selected = targets.FindIndex(t => t.Key == View.Source);
+                top.Children.Add(owner.Choice("sources.selector", "漫画源", targets.Select(t => t.Label).ToArray(), selected, index =>
                 {
                     if (active.IsCancellationRequested || index == selected) return;
                     if (!search) Run(() => Choose(items[index]), "sources.selector");
-                    else
-                    {
-                        View.Source = index == items.Length ? BrowseView.All : items[index].Key;
-                        owner.Show(owner.here);
-                        owner.Restore(0, "sources.selector");
-                    }
+                    else ApplyScope(new(targets[index].Key, View.Included));
                 }));
+                if (search)
+                {
+                    var pick = owner.ActionButton("自选来源", "\uE762", () => Run(() => PickSources(items),
+                        "online.scope"), "online.scope");
+                    pick.VerticalAlignment = VerticalAlignment.Bottom;
+                    top.Children.Add(pick);
+                }
             }
             var manage = owner.ActionButton("管理漫画源", Destinations[Section.Sources].Icon,
                 () => owner.Navigate(new(Section.Sources), "sources.manage"), "sources.manage");
@@ -141,8 +197,7 @@ internal sealed partial class ReaderWindow
             if (!search && items.Any(i => i.Enabled && i.Search))
             {
                 var find = owner.ActionButton("在线搜索", Destinations[Section.Search].Icon,
-                    () => owner.OpenSearch("", items.FirstOrDefault(i => i.Key == View.Source && i.Search)?.Key ?? "",
-                        "sources.search"), "sources.search");
+                    () => owner.OpenSearch("", "", "sources.search"), "sources.search");
                 find.VerticalAlignment = VerticalAlignment.Bottom;
                 top.Children.Add(find);
             }
@@ -158,7 +213,10 @@ internal sealed partial class ReaderWindow
                 }
                 else body.Children.Add(Heading("搜索结果 · " + View.Keyword, true));
             }
-            var selectedItems = items.Where(i => i.Key == View.Source || View.Source == BrowseView.All).ToArray();
+            var selectedItems = search ? new SearchScope(View.Source, View.Included).Resolve(items)
+                : items.Where(i => i.Key == View.Source).ToArray();
+            if (search && View.Source == SearchScope.Custom && selectedItems.Length < View.Included.Length)
+                body.Children.Add(Text("部分自选来源不可用。只搜索仍可用的已选来源，可点「自选来源」调整。"));
             if (selectedItems.Length == 0)
                 body.Children.Add(Text(search ? "请选择支持搜索的已启用来源。" : new SourceFailure("no_source").Message));
             foreach (var item in selectedItems)

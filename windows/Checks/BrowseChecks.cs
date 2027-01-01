@@ -50,6 +50,12 @@ internal static class BrowseChecks
         await Reject("unsupported", () => Request<OnlineDetails>(new { op = "detail", key = other, id = "007" }));
         search.Append(await Request<OnlinePage>(search.NextRequest("风")));
         Check(search.Books[1].Id == "卷/二" && !search.More);
+        var duplicate = search.Books[0] with { Title = "后页的重复书名" };
+        var freshBook = duplicate with { Id = "008", Title = "新书" };
+        search.Append(new([duplicate, freshBook, freshBook], true, "after"));
+        Check(search.Books.Count == 3 && search.Books[0].Title == "风眼" && search.Books[2].Title == "新书");
+        search.Append(new([duplicate], true, "after2"));
+        Check(search.Books.Count == 3 && search.Page == 4 && search.Cursor == "after2" && search.More);
         search.Reset();
         search.Options = ["reverse"];
         search.Language = "zh";
@@ -107,6 +113,27 @@ internal static class BrowseChecks
         Check(new Library(directory).State.Searches.Length == 0);
 
         await Install("source.js");
+        var installed = (await Request<ShelfState>(new { op = "state" })).Items;
+        library.SetSearchScope(new(SearchScope.Custom, [key, other, key]));
+        var subset = new Library(directory).State.SearchScope;
+        Check(subset.Keys.SequenceEqual([key, other]));
+        Check(subset.Resolve(installed).Select(i => i.Key).SequenceEqual([key, other]));
+        var unavailable = installed.Where(i => i.Key != key).Select(i => i.Key == other ? i with { Enabled = false } : i).ToArray();
+        Check(subset.Resolve(unavailable).Length == 0);
+        Check(subset.Resolve(installed.Select(i => i.Key == key ? i with { Search = false } : i)).Single().Key == other);
+        library.SetSearchScope(subset with { Target = key });
+        var one = new Library(directory).State.SearchScope;
+        Check(one.Resolve(installed).Single().Key == key && one.Resolve(unavailable).Length == 0);
+        library.SetSearchScope(one with { Target = SearchScope.All });
+        var all = new Library(directory).State.SearchScope;
+        Check(all.Resolve(installed).Length == 3 && all.Keys.SequenceEqual([key, other]));
+        try
+        {
+            library.SetSearchScope(new(SearchScope.Custom, []));
+            throw new InvalidOperationException("An empty custom search unexpectedly replaced the saved scope.");
+        }
+        catch (InvalidDataException) { }
+        Check(new Library(directory).State.SearchScope.Target == SearchScope.All);
         var legacy = new OnlineFeed("b2_local") { Kind = "rank", Channel = "day" };
         await Request<ShelfState>(new { op = "grant", key = legacy.Key, value = true });
         await Reject("login_required", () => Request<OnlinePage>(legacy.NextRequest("")));

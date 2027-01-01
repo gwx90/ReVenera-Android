@@ -30,6 +30,7 @@ internal sealed class OnlineFeed(string key)
     public string Language { get; set; } = "";
     public string[] Options { get; set; } = [];
     public BrowseFilter[]? CategoryFilters { get; set; }
+    private readonly HashSet<string> seen = new(StringComparer.Ordinal);
     public List<OnlineBook> Books { get; } = [];
     public int Page { get; private set; }
     public string Cursor { get; private set; } = "";
@@ -48,16 +49,35 @@ internal sealed class OnlineFeed(string key)
         More = false;
         Cursor = "";
         Books.Clear();
+        seen.Clear();
     }
 
     public void Append(OnlinePage page)
     {
         if (page.Comics.Any(book => book.Key != key)) throw new SourceFailure("wrong_source");
-        Books.AddRange(page.Comics);
+        // A feed is already scoped to one source. Retain its first occurrence
+        // in server order while still advancing through overlapping pages.
+        foreach (var book in page.Comics)
+            if (seen.Add(book.Id)) Books.Add(book);
         Page++;
         Cursor = page.Cursor;
         More = page.More;
     }
+}
+
+// Reserved targets cannot collide with a source key (letters, digits, underscore).
+internal sealed record SearchScope(string Target, string[] Keys)
+{
+    internal const string All = "*";
+    internal const string Custom = "@";
+
+    internal SourceItem[] Resolve(IEnumerable<SourceItem> items) =>
+        items.Where(i => i.Enabled && i.Search && (Target switch
+        {
+            All => true,
+            Custom => Keys.Contains(i.Key),
+            _ => i.Key == Target
+        })).ToArray();
 }
 
 internal sealed record OnlineMark(string Book, string Chapter, uint Page);
@@ -95,6 +115,15 @@ internal sealed partial class Library
         string query = keyword.Trim();
         if (query.Length is 0 or > 256 || query.Any(char.IsControl) || query.Contains("://")) return;
         Save(state with { Searches = [query, .. state.Searches.Where(t => t != query).Take(29)] });
+    }
+
+    internal void SetSearchScope(SearchScope scope)
+    {
+        if (scope.Target == SearchScope.Custom && scope.Keys.Length == 0)
+            throw new InvalidDataException("请至少选择一个来源。");
+        var next = state with { SearchScope = scope with { Keys = scope.Keys.Distinct().ToArray() } };
+        if (ReadOnly) state = next; // Session only. Never replace a damaged file.
+        else Save(next);
     }
 
     internal void ClearSearches() => Save(state with { Searches = [] });

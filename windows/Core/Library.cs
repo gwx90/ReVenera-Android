@@ -21,6 +21,7 @@ internal record Preferences
     public int Version { get; init; } = 1;
     public string[] Favorites { get; init; } = [];
     public OnlineMark[] OnlineMarks { get; init; } = [];
+    public SearchScope SearchScope { get; init; } = new("", []);
     public string[] Searches { get; init; } = [];
     public string[] History { get; init; } = [];
     public Dictionary<string, string> Titles { get; init; } = [];
@@ -66,6 +67,7 @@ internal sealed partial class Library
             if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
                 || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
                 || saved.OnlineMarks == null || saved.OnlineMarks.Any(m => m == null)
+                || saved.SearchScope is not { Target: not null, Keys: not null } || saved.SearchScope.Keys.Any(string.IsNullOrEmpty)
                 || saved.Searches == null || saved.Searches.Any(string.IsNullOrEmpty)
                 || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode) || !Enum.IsDefined(saved.Direction)
                 || !Enum.IsDefined(saved.Theme) || !IsLayout(saved.Layout, saved.Feeds))
