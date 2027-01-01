@@ -19,6 +19,11 @@ internal sealed record ShelfState(bool External, bool Persistent, string Selecte
 internal sealed record CatalogEntry(string Name, string Key, string Version, string Url);
 internal sealed record InstallPreview(string Ticket, string Key, string Name, string Version,
                                       string[] Origins, bool Update);
+internal sealed record SourceScript(string Script);
+internal sealed record AvailableUpdates(CatalogEntry[] Items, string[] Failed);
+internal sealed record SettingOption(string Value, string Text);
+internal sealed record SourceSetting(string Key, string Title, string Type, string Value,
+                                     SettingOption[] Options, string ButtonText);
 internal sealed record SourceBook(string Id, string Title);
 internal sealed record SourceRanking(SourceBook[] Comics);
 

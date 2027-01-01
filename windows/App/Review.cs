@@ -232,10 +232,20 @@ internal sealed partial class ReaderWindow
         await Invoke(await Ready("sources.manage"));
         ((Expander)await Ready("sources.item." + key)).IsExpanded = true;
         await Ready("sources.logout." + key);
+        Require(controls.ContainsKey("sources.settings." + key) && controls.ContainsKey("sources.edit." + key)
+            && controls.ContainsKey("sources.updates"), "External source controls");
         await Capture("SourceAccount");
         await Invoke(controls["sources.logout." + key]);
         await Ready("sources.login." + key);
         Require(!shelf.Request<ShelfState>(state).Items.Single().Logged, "Source logout");
+        script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "second.js"));
+        preview = await shelf.Run<InstallPreview>(new { op = "prepare", script }, change.Token);
+        await shelf.Run<ShelfState>(new { op = "commit", ticket = preview.Ticket }, change.Token);
+        Select(Section.Explore);
+        await Invoke(await Ready("sources.preview"));
+        await Ready("sources.preview");
+        Require(Descendants(page).OfType<InfoBar>().Any(info => info.IsOpen && info.Message.Contains("另一部")),
+            "Preview a source without rankings");
     }
 
     private async Task ReviewLocalReading()

@@ -121,7 +121,7 @@ internal sealed partial class ReaderWindow
             content.Content = body;
             if (!state.Persistent)
                 body.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning,
-                    Message = "无法使用 Windows 账号保护密钥。此次登录只会保留到应用关闭。" });
+                    Message = "无法使用 Windows 账号保护密钥。登录信息和源设置只会保留到应用关闭。" });
             if (discover) Discover(body, state);
             else Manage(body, state);
         }
@@ -137,7 +137,9 @@ internal sealed partial class ReaderWindow
                 add.Children.Add(Command("从网址添加", "sources.url", FromUrl));
                 add.Children.Add(Command("导入 JS 文件", "sources.file", FromFile));
             }
-            Arrange(add, 146, 5);
+            if (state.External && state.Items.Any(i => i.Builtin.Length == 0))
+                add.Children.Add(Command("检查更新", "sources.updates", () => CheckUpdates(state)));
+            Arrange(add, 148, add.Children.Count);
             body.Children.Add(add);
             if (!state.External) body.Children.Add(Text("当前分发渠道仅支持内置来源。"));
             if (state.Items.Length == 0)
@@ -194,11 +196,18 @@ internal sealed partial class ReaderWindow
                 if (item.Logged)
                     actions.Children.Add(Command("退出登录", "sources.logout." + key,
                         () => Change(new { op = "logout", key }, key)));
-                if (state.External && item.Builtin.Length == 0 && item.Url.Length != 0)
+                StackPanel? settings = null;
+                if (state.External && item.Builtin.Length == 0)
                 {
-                    details.Children.Add(Text("更新地址 · " + item.Url, "CaptionTextBlockStyle"));
-                    actions.Children.Add(Command("检查更新", "sources.update." + key,
-                        () => Install(new { op = "prepare", key, url = item.Url })));
+                    if (item.Url.Length != 0)
+                        details.Children.Add(Text("更新地址 · " + item.Url, "CaptionTextBlockStyle"));
+                    if (item.Enabled)
+                    {
+                        settings = new StackPanel { Spacing = 12 };
+                        actions.Children.Add(Command("源设置", "sources.settings." + key,
+                            () => EditSettings(key, settings)));
+                    }
+                    actions.Children.Add(Command("编辑脚本", "sources.edit." + key, () => EditScript(item)));
                 }
                 actions.Children.Add(Command("移除", "sources.remove." + key, async () =>
                 {
@@ -207,6 +216,7 @@ internal sealed partial class ReaderWindow
                 }));
                 Arrange(actions, 152, 4);
                 details.Children.Add(actions);
+                if (settings != null) details.Children.Add(settings);
             }
         }
 
@@ -309,7 +319,8 @@ internal sealed partial class ReaderWindow
                 if (active.IsCancellationRequested) return;
                 result.Children.Clear();
                 var failure = error as SourceFailure ?? new SourceFailure("source_error");
-                var message = Text(failure.Message);
+                var message = Text(failure.Code == "no_ranking" && item.Search
+                    ? "此来源没有排行榜，可以预览一部作品。" : failure.Message);
                 AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
                 result.Children.Add(message);
                 if (failure.Code == "denied")
@@ -317,6 +328,18 @@ internal sealed partial class ReaderWindow
                         () => Change(new { op = "grant", key, value = true }, key), true));
                 else if (failure.Code == "disabled")
                     result.Children.Add(Command("启用并切换", "sources.enable", () => Choose(item)));
+                else if (failure.Code == "no_ranking" && item.Search)
+                {
+                    result.Children.Add(Command(item.Builtin == "xkcd" ? "查看最新一期" : "预览一部作品",
+                        "sources.preview", () => Probe(item)));
+                    if (item.HasAccount && !item.Logged)
+                    {
+                        var signIn = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+                        Accounts(signIn, item);
+                        Arrange(signIn, 152, 4);
+                        result.Children.Add(signIn);
+                    }
+                }
                 else if (failure.Code is "login_required" or "login_expired")
                 {
                     var actions = new Grid { ColumnSpacing = 8, RowSpacing = 8 };

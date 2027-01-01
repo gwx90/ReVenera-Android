@@ -115,9 +115,48 @@ internal static class SourceChecks
         }
         using (var restarted = new SourceShelf(volatileStore, true, []))
             Verify(!restarted.Request<ShelfState>(state).Items.Single().Logged);
+        string optionsRoot = Path.Combine(root, "源设置");
+        string marker = Guid.NewGuid().ToString("N");
+        var fields = new { op = "settings", key };
+        using (var options = new SourceShelf(optionsRoot, true, secret))
+        {
+            var preview = options.Request<InstallPreview>(new { op = "prepare", script });
+            options.Request<ShelfState>(new { op = "commit", ticket = preview.Ticket });
+            var saved = options.Request<SourceScript>(new { op = "script", key });
+            Verify(saved.Script == script && options.Request<SourceSetting[]>(fields).Length == 0);
+            Expect("wrong_source", () => options.Request<InstallPreview>(new { op = "prepare", key, script = other }));
+            var edited = saved.Script.Replace("account = {", """
+                settings = {
+                    safe: { type: 'switch', default: false },
+                    theme: { type: 'select', default: 'blue', options: [
+                        { value: 'blue', text: '蓝色' }, { value: 'red', text: '红色' }] },
+                    text: { type: 'input', default: '', validator: '^[a-z0-9]{4,}$' },
+                    action: { type: 'callback', buttonText: '执行', callback() { this.buttonText = '已执行' } }
+                };
+                account = {
+                """);
+            preview = options.Request<InstallPreview>(new { op = "prepare", key, script = edited });
+            Verify(preview.Update && options.Request<SourceScript>(new { op = "script", key }).Script == saved.Script);
+            options.Request<ShelfState>(new { op = "commit", ticket = preview.Ticket });
+            SourceSetting Set(string field, string input) => options.Request<SourceSetting[]>(
+                new { op = "setting", key, field, input }).Single(s => s.Key == field);
+            var first = options.Request<SourceSetting[]>(fields);
+            Verify(first.Length == 4 && first.Single(s => s.Key == "theme").Options[1].Text == "红色");
+            Verify(first.Single(s => s.Key == "action").ButtonText == "执行");
+            Verify(Set("safe", "true").Value == "true" && Set("theme", "red").Value == "red");
+            Expect("invalid_arguments", () => Set("text", "!"));
+            Verify(Set("text", marker).Value == marker && Set("action", "").ButtonText == "已执行");
+            Verify(options.Request<AvailableUpdates>(new { op = "updates" }) is { Items.Length: 0, Failed.Length: 0 });
+        }
+        Verify(Directory.EnumerateFiles(optionsRoot).All(path => !File.ReadAllText(path).Contains(marker)));
+        using (var restored = new SourceShelf(optionsRoot, true, secret))
+            Verify(restored.Request<SourceSetting[]>(fields).Single(s => s.Key == "text").Value == marker);
         using var limited = new SourceShelf(Path.Combine(root, "内置"), false, []);
         Verify(limited.Request<ShelfState>(state) is { External: false, Persistent: false });
         Expect("denied", () => limited.Request<InstallPreview>(new { op = "prepare", script }));
+        Expect("denied", () => limited.Request<SourceSetting[]>(fields));
+        Expect("denied", () => limited.Request<SourceScript>(new { op = "script", key }));
+        Expect("denied", () => limited.Request<AvailableUpdates>(new { op = "updates" }));
         var builtin = limited.Request<InstallPreview>(new { op = "prepare", builtin = "xkcd" });
         Verify(limited.Request<ShelfState>(new { op = "commit", ticket = builtin.Ticket }).Items.Single().Builtin == "xkcd");
         Console.WriteLine("Windows source bridge, ranking, session, update and channel checks passed");
