@@ -106,12 +106,25 @@ internal sealed partial class Library
     internal static string ReaderKey(string file) => Identity("@local", file);
     internal static string NotificationId(OnlineBook book) => ReaderKey(book);
 
-    internal uint OnlinePageFor(OnlineBook book, OnlineChapter chapter)
+    private OnlineMark? ExactMark(OnlineBook book, OnlineChapter chapter)
     {
         string title = ReaderKey(book), legacy = Legacy(book.Key, book.Id);
         string part = Identity(chapter.Group, chapter.Id), oldPart = Legacy(chapter.Group, chapter.Id);
         return state.OnlineMarks.FirstOrDefault(m =>
-            m.Book == title && m.Chapter == part || m.Book == legacy && m.Chapter == oldPart)?.Page ?? 0;
+            m.Book == title && m.Chapter == part || m.Book == legacy && m.Chapter == oldPart);
+    }
+
+    internal uint OnlinePageFor(OnlineBook book, OnlineChapter chapter) => ExactMark(book, chapter)?.Page ?? 0;
+
+    internal uint OnlinePageFor(OnlineDetails detail, OnlineChapter chapter)
+    {
+        if (ExactMark(detail.Book, chapter) is { } mark) return mark.Page;
+        // Some Room histories only have an episode id. Never carry a page
+        // between volumes that reuse an episode id.
+        if (chapter.Group.Length == 0 || detail.Chapters.Count(c => c.Id == chapter.Id) != 1) return 0;
+        var title = ReaderKey(detail.Book);
+        var ungrouped = Identity("", chapter.Id);
+        return state.OnlineMarks.FirstOrDefault(m => m.Book == title && m.Chapter == ungrouped)?.Page ?? 0;
     }
 
     internal int LastChapter(OnlineDetails detail)
@@ -119,8 +132,12 @@ internal sealed partial class Library
         var title = ReaderKey(detail.Book);
         var legacy = Legacy(detail.Book.Key, detail.Book.Id);
         var previous = state.OnlineMarks.FirstOrDefault(m => m.Book == title || m.Book == legacy);
-        return previous == null ? -1 : Array.FindIndex(detail.Chapters, c =>
+        if (previous == null) return -1;
+        var exact = Array.FindIndex(detail.Chapters, c =>
             (previous.Book == title ? Identity(c.Group, c.Id) : Legacy(c.Group, c.Id)) == previous.Chapter);
+        if (exact >= 0 || previous.Book != title) return exact;
+        var index = Array.FindIndex(detail.Chapters, c => Identity("", c.Id) == previous.Chapter);
+        return index < 0 || detail.Chapters.Count(c => c.Id == detail.Chapters[index].Id) > 1 ? -1 : index;
     }
 
     internal void RecordOnline(OnlineBook book, OnlineChapter chapter, uint page, uint total = 0)

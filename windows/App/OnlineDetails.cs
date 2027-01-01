@@ -289,7 +289,7 @@ internal sealed partial class ReaderWindow
             {
                 var episode = detail.Chapters[resume];
                 var label = standalone ? "" : episode.Label + " · ";
-                title = $"继续阅读 · {label}第 {owner.library.OnlinePageFor(detail.Book, episode) + 1} 页";
+                title = $"继续阅读 · {label}第 {owner.library.OnlinePageFor(detail, episode) + 1} 页";
             }
             body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
                 "online.read", "AccentButtonStyle"));

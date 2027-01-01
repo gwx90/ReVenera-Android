@@ -60,6 +60,17 @@ internal static class SettingsChecks
         var migrated = new Library(directory).State.OnlineMarks.Single();
         Check(migrated.Book == "70bca23d840ba932db71013fbe1235e3bf6ad127c5b150418af00e6aedff55f0");
         Check(migrated.Chapter == "27064a53a4442f57b4e424d75a29f763965a95e69b423fc147d81960b71752f8");
+        var android = new OnlineMark(migrated.Book, Library.Identity("", chapter.Id), 2);
+        File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(
+            shelf.State with { OnlineMarks = [android] }));
+        shelf = new Library(directory);
+        Check(shelf.LastChapter(detail) == 0 && shelf.OnlinePageFor(detail, chapter) == 2);
+        var ambiguous = detail with { Chapters = [chapter with { Group = "上卷" }, chapter] };
+        Check(shelf.LastChapter(ambiguous) < 0 && shelf.OnlinePageFor(ambiguous, chapter) == 0);
+        File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(
+            shelf.State with { OnlineMarks = [android, migrated] }));
+        shelf = new Library(directory);
+        Check(shelf.OnlinePageFor(detail, chapter) == 4);
         Console.WriteLine("Windows settings: launch, network, scope inheritance, reset, v1 reader codes and legacy progress passed");
     }
 }

@@ -38,7 +38,7 @@ internal sealed partial class ReaderWindow
         var path = online == null ? library.FileFor(book) : "";
         var destination = here;
         var index = destination.GoToPage ?? (online == null ? library.State.Pages.GetValueOrDefault(book)
-            : library.OnlinePageFor(online.Detail.Book, online.Chapter));
+            : library.OnlinePageFor(online.Detail, online.Chapter));
         var key = online == null ? Library.ReaderKey(book) : Library.ReaderKey(online.Detail.Book);
         var settings = library.Effective(key);
         var mode = settings.Mode!.Value;
