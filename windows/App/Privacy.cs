@@ -83,6 +83,7 @@ internal sealed partial class ReaderWindow
     private void Cover(bool hide)
     {
         covered = hide;
+        if (hide) currentReview?.Reset();
         if (hide && currentPassword != null) currentPassword.Password = "";
         if (hide && nav.XamlRoot != null)
         {

@@ -285,6 +285,8 @@ internal sealed partial class ReaderWindow : Window
             destination = destination with { Book = null, Reading = false };
         if (currentPassword != null) currentPassword.Password = "";
         currentPassword = null;
+        currentReview?.Reset();
+        currentReview = null;
         taskArea = null;
         change.Cancel();
         change.Dispose();

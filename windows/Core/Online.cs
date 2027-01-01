@@ -127,12 +127,14 @@ internal sealed partial class Library
         return state.OnlineMarks.FirstOrDefault(m => m.Book == title && m.Chapter == ungrouped)?.Page ?? 0;
     }
 
-    internal int LastChapter(OnlineDetails detail)
+    internal int LastChapter(OnlineDetails detail, bool startIfUnread = false)
     {
         var title = ReaderKey(detail.Book);
         var legacy = Legacy(detail.Book.Key, detail.Book.Id);
         var previous = state.OnlineMarks.FirstOrDefault(m => m.Book == title || m.Book == legacy);
-        if (previous == null) return -1;
+        // The first chapter is a safe default only for a genuinely unread book.
+        // A partial download or changed source can hide an existing chapter.
+        if (previous == null) return startIfUnread && detail.Chapters.Length != 0 ? 0 : -1;
         var exact = Array.FindIndex(detail.Chapters, c =>
             (previous.Book == title ? Identity(c.Group, c.Id) : Legacy(c.Group, c.Id)) == previous.Chapter);
         if (exact >= 0 || previous.Book != title) return exact;

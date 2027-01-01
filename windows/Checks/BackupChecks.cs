@@ -117,12 +117,49 @@ internal static class BackupChecks
                 .SequenceEqual(Archive.Image(file, page.Key, default)));
             var unavailable = new Library(Path.Combine(root, "先恢复"));
             using var empty = new SourceShelf(unavailable.SourceRoot, false, key);
+            var review = new WebDavReview();
+            var remote = new Backup(content, "\"remote-version\"");
+            await review.Merge(remote, _ => Task.FromResult<RestorePlan?>(null));
+            Check(review.Tag == "");
             var unmatched = await unavailable.Inspect(empty, content, default);
             Check(unmatched.Missing > 0);
-            await unavailable.Restore(empty, unmatched, default);
+            await review.Merge(remote, async _ =>
+            {
+                await unavailable.Restore(empty, unmatched, default);
+                return unmatched;
+            });
+            Check(review.Tag == "");
+            unavailable.SetExclude(["history", "pictures"]);
+            var favoriteOnly = await unavailable.Inspect(empty, content, default);
+            Check(favoriteOnly.Data.Summary.Local == 0 && favoriteOnly.Data.Summary.Favorites == 1 && favoriteOnly.Missing == 1);
+            unavailable.SetExclude([]);
             Check(!unavailable.Books.Any() && !unavailable.History.Any());
             var late = await unavailable.ImportAsync(file, _ => Task.FromResult(false), default);
             Check(unavailable.Index(late, default).Resume == 3 && unavailable.State.LocalPictures.Single().Key == page.Key);
+            var ready = await unavailable.Inspect(empty, content, default);
+            await review.Merge(remote, async _ =>
+            {
+                await unavailable.Restore(empty, ready, default);
+                return ready;
+            });
+            Check(review.Tag == remote.Etag);
+            try
+            {
+                await review.Merge(remote, async _ =>
+                {
+                    await unavailable.Restore(empty, ready, default);
+                    return ready;
+                });
+                throw new InvalidOperationException("Stale restore authorized replacement");
+            }
+            catch (SourceFailure error) when (error.Code == "conflict") { }
+            Check(review.Tag == "");
+            await review.Merge(remote, _ =>
+            {
+                review.Reset();
+                return Task.FromResult<RestorePlan?>(ready);
+            });
+            Check(review.Tag == "");
             try { await old.Inspect(shelf, "{broken}", default); throw new InvalidOperationException("Accepted malformed JSON"); }
             catch (SourceFailure) { }
             try { _ = Backup.Decode([0xC0, 0xC0]); throw new InvalidOperationException("Accepted malformed UTF-8"); }
@@ -153,6 +190,51 @@ internal static class BackupChecks
             fixture.SetExclude(["favorites", "history", "preferences", "pictures"]);
             plan = await fixture.Inspect(shelf, portable, default);
             Check(plan.Data.Summary is { Local: 0, Online: 0, Favorites: 0, Downloads: 1 });
+            var permission = new WebDavReview();
+            async Task Merge(string document)
+            {
+                await permission.Merge(new Backup(document, "\"v1\""), async content =>
+                {
+                    var selected = await fixture.Inspect(shelf, content, default);
+                    await fixture.Restore(shelf, selected, default);
+                    return selected;
+                });
+            }
+            await Merge(portable);
+            Check(permission.Tag == ""); // history, folders and settings were skipped
+            var smaller = JsonNode.Parse(portable)!;
+            smaller["host"] = new JsonObject
+            {
+                ["preferences"] = new JsonObject { ["theme"] = "", ["start"] = null },
+                ["pictures"] = new JsonArray()
+            };
+            foreach (var keyName in new[] { "folders", "favorites", "order", "insert" }) smaller.AsObject().Remove(keyName);
+            await Merge(smaller.ToJsonString());
+            Check(permission.Tag == "\"v1\""); // remote contains just the selected download plans
+            smaller["insert"] = "first";
+            await Merge(smaller.ToJsonString());
+            Check(permission.Tag == "");
+            smaller.AsObject().Remove("insert");
+            smaller["folders"] = new JsonArray("未选择的空文件夹");
+            await Merge(smaller.ToJsonString());
+            Check(permission.Tag == "");
+            fixture.SetExclude(["preferences"]);
+            var withOverride = JsonNode.Parse(portable)!;
+            withOverride["host"]!.AsObject().Remove("preferences");
+            withOverride.AsObject().Remove("insert");
+            withOverride.AsObject().Remove("order");
+            await Merge(withOverride.ToJsonString());
+            Check(permission.Tag == ""); // only a per-book mode would have been lost
+            fixture.SetExclude(["downloads"]);
+            await Merge(portable);
+            Check(permission.Tag == "");
+            fixture.SetExclude(["pictures"]);
+            var images = JsonNode.Parse(portable)!;
+            images["host"]!["pictures"] = images["host"]!["local"]!.DeepClone();
+            await Merge(images.ToJsonString());
+            Check(permission.Tag == "");
+            await Merge(portable);
+            Check(permission.Tag == "\"v1\""); // no remote bookmarks or picture copies
             Check(await shelf.Network(new(true, 5)) == new NetworkSettings(true, 5));
             Check(await shelf.Network(new(false, 20)) == new NetworkSettings(false, 20));
             Check((await shelf.Collection(new { op = "library" })).Downloads.Single().Status == "paused");

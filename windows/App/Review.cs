@@ -374,8 +374,18 @@ internal sealed partial class ReaderWindow
         orderAfterRead.SelectedIndex = 1;
         await Observed(() => controls.GetValueOrDefault("saved.order") is ComboBox { SelectedIndex: 1 } current &&
             current != orderAfterRead, "Saved reading order has been applied");
+        var savedBook = collection.Favorites.First(f => f.Book.Key == "f5_a" && f.Book.Id == "007").Book;
+        library.RecordOnline(savedBook, new OnlineChapter("removed", "旧章", "已移除"), 7, 9);
+        var missing = library.State.OnlineMarks.First();
         await Invoke(await Ready("saved.item.0.read"));
+        var chapterChoice = await Ready("online.chapter.1");
+        Require(!here.Reading && !controls.ContainsKey("jump") && !controls.ContainsKey("online.read") &&
+            new Library(Review.Temp).State.OnlineMarks.First() == missing,
+            "Unmatched favorite progress is retained until a chapter is chosen");
+        await Invoke(chapterChoice);
         await Ready("jump");
+        Back();
+        await Ready("online.read");
         Back();
         await Ready("saved.find");
         var reordered = await shelf.Collection(new { op = "library" });
@@ -454,11 +464,22 @@ internal sealed partial class ReaderWindow
         Require(include.IsChecked == true && controls["backup.password"] is PasswordBox, "WebDAV password stays in a password control");
         await Capture("Backup");
         library.ClearProgress([book]);
-        var confirm = ConfirmBackup(snapshot, change.Token);
-        var primary = await Confirmation();
+        var version = currentReview!;
+        var remote = new Backup(snapshot, "\"review\"");
+        var pending = version.Merge(remote, data => ConfirmBackup(data, change.Token, remote: true));
+        await Invoke(await Confirmation("取消"));
+        await pending;
+        Require(version.Tag == "" && !library.State.Pages.ContainsKey(book), "Cancelled preview cannot replace a server file");
+        var confirm = version.Merge(remote, data => ConfirmBackup(data, change.Token, remote: true));
+        var primary = await Confirmation("合并并恢复");
         Require(!library.State.Pages.ContainsKey(book), "Preview does not write positions");
         await Invoke(primary);
         await confirm;
+        Require(ReferenceEquals(currentReview, version) && version.Tag == remote.Etag &&
+            ReferenceEquals(include, controls["backup.include.downloads"]), "Merged version remains on this form only");
+        ((TextBox)controls["backup.url"]).Text = "https://other.invalid/backup.json";
+        for (int i = 0; i < 40 && version.Tag != ""; i++) await Task.Delay(50);
+        Require(version.Tag == "", "Changing URL revokes merge approval");
         Require(new Library(Review.Temp).State.PageKeys[book] == key, "Restart reads the restored archive page key");
         Select(Section.Home);
         await Invoke(controls["resume"]);
@@ -472,13 +493,13 @@ internal sealed partial class ReaderWindow
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
                 foreach (var child in Children(VisualTreeHelper.GetChild(node, i))) yield return child;
         }
-        async Task<Button> Confirmation()
+        async Task<Button> Confirmation(string command)
         {
             for (int i = 0; i < 120; i++)
             {
                 var result = VisualTreeHelper.GetOpenPopupsForXamlRoot(nav.XamlRoot)
                     .SelectMany(p => Children(p.Child)).OfType<Button>()
-                    .FirstOrDefault(b => b.Content as string == "合并并恢复" && b.IsLoaded && b.IsEnabled);
+                    .FirstOrDefault(b => b.Content as string == command && b.IsLoaded && b.IsEnabled);
                 if (result != null) return result;
                 await Task.Delay(50);
             }

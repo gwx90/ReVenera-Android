@@ -239,7 +239,12 @@ internal sealed partial class ReaderWindow
             var detail = work.Detail!;
             int index = owner.here.Chapter is { } chapter
                 ? Array.FindIndex(detail.Chapters, c => c.Same(chapter))
-                : Math.Max(0, owner.library.LastChapter(detail));
+                : owner.library.LastChapter(detail, startIfUnread: true);
+            if (index < 0 && owner.here.Chapter == null && detail.Chapters.Length > 0)
+            {
+                owner.Show(owner.here with { Reading = false });
+                return;
+            }
             if (index < 0 || index >= detail.Chapters.Length)
             {
                 body.Children.Add(Text(L("此章节不可用，请返回详情重新选择。", "Chapter unavailable. Choose another one in Details.")));
@@ -292,8 +297,13 @@ internal sealed partial class ReaderWindow
                 var pageNumber = owner.library.OnlinePageFor(detail, episode) + 1;
                 title = L($"继续阅读 · {label}第 {pageNumber} 页", $"Continue reading · {label}Page {pageNumber}");
             }
-            body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
-                "online.read", "AccentButtonStyle"));
+            bool missing = resume < 0 && owner.library.LastChapter(detail, startIfUnread: true) < 0;
+            if (missing)
+                body.Children.Add(Text(L("当前目录中找不到上次阅读的章节，已保留原进度。请选择要打开的章节。",
+                    "Your last chapter is unavailable here. Your position is saved. Choose a chapter to read.")));
+            if (!missing || standalone)
+                body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
+                    "online.read", "AccentButtonStyle"));
             if (standalone) return;
             var chapters = new StackPanel { Spacing = 12 };
             void ListChapters()

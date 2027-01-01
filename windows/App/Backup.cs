@@ -10,6 +10,7 @@ internal sealed partial class ReaderWindow
 {
     private bool working;
     private PasswordBox? currentPassword;
+    private WebDavReview? currentReview;
     private StackPanel? taskArea;
 
     private async void DataAction(Func<CancellationToken, Task> operation)
@@ -71,7 +72,7 @@ internal sealed partial class ReaderWindow
         finally { picking = false; }
     }
 
-    private async Task ConfirmBackup(string content, CancellationToken token)
+    private async Task<RestorePlan?> ConfirmBackup(string content, CancellationToken token, bool remote = false)
     {
         var shelf = await OpenShelf();
         var plan = await library.Inspect(shelf, content, token);
@@ -83,17 +84,25 @@ internal sealed partial class ReaderWindow
             $"{summary.Folders} folders, {summary.Favorites} favorites, {summary.Pictures} pictures and {summary.Downloads} download plans.")));
         if (plan.Missing > 0) fields.Children.Add(Text(L($"其中 {plan.Missing} 本缺少对应副本，保留记录等待导入原件。",
             $"{plan.Missing} missing books. Reading positions are retained until you import them.")));
+        bool partial = remote && (plan.Missing > 0 || plan.OmitsData);
+        if (partial) fields.Children.Add(Text(L("有未勾选的远端数据或缺少本地副本。本次合并后可新建备份，无法替换远端文件。",
+            "Some remote data is excluded or local copies are missing. You can create a new file but cannot replace this one.")));
         fields.Children.Add(Text(L("同一本书的进度和所选设置将按备份更新。收藏会合并，现有文件保留，新下载任务保持暂停。请只导入可信备份。",
             "Matching progress and selected settings will be updated. Favorites will merge. Existing files stay intact and new downloads start paused. Use trusted backups only.")));
-        if (!await Ask(L("恢复前确认", "Review before restoring"), fields, L("合并并恢复", "Merge and restore"), token) || covered) return;
+        if (!await Ask(L("恢复前确认", "Review before restoring"), fields, L("合并并恢复", "Merge and restore"), token) || covered) return null;
         nav.IsEnabled = false;
         try { await library.Restore(shelf, plan, token); }
         finally { nav.IsEnabled = true; }
         ApplyTheme();
         trail.Clear();
-        Show(new(Section.Settings));
-        Navigate(new(Section.Settings, SettingsPage: "backup"), "settings.backup");
-        Inform(L("已恢复书库。可从首页或阅读历史继续阅读。", "Library restored. Resume from Home or History."));
+        // Discard routes into the old library without replacing the active
+        // form. The approved version belongs only to this set of controls.
+        trail.Push((new(Section.Settings), 0, "settings.backup"));
+        nav.IsBackEnabled = true;
+        Inform(partial ? L("已合并选中的内容。请补齐本地副本，勾选远端已有的数据类型，再读取并合并后上传。",
+            "Selected data merged. Include all existing remote categories, import any missing books and merge again to replace this file.") :
+            L("已恢复书库。可从首页或阅读历史继续阅读。", "Library restored. Resume from Home or History."));
+        return covered || token.IsCancellationRequested ? null : plan;
     }
 
     private async Task<string> ExportBackup(CancellationToken token)
@@ -106,6 +115,7 @@ internal sealed partial class ReaderWindow
 
     private void BackupPage()
     {
+        var review = currentReview = new WebDavReview();
         page.Children.Add(Text(L("使用 ReVenera 书库 JSON，最大 16 MiB。书名和图片等个人内容以明文保存。请妥善保管。漫画原件、已下载的正文、账号、脚本、权限和设备设置不会随文件迁移。",
             "ReVenera library JSON, up to 16 MiB. Titles and saved images are stored in plain text. Protect these files. Books, downloaded chapters, accounts, scripts, permissions and device settings stay on this device.")));
         var selection = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
@@ -127,6 +137,7 @@ internal sealed partial class ReaderWindow
                 var exclude = library.State.Exclude.ToHashSet();
                 if (box.IsChecked == true) exclude.Remove(key); else exclude.Add(key);
                 if (exclude.Count == options.Count) { box.IsChecked = true; Warn(L("请至少保留一项。", "Choose at least one item.")); return; }
+                review.Reset();
                 Saved(() => library.SetExclude([.. exclude]));
                 box.IsChecked = !library.State.Exclude.Contains(key);
             };
@@ -144,6 +155,7 @@ internal sealed partial class ReaderWindow
         }), "backup.export", primary: true));
         files.Children.Add(ActionButton(L("导入备份…", "Import backup…"), "\uE8E5", () => DataAction(async token =>
         {
+            review.Reset();
             var data = await PickBackup(token);
             if (data != null) await ConfirmBackup(data, token);
         }), "backup.import"));
@@ -152,8 +164,8 @@ internal sealed partial class ReaderWindow
         taskArea = new StackPanel { Spacing = 8 };
         page.Children.Add(taskArea);
         page.Children.Add(Heading("WebDAV", true));
-        page.Children.Add(Text(L("输入完整 HTTPS 文件地址。凭据只用于当前表单。下载后先预览，再确认是否恢复。覆盖远端文件前须先读取该文件并取得版本标识。",
-            "Enter the full HTTPS file URL. Credentials stay in this form. Preview downloads before restoring. Read the remote file to obtain a version tag before replacing it.")));
+        page.Children.Add(Text(L("输入完整 HTTPS 文件地址。凭据只用于当前表单。替换已有文件前，请确认合并远端书库并补齐缺少的本地副本。服务器需提供强 ETag。",
+            "Enter the full HTTPS file URL. Credentials stay in this form. Merge the remote library with all local copies present before replacing it. The server must supply a strong ETag.")));
         var url = Identify(new TextBox { Header = L("备份文件网址", "Backup URL"),
             PlaceholderText = "https://…/ReVenera.json", MaxLength = 2048 }, "backup.url", "WebDAV URL");
         var user = Identify(new TextBox { Header = L("账号", "Username"), MaxLength = 256 }, "backup.user", L("账号", "Username"));
@@ -166,43 +178,39 @@ internal sealed partial class ReaderWindow
         Arrange(login, 216, 2);
         page.Children.Add(url);
         page.Children.Add(login);
-        string tag = "";
-        int edit = 0;
-        void Reset() { edit++; tag = ""; }
-        url.TextChanged += (_, _) => Reset();
-        user.TextChanged += (_, _) => Reset();
-        password.PasswordChanged += (_, _) => Reset();
+        url.TextChanged += (_, _) => review.Reset();
+        user.TextChanged += (_, _) => review.Reset();
+        password.PasswordChanged += (_, _) => review.Reset();
         async Task Sync(bool push, CancellationToken token)
         {
             if (library.State.Network.Offline) throw new SourceFailure("offline");
-            string address = url.Text.Trim(), username = user.Text, expected = tag;
+            string address = url.Text.Trim(), username = user.Text, expected = review.Tag;
+            review.Reset();
             if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
                 uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" || uri.AbsolutePath.EndsWith('/'))
                 throw new SourceFailure("invalid_arguments");
-            int generation = edit;
+            int generation = review.Generation;
             var shelf = await OpenShelf();
             // Opening the encrypted source store can yield. Never pair a
             // changed password with an endpoint from an earlier edit.
             token.ThrowIfCancellationRequested();
-            if (generation != edit || covered) return;
+            if (generation != review.Generation || covered) return;
             if (!push)
             {
-                tag = "";
-                var remote = await shelf.Run<Backup>(new { op = "syncPull", url = address, username, password = password.Password,
-                    exclude = library.State.Exclude }, token, "@sync");
-                if (generation != edit || covered) return;
-                tag = remote.Etag;
-                await ConfirmBackup(remote.Content, token);
+                // Retain the original shape for replacement checks. Inspect
+                // and Restore apply the selected categories locally.
+                var remote = await shelf.Run<Backup>(new { op = "syncPull", url = address, username,
+                    password = password.Password }, token, "@sync");
+                if (generation != review.Generation || covered) return;
+                await review.Merge(remote, data => ConfirmBackup(data, token, remote: true));
                 return;
             }
-            var title = expected == "" ? L("新建远程备份？", "Create a remote backup?") : L("替换已读取的版本？", "Replace the reviewed version?");
+            var title = expected == "" ? L("新建远程备份？", "Create a remote backup?") : L("替换已合并的版本？", "Replace the merged version?");
             if (!await Ask(title, Text(address), L("上传", "Upload"), token) || covered) return;
             var content = await ExportBackup(token);
-            if (generation != edit || covered) return;
-            tag = "";
-            var saved = await shelf.Run<Backup>(new { op = "syncPush", url = address, username,
+            if (generation != review.Generation || covered) return;
+            await shelf.Run<Backup>(new { op = "syncPush", url = address, username,
                 password = password.Password, content, etag = expected }, token, "@sync");
-            if (generation == edit) tag = saved.Etag;
             Inform(L("已上传备份。", "Backup uploaded."));
         }
         var network = new Grid { ColumnSpacing = 12, RowSpacing = 8 };

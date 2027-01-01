@@ -12,15 +12,72 @@ internal sealed record HostData(PortablePage[]? Local, OnlineMark[]? Online, Por
 internal sealed record BackupCounts(int Local, int Online, int Folders, int Favorites, int Downloads, int Pictures = 0);
 internal sealed record Inspection(HostData Host, long Revision, BackupCounts Summary, string[]? LocalFavorites);
 internal sealed record RestorePlan(Inspection Data, string Content, Preferences Before, Preferences Next,
-    Dictionary<string, string> LocalMap, int Missing, string[] Exclude);
+    Dictionary<string, string> LocalMap, int Missing, string[] Exclude, bool OmitsData);
 internal sealed record Backup(string Content, string Etag = "")
 {
     internal const int Maximum = 16 << 20;
+
+    // Inspect the original remote document. The filtered preview alone cannot
+    // distinguish an empty category from one deliberately left out.
+    internal static bool Omits(string content, string[] exclude)
+    {
+        using var document = JsonDocument.Parse(content);
+        var root = document.RootElement;
+        var host = root.GetProperty("host");
+        static bool Has(JsonElement parent, string name)
+        {
+            if (!parent.TryGetProperty(name, out var value)) return false;
+            return value.ValueKind switch
+            {
+                JsonValueKind.Array => value.GetArrayLength() > 0,
+                JsonValueKind.Object => value.EnumerateObject().Any(field => Has(value, field.Name)),
+                JsonValueKind.String => !string.IsNullOrEmpty(value.GetString()),
+                JsonValueKind.Null => false,
+                _ => true
+            };
+        }
+        bool Modes(string name) => host.TryGetProperty(name, out var rows) && rows.ValueKind == JsonValueKind.Array &&
+            rows.EnumerateArray().Any(row => Has(row, "mode"));
+        return exclude.Any(category => category switch
+        {
+            "history" => Has(host, "local") || Has(host, "online"),
+            "favorites" => Has(root, "folders") || Has(root, "favorites"),
+            "pictures" => Has(root, "pictures") || Has(host, "pictures"),
+            "downloads" => Has(root, "downloads"),
+            "preferences" => Has(root, "order") || Has(root, "insert") || Has(host, "preferences") ||
+                Modes("local") || Modes("pictures"),
+            _ => true
+        });
+    }
+
     internal static string Decode(byte[] data)
     {
         if (data.Length is 0 or > Maximum) throw new SourceFailure("limit");
         try { return new UTF8Encoding(false, true).GetString(data).TrimStart('\uFEFF'); }
         catch (DecoderFallbackException) { throw new InvalidDataException("请使用 UTF-8 编码的 ReVenera 书库文件。"); }
+    }
+}
+
+// The core only returns strong ETags. Keep a version in one live form,
+// and only after committing the exact document that supplied this version.
+internal sealed class WebDavReview
+{
+    internal string Tag { get; private set; } = "";
+    internal int Generation { get; private set; }
+
+    internal void Reset()
+    {
+        Generation++;
+        Tag = "";
+    }
+
+    internal async Task Merge(Backup remote, Func<string, Task<RestorePlan?>> apply)
+    {
+        Reset();
+        int generation = Generation;
+        var merged = await apply(remote.Content);
+        if (generation == Generation && merged is { Missing: 0, OmitsData: false } && merged.Content == remote.Content)
+            Tag = remote.Etag;
     }
 }
 
@@ -195,10 +252,16 @@ internal sealed partial class Library
         var pictures = host.Pictures ?? [];
         var all = local.Concat(pictures).ToArray();
         var map = await Match(all, token);
-        var missing = all.Select(p => p.Id).Distinct().Count(id => !map.ContainsKey(id));
+        var favorites = data.LocalFavorites ?? [];
+        var indexed = all.Select(p => p.Id).ToHashSet();
+        var known = Books.ToHashSet();
+        // A favorites-only file has no fingerprints. Prefer identity only
+        // when there was no position or picture with a mismatched digest.
+        bool Available(string id) => map.ContainsKey(id) || !indexed.Contains(id) && known.Contains(id);
+        var missing = indexed.Union(favorites).Count(id => !Available(id));
         var next = MergePages(before, local, pictures, map);
         var online = (host.Online ?? []).Select(m => m with { Page = checked(m.Page - 1) });
-        var restored = (data.LocalFavorites ?? []).Select(id => map.GetValueOrDefault(id, id)).Intersect(Books).ToArray();
+        var restored = favorites.Where(Available).Select(id => map.GetValueOrDefault(id, id)).Distinct().ToArray();
         next = next with
         {
             Favorites = [.. before.Favorites.Concat(restored).Distinct()],
@@ -218,8 +281,9 @@ internal sealed partial class Library
             }
         }
         if (!next.ValidOptions || !Enum.IsDefined(next.Theme)) throw new SourceFailure("invalid_arguments");
+        var omitted = exclude.Length > 0 && await Task.Run(() => Backup.Omits(content, exclude), token);
         if (before != state) throw new SourceFailure("conflict");
-        return new(data, content, before, next, map, missing, exclude);
+        return new(data, content, before, next, map, missing, exclude, omitted);
     }
 
     private bool restoring;

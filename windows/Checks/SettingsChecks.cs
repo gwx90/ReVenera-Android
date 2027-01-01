@@ -67,6 +67,12 @@ internal static class SettingsChecks
         Check(shelf.LastChapter(detail) == 0 && shelf.OnlinePageFor(detail, chapter) == 2);
         var ambiguous = detail with { Chapters = [chapter with { Group = "上卷" }, chapter] };
         Check(shelf.LastChapter(ambiguous) < 0 && shelf.OnlinePageFor(ambiguous, chapter) == 0);
+        Check(shelf.LastChapter(ambiguous, startIfUnread: true) < 0);
+        var gone = detail with { Chapters = [chapter with { Id = "gone" }] };
+        Check(shelf.LastChapter(gone, startIfUnread: true) < 0 && shelf.State.OnlineMarks.Single() == android);
+        var unread = detail with { Book = online with { Id = "no-history" } };
+        Check(shelf.LastChapter(unread, startIfUnread: true) == 0);
+        Check(shelf.LastChapter(unread with { Chapters = [] }, startIfUnread: true) < 0);
         File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(
             shelf.State with { OnlineMarks = [android, migrated] }));
         shelf = new Library(directory);
