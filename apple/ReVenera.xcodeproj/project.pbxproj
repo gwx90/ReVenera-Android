@@ -48,6 +48,7 @@
 		F82000000000000000000000 /* PreferenceCenter.swift in Sources */ = { isa = PBXBuildFile; fileRef = F82000000000000000000001 /* PreferenceCenter.swift */; };
 		F83000000000000000000000 /* AppProtection.swift in Sources */ = { isa = PBXBuildFile; fileRef = F83000000000000000000001 /* AppProtection.swift */; };
 		F84000000000000000000000 /* LibraryTransfer.swift in Sources */ = { isa = PBXBuildFile; fileRef = F84000000000000000000001 /* LibraryTransfer.swift */; };
+		F86000000000000000000000 /* PortableFiles.swift in Sources */ = { isa = PBXBuildFile; fileRef = F86000000000000000000001 /* PortableFiles.swift */; };
 		F85000000000000000000000 /* MigrationSettings.swift in Sources */ = { isa = PBXBuildFile; fileRef = F85000000000000000000001 /* MigrationSettings.swift */; };
 		A0000000000000000000001B /* HomeSession.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000007 /* HomeSession.swift */; };
 		A0000000000000000000001D /* ReVeneraCore.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; };
@@ -127,6 +128,7 @@
 		F82000000000000000000001 /* PreferenceCenter.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PreferenceCenter.swift"; path = "Sources/PreferenceCenter.swift"; sourceTree = "<group>"; };
 		F83000000000000000000001 /* AppProtection.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppProtection.swift"; path = "Sources/AppProtection.swift"; sourceTree = "<group>"; };
 		F84000000000000000000001 /* LibraryTransfer.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryTransfer.swift"; path = "Sources/LibraryTransfer.swift"; sourceTree = "<group>"; };
+		F86000000000000000000001 /* PortableFiles.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PortableFiles.swift"; path = "Sources/PortableFiles.swift"; sourceTree = "<group>"; };
 		F85000000000000000000001 /* MigrationSettings.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MigrationSettings.swift"; path = "Sources/MigrationSettings.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
@@ -214,6 +216,7 @@
 				F82000000000000000000001 /* PreferenceCenter.swift */,
 				F83000000000000000000001 /* AppProtection.swift */,
 				F84000000000000000000001 /* LibraryTransfer.swift */,
+				F86000000000000000000001 /* PortableFiles.swift */,
 				F85000000000000000000001 /* MigrationSettings.swift */,
 				A00000000000000000000007 /* HomeSession.swift */,
 			);
@@ -408,6 +411,7 @@
 				F82000000000000000000000 /* PreferenceCenter.swift in Sources */,
 				F83000000000000000000000 /* AppProtection.swift in Sources */,
 				F84000000000000000000000 /* LibraryTransfer.swift in Sources */,
+				F86000000000000000000000 /* PortableFiles.swift in Sources */,
 				F85000000000000000000000 /* MigrationSettings.swift in Sources */,
 				A0000000000000000000001B /* HomeSession.swift in Sources */,
 			);

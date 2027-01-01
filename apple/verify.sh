@@ -37,7 +37,7 @@ with ZipFile("../protocol/reading/chapters.cbz") as original, ZipFile("build/ins
         changed.writestr(item.filename, original.read(item))
 PYTHON
 if [[ "$(uname -s)" == Darwin ]]; then
-    compile ReaderLibrary -parse-as-library Shared/Sources/ReaderPreferences.swift App/ReaderNavigation.swift App/ReaderLibrary.swift App/ReadingStyle.swift App/CoverArt.swift
+    compile ReaderLibrary -parse-as-library Shared/Sources/{ReaderPreferences,PortableFiles}.swift App/ReaderNavigation.swift App/ReaderLibrary.swift App/ReadingStyle.swift App/CoverArt.swift
     build/ReaderLibrary
 fi
 compile LocalContent
