@@ -164,6 +164,10 @@ struct MigrationSettings: View {
 
     private func report(_ error: Error) {
         if let error = error as? CocoaError, error.code == .userCancelled { return }
+        if case PortableFileProblem.conflictingFavorite = error {
+            notice = "同名漫画内容不同。请先导入正确的副本，或关闭本地收藏夹选项后重试。"
+            return
+        }
         switch (error as? SourceFailure)?.code {
         case "conflict":
             etag = nil

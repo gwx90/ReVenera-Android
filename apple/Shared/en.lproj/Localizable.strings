@@ -110,6 +110,7 @@
 "可用更新" = "Available updates";
 "可离线阅读" = "Available offline";
 "同一作品使用备份中的进度。保留其他书目和已下载章节，新加入的下载任务保持暂停。" = "Matching titles use the saved progress. Other books and downloaded chapters stay intact. New downloads start paused.";
+"同名漫画内容不同。请先导入正确的副本，或关闭本地收藏夹选项后重试。" = "A comic with the same filename has different contents. Import the correct copy first or turn off favorite folders and try again.";
 "同时下载 %lld 章" = "Download %lld chapters at once";
 "同步到本地收藏" = "Sync to local favorites";
 "向下分页" = "Top to bottom";

@@ -109,6 +109,13 @@ struct ReaderPreferences: Codable, Equatable {
         return true
     }
 
+    func portableMode(for id: String) -> String? {
+        // A tap or page-number override must not freeze an inherited direction
+        // when the backup is restored on a device with different defaults.
+        guard let option = works[id], option.flow != nil || option.paired != nil else { return nil }
+        return option.over(options(.global)).mode
+    }
+
     var portable: PortablePreferences {
         PortablePreferences(mode: options(.global).mode, start: start, theme: theme)
     }

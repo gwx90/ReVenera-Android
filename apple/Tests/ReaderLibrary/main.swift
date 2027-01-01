@@ -161,6 +161,10 @@ struct ReaderLibraryCheck {
         wrong.local?[0].digest = String(repeating: "0", count: 64)
         let (_, mismatch, _) = try known.forImport(wrong)
         precondition(mismatch.isEmpty)
+        do {
+            _ = try known.forImport(wrong, favorites: [comic.id.comic])
+            fatalError("A same-named different file must never be starred")
+        } catch PortableFileProblem.conflictingFavorite {}
         restorePrevious()
         try edited.removeCopy(comic)
         precondition(edited.visible.isEmpty && edited.favorites.isEmpty && edited.bookmarks.isEmpty)

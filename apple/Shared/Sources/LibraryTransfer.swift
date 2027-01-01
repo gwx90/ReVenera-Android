@@ -30,9 +30,7 @@ final class LibraryTransfer: ObservableObject {
         let positions = library.localPositions.map { point in
             var point = point
             let key = BrowseIdentity(source: "@local", comic: point.id).preferenceID
-            if prefs, let option = settings.works[key] {
-                point.mode = option.over(settings.options(.global)).mode
-            }
+            if prefs { point.mode = settings.portableMode(for: key) }
             return point
         }
         let online = BrowseHistory.shared.value.positions
@@ -51,7 +49,9 @@ final class LibraryTransfer: ObservableObject {
         let preview: BackupPreview = try await SourceStore.shared.perform(request)
         let books = library.books
         let files = BookFiles(books)
-        let (mapping, local, pictures) = try await Task.detached { try files.forImport(preview.host) }.value
+        let (mapping, local, pictures) = try await Task.detached {
+            try files.forImport(preview.host, favorites: Set(preview.localFavorites ?? []))
+        }.value
         return RestorePlan(content: content, excluded: excluding, preview: preview, mapping: mapping,
                            local: local, pictures: pictures, previousLocal: library.localPositions,
                            previousPictures: library.localPictures, previousOnline: BrowseHistory.shared.value.positions,

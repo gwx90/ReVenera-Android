@@ -16,6 +16,9 @@ model.device = ReadingOption()
 model.global.paired = true
 precondition(model.options(.device).paired == true)
 model.set(.work("book-a"), to: ReadingOption(paired: false))
+precondition(model.portableMode(for: "book-a") == "rtl")
+model.set(.work("book-a"), to: ReadingOption(showNumber: false))
+precondition(model.portableMode(for: "book-a") == nil)
 model.clear(.work("book-a"))
 precondition(model.options(.work("book-a")).paired == true)
 model.blocked = "  广告\n \npromo "

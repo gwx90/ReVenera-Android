@@ -24,7 +24,7 @@ def check(flag, expected, *args):
         report = Path(folder) / "events"
         report.touch()
         result = subprocess.run(["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
-                                 "--args", flag, *args],
+                                 "--args", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", flag, *args],
                                 stdin=subprocess.DEVNULL, timeout=120 if args else 60)
         status, output = result.returncode, report.read_bytes()
     saved = set()

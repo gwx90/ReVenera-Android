@@ -2,6 +2,8 @@ import Foundation
 import CryptoKit
 import PDFKit
 
+enum PortableFileProblem: Error { case conflictingFavorite }
+
 /// Pure file work runs away from the main actor. Only URLs already granted
 /// and imported into ReaderLibrary can be opened here.
 struct BookFiles {
@@ -37,7 +39,8 @@ struct BookFiles {
         return value
     }
 
-    func forImport(_ host: BackupHost) throws -> ([String: String], [LocalPosition], [LocalPosition]) {
+    func forImport(_ host: BackupHost, favorites: Set<String> = []) throws
+        -> ([String: String], [LocalPosition], [LocalPosition]) {
         let entries = (host.local ?? []) + (host.pictures ?? [])
         let wanted = Set(entries.compactMap(\.digest).filter { !$0.isEmpty })
         var names = [String: String]()
@@ -65,7 +68,10 @@ struct BookFiles {
             if let hash = point.digest, !hash.isEmpty {
                 if digests[point.id] == hash { name = point.id }
                 else if let match = names[hash] { name = match }
-                else { return nil }
+                else if files[point.id] != nil && favorites.contains(point.id) {
+                    // Returning a bare filename here would star a different book.
+                    throw PortableFileProblem.conflictingFavorite
+                } else { return nil }
             } else { name = point.id }
             guard let file = files[name] else { return nil }
             if name != point.id { mapping[point.id] = name }

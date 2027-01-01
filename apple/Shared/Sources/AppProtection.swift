@@ -80,6 +80,27 @@ final class AppProtection: ObservableObject {
     func reveal(_ scene: UIWindowScene) {
         for window in scene.windows { covers.removeValue(forKey: ObjectIdentifier(window))?.removeFromSuperview() }
     }
+    #else
+    // A SwiftUI overlay on the parent window cannot cover an AppKit sheet.
+    // Shield both the reader and all visible sheets before switching apps.
+    private var covers = [ObjectIdentifier: NSView]()
+    func shieldWindows() {
+        guard enabled || conceal else { return }
+        for window in NSApp.windows where window.isVisible && (window.canBecomeMain || window.isSheet) {
+            guard let content = window.contentView, covers[ObjectIdentifier(window)] == nil else { continue }
+            let cover = NSView(frame: content.bounds)
+            cover.wantsLayer = true
+            cover.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            cover.autoresizingMask = [.width, .height]
+            content.addSubview(cover, positioned: .above, relativeTo: nil)
+            covers[ObjectIdentifier(window)] = cover
+        }
+    }
+
+    func revealWindows() {
+        for cover in covers.values { cover.removeFromSuperview() }
+        covers.removeAll()
+    }
     #endif
 }
 
@@ -155,11 +176,14 @@ struct ProtectedWindow: ViewModifier {
             if next == .background { privacy.lock() }
         }
         #else
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in
+            privacy.shieldWindows()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             if !privacy.busy { privacy.lock() }
         }
-        .overlay {
-            if phase != .active && privacy.conceal { ReadingColors.page.ignoresSafeArea() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            privacy.revealWindows()
         }
         #endif
     }
