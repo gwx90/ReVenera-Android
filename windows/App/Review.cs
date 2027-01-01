@@ -89,6 +89,14 @@ internal sealed partial class ReaderWindow
                 if (data[i] is > 125 and < 200 && data[i + 1] > 202 && data[i + 2] > 224) yellow++;
             Require(yellow > 400, "Visible second-page moon");
         }
+        if (name == "Chapter")
+        {
+            var data = pixels.ToArray();
+            int green = 0;
+            for (int i = 0; i < data.Length; i += 4)
+                if (data[i] is > 90 and < 125 && data[i + 1] is > 115 and < 150 && data[i + 2] < 40) green++;
+            Require(green > 10000, "Visible green page from volume two");
+        }
         if (name == "NarrowSettings")
         {
             Require(search.TransformToVisual(nav).TransformPoint(default).X >= 96, "Search clears pane buttons");
@@ -170,6 +178,52 @@ internal sealed partial class ReaderWindow
         Finish("PASS high contrast");
     }
 
+    private async Task ReviewLocalReading()
+    {
+        var source = Path.Combine(AppContext.BaseDirectory, "chapters.cbz");
+        var book = Path.GetFileName(source);
+        async Task WaitForPage(uint index)
+        {
+            for (int i = 0; i < 80 && (!controls["jump"].IsEnabled ||
+                library.State.Pages.GetValueOrDefault(book, uint.MaxValue) != index); i++) await Task.Delay(100);
+            Require(controls["jump"].IsEnabled && library.State.Pages.GetValueOrDefault(book, uint.MaxValue) == index,
+                    $"CBZ page {index + 1}");
+        }
+        await Import(source);
+        await WaitForPage(0);
+        ((ComboBox)controls["chapter"]).SelectedIndex = 1;
+        await WaitForPage(2);
+        AppWindow.Resize(new(860, 780));
+        await Task.Delay(400);
+        Select(Section.Home);
+        await Invoke(controls["resume"]);
+        await WaitForPage(2);
+        await Capture("Chapter");
+        Require(library.State.PageKeys[book] == "卷二/第10话/2.png", "Stable page key");
+        ((ComboBox)controls["mode"]).SelectedIndex = (int)ReaderMode.Spread;
+        await WaitForPage(2);
+        await Invoke(controls["previous"]);
+        await WaitForPage(0);
+        ((ComboBox)controls["mode"]).SelectedIndex = (int)ReaderMode.Scroll;
+        await WaitForPage(0);
+        ((NumberBox)controls["jump"]).Value = 3;
+        await WaitForPage(2);
+        ((ComboBox)controls["mode"]).SelectedIndex = (int)ReaderMode.Single;
+        await WaitForPage(2);
+        Select(Section.Settings);
+        await Invoke(controls["add.daily"]);
+        await Invoke(controls["add.rank"]);
+        await Invoke(controls["add.rank"]);
+        await Invoke(controls["save"]);
+        Require(library.State.Feeds.Length == 3 && controls.ContainsKey("edit.local.daily"), "Three ungranted instances");
+        library.Configure(null);
+        Select(Section.Settings);
+        await Task.Delay(250);
+        library.Remove(book);
+        Require(File.Exists(source) && !library.History.Contains(book), "Removed copy only");
+        AppWindow.Resize(new(1120, 860));
+    }
+
     private async void RunReview()
     {
         try
@@ -187,6 +241,7 @@ internal sealed partial class ReaderWindow
             File.WriteAllText(invalid, "invalid");
             try { await Import(invalid); throw new InvalidOperationException("Accepted invalid PDF"); }
             catch (InvalidDataException) { Require(library.Books.Length == 0, "Damaged PDF rejected"); }
+            await ReviewLocalReading();
             var a = Review.Comic("远行", false);
             var b = Review.Comic("雾港旧事", true);
             await Import(a);

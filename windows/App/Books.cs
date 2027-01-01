@@ -11,7 +11,7 @@ internal sealed partial class ReaderWindow
 {
     private static FontIcon Icon(string glyph) => new() { Glyph = glyph, FontSize = 16 };
 
-    private static T Identify<T>(T view, string id, string title) where T : FrameworkElement
+    internal static T Identify<T>(T view, string id, string title) where T : FrameworkElement
     {
         AutomationProperties.SetAutomationId(view, id);
         AutomationProperties.SetName(view, title);
@@ -75,13 +75,13 @@ internal sealed partial class ReaderWindow
             var title = Heading("从一本漫画开始", true);
             title.HorizontalAlignment = HorizontalAlignment.Center;
             welcome.Children.Add(title);
-            welcome.Children.Add(Text("导入本地 PDF，随时离线阅读。"));
-            var button = ActionButton("选择 PDF", "\uE710", Pick, "choose", true);
+            welcome.Children.Add(Text("导入 PDF、CBZ、ZIP、CB7 或 7Z，随时离线阅读。"));
+            var button = ActionButton("选择漫画", "\uE710", Pick, "choose", true);
             button.HorizontalAlignment = HorizontalAlignment.Center;
             welcome.Children.Add(button);
             page.Children.Add(welcome);
         }
-        var modules = Layout.Visible(Library.Modules, library.State.Layout);
+        var modules = library.VisibleModules();
         if (modules.Length == 0) page.Children.Add(Text("已隐藏所有首页模块。"));
         foreach (var slot in modules)
         {
@@ -97,6 +97,8 @@ internal sealed partial class ReaderWindow
                 Arrange(shortcuts, 168, 4);
                 page.Children.Add(shortcuts);
             }
+            else if (slot != "local.recent")
+                Feed(library.State.Feeds.Single(feed => feed.Id == slot));
             else if (library.History.FirstOrDefault() is string book)
             {
                 page.Children.Add(Heading("继续阅读", true));
@@ -148,12 +150,17 @@ internal sealed partial class ReaderWindow
         page.Children.Add(grid);
     }
 
-    private Button BookButton(string book, bool resume = false)
+    private Button BookButton(string book, bool resume = false, string prefix = "", int rank = 0)
     {
         string name = Path.GetFileNameWithoutExtension(book);
-        string id = resume ? "resume" : "book." + book;
+        string id = resume ? "resume" : prefix + "book." + book;
         var saved = library.Favorites.Contains(book);
-        string caption = library.State.Pages.TryGetValue(book, out var index) ? $"第 {index + 1} 页" : "本地漫画";
+        string caption = library.Position(book);
+        if (rank > 0)
+        {
+            name = $"{rank:D2}  {name}";
+            caption = $"阅读 {library.State.OpenCounts.GetValueOrDefault(book)} 次 · {caption}";
+        }
         var text = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(Text(name, resume ? "SubtitleTextBlockStyle" : "BodyStrongTextBlockStyle"));
         text.Children.Add(Text(caption));
@@ -175,6 +182,16 @@ internal sealed partial class ReaderWindow
         favorite.Click += (_, _) => Toggle(book);
         menu.Items.Add(read);
         menu.Items.Add(favorite);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        if (library.State.Pages.ContainsKey(book))
+        {
+            var clear = new MenuFlyoutItem { Text = "清除阅读记录", Icon = Icon("\uE81C") };
+            clear.Click += (_, _) => Confirm(book);
+            menu.Items.Add(clear);
+        }
+        var remove = new MenuFlyoutItem { Text = "从书库移除", Icon = Icon("\uE74D") };
+        remove.Click += (_, _) => Confirm(book, remove: true);
+        menu.Items.Add(remove);
         button.ContextFlyout = menu;
         return button;
     }
@@ -189,76 +206,37 @@ internal sealed partial class ReaderWindow
     {
         page.Children.Add(Heading(Path.GetFileNameWithoutExtension(book)));
         page.Children.Add(Cover(book, 204));
-        page.Children.Add(Text("本地漫画 · PDF"));
+        page.Children.Add(Text("本地漫画 · " + Path.GetExtension(book)[1..].ToUpperInvariant()));
         var saved = library.Favorites.Contains(book);
         page.Children.Add(ActionButton(saved ? "取消收藏" : "加入收藏", saved ? "\uE735" : "\uE734",
                                         () => Toggle(book), "star"));
-        string title = library.State.Pages.TryGetValue(book, out var index) ? $"继续阅读 · 第 {index + 1} 页" : "开始阅读";
+        string title = library.State.Pages.ContainsKey(book) ? "继续阅读 · " + library.Position(book) : "开始阅读";
         page.Children.Add(ActionButton(title, "\uE8F1", () => Navigate(here with { Reading = true }, "read"), "read", true));
+        if (library.State.Pages.ContainsKey(book))
+            page.Children.Add(ActionButton("清除阅读记录", "\uE81C", () => Confirm(book), "clear"));
+        page.Children.Add(ActionButton("从书库移除", "\uE74D", () => Confirm(book, remove: true), "remove"));
     }
 
-    private Image Cover(string book, int width)
+    private Grid Cover(string book, int width)
     {
         var image = new Image { Width = width, Height = width * 4 / 3, Stretch = Stretch.UniformToFill,
                                 HorizontalAlignment = HorizontalAlignment.Left };
+        var placeholder = new FontIcon { Glyph = "\uE8F1", FontSize = 32 };
+        var frame = new Grid { Children = { placeholder, image }, HorizontalAlignment = HorizontalAlignment.Left };
         var token = change.Token;
         image.Loaded += async (_, _) =>
         {
             try
             {
-                var bitmap = await PdfSource.Render(library.FileFor(book), 0, 480, token);
-                if (!token.IsCancellationRequested) image.Source = bitmap.Image;
+                var path = library.FileFor(book);
+                var bitmap = Library.IsPdf(path) ? (await PdfSource.Render(path, 0, 480, token)).Image
+                                                 : await ComicSource.Render(path, null, token);
+                if (token.IsCancellationRequested) return;
+                image.Source = bitmap;
+                placeholder.Visibility = Visibility.Collapsed;
             }
             catch (Exception) { /* A damaged thumbnail must not block opening another book. */ }
         };
-        return image;
-    }
-
-    private void Settings()
-    {
-        page.Children.Add(Heading("首页模块", true));
-        page.Children.Add(Text("选择要显示的模块，调整顺序后保存。隐藏全部模块仍可从侧栏打开书库。"));
-        var initial = library.State.Layout;
-        var order = initial?.OrderedIds.ToList() ?? Library.Modules.Select(slot => slot.Id).ToList();
-        var hidden = initial?.HiddenIds.ToHashSet() ?? [];
-        var group = new StackPanel { Spacing = 8 };
-        void Refresh()
-        {
-            group.Children.Clear();
-            foreach (var id in order)
-            {
-                var label = id == "local.shortcuts" ? "快捷入口" : "最近阅读";
-                var visible = Identify(new CheckBox { Content = label, IsChecked = !hidden.Contains(id) }, id, label);
-                visible.Click += (_, _) =>
-                {
-                    if (visible.IsChecked == true) hidden.Remove(id);
-                    else hidden.Add(id);
-                };
-                var move = ActionButton(order.IndexOf(id) == 0 ? "下移" : "上移", "\uE8CB", () =>
-                {
-                    order.Reverse();
-                    Refresh();
-                }, "move." + id);
-                AutomationProperties.SetName(move, (order.IndexOf(id) == 0 ? "下移" : "上移") + label);
-                group.Children.Add(Row(visible, move));
-            }
-        }
-        Refresh();
-        page.Children.Add(group);
-        var save = ActionButton("保存", "\uE74E", () =>
-        {
-            try { library.Configure(new(1, order.ToArray(), hidden.ToArray())); Select(Section.Home); }
-            catch (Exception e) { Warn(e.Message); }
-        }, "save", true);
-        var reset = ActionButton("恢复默认", "\uE777", () =>
-        {
-            order = Library.Modules.Select(slot => slot.Id).ToList();
-            hidden.Clear();
-            Refresh();
-        }, "reset");
-        page.Children.Add(Row(save, reset));
-        page.Children.Add(Heading("本地书库", true));
-        page.Children.Add(Text($"已导入 {library.Books.Length} 本漫画。PDF 副本、收藏、历史和页码保存在本机。"));
-        page.Children.Add(Text("Ctrl+O 打开漫画     Ctrl+F 搜索     Alt+← 或 Esc 返回"));
+        return frame;
     }
 }

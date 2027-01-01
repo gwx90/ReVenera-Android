@@ -6,8 +6,6 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.System;
-using Windows.Storage.Pickers;
-using WinRT.Interop;
 
 namespace ReVenera;
 
@@ -76,7 +74,7 @@ internal sealed partial class ReaderWindow : Window
         actions.ColumnDefinitions.Add(new ColumnDefinition());
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var open = ActionButton("打开漫画", "\uE8E5", Pick, "open", primary: true);
-        ToolTipService.SetToolTip(open, "导入 PDF 副本 (Ctrl+O)");
+        ToolTipService.SetToolTip(open, "导入漫画副本，支持多选 (Ctrl+O)");
         Grid.SetColumn(open, 1);
         actions.Children.Add(search);
         actions.Children.Add(open);
@@ -211,6 +209,8 @@ internal sealed partial class ReaderWindow : Window
 
     private void Show(Location destination)
     {
+        if (destination.Book != null && !library.Books.Contains(destination.Book))
+            destination = destination with { Book = null, Reading = false };
         change.Cancel();
         change.Dispose();
         change = new();
@@ -243,16 +243,16 @@ internal sealed partial class ReaderWindow : Window
         {
             case Section.Home: Home(); break;
             case Section.Favorites: Books(library.Favorites, "在详情中加入收藏，或右键点按漫画。"); break;
-            case Section.History: Books(library.History, "开始阅读后，可以从这里继续。"); break;
+            case Section.History: History(); break;
             case Section.Categories when !here.Origin:
                 page.Children.Add(Card("本地漫画", Destinations[Section.Local].Icon, () => Navigate(here with { Origin = true }), "category"));
                 break;
             case Section.Categories:
             case Section.Local:
-            case Section.Explore: Books(library.Books, "还没有漫画。导入 PDF 即可离线阅读。"); break;
-            case Section.Updates: Empty("本地 PDF 没有连载更新。", Section.Sources); break;
+            case Section.Explore: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
+            case Section.Updates: Empty("本地漫画没有连载更新。", Section.Sources); break;
             case Section.Pictures: Empty("暂未支持从阅读器收藏单页。", Section.Local); break;
-            case Section.Sources: Empty("尚未接入网络漫画源，可以先导入本地 PDF。", Section.Local); break;
+            case Section.Sources: Empty("尚未接入网络漫画源，可以先导入本地漫画。", Section.Local); break;
             case Section.Settings: Settings(); break;
         }
     }
@@ -263,29 +263,4 @@ internal sealed partial class ReaderWindow : Window
         notice.IsOpen = true;
     }
 
-    private async void Pick()
-    {
-        if (picking) return;
-        picking = true;
-        try
-        {
-            var picker = new FileOpenPicker { FileTypeFilter = { ".pdf" } };
-            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
-            var file = await picker.PickSingleFileAsync();
-            if (file == null) return;
-            await Import(file.Path);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception e) { Warn(e is InvalidDataException or IOException ? e.Message : "无法读取文件，请确认访问权限或重新选择。"); }
-        finally { picking = false; }
-    }
-
-    private async Task Import(string path)
-    {
-        var token = change.Token;
-        string book = await library.ImportAsync(path, PdfSource.Valid, token);
-        token.ThrowIfCancellationRequested();
-        Navigate(new(Section.Local, Book: book));
-        Navigate(here with { Reading = true }, "read");
-    }
 }

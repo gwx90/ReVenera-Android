@@ -1,0 +1,164 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace ReVenera;
+
+internal sealed partial class ReaderWindow
+{
+    private static readonly string[] SourceNames = ["本地书库", "收藏", "阅读历史"];
+    private static readonly int[] Limits = [1, 3, 6, 9];
+
+    private ComboBox Choice(string id, string label, string[] choices, int selected, Action<int> changed)
+    {
+        var box = Identify(new ComboBox { ItemsSource = choices, SelectedIndex = selected, Header = label,
+                                        HorizontalAlignment = HorizontalAlignment.Stretch }, id, label);
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedIndex >= 0) changed(box.SelectedIndex);
+        };
+        controls[id] = box;
+        return box;
+    }
+
+    private void Feed(HomeFeed feed)
+    {
+        string kind = feed.Id == HomeFeed.Daily ? "每日推荐" : "阅读排行";
+        string source = SourceNames[(int)feed.Source];
+        page.Children.Add(Heading($"{kind} · {source}", true));
+        if (!feed.Granted)
+        {
+            page.Children.Add(Text($"此模块尚未获准访问{source}。"));
+            page.Children.Add(ActionButton("配置模块", "\uE713", () => Select(Section.Settings), "edit." + feed.Id));
+            return;
+        }
+        var picks = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
+        foreach (var book in library.Picks(feed.Id, DateOnly.FromDateTime(DateTime.Today)))
+        {
+            int rank = feed.Id == HomeFeed.Daily ? 0 : picks.Children.Count + 1;
+            picks.Children.Add(BookButton(book, prefix: feed.Id + ".", rank: rank));
+        }
+        if (picks.Children.Count == 0)
+        {
+            page.Children.Add(Text($"{source}暂时没有漫画。"));
+            var section = feed.Source switch
+            {
+                LocalSource.Favorites => Section.Favorites, LocalSource.History => Section.History, _ => Section.Local
+            };
+            page.Children.Add(ActionButton("前往" + source, Destinations[section].Icon, () => Select(section), "go." + feed.Id));
+            return;
+        }
+        Arrange(picks, 272, feed.Grid ? 3 : 1);
+        page.Children.Add(picks);
+    }
+
+    private void Settings()
+    {
+        page.Children.Add(Heading("首页模块", true));
+        page.Children.Add(Text("调整后选择保存。每份排行单独授权，更换来源后需要重新授权。关闭所有模块仍可打开书库和设置。"));
+        var order = library.State.Layout?.OrderedIds.ToList() ?? Library.Modules.Select(slot => slot.Id).ToList();
+        var hidden = library.State.Layout?.HiddenIds.ToHashSet() ?? [];
+        var feeds = library.State.Feeds.ToDictionary(f => f.Id);
+        var group = new StackPanel { Spacing = 16 };
+
+        void Add(HomeFeed feed)
+        {
+            if (feeds.Count >= 100) { Warn("最多可添加 100 份模块。"); return; }
+            feeds.Add(feed.Id, feed);
+            order.Add(feed.Id);
+            Refresh(feed.Id);
+        }
+        Button daily = null!;
+        daily = ActionButton("每日推荐", "\uE710", () => Add(new(HomeFeed.Daily)), "add.daily");
+        var rank = ActionButton("阅读排行", "\uE710", () => Add(HomeFeed.Ranking()), "add.rank");
+        page.Children.Add(Row(daily, rank));
+
+        void Refresh(string? focus = null)
+        {
+            daily.IsEnabled = !feeds.ContainsKey(HomeFeed.Daily);
+            group.Children.Clear();
+            int ranking = 0;
+            foreach (var id in order)
+            {
+                string label = id switch
+                {
+                    "local.shortcuts" => "快捷入口", "local.recent" => "继续阅读",
+                    HomeFeed.Daily => "每日推荐", _ => $"阅读排行 {++ranking}"
+                };
+                int index = order.IndexOf(id);
+                var visible = Identify(new CheckBox { Content = label, IsChecked = !hidden.Contains(id) }, id, label);
+                controls[id] = visible;
+                visible.Click += (_, _) =>
+                {
+                    if (visible.IsChecked == true) hidden.Remove(id);
+                    else hidden.Add(id);
+                };
+                void Move(int delta)
+                {
+                    order.RemoveAt(index);
+                    order.Insert(index + delta, id);
+                    Refresh(id);
+                }
+                var up = ButtonFor(Icon("\uE74A"), "上移" + label, () => Move(-1), "up." + id);
+                up.IsEnabled = index > 0;
+                ToolTipService.SetToolTip(up, "上移");
+                var down = ButtonFor(Icon("\uE74B"), "下移" + label, () => Move(1), "down." + id);
+                down.IsEnabled = index < order.Count - 1;
+                ToolTipService.SetToolTip(down, "下移");
+                var row = Row(visible, up, down);
+                group.Children.Add(row);
+                if (!feeds.TryGetValue(id, out var feed)) continue;
+                var remove = ButtonFor(Icon("\uE74D"), "移除" + label, () =>
+                {
+                    order.Remove(id);
+                    hidden.Remove(id);
+                    feeds.Remove(id);
+                    Refresh(order[Math.Min(index, order.Count - 1)]);
+                }, "remove." + id);
+                ToolTipService.SetToolTip(remove, "移除");
+                row.Children.Add(remove);
+                var grant = Identify(new ToggleSwitch
+                {
+                    Header = "允许此模块访问选定来源", OnContent = "已授权", OffContent = "未授权", IsOn = feed.Granted
+                }, "grant." + id, "允许" + label + "访问选定来源");
+                controls["grant." + id] = grant;
+                grant.Toggled += (_, _) => feeds[id] = feeds[id] with { Granted = grant.IsOn };
+                var fields = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
+                fields.Children.Add(Choice("source." + id, "来源", SourceNames, (int)feed.Source, selected =>
+                {
+                    feeds[id] = feeds[id].From((LocalSource)selected);
+                    grant.IsOn = feeds[id].Granted;
+                }));
+                fields.Children.Add(Choice("view." + id, "视图", ["网格", "列表"], feed.Grid ? 0 : 1,
+                    selected => feeds[id] = feeds[id] with { Grid = selected == 0 }));
+                fields.Children.Add(Choice("limit." + id, "显示数量", Limits.Select(n => n + " 本").ToArray(),
+                    Array.IndexOf(Limits, feed.Limit), selected => feeds[id] = feeds[id] with { Limit = Limits[selected] }));
+                fields.Children.Add(grant);
+                Arrange(fields, 172, 4);
+                group.Children.Add(fields);
+            }
+            if (focus != null) controls[focus].Focus(FocusState.Keyboard);
+        }
+        Refresh();
+        page.Children.Add(group);
+        var save = ActionButton("保存", "\uE74E", () =>
+        {
+            try
+            {
+                library.Configure(new(1, order.ToArray(), hidden.ToArray()), feeds.Values.ToArray());
+                Select(Section.Home);
+            }
+            catch (Exception e) { Warn(e.Message); }
+        }, "save", true);
+        var reset = ActionButton("恢复默认", "\uE777", () =>
+        {
+            order = Library.Modules.Select(slot => slot.Id).ToList();
+            hidden.Clear();
+            feeds.Clear();
+            Refresh();
+        }, "reset");
+        page.Children.Add(Row(save, reset, ButtonFor("取消", "取消更改", () => Show(here), "cancel")));
+        page.Children.Add(Heading("本地书库", true));
+        page.Children.Add(Text($"已导入 {library.Books.Length} 本漫画。漫画副本、收藏、历史和阅读位置保存在本机。"));
+        page.Children.Add(Text("Ctrl+O 打开漫画     Ctrl+F 搜索     Alt+← 或 Esc 返回"));
+    }
+}

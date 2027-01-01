@@ -1,12 +1,14 @@
 using ReVenera;
+using System.IO.Compression;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 if (args.Length != 2) throw new ArgumentException("Checks <HomeSamples directory> <results.json>");
 Console.WriteLine($"Native bridge {RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture}");
 
-static void Check(bool result)
+static void Check(bool result, [CallerArgumentExpression(nameof(result))] string? test = null)
 {
-    if (!result) throw new InvalidOperationException("Unexpected reader state");
+    if (!result) throw new InvalidOperationException("Unexpected reader state in " + test);
 }
 
 static void Reject<T>(Action test) where T : Exception
@@ -68,9 +70,80 @@ try
     Check(Layout.Visible(Library.Modules, restart.State.Layout).Length == 0);
     restart.Configure(null);
     Check(Layout.Visible(Library.Modules, restart.State.Layout).Length == 2);
+    var cbz = Path.Combine(root.FullName, "多卷.cbz");
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "chapters.cbz"), cbz);
+    var damaged = Path.Combine(root.FullName, "损坏.zip");
+    File.WriteAllText(damaged, "invalid");
+    Reject<InvalidDataException>(() => restart.ImportAsync(damaged, Valid, default).GetAwaiter().GetResult());
+    string book = await restart.ImportAsync(cbz, Valid, default);
+    string path = restart.FileFor(book);
+    Reject<IOException>(() => restart.ImportAsync(cbz, Valid, default).GetAwaiter().GetResult());
+    var comic = restart.Index(book, default);
+    Check(comic.Cover == "cover.png" && comic.Resume == 0 && !comic.Missing);
+    Check(comic.Chapters.SequenceEqual([0, 2]) && comic.Pages.Length == 4);
+    var page = comic.Pages[2];
+    Check(page.Label == "卷二 · 第10话" && page.Key == "卷二/第10话/2.png");
+    var bytes = Archive.Image(path, page.Key, default);
+    Check(bytes.Length > 128 && !bytes.SequenceEqual(Archive.Image(path, comic.Cover, default)));
+    Reject<InvalidDataException>(() => Archive.Image(path, "../not-a-page", default));
+    Reject<OperationCanceledException>(() => Archive.Image(path, page.Key, new CancellationToken(true)));
+    var reading = new Reading(4, comic);
+    Check(reading.Span(0, ReaderMode.Spread) == 2 && reading.Span(1, ReaderMode.Spread) == 1);
+    Check(reading.Previous(2, ReaderMode.Spread) == 0 && reading.Previous(2, ReaderMode.Scroll) == 1);
+    restart.SetReading(ReaderMode.Scroll, true);
+    restart.Record(book, 2, page, opened: true);
+    restart.Record(book, 2, page);
+    File.Move(cbz, cbz + ".away"); // The selected original is no longer accessible.
+    var reopened = new Library(dir);
+    Check(reopened.State.RightToLeft && reopened.State.Mode == ReaderMode.Scroll);
+    Check(reopened.Index(book, default).Resume == 2 && reopened.Position(book).Contains(page.Label));
+    using (var archive = ZipFile.Open(path, ZipArchiveMode.Update))
+    using (var extra = archive.CreateEntry("卷一/第1话/1.png").Open())
+        extra.Write(Archive.Image(cbz + ".away", comic.Pages[0].Key, default));
+    var revised = reopened.Index(book, default);
+    Check(revised.Resume == 3 && !revised.Missing && revised.Pages[3].Key == page.Key);
+    Check(Archive.Image(path, revised.Pages[revised.Resume].Key, default).SequenceEqual(bytes));
+    Check(Archive.Index(path, false, "absent", uint.MaxValue, default) is { Missing: true, Resume: 4 });
+    Console.WriteLine("Reading: real CBZ cover, grouped chapters, spread, restart, reorder and missing key passed");
+
+    var daily = new HomeFeed(HomeFeed.Daily, Granted: true, Limit: 1);
+    var rank = HomeFeed.Ranking() with { Granted = true };
+    var second = HomeFeed.Ranking() with { Source = LocalSource.Favorites, Grid = false, Granted = true };
+    string[] order = [second.Id, daily.Id, .. modules, rank.Id];
+    var today = new DateOnly(2026, 6, 1);
+    reopened.Configure(new(1, order, []), daily, rank, second);
+    Check(reopened.VisibleModules().SequenceEqual(order));
+    Check(reopened.Picks(daily.Id, today).Single() != reopened.Picks(daily.Id, today.AddDays(1)).Single());
+    Check(reopened.Picks(second.Id, today).Single() == name && reopened.Picks(rank.Id, today).First() == book);
+    Check(reopened.State.OpenCounts[book] == 1);
+    Check(!rank.From(LocalSource.History).Granted);
+    reopened.Configure(new(1, order, []), daily, rank with { Granted = false }, second);
+    var restore = new Library(dir);
+    Check(!restore.Picks(rank.Id, today).Any() && restore.Picks(second.Id, today).Single() == name);
+    Check(!restore.State.Feeds.Single(feed => feed.Id == second.Id).Grid);
+    Reject<InvalidDataException>(() => restore.Configure(new(1, order, []), daily, rank, rank));
+    restore.Configure(new(1, order, order), daily, rank, second);
+    restore = new Library(dir);
+    Check(!restore.VisibleModules().Any() && restore.Books.Length == 2 && !restore.Picks(second.Id, today).Any());
+    restore.Configure(null);
+    Check(restore.State.Feeds.Length == 0 && restore.VisibleModules().Length == 2);
+    Console.WriteLine("Home: daily rotation, independent local sources, grants, revoke, all hidden and reset passed");
+
+    restore.ClearProgress([book, name]);
+    Check(!restore.History.Any() && !restore.State.Pages.Any() && !restore.State.PageKeys.Any());
+    Check(!restore.State.OpenCounts.Any() && restore.Favorites.Single() == name && File.Exists(path));
+    restore.Record(book, 3, page, true);
+    restore.Toggle(book);
+    Reject<FileNotFoundException>(() => restore.Remove(cbz + ".away"));
+    restore.Remove(book);
+    Check(!File.Exists(path) && File.Exists(cbz + ".away"));
+    Check(new Library(dir).Favorites.Single() == name && !new Library(dir).History.Any());
     File.Delete(library.FileFor(name));
     Check(!new Library(dir).History.Any());
-    foreach (string data in new[] { "{", "{\"Version\":2}", "{\"Pages\":null}", "{\"Layout\":{}}" })
+    File.WriteAllText(Path.Combine(dir, "Library.json"), """{"Version":1,"Pages":{"远行.pdf":6}}""");
+    var legacy = new Library(dir);
+    Check(!legacy.ReadOnly && legacy.State.Pages[name] == 6 && legacy.VisibleModules().Length == 2);
+    foreach (string data in new[] { "{", "{\"Version\":2}", "{\"Pages\":null}", "{\"Layout\":{}}", "{\"Feeds\":[null]}", "{\"OpenCounts\":null}" })
     {
         var json = Path.Combine(dir, "Library.json");
         File.WriteAllText(json, data);

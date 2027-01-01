@@ -1,0 +1,61 @@
+namespace ReVenera;
+
+internal enum LocalSource { Books, Favorites, History }
+
+internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Books, bool Grid = true,
+                                bool Granted = false, int Limit = 3)
+{
+    internal const string Daily = "local.daily";
+    internal static HomeFeed Ranking() => new("local.rank." + Guid.NewGuid().ToString("N"));
+    internal bool Valid => Id != null && (Id == Daily ||
+        Id.StartsWith("local.rank.", StringComparison.Ordinal) && Guid.TryParseExact(Id[11..], "N", out _))
+        && Enum.IsDefined(Source) && Limit is 1 or 3 or 6 or 9;
+    internal HomeFeed From(LocalSource source) => source == Source ? this : this with { Source = source, Granted = false };
+}
+
+internal sealed partial class Library
+{
+    internal static readonly Slot[] Modules = [new("local.shortcuts"), new("local.recent")];
+    private static Slot[] Slots(HomeFeed[] feeds) => [.. Modules, .. feeds.Select(feed => new Slot(feed.Id))];
+
+    private static bool IsLayout(Placement? value, HomeFeed[]? feeds)
+    {
+        if (feeds == null || feeds.Length > 100 || feeds.Any(feed => feed is not { Valid: true })) return false;
+        if (value == null) return feeds.Length == 0;
+        var ids = Slots(feeds).Select(s => s.Id).ToHashSet();
+        return ids.Count == Modules.Length + feeds.Length
+            && value is { SchemaVersion: 1, OrderedIds: not null, HiddenIds: not null }
+            && value.OrderedIds.Length == ids.Count && ids.SetEquals(value.OrderedIds)
+            && value.HiddenIds.All(ids.Contains) && value.HiddenIds.Distinct().Count() == value.HiddenIds.Length;
+    }
+
+    internal string[] VisibleModules() => Layout.Visible(Slots(state.Feeds), state.Layout);
+
+    internal void Configure(Placement? layout, params HomeFeed[] feeds)
+    {
+        if (!IsLayout(layout, feeds)) throw new InvalidDataException("首页布局无效。");
+        _ = Layout.Visible(Slots(feeds), layout);
+        Save(state with { Layout = layout, Feeds = [.. feeds] });
+    }
+
+    // Resolve by saved instance ID so a stale card can't use an earlier grant.
+    internal IEnumerable<string> Picks(string id, DateOnly day)
+    {
+        var feed = state.Feeds.FirstOrDefault(f => f.Id == id);
+        if (feed is not { Granted: true } || state.Layout!.HiddenIds.Contains(id)) return [];
+        IEnumerable<string> books = feed.Source switch
+        {
+            LocalSource.Books => Books,
+            LocalSource.Favorites => Favorites,
+            LocalSource.History => History,
+            _ => []
+        };
+        if (id != HomeFeed.Daily)
+            return books.OrderByDescending(b => state.OpenCounts.GetValueOrDefault(b))
+                        .ThenBy(b => b, StringComparer.Ordinal).Take(feed.Limit).ToArray();
+        var ordered = books.Order(StringComparer.Ordinal).ToArray();
+        if (ordered.Length == 0) return [];
+        int offset = day.DayNumber % ordered.Length;
+        return ordered.Skip(offset).Concat(ordered.Take(offset)).Take(feed.Limit).ToArray();
+    }
+}

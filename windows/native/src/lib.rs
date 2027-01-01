@@ -1,4 +1,5 @@
-//! Stateless C ABI. Only placement metadata crosses this boundary.
+//! Layout and local archive operations for the WinUI host.
+mod comic;
 use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry, LayoutError};
 use serde::Deserialize;
 use std::panic::catch_unwind;

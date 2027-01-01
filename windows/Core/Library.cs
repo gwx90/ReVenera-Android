@@ -21,14 +21,20 @@ internal record Preferences
     public string[] Favorites { get; init; } = [];
     public string[] History { get; init; } = [];
     public Dictionary<string, uint> Pages { get; init; } = [];
+    public Dictionary<string, string> PageKeys { get; init; } = [];
+    public Dictionary<string, string> Chapters { get; init; } = [];
+    public Dictionary<string, int> OpenCounts { get; init; } = [];
+    public HomeFeed[] Feeds { get; init; } = [];
+    public ReaderMode Mode { get; init; }
+    public bool RightToLeft { get; init; }
     public Placement? Layout { get; init; }
     public Section Selected { get; init; }
     public WindowBounds? Bounds { get; init; }
 }
 
-internal sealed class Library
+internal sealed partial class Library
 {
-    internal static readonly Slot[] Modules = [new("local.shortcuts"), new("local.recent")];
+    internal static readonly string[] Extensions = [".pdf", ".cbz", ".zip", ".cb7", ".7z"];
     private readonly string folder;
     private readonly string metadata;
     private Preferences state;
@@ -51,7 +57,9 @@ internal sealed class Library
             if (!File.Exists(metadata)) return;
             var saved = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(metadata));
             if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
-                || !Enum.IsDefined(saved.Selected) || !IsLayout(saved.Layout))
+                || saved is not { PageKeys: not null, Chapters: not null, OpenCounts: not null }
+                || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode)
+                || !IsLayout(saved.Layout, saved.Feeds))
                 throw new InvalidDataException();
             state = saved;
         }
@@ -61,19 +69,12 @@ internal sealed class Library
         }
     }
 
-    private static bool IsLayout(Placement? value)
-    {
-        if (value == null) return true;
-        var ids = Modules.Select(s => s.Id).ToHashSet();
-        return value is { SchemaVersion: 1, OrderedIds: not null, HiddenIds: not null }
-            && value.OrderedIds.Length == ids.Count && ids.SetEquals(value.OrderedIds)
-            && value.HiddenIds.All(ids.Contains) && value.HiddenIds.Distinct().Count() == value.HiddenIds.Length;
-    }
+    internal static bool IsPdf(string path) => path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsBookName(string name) =>
         !string.IsNullOrWhiteSpace(name) && !name.StartsWith('.') && !name.Contains('\\')
         && !name.Contains('/') && !name.Contains(':') && !name.Any(char.IsControl)
-        && name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase);
+        && Extensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
 
     internal string FileFor(string book) => Books.Contains(book)
         ? Path.Combine(folder, book) : throw new FileNotFoundException("找不到这本漫画，请重新导入。");
@@ -86,17 +87,22 @@ internal sealed class Library
     {
         token.ThrowIfCancellationRequested();
         var name = Path.GetFileName(path);
-        if (!IsBookName(name)) throw new InvalidDataException("请选择 PDF 文件。");
+        if (!IsBookName(name)) throw new InvalidDataException("请选择 PDF、CBZ、ZIP、CB7 或 7Z 文件。");
         if (Books.Contains(name, StringComparer.OrdinalIgnoreCase))
             throw new IOException("已有同名漫画，请从书库打开，或更名后再导入。");
-        var staging = Path.Combine(folder, "." + Guid.NewGuid() + ".tmp");
+        var staging = Path.Combine(folder, "." + Guid.NewGuid() + Path.GetExtension(name));
         try
         {
             await using (var input = File.OpenRead(path))
             await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                                                      81920, FileOptions.Asynchronous))
                 await input.CopyToAsync(output, token);
-            if (!await validate(staging)) throw new InvalidDataException("无法打开，请检查 PDF 是否损坏或加密。");
+            if (IsPdf(name))
+            {
+                if (!await validate(staging)) throw new InvalidDataException("无法打开，请检查 PDF 是否损坏或加密。");
+            }
+            else
+                await Task.Run(() => Archive.Index(staging, true, "", 0, token), token);
             token.ThrowIfCancellationRequested();
             File.Move(staging, Path.Combine(folder, name), overwrite: false);
             Books = [name, .. Books];
@@ -112,21 +118,64 @@ internal sealed class Library
             ? state.Favorites.Where(b => b != book).ToArray() : [.. state.Favorites, book] });
     }
 
-    internal void Record(string book, uint page)
+    internal void SetReading(ReaderMode mode, bool rtl) => Save(state with { Mode = mode, RightToLeft = rtl });
+
+    internal ComicIndex Index(string book, CancellationToken token)
+    {
+        var saved = state;
+        return Archive.Index(FileFor(book), false, saved.PageKeys.GetValueOrDefault(book) ?? "",
+                             saved.Pages.GetValueOrDefault(book), token);
+    }
+
+    internal string Position(string book)
+    {
+        if (!state.Pages.TryGetValue(book, out uint index)) return "本地漫画";
+        var label = state.Chapters.GetValueOrDefault(book);
+        return (string.IsNullOrEmpty(label) ? "" : label + " · ") + $"第 {index + 1} 页";
+    }
+
+    internal void Record(string book, uint page, ComicPage? entry = null, bool opened = false)
     {
         _ = FileFor(book);
+        var counts = state.OpenCounts;
+        if (opened) counts = new(counts) { [book] = checked(counts.GetValueOrDefault(book) + 1) };
         Save(state with
         {
             Pages = new(state.Pages) { [book] = page },
+            PageKeys = new(state.PageKeys) { [book] = entry?.Key ?? "" },
+            Chapters = new(state.Chapters) { [book] = entry?.Label ?? "" },
+            OpenCounts = counts,
             History = [book, .. state.History.Where(other => other != book)]
         });
     }
 
-    internal void Configure(Placement? layout)
+    private Preferences WithoutProgress(IEnumerable<string> books)
     {
-        if (!IsLayout(layout)) throw new InvalidDataException("首页布局无效。");
-        _ = Layout.Visible(Modules, layout);
-        Save(state with { Layout = layout });
+        var targets = books.ToHashSet();
+        Dictionary<string, T> Keep<T>(Dictionary<string, T> data) =>
+            data.Where(item => !targets.Contains(item.Key)).ToDictionary();
+        return state with
+        {
+            Pages = Keep(state.Pages), PageKeys = Keep(state.PageKeys),
+            Chapters = Keep(state.Chapters), OpenCounts = Keep(state.OpenCounts),
+            History = state.History.Where(other => !targets.Contains(other)).ToArray()
+        };
+    }
+
+    internal void ClearProgress(IEnumerable<string> books) => Save(WithoutProgress(books));
+
+    internal void Remove(string book)
+    {
+        // Never take a deletion path from the picker or metadata. Stage the private
+        // copy next to the book so a failed metadata write can restore it.
+        var path = FileFor(book);
+        string staged = Path.Combine(folder, "." + Guid.NewGuid() + ".tmp");
+        var next = WithoutProgress([book]) with { Favorites = state.Favorites.Where(b => b != book).ToArray() };
+        File.Move(path, staged);
+        try { Save(next); }
+        catch { File.Move(staged, path); throw; }
+        Books = Books.Where(b => b != book).ToArray();
+        File.Delete(staged);
     }
 
     internal void Close(WindowBounds bounds, Section section) => Save(state with { Bounds = bounds, Selected = section });
