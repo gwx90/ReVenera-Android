@@ -190,11 +190,17 @@ class HomeAcceptanceTest {
                         }
                     }
                     await("direct reading") { nodes -> nodes.none { it.matches("点击行为：查看详情") } }
+                    tap("Woodpecker")
                 } else {
                     tap("本地")
-                    expect("导入")
+                    // The outgoing Home card has the same title but opens
+                    // online details. Only tap the visible local shelf item.
+                    await("offline library card") { nodes ->
+                        nodes.any { it.matches("导入") } && nodes.any { it.matches("下载队列") } &&
+                            nodes.none { it.matches("继续阅读") || it.matches("设置") } &&
+                            nodes.count { it.matches("Woodpecker") } == 1 && nodes.click("Woodpecker")
+                    }
                 }
-                tap("Woodpecker")
                 expect("第 1 页")
             }
         }
