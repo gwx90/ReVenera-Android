@@ -16,8 +16,16 @@ $install = Join-Path $env:RUNNER_TEMP 'Reader installation'
 $books = Join-Path $env:LOCALAPPDATA 'ReVenera\Reader'
 if ((Test-Path $books) -or (Test-Path $install)) { throw "Expected an empty user profile." }
 
+$accept = $env:REVENERA_WINDOWS_ACCEPTANCE -eq '1'
+if ($accept) {
+    . "$PSScriptRoot\acceptance.ps1"
+    Build-PreviousReader
+}
+
 function Install-ReaderFixture([string]$Version) {
-    & $compiler /Qp "/DPlatform=$Platform" /DReview "/DAppVersion=$Version" "/FReview-$Version" installer.iss
+    $options = @()
+    if ($accept -and $Version -eq '0.0.9') { $options += '/DPrevious' }
+    & $compiler @options /Qp "/DPlatform=$Platform" /DReview "/DAppVersion=$Version" "/FReview-$Version" installer.iss
     $setup = Start-Process "$PWD\out\Review-$Version.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES',
         '/NORESTART',"/DIR=""$install""") -Wait -PassThru
     if ($setup.ExitCode -ne 0) { throw "Installation failed $($setup.ExitCode)" }
@@ -30,6 +38,10 @@ Install-ReaderFixture '0.0.9'
 New-Item -ItemType Directory -Force -Path (Split-Path $books) | Out-Null
 Copy-Item out\Restore $books -Recurse
 $book = (Get-ChildItem "$books\Books\*.pdf" | Select-Object -First 1).FullName
+if ($accept) {
+    Test-PreviousReader
+    Copy-Item $books "$books.previous" -Recurse
+}
 $before = (Get-FileHash $book).Hash
 $metadata = (Get-FileHash "$books\Library.json").Hash
 Install-ReaderFixture '0.1.0'
@@ -37,6 +49,9 @@ if ((Get-FileHash $book).Hash -ne $before -or (Get-FileHash "$books\Library.json
     throw 'Installation modified reader data'
 }
 # Test the installed executable outside the build directory. Do not depend on a global .NET runtime.
+$tools = $env:PATH
+$dotnetRoot = $env:DOTNET_ROOT
+$lookup = $env:DOTNET_MULTILEVEL_LOOKUP
 $env:DOTNET_ROOT = Join-Path $env:RUNNER_TEMP 'No SDK'
 $env:DOTNET_MULTILEVEL_LOOKUP = 0
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -64,6 +79,13 @@ try {
         if ($reader.ExitCode -ne 0) { throw "Installed reader exit $($reader.ExitCode)" }
         'Installed release closed normally'
     }
+}
+
+if ($accept) {
+    $env:PATH = $tools
+    $env:DOTNET_ROOT = $dotnetRoot
+    $env:DOTNET_MULTILEVEL_LOOKUP = $lookup
+    Test-ReaderRollback
 }
 
 # Only remove the fixture installed under RUNNER_TEMP, never a real user install.

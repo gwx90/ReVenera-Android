@@ -3,6 +3,19 @@ using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
+if (args is ["--network"])
+{
+    var isolated = Directory.CreateTempSubdirectory("ReVenera-Network-");
+    try
+    {
+        var app = new Library(isolated.FullName);
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        await NetworkReview.Run(app, () => Task.FromResult(new SourceShelf(app.SourceRoot, false, key)));
+    }
+    finally { isolated.Delete(true); }
+    return;
+}
+
 if (args.Length != 2) throw new ArgumentException("Checks <HomeSamples directory> <results.json>");
 Console.WriteLine($"Native bridge {RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture}");
 

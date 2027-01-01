@@ -35,7 +35,11 @@ OutputBaseFilename=ReVenera-{#Platform}-{#AppVersion}-Setup
 WizardStyle=modern
 
 [Files]
+#ifdef Previous
+Source: "out\Previous\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "out\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 [Icons]
 #ifndef Review
 Name: "{userprograms}\ReVenera"; Filename: "{app}\ReVenera.exe"
