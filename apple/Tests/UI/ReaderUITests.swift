@@ -366,10 +366,22 @@ final class ReaderUITests: XCTestCase {
         func item(_ id: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier: id).firstMatch
         }
-        func tap(_ id: String, timeout: TimeInterval = 4) {
+        // Exercise the same recovery as a reader on a slow connection. Retry
+        // only a visible source error, never a failed state assertion.
+        func waitForSource(_ target: XCUIElement) {
+            for _ in 0..<2 {
+                if target.waitForExistence(timeout: 20) { return }
+                let retry = app.buttons["browse.retry.xkcd"].firstMatch
+                guard retry.exists && retry.isHittable else { break }
+                retry.tap()
+            }
+            XCTAssertTrue(target.waitForExistence(timeout: 20), app.debugDescription)
+        }
+        func tap(_ id: String, online: Bool = false) {
             let target = item(id)
+            if online { waitForSource(target) }
             for _ in 0..<3 {
-                if target.waitForExistence(timeout: timeout) && target.isHittable { break }
+                if target.waitForExistence(timeout: 4) && target.isHittable { break }
                 app.swipeUp()
             }
             XCTAssertTrue(target.exists, id + "\n" + app.debugDescription)
@@ -385,9 +397,10 @@ final class ReaderUITests: XCTestCase {
             app.launch()
             XCTAssertTrue(item("home.settings").waitForExistence(timeout: 12))
         }
-        func page(_ name: String) {
+        func page(_ name: String, online: Bool = false) {
             let image = app.images["browse.page"].firstMatch
-            XCTAssertTrue(image.waitForExistence(timeout: 24), name)
+            if online { waitForSource(image) }
+            else { XCTAssertTrue(image.waitForExistence(timeout: 24), name + "\n" + app.debugDescription) }
             XCTAssertTrue(image.label.contains("1 / 1"), image.label)
             capture(app, name)
             tap("browse.close")
@@ -417,9 +430,9 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(query.waitForExistence(timeout: 12))
         query.tap()
         query.typeText("614\n")
-        tap("browse.book.xkcd.614", timeout: 22)
-        tap("browse.read", timeout: 22)
-        page("PublicOnline")
+        tap("browse.book.xkcd.614", online: true)
+        tap("browse.read", online: true)
+        page("PublicOnline", online: true)
         tap("saved.favorite")
         // UIKit can present SwiftUI Menu actions as menu items without the
         // Button identifier. Select the actual default folder in either tree.
@@ -431,6 +444,7 @@ final class ReaderUITests: XCTestCase {
         // This issue has only one chapter. DownloadSelection checks it on
         // appearance, so tapping Select All would deselect it.
         let confirm = item("download.confirm")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 12), app.debugDescription)
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 12), .completed, app.debugDescription)
         tap("download.confirm")
@@ -456,10 +470,10 @@ final class ReaderUITests: XCTestCase {
         tab(app, "favorites", "收藏")
         tap("saved.book.xkcd.614")
         let resume = item("browse.read")
-        XCTAssertTrue(resume.waitForExistence(timeout: 24))
+        waitForSource(resume)
         XCTAssertTrue(resume.label.contains("继续阅读"), resume.label)
         resume.tap()
-        page("PublicReconnected")
+        page("PublicReconnected", online: true)
     }
     #endif
 

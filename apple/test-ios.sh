@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 options=(-project ReVenera.xcodeproj -scheme ReVenera -configuration Debug -derivedDataPath "$PWD/build/DerivedData")
 runtime=
+allowance=180
 suite=${1:-all}
 case "$suite" in
     build|all)
@@ -17,6 +18,7 @@ case "$suite" in
     iPhone|iPad) models=("$1") ;;
     live-iPhone|live-iPad)
         models=("${suite#live-}")
+        allowance=480
         options+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) REVENERA_STORE C6_LIVE'
                   -only-testing:ReVeneraUITests/ReaderUITests/testPublicSourceContinuity)
         ;;
@@ -102,7 +104,7 @@ run_simulator_tests() (
     fi
     local -a test_command=(xcodebuild "${options[@]}" -destination "platform=iOS Simulator,id=$device" \
         -parallel-testing-enabled NO -test-timeouts-enabled YES \
-        -maximum-test-execution-time-allowance 180)
+        -maximum-test-execution-time-allowance "$allowance")
     if [[ "$suite" == reader-inputs && "$model" == iPad ]]; then
         test_command+=(-only-testing:ReVeneraUITests/SimulatorInputTests/testReaderWindowTiling)
     fi
