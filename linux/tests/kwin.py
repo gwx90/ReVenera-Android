@@ -79,7 +79,13 @@ def exercise():
     ui.control("button", "继续阅读 · 第 2 页")
     key("ctrl+comma")
     ui.control("check box", "自动隐藏工具栏")
-    key("Escape")
+    ui.press("减少动态效果", "check box")
+    ui.press("保存")
+    ui.check(ui.library()["profile"]["reduce_motion"], BACKEND + " saves device motion preferences")
+    key("ctrl+comma")
+    ui.press("恢复默认")
+    ui.press("保存")
+    ui.check(not ui.library()["profile"]["reduce_motion"], BACKEND + " clears the saved override")
     key("ctrl+3")
     ui.press("管理漫画源")
     # KWin provides input through Xvfb, including on the nested Wayland seat.
@@ -135,6 +141,18 @@ def exercise():
     ui.press("离线阅读 风眼 · 下卷")
     ui.control("label", "下卷 · 归途")
     ui.check(ui.control("label", "2 / 2"), BACKEND + " multi-select and open the second volume offline")
+    key("ctrl+comma")
+    row = ui.control("list item", "备份与同步")
+    for _ in range(30):
+        row.clear_cache()
+        if row.get_state_set().contains(ui.Atspi.StateType.FOCUSED):
+            break
+        key("Tab")
+    key("Return")
+    ui.check(ui.control("list item", "导出书库备份") and ui.control("list item", "上传到 WebDAV"),
+             BACKEND + " exposes portable backup and WebDAV actions")
+    snapshot("Backup")
+    key("Escape")
     key("ctrl+q")
     ui.check(ui.process.wait(timeout=7) == 0, BACKEND + " clean application exit")
     ui.check(not any(term in ui.LOG.read_text() for term in ("CRITICAL", "WARNING", "panicked")),

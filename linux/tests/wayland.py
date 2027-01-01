@@ -113,16 +113,20 @@ def library():
     return json.loads((DATA / "Library.json").read_text())
 
 
-def start(*, contrast=False):
+def start(*, contrast=False, disconnected=False):
     global process
     env = os.environ.copy()
     env["ADW_DEBUG_COLOR_SCHEME"] = "prefer-dark" if contrast else "prefer-light"
     env["ADW_DEBUG_HIGH_CONTRAST"] = "1" if contrast else "0"
     with LOG.open("ab") as target:
-        process = sp.Popen([BINARY], env=env, stdout=target, stderr=target)
+        command = ["unshare", "--user", "--map-current-user", "--net", BINARY] if disconnected else [BINARY]
+        process = sp.Popen(command, env=env, stdout=target, stderr=target)
     # Allow GTK to register its accessibility bus objects before traversing them.
     time.sleep(0.45)
     control("frame", "ReVenera")
+    if disconnected:
+        interfaces = (Path("/proc") / str(process.pid) / "net/dev").read_text().splitlines()[2:]
+        assert [line.split(":")[0].strip() for line in interfaces] == ["lo"]
     time.sleep(0.25)
 
 
@@ -1501,6 +1505,170 @@ def collection_review():
           "no GTK diagnostics or raw image logs")
 
 
+def fresh_offline_review():
+    """Create a new archive, without preloading anything into app storage."""
+    from zipfile import ZipFile
+    from io import BytesIO
+    resize(1024, 825)
+    title = "Meridian"
+    comic = WORK / (title + ".cbz")
+    with ZipFile(comic, "w") as book:
+        for chapter in (1, 2):
+            for page in (1, 2, 3):
+                image = cairo.ImageSurface(cairo.FORMAT_RGB24, 340, 460)
+                draw = cairo.Context(image)
+                draw.set_source_rgb(chapter / 3, page / 4, 0.25)
+                draw.paint()
+                draw.set_source_rgb(1, 1, 1)
+                draw.set_font_size(40)
+                draw.move_to(84, 250)
+                draw.show_text(f"{chapter} / {page}")
+                data = BytesIO()
+                image.write_to_png(data)
+                book.writestr(f"Volume{chapter}/Chapter{chapter}/{page}.png", data.getvalue())
+    assert not DATA.exists()
+    start(disconnected=True)
+    check(control("label", "从一本漫画开始") and not (DATA / "Sources").exists(),
+          "clean offline install starts without comics or sources")
+    choose(comic)
+    control("label", "1 / 6")
+    key("bracketright")
+    control("label", "4 / 6")
+    key("Right")
+    control("label", "5 / 6")
+    pos = library()["pages"][comic.name]
+    check((pos["group"], pos["chapter"], pos["key"]) == ("Volume2", "Chapter2", "Volume2/Chapter2/2.png"),
+          "second volume, middle page of the second chapter")
+    time.sleep(3.5)
+    original = bytes(shot("MidChapter").get_data())
+    check(original.count(bytes.fromhex("4080aaff")) > 100000, "generated page is visible")
+    ctrl("d")
+    ctrl("1")
+    stop()
+    comic.unlink()
+    start(disconnected=True)
+    press("继续阅读，Meridian")
+    control("label", "5 / 6")
+    time.sleep(3.5)
+    check(original == bytes(shot("MidChapterAfterRestart").get_data()) and library()["pages"][comic.name] == pos,
+          "cold Home resume after removing the original preserves position and every visible pixel")
+    ctrl("1")
+    press("本地漫画")
+    press("打开 Meridian")
+    press("继续阅读 · 第 5 页")
+    check(control("label", "5 / 6"), "the local library reopens the same page")
+    ctrl("2")
+    press("直接阅读 Meridian")
+    check(control("label", "5 / 6"), "the local favorite reopens the same page")
+    stop()
+
+
+def installed_review():
+    root = BINARY.parents[2]
+    assert root.name.startswith("installed.") and (root / "var/lib/dpkg/status").is_file()
+    fresh_offline_review()
+    if os.environ.get("REVENERA_PUBLIC_XKCD"):
+        DATA.rename(WORK / "local-offline")
+        xkcd_review()
+    original = (DATA / "Library.json").read_bytes()
+    sp.run(["unshare", "--user", "--map-root-user", "--mount", "dpkg",
+            "--root=" + str(root), "--log=" + str(root / "dpkg.log"), "--purge", "revenera"], timeout=45, check=True)
+    check(not BINARY.exists() and (DATA / "Library.json").read_bytes() == original,
+          "package purge removes the executable and preserves private user data")
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "installed app exits without GTK warnings")
+
+
+def upgrade_review():
+    """Exercise a real package upgrade, then roll back program and data together."""
+    root = BINARY.parents[2]
+    assert root.name.startswith("upgrade.") and (root / "var/lib/dpkg/status").is_file()
+    old = Path(os.environ["REVENERA_UPGRADE_OLD"])
+    new = Path(os.environ["REVENERA_UPGRADE_NEW"])
+
+    def installed(package):
+        expected = sp.check_output(["dpkg-deb", "-f", package, "Version"], text=True).strip()
+        actual = sp.check_output(["dpkg-query", "--root=" + str(root), "-W", "-f=${Version}", "revenera"],
+                                 text=True).strip()
+        return expected == actual
+
+    def install(package, failing=False):
+        result = sp.run(["unshare", "--user", "--map-root-user", "--mount", "dpkg",
+                         "--root=" + str(root), "--log=" + str(root / "dpkg.log"), "--force-depends", "--install", package],
+                        stdout=sp.PIPE, stderr=sp.STDOUT, timeout=60)
+        if bool(result.returncode) != failing:
+            raise RuntimeError(result.stdout.decode(errors="replace"))
+
+    check(installed(old), "previous package installed in a private dpkg root")
+    resize(1040, 835)
+    protocol = Path(__file__).resolve().parents[2] / "protocol"
+    manifest = DATA / "Sources/personal/library.json"
+    start()
+    choose(protocol / "reading/chapters.cbz")
+    control("label", "1 / 4")
+    key("bracketright")
+    control("label", "3 / 4")
+    ctrl("d")
+    ctrl("3")
+    press("管理漫画源")
+    source_file(protocol / "source/v1/browse.js")
+    respond("确认安装")
+    ctrl("4")
+    press("打开 风眼，云帆")
+    press("本地收藏")
+    respond("保存收藏")
+    press("开始阅读")
+    control("label", "1 / 2")
+    key("bracketright")
+    control("label", "下卷 · 归途")
+    key("Right")
+    control("label", "2 / 2")
+    key("Escape")
+    press("下载章节")
+    source_focus("上卷", "check box")
+    key("Down")
+    key("space")
+    respond("加入队列")
+    ctrl("j")
+    control("button", "离线阅读 风眼")
+    stop()
+    check(len(json.loads(manifest.read_text())["favorites"]) == 2 and "profile" not in library(),
+          "old app created local and online favorites, a download and legacy progress")
+    previous = next(iter(library()["online"]["progress"]))
+    backup = WORK / "before-upgrade"
+    shutil.copytree(DATA, backup)
+    malformed = WORK / "truncated.deb"
+    with new.open("rb") as package:
+        malformed.write_bytes(package.read(80))
+    install(malformed, failing=True)
+    check(installed(old) and BINARY.is_file(), "failed upgrade retains previous executable")
+    install(new)
+    check(installed(new) and (DATA / "Library.json").read_bytes() == (backup / "Library.json").read_bytes(),
+          "dpkg upgrades the binary without touching private app data")
+    start()
+    press("离线阅读 风眼")
+    check(control("label", "下卷 · 归途") and control("label", "2 / 2"),
+          "legacy fingerprint resumes the downloaded chapter at page two")
+    portable = hashlib.sha256(b"4:f5_a007").hexdigest()
+    check(portable in library()["online"]["progress"] and previous not in library()["online"]["progress"],
+          "first read upgrades legacy progress to the portable fingerprint")
+    ctrl("1")
+    press("继续阅读，")
+    control("label", "3 / 4")
+    check(bytes(shot("Upgrade").get_data()).count(bytes.fromhex("6b8218ff")) > 30_000,
+          "upgraded app resumes the correct archived page")
+    stop()
+    install(old)
+    DATA.rename(WORK / "after-upgrade")
+    backup.rename(DATA)
+    start()
+    press("离线阅读 风眼")
+    check(installed(old) and control("label", "2 / 2"), "old binary and snapshot work after downgrade")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "clean upgrade and rollback with no GTK warnings")
+
+
 def preference(title):
     if title in ("设置或更改应用锁", "关闭应用锁"):
         tabs(23)
@@ -1632,6 +1800,69 @@ def backup_review():
           "backup and recovery exit without GTK warnings")
 
 
+def settings_review():
+    resize(1010, 830)
+    protocol = Path(__file__).resolve().parents[2] / "protocol"
+    start()
+    choose(protocol / "reading/chapters.cbz")
+    control("label", "1 / 4")
+    key("g")
+    control("alert", "章节与阅读方式")
+    tabs(3)
+    select_row("阅读方式", 1)
+    key("Tab")
+    select_row("阅读方式适用范围", 2)
+    respond("应用")
+    check(library()["mode"] == "Paged" and library()["profile"]["overrides"] == {"chapters.cbz": "RightToLeft"},
+          "a per-book mode does not alter the global mode")
+    key("Left")
+    control("label", "2 / 4")
+    key("g")
+    control("alert", "章节与阅读方式")
+    tabs(4)
+    select_row("阅读方式适用范围", 3)
+    respond("应用")
+    key("Right")
+    check(control("label", "3 / 4") and not library()["profile"]["overrides"],
+          "clearing the override restores inherited keyboard behavior")
+    ctrl("1")
+    ctrl("comma")
+    tabs(8)
+    source_focus("启动页", "combo box")
+    select_row("启动页", 6)
+    key("Tab")
+    select_row("外观", 2)
+    key("Tab")
+    select_row("文字大小", 1)
+    key("Tab")
+    select_row("界面语言", 3)
+    press("保存")
+    check(library()["profile"]["start"] == "Local" and library()["profile"]["theme"] == "dark"
+          and library()["profile"]["font"] == 115, "startup, dark appearance and type size saved")
+    stop()
+    start()
+    check(control("label", "Local Comics") and control("button", "Open chapters"),
+          "English UI starts on the selected page")
+    ctrl("comma")
+    control("list item", "Backup and Sync")
+    shot("EnglishPreferences")
+    tabs(8)
+    source_focus("Language (restart", "combo box")
+    select_row("Language (restart", 2)
+    press("Save")
+    stop()
+    start()
+    ctrl("comma")
+    check(control("list item", "備份與同步") and control("button", "儲存"),
+          "Traditional Chinese preferences after restart")
+    shot("TraditionalPreferences")
+    resize(430, 760)
+    shot("NarrowPreferences")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "no GTK warnings with localized labels and larger type")
+
+
 def privacy_review():
     resize(1024, 835)
     start()
@@ -1662,6 +1893,10 @@ def privacy_review():
     check(lock.stat().st_mode & 0o077 == 0 and secret not in (DATA / "Library.json").read_text()
           and secret.encode() not in lock.read_bytes(), "password is kept out of preferences and the private verifier")
     ctrl("1")
+    command("workspace", "2")
+    time.sleep(0.6)
+    command("workspace", "1")
+    check(control("button", "解锁"), "background transition covers the window and requests a password")
     ctrl("l")
     control("button", "解锁")
     ctrl("comma")
@@ -1738,13 +1973,37 @@ def xkcd_review():
     check(wait(lambda: find("button", "离线阅读 Woodpecker"), "downloaded issue", 30),
           "the public issue completed its chapter download")
     press("清理缓存")
+    before = library()["online"]["progress"]
+    stop()
+    start(disconnected=True)
+    ctrl("2")
+    press("直接阅读 Woodpecker")
+    control("label", "1 / 1")
+    time.sleep(3.5)
+    check(bytes(shot("OfflineFavorite").get_data()) == data,
+          "without network interfaces the favorite reopens the downloaded pixels")
+    ctrl("1")
+    press("本地漫画")
+    press("离线阅读 Woodpecker")
+    control("label", "1 / 1")
+    time.sleep(3.5)
+    check(bytes(shot("OfflineLibrary").get_data()) == data,
+          "without network interfaces the local library reopens the same downloaded pixels")
+    stop()
+    start()
+    ctrl("2")
+    press("打开 Woodpecker")
+    wait(lambda: find("button", "继续阅读"), "online details after reconnecting", 18)
+    press("继续阅读")
+    wait(lambda: find("label", "1 / 1"), "online progress after reconnecting", 18)
+    check(library()["online"]["progress"] == before, "reconnecting preserves online progress")
     ctrl("3")
     press("管理漫画源")
     source_press("xkcd")
     source_press("移除漫画源")
     respond("确认移除")
     stop()
-    start()
+    start(disconnected=True)
     ctrl("j")
     press("离线阅读 Woodpecker")
     control("label", "1 / 1")
@@ -1767,10 +2026,18 @@ def main():
                                             "Wayland display")
         keyboard = sp.Popen(["wtype", "-s", "1200000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
-        if os.environ.get("REVENERA_PUBLIC_XKCD"):
+        if os.environ.get("REVENERA_INSTALLED"):
+            installed_review()
+        elif os.environ.get("REVENERA_C6_LOCAL_ONLY"):
+            fresh_offline_review()
+        elif os.environ.get("REVENERA_UPGRADE_NEW"):
+            upgrade_review()
+        elif os.environ.get("REVENERA_PUBLIC_XKCD"):
             xkcd_review()
         elif os.environ.get("REVENERA_F8_ONLY"):
             backup_review()
+        elif os.environ.get("REVENERA_SETTINGS_ONLY"):
+            settings_review()
         elif os.environ.get("REVENERA_PRIVACY_ONLY"):
             privacy_review()
         elif os.environ.get("REVENERA_PDF_ONLY"):
@@ -1816,6 +2083,8 @@ def main():
                 backup_review()
                 DATA.rename(WORK / "backup-library")
                 privacy_review()
+                DATA.rename(WORK / "lock-library")
+                settings_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")
