@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::Arc;
 
-// Includes JSON escaping for a 16 MiB Android favorites file. The core
+// Includes JSON escaping for a 16 MiB backup or favorites file. The core
 // enforces the smaller per-operation limits after parsing this envelope.
 const REQUEST_LIMIT: usize = 40 * 1024 * 1024;
 

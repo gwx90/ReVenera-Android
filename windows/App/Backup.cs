@@ -181,6 +181,10 @@ internal sealed partial class ReaderWindow
                 throw new SourceFailure("invalid_arguments");
             int generation = edit;
             var shelf = await OpenShelf();
+            // Opening the encrypted source store can yield. Never pair a
+            // changed password with an endpoint from an earlier edit.
+            token.ThrowIfCancellationRequested();
+            if (generation != edit || covered) return;
             if (!push)
             {
                 tag = "";

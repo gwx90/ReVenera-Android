@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace ReVenera;
@@ -132,6 +133,17 @@ internal static class BackupChecks
         {
             await fixture.ImportAsync(file, _ => Task.FromResult(false), default);
             var portable = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reading.json"));
+            // Tabs are valid trailing whitespace. Their JSON transport escapes
+            // nearly double the frame without increasing the import allowance.
+            var padded = portable + new string('\t', Backup.Maximum - Encoding.UTF8.GetByteCount(portable));
+            var limit = await fixture.Inspect(shelf, padded, default);
+            Check(limit.Data.Summary is { Local: 1, Online: 1, Favorites: 2 });
+            try
+            {
+                await fixture.Inspect(shelf, padded + " ", default);
+                throw new InvalidOperationException("Accepted a backup over 16 MiB");
+            }
+            catch (SourceFailure error) when (error.Code == "limit") { }
             var plan = await fixture.Inspect(shelf, portable, default);
             var shared = await fixture.Restore(shelf, plan, default);
             Check(shared.Favorites.Length == 2 && shared.Downloads.Single() is { Status: "paused", Chapter.Id: "e/2" });
