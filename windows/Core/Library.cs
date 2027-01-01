@@ -16,7 +16,7 @@ internal record WindowBounds(int Left, int Top, int Width, int Height)
     }
 }
 
-internal record Preferences
+internal partial record Preferences
 {
     public int Version { get; init; } = 1;
     public string[] Favorites { get; init; } = [];
@@ -71,7 +71,7 @@ internal sealed partial class Library
         {
             if (!File.Exists(metadata)) return;
             var saved = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(metadata));
-            if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
+            if (saved is not { ValidOptions: true, Version: 1, Favorites: not null, History: not null, Pages: not null }
                 || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
                 || saved.RemovedStars == null || saved.RemovedStars.Any(name => name == null || !IsBookName(name))
                 || saved.DefaultFavoriteFolder == null || saved.FollowFolder == null
@@ -157,6 +157,12 @@ internal sealed partial class Library
                 catch { File.Delete(destination); throw; }
             }
             Books = [name, .. Books];
+            try { await LinkPending(name, CancellationToken.None); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // The book itself has already been imported. Keep unmatched
+                // history in the metadata for a later restore attempt.
+            }
             return name;
         }
         finally { File.Delete(staging); }
@@ -230,6 +236,7 @@ internal sealed partial class Library
         var titles = new Dictionary<string, string>(state.Titles);
         titles.Remove(book);
         var next = WithoutProgress([book]) with { Titles = titles,
+            PerBook = state.PerBook.Where(p => p.Key != ReaderKey(book)).ToDictionary(),
             RemovedStars = state.Favorites.Contains(book) ? [.. state.RemovedStars, book] : state.RemovedStars,
             LocalPictures = state.LocalPictures.Where(p => p.Book != book).ToArray(),
             Favorites = state.Favorites.Where(b => b != book).ToArray() };
@@ -244,6 +251,7 @@ internal sealed partial class Library
 
     private void Save(Preferences next)
     {
+        if (restoring) throw new IOException("正在恢复书库，请稍后重试。");
         if (ReadOnly) throw new InvalidDataException("书库设置无法读取。已保留原文件，暂时无法保存更改。");
         string temp = metadata + "." + Guid.NewGuid() + ".tmp";
         try

@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text;
+using System.Globalization;
 
 namespace ReVenera;
 
@@ -86,36 +88,49 @@ internal sealed record SearchScope(string Target, string[] Keys)
         })).ToArray();
 }
 
-internal sealed record OnlineMark(string Book, string Chapter, uint Page);
+internal sealed record OnlineMark(string Book, string Chapter, uint Page, uint Total = 0);
 
 internal sealed partial class Library
 {
     // Opaque IDs may contain URLs or slashes. Hash each tuple rather than
     // storing source URLs, joining IDs with separators or persisting image refs.
-    private static string Identity(string a, string b) =>
+    internal static string Identity(string a, string b) => Convert.ToHexStringLower(SHA256.HashData(
+        Encoding.UTF8.GetBytes(Encoding.UTF8.GetByteCount(a).ToString(CultureInfo.InvariantCulture) + ":" + a + b)));
+
+    // Do not guess the contents of an old Windows digest. Upgrade it when
+    // a user opens the corresponding book and the two original IDs are known.
+    private static string Legacy(string a, string b) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { a, b })));
 
-    internal static string NotificationId(OnlineBook book) => Identity(book.Key, book.Id);
+    internal static string ReaderKey(OnlineBook book) => Identity(book.Key, book.Id);
+    internal static string ReaderKey(string file) => Identity("@local", file);
+    internal static string NotificationId(OnlineBook book) => ReaderKey(book);
 
     internal uint OnlinePageFor(OnlineBook book, OnlineChapter chapter)
     {
-        string title = Identity(book.Key, book.Id), part = Identity(chapter.Group, chapter.Id);
-        return state.OnlineMarks.FirstOrDefault(m => m.Book == title && m.Chapter == part)?.Page ?? 0;
+        string title = ReaderKey(book), legacy = Legacy(book.Key, book.Id);
+        string part = Identity(chapter.Group, chapter.Id), oldPart = Legacy(chapter.Group, chapter.Id);
+        return state.OnlineMarks.FirstOrDefault(m =>
+            m.Book == title && m.Chapter == part || m.Book == legacy && m.Chapter == oldPart)?.Page ?? 0;
     }
 
     internal int LastChapter(OnlineDetails detail)
     {
-        var title = Identity(detail.Book.Key, detail.Book.Id);
-        var previous = state.OnlineMarks.FirstOrDefault(m => m.Book == title);
-        return previous == null ? -1 : Array.FindIndex(detail.Chapters, c => Identity(c.Group, c.Id) == previous.Chapter);
+        var title = ReaderKey(detail.Book);
+        var legacy = Legacy(detail.Book.Key, detail.Book.Id);
+        var previous = state.OnlineMarks.FirstOrDefault(m => m.Book == title || m.Book == legacy);
+        return previous == null ? -1 : Array.FindIndex(detail.Chapters, c =>
+            (previous.Book == title ? Identity(c.Group, c.Id) : Legacy(c.Group, c.Id)) == previous.Chapter);
     }
 
-    internal void RecordOnline(OnlineBook book, OnlineChapter chapter, uint page)
+    internal void RecordOnline(OnlineBook book, OnlineChapter chapter, uint page, uint total = 0)
     {
-        var mark = new OnlineMark(Identity(book.Key, book.Id), Identity(chapter.Group, chapter.Id), page);
+        var mark = new OnlineMark(ReaderKey(book), Identity(chapter.Group, chapter.Id), page, total);
         if (state.OnlineMarks.FirstOrDefault() == mark) return;
-        Save(state with { OnlineMarks = [mark, .. state.OnlineMarks
-            .Where(m => m.Book != mark.Book || m.Chapter != mark.Chapter).Take(2047)] });
+        var legacy = Legacy(book.Key, book.Id);
+        var oldPart = Legacy(chapter.Group, chapter.Id);
+        Save(state with { OnlineMarks = [mark, .. state.OnlineMarks.Where(m =>
+            (m.Book != mark.Book || m.Chapter != mark.Chapter) && (m.Book != legacy || m.Chapter != oldPart)).Take(2047)] });
     }
 
     internal void RememberSearch(string keyword)

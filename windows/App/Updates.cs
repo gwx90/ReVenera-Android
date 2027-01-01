@@ -16,7 +16,7 @@ internal sealed partial class ReaderWindow
     {
         updateTimer.Stop();
         updateTimer.Tick -= CheckOnTimer;
-        if (!library.State.AutomaticChecks) return;
+        if (!library.State.AutomaticChecks || library.State.Network.Offline) return;
         updateTimer.Tick += CheckOnTimer;
         updateTimer.Start();
     }
@@ -56,8 +56,8 @@ internal sealed partial class ReaderWindow
                 {
                     var alert = new AppNotificationBuilder()
                         .AddArgument("update", Library.NotificationId(entry.Book))
-                        .AddText(entry.Book.Title + " 有新章节")
-                        .AddText(entry.Latest).BuildNotification();
+                        .AddText(Private ? "ReVenera" : entry.Book.Title + " 有新章节")
+                        .AddText(Private ? L("有新章节可供阅读。", "New chapters available.") : entry.Latest).BuildNotification();
                     AppNotificationManager.Default.Show(alert);
                 }
                 catch (Exception) { break; } // Notification policy never blocks manual checks.
@@ -98,20 +98,23 @@ internal sealed partial class ReaderWindow
     private void AlertInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
         if (!args.Arguments.TryGetValue("update", out var identity)) return;
-        DispatcherQueue.TryEnqueue(async () =>
+        DispatcherQueue.TryEnqueue(() => FollowNotification(identity));
+    }
+
+    private async void FollowNotification(string identity)
+    {
+        if (lifetime.IsCancellationRequested || !library.State.UpdateAlerts || picking || working) return;
+        if (covered) { pendingNotification = identity; return; }
+        try
         {
-            if (lifetime.IsCancellationRequested || !library.State.UpdateAlerts || picking) return;
-            try
-            {
-                var state = await (await OpenShelf()).Collection(new { op = "library" }, lifetime.Token);
-                // Do not route arbitrary source IDs or stale notifications.
-                if (state.AlertTarget(identity) is not { } book || picking) return;
-                if (here != new Location(Section.Updates)) Select(Section.Updates);
-                Navigate(new(Section.Updates, Online: new(book)));
-                Activate();
-            }
-            catch (Exception) { } // An expired notification cannot redirect the active book.
-        });
+            var state = await (await OpenShelf()).Collection(new { op = "library" }, lifetime.Token);
+            if (state.AlertTarget(identity) is not { } book || picking || working) return;
+            if (covered) { pendingNotification = identity; return; }
+            if (here != new Location(Section.Updates)) Select(Section.Updates);
+            Navigate(new(Section.Updates, Online: new(book)));
+            Activate();
+        }
+        catch (Exception) { } // An expired notification cannot redirect the active book.
     }
 
     private sealed partial class SourcePane

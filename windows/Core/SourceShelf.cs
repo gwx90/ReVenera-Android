@@ -137,6 +137,6 @@ internal sealed partial class SourceShelf : SafeHandleZeroOrMinusOneIsInvalid
         finally { CryptographicOperations.ZeroMemory(json); }
     }
 
-    internal Task<T> Run<T>(object request, CancellationToken token, string key = "") where T : class =>
+    internal Task<T> Run<T>(object request, CancellationToken token, string? key = "") where T : class =>
         Task.Run(() => Request<T>(request, token, key), token);
 }

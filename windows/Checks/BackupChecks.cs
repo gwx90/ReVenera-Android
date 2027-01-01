@@ -1,0 +1,130 @@
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+
+namespace ReVenera;
+
+internal static class BackupChecks
+{
+    private static void Check(bool ok, [CallerArgumentExpression(nameof(ok))] string? description = null)
+    {
+        if (!ok) throw new InvalidOperationException("Backup check failed: " + description);
+    }
+
+    internal static async Task Run(string root)
+    {
+        string folder = Path.Combine(root, "导出"), target = Path.Combine(root, "恢复");
+        var file = Path.Combine(AppContext.BaseDirectory, "chapters.cbz");
+        var source = new Library(folder);
+        var id = await source.ImportAsync(file, _ => Task.FromResult(false), default);
+        var index = source.Index(id, default);
+        var page = index.Pages[3];
+        source.Record(id, 3, page, opened: true);
+        source.Toggle(id);
+        source.SavePicture(id, 3, page);
+        source.SetLaunch(Section.Favorites);
+        source.SetTheme(ColorMode.Dark);
+        source.SetLanguage("en-US");
+        source.SetMask(true);
+        source.SetNetwork(new(false, 30), 4);
+        source.SetLayer(null, new(ReaderMode.Scroll, DoubleTap: false));
+        source.SetLayer(Library.ReaderKey(id), new(ReaderMode.Spread, ReaderDirection.RightToLeft));
+        source.ConfigureUpdates(true, true);
+        source.RememberSearch("仅本机可见");
+        var key = RandomNumberGenerator.GetBytes(32);
+        var old = new Library(target);
+        string copy = Path.Combine(root, "改名.cbz");
+        File.Copy(file, copy);
+        var renamed = await old.ImportAsync(copy, _ => Task.FromResult(false), default);
+        old.Record(renamed, 0, index.Pages[0]);
+        old.SetLanguage("zh-TW");
+        old.Configure(new(1, ["local.shortcuts", "local.recent"], ["local.shortcuts"]));
+        string content;
+        OnlineDetails detail;
+        using (var shelf = new SourceShelf(source.SourceRoot, true, key))
+        {
+            var script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "browse.js"));
+            var ticket = await shelf.Run<InstallPreview>(new { op = "prepare", script }, default);
+            await shelf.Run<ShelfState>(new { op = "commit", ticket.Ticket }, default);
+            detail = await shelf.Run<OnlineDetails>(new { op = "detail", key = ticket.Key, id = "007" }, default);
+            source.RecordOnline(detail.Book, detail.Chapters[1], 1, 2);
+            await shelf.Collection(new { op = "enqueue", detail.Book, chapters = detail.Chapters[..1] });
+            await shelf.Drain(default, _ => { });
+            await shelf.SyncLocal(source, default);
+            content = await source.Export(shelf, [], default);
+            Check(!content.Contains(folder) && !content.Contains("仅本机") && !content.Contains("en-US") &&
+                !content.Contains("MaskWhenInactive") && !content.Contains("source.js"));
+            var onlyHistory = await source.Export(shelf, ["downloads", "preferences", "favorites"], default);
+            var partial = await old.Inspect(shelf, onlyHistory, default);
+            Check(partial.Data.Summary is { Local: 1, Online: 1, Favorites: 0, Downloads: 0 });
+            Check(partial.Next.Theme == old.State.Theme && partial.Next.Device == old.State.Device);
+        }
+
+        using (var shelf = new SourceShelf(old.SourceRoot, false, key))
+        {
+            var path = Path.Combine(target, "Library.json");
+            var original = File.ReadAllBytes(path);
+            var plan = await old.Inspect(shelf, content, default);
+            Check(plan.Data.Summary is { Local: 1, Online: 1, Favorites: 1, Downloads: 1 });
+            Check(plan.Data.Host.Local!.Single().Page == 4 && plan.Data.Host.Online!.Single().Page == 2);
+            Check(plan.LocalMap[id] == renamed);
+            Check(File.ReadAllBytes(path).SequenceEqual(original));
+            await shelf.Collection(new { op = "folder", folder = "并发变化" });
+            try { await old.Restore(shelf, plan, default); throw new InvalidOperationException("Accepted stale preflight"); }
+            catch (SourceFailure error) when (error.Code == "conflict") { }
+            Check(File.ReadAllBytes(path).SequenceEqual(original) && old.State.Pages[renamed] == 0);
+            plan = await old.Inspect(shelf, content, default);
+            try { await old.Restore(shelf, plan, new(true)); throw new InvalidOperationException("Accepted cancellation"); }
+            catch (OperationCanceledException) { }
+            old.SetLaunch(Section.Local);
+            try { await old.Restore(shelf, plan, default); throw new InvalidOperationException("Accepted local edits"); }
+            catch (SourceFailure error) when (error.Code == "conflict") { }
+            plan = await old.Inspect(shelf, content, default);
+            var restored = await old.Restore(shelf, plan, default);
+            Check(restored.Downloads.Single() is { Status: "paused", Done: 0 });
+            Check(restored.Favorites.Single().Book.Id == renamed && old.Favorites.Single() == renamed);
+            Check((await shelf.Run<ShelfState>(new { op = "state" }, default)).Items.Length == 0);
+            var reopened = new Library(target);
+            Check(reopened.Start == Section.Favorites && reopened.State.Theme == ColorMode.Dark);
+            Check(reopened.State is { Language: "zh-TW", UpdateAlerts: false, AutomaticChecks: false, MaskWhenInactive: false });
+            Check(reopened.State.Network == new NetworkSettings() && reopened.State.DownloadThreads == 1);
+            Check(reopened.State.Layout!.HiddenIds.Single() == "local.shortcuts");
+            Check(reopened.Effective(Library.ReaderKey(renamed)) is { Mode: ReaderMode.Spread, Direction: ReaderDirection.RightToLeft });
+            Check(reopened.LastChapter(detail) == 1 && reopened.OnlinePageFor(detail.Book, detail.Chapters[1]) == 1);
+            var next = reopened.Index(renamed, default);
+            Check(next.Resume == 3 && next.Pages[next.Resume] == page && reopened.State.LocalPictures.Single().Key == page.Key);
+            Check(Archive.Image(reopened.FileFor(renamed), next.Pages[next.Resume].Key, default)
+                .SequenceEqual(Archive.Image(file, page.Key, default)));
+            var unavailable = new Library(Path.Combine(root, "先恢复"));
+            using var empty = new SourceShelf(unavailable.SourceRoot, false, key);
+            var unmatched = await unavailable.Inspect(empty, content, default);
+            Check(unmatched.Missing > 0);
+            await unavailable.Restore(empty, unmatched, default);
+            Check(!unavailable.Books.Any() && !unavailable.History.Any());
+            var late = await unavailable.ImportAsync(file, _ => Task.FromResult(false), default);
+            Check(unavailable.Index(late, default).Resume == 3 && unavailable.State.LocalPictures.Single().Key == page.Key);
+            try { await old.Inspect(shelf, "{broken}", default); throw new InvalidOperationException("Accepted malformed JSON"); }
+            catch (SourceFailure) { }
+            try { _ = Backup.Decode([0xC0, 0xC0]); throw new InvalidOperationException("Accepted malformed UTF-8"); }
+            catch (InvalidDataException) { }
+        }
+        var fixture = new Library(Path.Combine(root, "公用书库"));
+        using (var shelf = new SourceShelf(fixture.SourceRoot, false, key))
+        {
+            await fixture.ImportAsync(file, _ => Task.FromResult(false), default);
+            var portable = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reading.json"));
+            var plan = await fixture.Inspect(shelf, portable, default);
+            var shared = await fixture.Restore(shelf, plan, default);
+            Check(shared.Favorites.Length == 2 && shared.Downloads.Single() is { Status: "paused", Chapter.Id: "e/2" });
+            Check(fixture.Index(id, default).Resume == 3 && fixture.State.PageKeys[id] == "卷二/第10话/10.png");
+            Check(fixture.Effective(Library.ReaderKey(id)).Direction == ReaderDirection.RightToLeft);
+            Check(fixture.LastChapter(detail) == 1 && fixture.OnlinePageFor(detail.Book, detail.Chapters[1]) == 1);
+            fixture.SetExclude(["favorites", "history", "preferences", "pictures"]);
+            plan = await fixture.Inspect(shelf, portable, default);
+            Check(plan.Data.Summary is { Local: 0, Online: 0, Favorites: 0, Downloads: 1 });
+            Check(await shelf.Network(new(true, 5)) == new NetworkSettings(true, 5));
+            Check(await shelf.Network(new(false, 20)) == new NetworkSettings(false, 20));
+            Check((await shelf.Collection(new { op = "library" })).Downloads.Single().Status == "paused");
+        }
+        Console.WriteLine("Windows backup: merge, portable bookmarks, chapter bytes, stale revision rollback, device boundaries and late originals passed");
+    }
+}

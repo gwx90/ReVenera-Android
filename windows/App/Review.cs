@@ -98,7 +98,7 @@ internal sealed partial class ReaderWindow
                 if (data[i] is > 90 and < 125 && data[i + 1] is > 115 and < 150 && data[i + 2] < 40) green++;
             Require(green > 10000, "Visible green page from volume two");
         }
-        if (name is "Scrolled" or "OfflineReader")
+        if (name is "Scrolled" or "OfflineReader" or "RestoredPage")
         {
             var data = pixels.ToArray();
             int blue = 0;
@@ -420,6 +420,67 @@ internal sealed partial class ReaderWindow
         Review.Log("PASS Favorites, remote folders, manual update checks, offline reading without a source and picture bookmarks");
     }
 
+    private async Task ReviewData(string book)
+    {
+        var shelf = await OpenShelf();
+        var number = (NumberBox)controls["jump"];
+        number.Value = 4;
+        for (int i = 0; i < 100 && (!number.IsEnabled || library.State.Pages[book] != 3); i++) await Task.Delay(50);
+        Require(library.State.Pages[book] == 3 && controls.ContainsKey("reader.preferences"), "Book preferences and backup page");
+        var snapshot = await ExportBackup(change.Token);
+        var key = library.State.PageKeys[book];
+        Select(Section.Settings);
+        await Invoke(controls["settings.preferences"]);
+        var selected = (ComboBox)controls["prefs.start"];
+        selected.SelectedIndex = 2;
+        Require(new Library(Review.Temp).Start == Section.Favorites, "Startup choice persists");
+        selected.SelectedIndex = 0;
+        var mask = (ToggleSwitch)controls["prefs.mask"];
+        mask.IsOn = true;
+        Cover(true);
+        Require(nav.Visibility == Visibility.Collapsed && veil.Visibility == Visibility.Visible && Private,
+            "Only the privacy curtain remains visible");
+        Cover(false);
+        mask.IsOn = false;
+        await Capture("Preferences");
+        Back();
+        await Invoke(controls["settings.backup"]);
+        var include = (CheckBox)controls["backup.include.downloads"];
+        Require(include.IsChecked == true && controls["backup.password"] is PasswordBox, "WebDAV password stays in a password control");
+        await Capture("Backup");
+        library.ClearProgress([book]);
+        var confirm = ConfirmBackup(snapshot, change.Token);
+        var primary = await Confirmation();
+        Require(!library.State.Pages.ContainsKey(book), "Preview does not write positions");
+        await Invoke(primary);
+        await confirm;
+        Require(new Library(Review.Temp).State.PageKeys[book] == key, "Restart reads the restored archive page key");
+        Select(Section.Home);
+        await Invoke(controls["resume"]);
+        for (int i = 0; i < 100 && (!controls.TryGetValue("jump", out var control) || !control.IsEnabled); i++) await Task.Delay(50);
+        Require(here.Book == book && ((NumberBox)controls["jump"]).Value == 4, "Resume restored chapter at page four");
+        await Capture("RestoredPage");
+
+        static IEnumerable<DependencyObject> Children(DependencyObject node)
+        {
+            yield return node;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+                foreach (var child in Children(VisualTreeHelper.GetChild(node, i))) yield return child;
+        }
+        async Task<Button> Confirmation()
+        {
+            for (int i = 0; i < 120; i++)
+            {
+                var result = VisualTreeHelper.GetOpenPopupsForXamlRoot(nav.XamlRoot)
+                    .SelectMany(p => Children(p.Child)).OfType<Button>()
+                    .FirstOrDefault(b => b.Content as string == "合并并恢复" && b.IsLoaded && b.IsEnabled);
+                if (result != null) return result;
+                await Task.Delay(50);
+            }
+            throw new InvalidOperationException("Restore preview not found");
+        }
+    }
+
     private async Task ReviewLocalReading()
     {
         var source = Path.Combine(AppContext.BaseDirectory, "chapters.cbz");
@@ -454,6 +515,9 @@ internal sealed partial class ReaderWindow
         await WaitForPage(2);
         await Capture("Chapter");
         Require(library.State.PageKeys[book] == "卷二/第10话/2.png", "Stable page key");
+        await ReviewData(book);
+        ((NumberBox)controls["jump"]).Value = 3;
+        await WaitForPage(2);
         ((ComboBox)controls["mode"]).SelectedIndex = (int)ReaderMode.Spread;
         await WaitForPage(2);
         await Invoke(controls["previous"]);

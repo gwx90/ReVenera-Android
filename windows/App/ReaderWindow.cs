@@ -40,7 +40,7 @@ internal sealed partial class ReaderWindow : Window
     private sealed record Location(Section Section, string Query = "", string? Book = null, bool Reading = false,
                                    bool Origin = false, BrowseView? Browse = null, Work? Online = null,
                                    OnlineChapter? Chapter = null, bool FromEnd = false,
-                                   uint? GoToPage = null, string PageKey = "", bool Recorded = false);
+                                   uint? GoToPage = null, string PageKey = "", bool Recorded = false, string SettingsPage = "");
     private Location here = new(Section.Home);
     private readonly Stack<(Location Place, double Offset, string? Focus)> trail = new();
     private readonly Dictionary<string, Control> controls = [];
@@ -52,14 +52,15 @@ internal sealed partial class ReaderWindow : Window
     internal ReaderWindow(Library library)
     {
         this.library = library;
+        SetLocale();
         ApplyTheme();
         Title = "ReVenera";
         foreach (var (key, (title, icon)) in Destinations)
         {
             if (key == Section.Settings) continue;
             if (key is Section.Local or Section.Sources) nav.MenuItems.Add(new NavigationViewItemSeparator());
-            var item = new NavigationViewItem { Content = title, Tag = key.ToString(), Icon = Icon(icon) };
-            Identify(item, "nav." + key, title);
+            var item = new NavigationViewItem { Content = NavName(key), Tag = key.ToString(), Icon = Icon(icon) };
+            Identify(item, "nav." + key, NavName(key));
             nav.MenuItems.Add(item);
         }
 
@@ -114,7 +115,7 @@ internal sealed partial class ReaderWindow : Window
         };
         nav.Content = surface;
         nav.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
-        Content = nav;
+        Content = PrivateRoot();
         var useMica = Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported();
         if (useMica) SystemBackdrop = new MicaBackdrop();
         else nav.Style = (Style)Application.Current.Resources["SolidNavigation"];
@@ -139,7 +140,7 @@ internal sealed partial class ReaderWindow : Window
             PdfSource.Close();
             var p = AppWindow.Position;
             var size = AppWindow.Size;
-            if (size.Width > 0 && size.Height > 0 && !library.ReadOnly)
+            if (started && size.Width > 0 && size.Height > 0 && !library.ReadOnly)
                 try { library.Close(new(p.X, p.Y, size.Width, size.Height), here.Section); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         };
@@ -155,18 +156,43 @@ internal sealed partial class ReaderWindow : Window
             if (loaded) return;
             if (nav.SettingsItem is NavigationViewItem settings)
             {
-                settings.Content = "设置";
-                Identify(settings, "nav.Settings", "设置");
+                settings.Content = NavName(Section.Settings);
+                Identify(settings, "nav.Settings", NavName(Section.Settings));
             }
             PositionActions();
             loaded = true;
-            StartCollection();
-            Show(new(library.State.Selected));
-            if (library.ReadOnly) Warn("设置文件无法读取，已保留原文件。仍可打开漫画，暂时无法保存收藏和进度。");
-#if DEBUG
-            if (Review.Enabled) RunReview();
-#endif
+            StartIfReady();
         };
+    }
+
+    private static string NavName(Section section) => L(Destinations[section].Title, section switch
+    {
+        Section.Home => "Home", Section.Explore => "Discover", Section.Categories => "Categories",
+        Section.Favorites => "Favorites", Section.History => "History", Section.Updates => "Updates",
+        Section.Pictures => "Saved pictures", Section.Sources => "Sources", Section.Local => "Library",
+        Section.Downloads => "Downloads", Section.Search => "Search online", _ => "Settings"
+    });
+
+    private void UpdateNavigation()
+    {
+        foreach (var option in nav.MenuItems.OfType<NavigationViewItem>().Append((NavigationViewItem)nav.SettingsItem))
+        {
+            var section = Enum.TryParse<Section>(option.Tag as string, out var id) ? id : Section.Settings;
+            option.Content = NavName(section);
+            Identify(option, "nav." + section, NavName(section));
+        }
+    }
+
+    private void StartIfReady()
+    {
+        if (!loaded || covered || started) return;
+        started = true;
+        StartCollection();
+        Show(new(library.Start));
+        if (library.ReadOnly) Warn("设置文件无法读取，已保留原文件。仍可打开漫画，暂时无法保存收藏和进度。");
+#if DEBUG
+        if (Review.Enabled) RunReview();
+#endif
     }
 
     private void Shortcut(VirtualKey key, VirtualKeyModifiers modifiers, Action action)
@@ -174,7 +200,7 @@ internal sealed partial class ReaderWindow : Window
         var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
         accelerator.Invoked += (_, e) =>
         {
-            if (picking) return;
+            if (picking || covered || working) return;
             e.Handled = true;
             action();
         };
@@ -240,6 +266,9 @@ internal sealed partial class ReaderWindow : Window
     {
         if (destination.Book != null && !library.Books.Contains(destination.Book))
             destination = destination with { Book = null, Reading = false };
+        if (currentPassword != null) currentPassword.Password = "";
+        currentPassword = null;
+        taskArea = null;
         change.Cancel();
         change.Dispose();
         change = new();
@@ -281,8 +310,13 @@ internal sealed partial class ReaderWindow : Window
             ShowSources(discover: true);
             return;
         }
-        var heading = here.Query.Length > 0 ? "搜索结果" : here.Origin ? "本地漫画" : Destinations[here.Section].Title;
-        page.Children.Add(Heading(heading));
+        var heading = here.Query.Length > 0 ? "搜索结果" : here.Origin ? "本地漫画" : NavName(here.Section);
+        page.Children.Add(Heading(here.SettingsPage switch
+        {
+            "preferences" => L("应用与阅读设置", "App and reading settings"),
+            "backup" => L("备份与同步", "Backup and sync"),
+            _ => heading
+        }));
         if (here.Query.Length > 0)
         {
             page.Children.Add(ActionButton("在线搜索此关键词", Destinations[Section.Search].Icon,
@@ -318,7 +352,11 @@ internal sealed partial class ReaderWindow : Window
                 goto case Section.Categories;
             case Section.Categories: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
             case Section.Sources: ShowSources(discover: false); break;
-            case Section.Settings: Settings(); break;
+            case Section.Settings:
+                if (here.SettingsPage == "preferences") PreferencesPage();
+                else if (here.SettingsPage == "backup") BackupPage();
+                else Settings();
+                break;
         }
     }
 

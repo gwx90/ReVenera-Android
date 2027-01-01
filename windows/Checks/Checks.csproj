@@ -4,4 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="..\..\protocol\library\v1\reading.json" Link="reading.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -5,6 +5,7 @@ namespace ReVenera;
 public partial class App : Application
 {
     private Window? window;
+    private FileStream? ownership;
 
     public App()
     {
@@ -35,7 +36,11 @@ public partial class App : Application
 #endif
         try
         {
+            Directory.CreateDirectory(directory);
+            ownership = new FileStream(Path.Combine(directory, ".reader"), FileMode.OpenOrCreate,
+                FileAccess.ReadWrite, FileShare.None);
             window = new ReaderWindow(new Library(directory));
+            window.Closed += (_, _) => ownership.Dispose();
             window.Activate();
 #if DEBUG
             if (Review.Enabled) Review.Log("Window activated");
@@ -43,6 +48,7 @@ public partial class App : Application
         }
         catch (Exception failure)
         {
+            ownership?.Dispose();
             System.Diagnostics.Debug.WriteLine(failure.GetType().Name);
 #if DEBUG
             if (Review.Enabled) Review.Fail(failure);
@@ -52,7 +58,7 @@ public partial class App : Application
                 Title = "ReVenera",
                 Content = new Microsoft.UI.Xaml.Controls.TextBlock
                 {
-                    Text = "无法打开本地书库。请检查应用数据目录的读写权限，或重新安装完整的应用。原文件已保留。",
+                    Text = "无法打开本地书库。请先关闭其他 ReVenera 窗口，再检查应用数据目录的读写权限。原文件已保留。",
                     TextWrapping = TextWrapping.Wrap, Margin = new Thickness(32)
                 }
             };

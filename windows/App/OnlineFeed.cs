@@ -144,8 +144,9 @@ internal sealed partial class ReaderWindow
                     }
                     foot.Children.Clear();
                     list.Children.Clear();
-                    if (feed.Books.Count == 0) list.Children.Add(Text("暂无符合条件的漫画。"));
-                    else Cards(list, item, feed.Books, active, "online.book", feed.Kind == "rank");
+                    var visible = feed.Books.Where(owner.library.Visible).ToArray();
+                    if (visible.Length == 0) list.Children.Add(Text("暂无符合条件的漫画。"));
+                    else Cards(list, item, visible, active, "online.book", feed.Kind == "rank");
                     var commands = Row();
                     if (feed.More)
                         commands.Children.Add(owner.ActionButton("加载更多", "\uE710", () => Load(more: true), "online.next." + key));

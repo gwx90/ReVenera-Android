@@ -66,7 +66,11 @@ internal sealed partial class ReaderWindow
         {
             var version = Revision(item);
             if (!View.Feeds.TryGetValue(item.Key, out var entry) || entry.Revision != version)
-                View.Feeds[item.Key] = entry = (version, new(item.Key));
+                View.Feeds[item.Key] = entry = (version, new(item.Key)
+                {
+                    Language = owner.OnlineSearch && item.Key is "nhentai" or "ehentai"
+                        ? owner.library.State.FilterLanguage : ""
+                });
             return entry.Feed;
         }
 

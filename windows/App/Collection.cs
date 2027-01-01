@@ -17,7 +17,14 @@ internal sealed partial class ReaderWindow
     private string? remoteKey, remoteFolder;
 
     private Task<SourceShelf> OpenShelf() => sourceSession is { IsFaulted: false }
-        ? sourceSession : sourceSession = Task.Run(() => SourceSession.Open(library.SourceRoot));
+        ? sourceSession : sourceSession = InitializeShelf();
+
+    private async Task<SourceShelf> InitializeShelf()
+    {
+        var shelf = await Task.Run(() => SourceSession.Open(library.SourceRoot));
+        try { await shelf.Network(library.State.Network); return shelf; }
+        catch { shelf.Dispose(); throw; }
+    }
 
     private void StartCollection()
     {
@@ -69,7 +76,8 @@ internal sealed partial class ReaderWindow
             {
                 runRequested = false;
                 var shelf = await OpenShelf();
-                await shelf.Drain(lifetime.Token, state => queueChanged?.Invoke(state));
+                await shelf.Drain(lifetime.Token, state => queueChanged?.Invoke(state),
+                    () => library.State.DownloadThreads, () => library.State.Network.Offline);
             }
         }
         catch (Exception error)

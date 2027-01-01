@@ -39,8 +39,10 @@ internal sealed partial class ReaderWindow
         var destination = here;
         var index = destination.GoToPage ?? (online == null ? library.State.Pages.GetValueOrDefault(book)
             : library.OnlinePageFor(online.Detail.Book, online.Chapter));
-        var mode = library.State.Mode;
-        var direction = library.State.Direction;
+        var key = online == null ? Library.ReaderKey(book) : Library.ReaderKey(online.Detail.Book);
+        var settings = library.Effective(key);
+        var mode = settings.Mode!.Value;
+        var direction = settings.Direction!.Value;
         bool busy = false, opened = false;
         Reading? reading = null;
         uint? missing = null;
@@ -158,17 +160,17 @@ internal sealed partial class ReaderWindow
             Math.Max(1, viewport.ZoomFactor - .25f)));
         var fit = Tool("fit", "适应窗口", "\uE9A6", strip.ResetZoom);
 
-        void StoreReading()
+        void StoreReading(bool changeMode)
         {
             if (library.ReadOnly) return;
-            try { library.SetReading(mode, direction); }
+            try { library.Adjust(key, changeMode ? mode : null, changeMode ? null : direction); }
             catch (Exception e) { Warn(e.Message); }
         }
         modes = Choice("mode", "阅读模式", ["单页", "双页", "连续"], (int)mode, selected =>
         {
             if (busy || mode == (ReaderMode)selected) return;
             mode = (ReaderMode)selected;
-            StoreReading();
+            StoreReading(true);
             Turn(index);
         });
         modes.Header = null;
@@ -177,7 +179,7 @@ internal sealed partial class ReaderWindow
             if (busy || direction == (ReaderDirection)selected) return;
             direction = (ReaderDirection)selected;
             Direction();
-            StoreReading();
+            StoreReading(false);
             Turn(index);
         });
         directions.Header = null;
@@ -206,7 +208,35 @@ internal sealed partial class ReaderWindow
             catch (Exception e) { if (!token.IsCancellationRequested) Warn(e.Message); }
         }
         picture = Tool("reader.picture", "收藏图片", "\uE91B", SavePage);
-        buttons.Children.Add(Row(smaller, zoom, fit, picture));
+        if (settings.DoubleTap == true) viewport.DoubleTapped += (_, e) =>
+        {
+            if (busy) return;
+            e.Handled = true;
+            if (viewport.ZoomFactor > 1) strip.ResetZoom();
+            else viewport.ChangeView(null, null, Math.Min(2f, viewport.MaxZoomFactor));
+        };
+        status.Visibility = settings.Numbers == true ? Visibility.Visible : Visibility.Collapsed;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(settings.Seconds!.Value) };
+        Button play = null!;
+        play = Tool("reader.auto", L("自动翻页", "Auto turn"), "\uE768", Toggle);
+        void Toggle()
+        {
+            if (timer.IsEnabled) timer.Stop(); else timer.Start();
+            play.Content = Icon(timer.IsEnabled ? "\uE769" : "\uE768");
+            string label = timer.IsEnabled ? L("暂停自动翻页", "Pause auto turn") : L("自动翻页", "Auto turn");
+            Identify(play, "reader.auto", label);
+            ToolTipService.SetToolTip(play, label);
+        }
+        timer.Tick += (_, _) =>
+        {
+            if (busy) return;
+            if (inactive || picking || covered || token.IsCancellationRequested || !next.IsEnabled) Toggle();
+            else Move(true);
+        };
+        viewport.Unloaded += (_, _) => timer.Stop();
+        var settingsButton = Tool("reader.preferences", L("本书阅读偏好", "This book"), "\uE713", () => EditReading(false, key));
+        settingsButton.IsEnabled = !library.ReadOnly;
+        buttons.Children.Add(Row(smaller, zoom, fit, picture, play, settingsButton));
         Arrange(buttons, 264, 3);
         page.Children.Add(buttons);
         page.Children.Add(viewport);
@@ -241,9 +271,9 @@ internal sealed partial class ReaderWindow
                     {
                         // A retry can follow a repaired or reordered archive. Rebuild
                         // the index and bypass bitmaps from the previous copy.
-                        var key = source?.Entry(requested)?.Key ?? (destination.GoToPage.HasValue ? destination.PageKey : null);
-                        var comic = await Task.Run(() => key == null ? library.Index(book, token)
-                            : Archive.Index(path, false, key, requested, token), token);
+                        var entryKey = source?.Entry(requested)?.Key ?? (destination.GoToPage.HasValue ? destination.PageKey : null);
+                        var comic = await Task.Run(() => entryKey == null ? library.Index(book, token)
+                            : Archive.Index(path, false, entryKey, requested, token), token);
                         token.ThrowIfCancellationRequested();
                         requested = comic.Resume;
                         source = new((uint)comic.Pages.Length, comic);
@@ -304,7 +334,7 @@ internal sealed partial class ReaderWindow
                     {
                         missing = null;
                         if (online == null) library.Record(book, index, reading.Entry(index), firstPage);
-                        else library.RecordOnline(online.Detail.Book, online.Chapter, index);
+                        else library.RecordOnline(online.Detail.Book, online.Chapter, index, reading.Total);
                     }
                     catch (Exception) { Warn("无法保存页码，请检查存储空间和访问权限。"); }
                 }

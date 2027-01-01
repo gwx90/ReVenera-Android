@@ -1,0 +1,212 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using System.Text;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+
+namespace ReVenera;
+
+internal sealed partial class ReaderWindow
+{
+    private bool working;
+    private PasswordBox? currentPassword;
+    private StackPanel? taskArea;
+
+    private async void DataAction(Func<CancellationToken, Task> operation)
+    {
+        if (covered || working || picking) return;
+        working = true;
+        var area = taskArea;
+        using var current = CancellationTokenSource.CreateLinkedTokenSource(change.Token);
+        try
+        {
+            if (area != null)
+            {
+                var cancel = new Button { Content = L("取消", "Cancel") };
+                cancel.Click += (_, _) => current.Cancel();
+                area.Children.Add(new ProgressBar { IsIndeterminate = true });
+                area.Children.Add(cancel);
+                area.StartBringIntoView();
+            }
+            await operation(current.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            if (current.IsCancellationRequested) return;
+            Warn(error switch
+            {
+                SourceFailure { Code: "conflict" } => L("本机书库或远端文件已变化，未覆盖。请重新读取并确认。",
+                    "The library or remote file changed. Nothing was replaced. Load and confirm again."),
+                SourceFailure { Code: "limit" } => L("备份超出限制。单个文件最大 16 MiB，可尝试取消图片收藏。",
+                    "Backup limit exceeded. Files can be up to 16 MiB. Try excluding saved pictures."),
+                SourceFailure { Code: "invalid_arguments" or "unsupported" } =>
+                    L("请检查文件格式与版本，或核对 WebDAV 地址。", "Check the backup format and version or verify the WebDAV URL."),
+                SourceFailure { Code: "network" or "timeout" or "offline" } =>
+                    L("无法连接。请检查离线模式、网络、服务器地址和账号。", "Check offline mode, network, address and credentials."),
+                SourceFailure { Code: "storage" } => L("无法保存书库，请检查空间与权限后重试。", "Check storage and permissions, then try again."),
+                SourceFailure => L("操作失败。请检查文件、账号或服务器的 WebDAV 支持。", "Check the file, credentials and server's WebDAV support."),
+                InvalidDataException invalid => invalid.Message,
+                _ => L("操作失败。请检查文件权限、格式与可用空间。", "Check file permissions, format and available storage.")
+            });
+        }
+        finally { area?.Children.Clear(); working = false; }
+    }
+
+    private async Task<string?> PickBackup(CancellationToken token)
+    {
+        picking = true;
+        try
+        {
+            var picker = new FileOpenPicker { FileTypeFilter = { ".json" } };
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null || covered) return null;
+            await using var stream = await file.OpenStreamForReadAsync();
+            if (stream.Length is <= 0 or > Backup.Maximum) throw new SourceFailure("limit");
+            var bytes = new byte[stream.Length];
+            await stream.ReadExactlyAsync(bytes, token);
+            return Backup.Decode(bytes);
+        }
+        finally { picking = false; }
+    }
+
+    private async Task ConfirmBackup(string content, CancellationToken token)
+    {
+        var shelf = await OpenShelf();
+        var plan = await library.Inspect(shelf, content, token);
+        var summary = plan.Data.Summary;
+        var fields = new StackPanel { Spacing = 12 };
+        fields.Children.Add(Text(L($"本地阅读记录 {summary.Local} 条，在线章节 {summary.Online} 条。",
+            $"{summary.Local} local reading positions and {summary.Online} online chapters.")));
+        fields.Children.Add(Text(L($"收藏夹 {summary.Folders} 个，收藏 {summary.Favorites} 条，图片 {summary.Pictures} 张，下载计划 {summary.Downloads} 条。",
+            $"{summary.Folders} folders, {summary.Favorites} favorites, {summary.Pictures} pictures and {summary.Downloads} download plans.")));
+        if (plan.Missing > 0) fields.Children.Add(Text(L($"其中 {plan.Missing} 本缺少对应副本，保留记录等待导入原件。",
+            $"{plan.Missing} missing books. Reading positions are retained until you import them.")));
+        fields.Children.Add(Text(L("同一本书的进度和所选设置将按备份更新。收藏会合并，现有文件保留，新下载任务保持暂停。请只导入可信备份。",
+            "Matching progress and selected settings will be updated. Favorites will merge. Existing files stay intact and new downloads start paused. Use trusted backups only.")));
+        if (!await Ask(L("恢复前确认", "Review before restoring"), fields, L("合并并恢复", "Merge and restore"), token) || covered) return;
+        nav.IsEnabled = false;
+        try { await library.Restore(shelf, plan, token); }
+        finally { nav.IsEnabled = true; }
+        ApplyTheme();
+        trail.Clear();
+        Show(new(Section.Settings));
+        Navigate(new(Section.Settings, SettingsPage: "backup"), "settings.backup");
+        Inform(L("已恢复书库。可从首页或阅读历史继续阅读。", "Library restored. Resume from Home or History."));
+    }
+
+    private async Task<string> ExportBackup(CancellationToken token)
+    {
+        await lastRead;
+        var shelf = await OpenShelf();
+        if (!library.State.Exclude.Contains("favorites")) await shelf.SyncLocal(library, token);
+        return await library.Export(shelf, library.State.Exclude, token);
+    }
+
+    private void BackupPage()
+    {
+        page.Children.Add(Text(L("使用 ReVenera 书库 JSON，最大 16 MiB。书名和图片等个人内容以明文保存。请妥善保管。漫画原件、已下载的正文、账号、脚本、权限和设备设置不会随文件迁移。",
+            "ReVenera library JSON, up to 16 MiB. Titles and saved images are stored in plain text. Protect these files. Books, downloaded chapters, accounts, scripts, permissions and device settings stay on this device.")));
+        var selection = new Grid { ColumnSpacing = 12, RowSpacing = 4 };
+        var options = new Dictionary<string, string>
+        {
+            ["history"] = L("历史与进度", "Reading history"), ["favorites"] = L("收藏夹", "Favorites"),
+            ["pictures"] = L("图片收藏", "Saved pictures"), ["downloads"] = L("下载计划", "Download plans"),
+            ["preferences"] = L("通用偏好", "General settings")
+        };
+        page.Children.Add(Heading(L("请选择导入、导出和同步的数据", "Include in import, export and sync"), true));
+        foreach (var (key, label) in options)
+        {
+            var box = Identify(new CheckBox { Content = label, IsChecked = !library.State.Exclude.Contains(key) },
+                "backup.include." + key, label);
+            controls["backup.include." + key] = box;
+            box.Click += (_, _) =>
+            {
+                if (working) { box.IsChecked = !library.State.Exclude.Contains(key); return; }
+                var exclude = library.State.Exclude.ToHashSet();
+                if (box.IsChecked == true) exclude.Remove(key); else exclude.Add(key);
+                if (exclude.Count == options.Count) { box.IsChecked = true; Warn(L("请至少保留一项。", "Choose at least one item.")); return; }
+                Saved(() => library.SetExclude([.. exclude]));
+                box.IsChecked = !library.State.Exclude.Contains(key);
+            };
+            selection.Children.Add(box);
+        }
+        Arrange(selection, 156, 3);
+        if (library.ReadOnly) foreach (var control in selection.Children.OfType<Control>()) control.IsEnabled = false;
+        page.Children.Add(selection);
+        var files = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
+        files.Children.Add(ActionButton(L("导出备份…", "Export backup…"), "\uE74E", () => DataAction(async token =>
+        {
+            var data = await ExportBackup(token);
+            if (await SaveCopy(Encoding.UTF8.GetBytes(data), "ReVenera", ".json", "JSON", token))
+                Inform(L("已保存备份。", "Backup saved."));
+        }), "backup.export", primary: true));
+        files.Children.Add(ActionButton(L("导入备份…", "Import backup…"), "\uE8E5", () => DataAction(async token =>
+        {
+            var data = await PickBackup(token);
+            if (data != null) await ConfirmBackup(data, token);
+        }), "backup.import"));
+        Arrange(files, 192, 2);
+        page.Children.Add(files);
+        taskArea = new StackPanel { Spacing = 8 };
+        page.Children.Add(taskArea);
+        page.Children.Add(Heading("WebDAV", true));
+        page.Children.Add(Text(L("输入完整 HTTPS 文件地址。凭据只用于当前表单。下载后先预览，再确认是否恢复。覆盖远端文件前须先读取该文件并取得版本标识。",
+            "Enter the full HTTPS file URL. Credentials stay in this form. Preview downloads before restoring. Read the remote file to obtain a version tag before replacing it.")));
+        var url = Identify(new TextBox { Header = L("备份文件网址", "Backup URL"),
+            PlaceholderText = "https://…/ReVenera.json", MaxLength = 2048 }, "backup.url", "WebDAV URL");
+        var user = Identify(new TextBox { Header = L("账号", "Username"), MaxLength = 256 }, "backup.user", L("账号", "Username"));
+        var password = currentPassword = Identify(new PasswordBox { Header = L("密码", "Password"), MaxLength = 1024 },
+            "backup.password", L("密码", "Password"));
+        controls["backup.url"] = url;
+        controls["backup.user"] = user;
+        controls["backup.password"] = password;
+        var login = new Grid { ColumnSpacing = 12, RowSpacing = 8, Children = { user, password } };
+        Arrange(login, 216, 2);
+        page.Children.Add(url);
+        page.Children.Add(login);
+        string tag = "";
+        int edit = 0;
+        void Reset() { edit++; tag = ""; }
+        url.TextChanged += (_, _) => Reset();
+        user.TextChanged += (_, _) => Reset();
+        password.PasswordChanged += (_, _) => Reset();
+        async Task Sync(bool push, CancellationToken token)
+        {
+            if (library.State.Network.Offline) throw new SourceFailure("offline");
+            string address = url.Text.Trim(), username = user.Text, expected = tag;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+                uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" || uri.AbsolutePath.EndsWith('/'))
+                throw new SourceFailure("invalid_arguments");
+            int generation = edit;
+            var shelf = await OpenShelf();
+            if (!push)
+            {
+                tag = "";
+                var remote = await shelf.Run<Backup>(new { op = "syncPull", url = address, username, password = password.Password,
+                    exclude = library.State.Exclude }, token, "@sync");
+                if (generation != edit || covered) return;
+                tag = remote.Etag;
+                await ConfirmBackup(remote.Content, token);
+                return;
+            }
+            var title = expected == "" ? L("新建远程备份？", "Create a remote backup?") : L("替换已读取的版本？", "Replace the reviewed version?");
+            if (!await Ask(title, Text(address), L("上传", "Upload"), token) || covered) return;
+            var content = await ExportBackup(token);
+            if (generation != edit || covered) return;
+            tag = "";
+            var saved = await shelf.Run<Backup>(new { op = "syncPush", url = address, username,
+                password = password.Password, content, etag = expected }, token, "@sync");
+            if (generation == edit) tag = saved.Etag;
+            Inform(L("已上传备份。", "Backup uploaded."));
+        }
+        var network = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
+        network.Children.Add(ActionButton(L("读取并预览", "Download and review"), "\uE896", () => DataAction(t => Sync(false, t)), "backup.pull"));
+        network.Children.Add(ActionButton(L("上传备份", "Upload backup"), "\uE898", () => DataAction(t => Sync(true, t)), "backup.push"));
+        Arrange(network, 196, 2);
+        if (library.State.Network.Offline) foreach (var control in network.Children.OfType<Control>()) control.IsEnabled = false;
+        page.Children.Add(network);
+        if (library.State.Network.Offline) page.Children.Add(Text(L("离线模式已开启，请先在网络设置里恢复联网。", "Disable offline mode to use WebDAV.")));
+    }
+}

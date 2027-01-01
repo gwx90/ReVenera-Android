@@ -118,6 +118,7 @@ internal sealed partial class ReaderWindow
 
         private async void Details(StackPanel body, ShelfState state, Work work, CancellationToken active)
         {
+            if (work.Detail == null) work.Reversed = owner.library.State.ReverseChapters;
             string key = work.Book.Key;
             if (work.Offline)
             {

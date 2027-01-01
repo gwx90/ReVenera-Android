@@ -120,6 +120,13 @@ internal sealed partial class ReaderWindow
 
     private void Settings()
     {
+        var entries = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
+        entries.Children.Add(Card(L("应用、阅读与隐私", "App, reading and privacy"), "\uE713",
+            () => Navigate(new(Section.Settings, SettingsPage: "preferences"), "settings.preferences"), "settings.preferences"));
+        entries.Children.Add(Card(L("备份与同步", "Backup and sync"), "\uE895",
+            () => Navigate(new(Section.Settings, SettingsPage: "backup"), "settings.backup"), "settings.backup"));
+        Arrange(entries, 288, 2);
+        page.Children.Add(entries);
         page.Children.Add(Heading("首页模块", true));
         page.Children.Add(Text("调整后选择保存。每份排行单独授权，更换来源后需要重新授权。关闭所有模块仍可打开书库和设置。"));
         var order = library.State.Layout?.OrderedIds.ToList() ?? Library.Modules.Select(slot => slot.Id).ToList();

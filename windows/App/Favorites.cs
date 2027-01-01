@@ -151,7 +151,8 @@ internal sealed partial class ReaderWindow
                     string caption = $"{SourceName(sources, book)} · {item.Folder}" +
                         (item.Updated ? " · 有更新" : "") + (downloaded ? " · 已下载" : "");
                     var card = new StackPanel { Spacing = 8 };
-                    bool offline = downloaded && !sources.Items.Any(i => i.Key == book.Key && i.Enabled);
+                    bool offline = downloaded && (owner.library.State.Network.Offline ||
+                        !sources.Items.Any(i => i.Key == book.Key && i.Enabled));
                     bool direct = owner.library.State.ReadFavoriteDirectly;
                     bool missing = book.Local && !owner.library.Books.Contains(book.Id);
                     if (missing) caption += " · 未找到本地副本";

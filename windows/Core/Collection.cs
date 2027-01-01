@@ -121,22 +121,33 @@ internal sealed partial class SourceShelf
         finally { localSync.Release(); }
     }
 
-    // A single window-owned consumer advances exactly one page at a time.
-    // Commands and foreground navigation can interrupt between any two pages.
-    internal async Task Drain(CancellationToken token, Action<CollectionState> changed)
+    // One window owns the queue. Each job can only have one page in flight.
+    internal async Task Drain(CancellationToken token, Action<CollectionState> changed,
+                              Func<int>? concurrency = null, Func<bool>? offline = null)
     {
         var state = await Collection(new { op = "library" }, token);
-        while (state.Downloads.FirstOrDefault(d => d.Status == "queued") is { } next)
+        while (offline?.Invoke() != true)
         {
             token.ThrowIfCancellationRequested();
-            try { state = await Collection(new { op = "step", next.Job }, token); }
-            catch (SourceFailure)
+            var queued = state.Downloads.Where(job => job.Status == "queued")
+                .Take(Math.Clamp(concurrency?.Invoke() ?? 1, 1, 4)).ToArray();
+            if (queued.Length == 0) return;
+
+            async Task Advance(DownloadJob job)
             {
-                // Pause and deletion can win the race with the in-flight step.
-                state = await Collection(new { op = "library" }, token);
-                if (state.Downloads.Any(d => d.Job == next.Job && d.Status == "queued")) throw;
+                CollectionState result;
+                try { result = await Collection(new { op = "step", job.Job }, token); }
+                catch (SourceFailure)
+                {
+                    // Pause and deletion can win the race with the in-flight step.
+                    result = await Collection(new { op = "library" }, token);
+                    if (result.Downloads.Any(d => d.Job == job.Job && d.Status == "queued")) throw;
+                }
+                changed(result);
             }
-            changed(state);
+
+            await Task.WhenAll(queued.Select(Advance));
+            state = await Collection(new { op = "library" }, token);
         }
     }
 }
