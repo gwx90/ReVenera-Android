@@ -696,9 +696,17 @@ def select_all_files(folder):
     def chosen(state):
         return {item.get_name() for item in nodes(Atspi.get_desktop(0))
                 if item.get_role_name() == "table cell" and item.get_name() in names
-                and item.get_parent().get_state_set().contains(state)}
+                and (state is None or item.get_parent().get_state_set().contains(state))}
 
-    wait(lambda: chosen(Atspi.StateType.FOCUSED), "first file row focused")
+    wait(lambda: chosen(None) == names, "folder listing available")
+
+    # GTK does not always focus a row after asynchronous folder completion.
+    def focus_list():
+        if chosen(Atspi.StateType.FOCUSED):
+            return True
+        key("Tab")
+
+    wait(focus_list, "file list keyboard focus", seconds=20)
     ctrl("a")
     wait(lambda: chosen(Atspi.StateType.SELECTED) == names, "all file rows selected")
 
