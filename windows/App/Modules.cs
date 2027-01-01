@@ -85,7 +85,7 @@ internal sealed partial class ReaderWindow
 
         void Add(HomeFeed feed)
         {
-            if (feeds.Count >= 100) { Warn("最多可添加 100 份模块。"); return; }
+            if (order.Count >= Library.MaxInstances) { Warn($"首页最多容纳 {Library.MaxInstances} 个模块。"); return; }
             feeds.Add(feed.Id, feed);
             order.Add(feed.Id);
             Refresh(feed.Id);

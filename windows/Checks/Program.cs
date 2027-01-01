@@ -171,6 +171,12 @@ try
     restore.Configure(new(1, order, order), daily, rank, second);
     restore = new Library(dir);
     Check(!restore.VisibleModules().Any() && restore.Books.Length == 2 && !restore.Picks(second.Id, today).Any());
+    var full = Enumerable.Range(0, Library.MaxInstances - modules.Length).Select(_ => HomeFeed.Ranking()).ToArray();
+    var ids = modules.Concat(full.Select(feed => feed.Id)).ToArray();
+    restore.Configure(new(1, ids, []), full);
+    Check(restore.VisibleModules().Length == 128);
+    var overflow = HomeFeed.Ranking();
+    Reject<InvalidDataException>(() => restore.Configure(new(1, [.. ids, overflow.Id], []), [.. full, overflow]));
     restore.Configure(null);
     Check(restore.State.Feeds.Length == 0 && restore.VisibleModules().Length == 2);
     Console.WriteLine("Home: daily rotation, independent local sources, grants, revoke, all hidden and reset passed");

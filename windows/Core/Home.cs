@@ -20,12 +20,14 @@ internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Book
 
 internal sealed partial class Library
 {
+    // Same ceiling as Android HomeLayoutConfig.MAX_INSTANCES, including built-ins.
+    internal const int MaxInstances = 128;
     internal static readonly Slot[] Modules = [new("local.shortcuts"), new("local.recent")];
     private static Slot[] Slots(HomeFeed[] feeds) => [.. Modules, .. feeds.Select(feed => new Slot(feed.Id))];
 
     private static bool IsLayout(Placement? value, HomeFeed[]? feeds)
     {
-        if (feeds == null || feeds.Length > 100 || feeds.Any(feed => feed is not { Valid: true })) return false;
+        if (feeds == null || feeds.Length > MaxInstances - Modules.Length || feeds.Any(feed => feed is not { Valid: true })) return false;
         if (value == null) return feeds.Length == 0;
         var ids = Slots(feeds).Select(s => s.Id).ToHashSet();
         return ids.Count == Modules.Length + feeds.Length

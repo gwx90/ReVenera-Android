@@ -97,6 +97,14 @@ internal sealed partial class ReaderWindow
                 if (data[i] is > 90 and < 125 && data[i + 1] is > 115 and < 150 && data[i + 2] < 40) green++;
             Require(green > 10000, "Visible green page from volume two");
         }
+        if (name == "Scrolled")
+        {
+            var data = pixels.ToArray();
+            int blue = 0;
+            for (int i = 0; i < data.Length; i += 4)
+                if (data[i] is > 155 and < 190 && data[i + 1] is > 65 and < 95 && data[i + 2] is > 55 and < 87) blue++;
+            Require(blue > 10000, "Visible blue fourth page after scrolling");
+        }
         if (name == "NarrowSettings")
         {
             Require(search.TransformToVisual(nav).TransformPoint(default).X >= 96, "Search clears pane buttons");
@@ -229,14 +237,45 @@ internal sealed partial class ReaderWindow
                 ((ComboBox)controls["direction"]).SelectedIndex = (int)direction;
                 await WaitForPage(2);
                 Require(library.State.Mode == mode && library.State.Direction == direction, $"{mode} {direction}");
+                if (mode != ReaderMode.Scroll) continue;
+                await Task.Delay(250);
+                var viewport = reviewViewport ?? throw new InvalidOperationException("No reader viewport");
+                if (direction == ReaderDirection.TopToBottom)
+                    viewport.ChangeView(null, viewport.ScrollableHeight, null, true);
+                else
+                    viewport.ChangeView(direction == ReaderDirection.RightToLeft ? 0 : viewport.ScrollableWidth, null, null, true);
+                await WaitForPage(3);
+                if (direction == ReaderDirection.TopToBottom) await Capture("Scrolled");
+                ((NumberBox)controls["jump"]).Value = 3;
+                await WaitForPage(2);
             }
         }
         Select(Section.Settings);
         await Invoke(controls["add.daily"]);
         await Invoke(controls["add.rank"]);
         await Invoke(controls["add.rank"]);
+        const string grant = "grant.";
+        var ranks = controls.Keys.Where(id => id.StartsWith(grant + "local.rank.", StringComparison.Ordinal))
+            .Select(id => id[grant.Length..]).ToArray();
+        Require(ranks.Length == 2, "Two editable local rankings");
+        var first = ranks[0];
+        var second = ranks[1];
+        ((ToggleSwitch)controls[grant + first]).IsOn = true;
+        var access = (ToggleSwitch)controls[grant + second];
+        access.IsOn = true;
+        ((ComboBox)controls["source." + second]).SelectedIndex = (int)LocalSource.History;
+        Require(!access.IsOn, "Changing source clears the old grant");
+        ((ComboBox)controls["view." + second]).SelectedIndex = 1;
+        access.IsOn = true;
         await Invoke(controls["save"]);
-        Require(library.State.Feeds.Length == 3 && controls.ContainsKey("edit.local.daily"), "Three ungranted instances");
+        bool HasBook(string id) => controls.ContainsKey(id + ".book." + book);
+        Require(library.State.Feeds.Length == 3 && !HasBook(HomeFeed.Daily) && HasBook(first) && HasBook(second),
+                "Only granted modules list the book");
+        await Invoke(controls["edit." + first]);
+        ((ToggleSwitch)controls[grant + first]).IsOn = false;
+        await Invoke(controls["save"]);
+        Require(!HasBook(first) && HasBook(second) && !library.State.Feeds.Single(f => f.Id == second).Grid,
+                "Second ranking keeps its source, view and grant");
         library.Configure(null);
         Select(Section.Settings);
         await Task.Delay(250);
@@ -258,6 +297,7 @@ internal sealed partial class ReaderWindow
             AppWindow.Resize(new(1120, 860));
             await Capture("Empty");
             Require(library.Books.Length == 0, "No sample titles");
+            Require(controls.ContainsKey("folder"), "Folder picker entry on empty shelf");
             var invalid = Path.Combine(Review.Temp, "损坏.pdf");
             File.WriteAllText(invalid, "invalid");
             try { await Import(invalid); throw new InvalidOperationException("Accepted invalid PDF"); }
