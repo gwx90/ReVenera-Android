@@ -56,6 +56,9 @@ val compileHostSevenZip by tasks.registering(Exec::class) {
 tasks.withType<Test>().configureEach {
     dependsOn(compileHostSevenZip)
     inputs.file(hostLibrary)
+    val chapters = rootProject.file("protocol/reading/chapters.cbz")
+    inputs.file(chapters)
+    systemProperty("reading.fixture", chapters.absolutePath)
     systemProperty("java.io.tmpdir", temporaryDir.absolutePath)
     systemProperty("java.library.path", host.absolutePath)
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-Xcheck:jni")

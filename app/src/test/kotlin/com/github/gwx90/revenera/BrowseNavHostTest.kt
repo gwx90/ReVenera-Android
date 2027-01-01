@@ -1162,20 +1162,6 @@ class BrowseNavHostTest {
         shadowOf(activity.contentResolver).registerInputStreamSupplier(uri) {
             File(checkNotNull(System.getProperty("home.package.weekly"))).inputStream()
         }
-        fun dialogClick(label: String) {
-            val button = awaitFrame(label) {
-                WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
-                    .filterIsInstance<RootForTest>().filter { it !== this }.firstNotNullOfOrNull { root ->
-                        root.measureAndLayoutForTest()
-                        root.semanticsOwner.getAllSemanticsNodes(true).firstOrNull {
-                            it.hasLabel(label) && SemanticsActions.OnClick in it.config &&
-                                SemanticsProperties.Disabled !in it.config
-                        }
-                    }
-            }
-            assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
-            frames(34)
-        }
         tapAndSettle(node("设置"))
         tapAndSettle(node("模块"))
         tapAndSettle(node("从文件安装模块"))
@@ -1195,6 +1181,21 @@ class BrowseNavHostTest {
         tapAndSettle(node("设置"))
         tapAndSettle(node("模块"))
         assertEquals(ToggleableState.On, node("显示 community.weekly").config[SemanticsProperties.ToggleableState])
+    }
+
+    private fun RootForTest.dialogClick(label: String) {
+        val button = awaitFrame(label) {
+            WindowInspector.getGlobalWindowViews().asSequence().flatMap { it.allViews }
+                .filterIsInstance<RootForTest>().filter { it !== this }.firstNotNullOfOrNull { root ->
+                    root.measureAndLayoutForTest()
+                    root.semanticsOwner.getAllSemanticsNodes(true).firstOrNull {
+                        it.hasLabel(label) && SemanticsActions.OnClick in it.config &&
+                            SemanticsProperties.Disabled !in it.config
+                    }
+                }
+        }
+        assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+        frames(34)
     }
 
     private fun checkHomeModules(wide: Boolean) = withHomeShell { nav ->
@@ -1221,6 +1222,25 @@ class BrowseNavHostTest {
         nav.popBackStack<MainTabRoute>(inclusive = false)
         frames(60)
         assertFalse(semanticsOwner.getAllSemanticsNodes(true).any { it.hasLabel("本地") })
+        // With counts and content still disabled, navigation stays available on every window size.
+        fun openShelf(label: String) {
+            tapAndSettle(node("书库"))
+            dialogClick(label)
+        }
+        openShelf("本地漫画")
+        assertTrue(nav.currentDestination!!.hasRoute<LibraryRoute>())
+        tapAndSettle(node("下载队列"))
+        assertTrue(nav.currentDestination!!.hasRoute<DownloadsRoute>())
+        nav.popBackStack<MainTabRoute>(inclusive = false)
+        frames(60)
+        openShelf("阅读历史")
+        assertTrue(nav.currentDestination!!.hasRoute<HistoryRoute>())
+        nav.popBackStack<MainTabRoute>(inclusive = false)
+        frames(60)
+        openShelf("图片收藏")
+        assertTrue(nav.currentDestination!!.hasRoute<ImageFavoritesRoute>())
+        nav.popBackStack<MainTabRoute>(inclusive = false)
+        frames(60)
         openModules()
         labels.forEach { toggle(it, false) }
         tapAndSettle(toggle("快捷入口", false))

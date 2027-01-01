@@ -66,6 +66,14 @@ class HomeAcceptanceTest {
                 "install" -> installAndArrange()
                 "restart" -> restartAndRecover()
                 "offline" -> offlineReading()
+                "hideAll" -> {
+                    modules()
+                    tap("自定义首页")
+                    for (label in listOf("每日推荐", "快捷入口", "继续阅读")) tap("隐藏$label")
+                    tap("完成")
+                    expect("书库")
+                }
+                "readHidden" -> readWithHiddenShortcuts()
                 else -> error("Unknown test phase")
             }
             instrument.sendStatus(0, Bundle().apply {
@@ -191,7 +199,16 @@ class HomeAcceptanceTest {
         expect("拖动继续阅读")
         tap("完成")
         expect("还没有漫画源")
-        tap("本地")
+        modules()
+        tap("自定义首页")
+        tap("隐藏快捷入口")
+        tap("完成")
+        readWithHiddenShortcuts()
+    }
+
+    private fun readWithHiddenShortcuts() {
+        tap("书库")
+        tap("本地漫画")
         tap("导入")
         tap("单个归档")
         val book = document("离线样书.cbz")

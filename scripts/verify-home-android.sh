@@ -4,9 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
-[[ ${1:-} =~ ^emulator-[0-9]+$ ]] || fail "Usage: $0 emulator-5554 [Gradle options...]"
+[[ ${1:-} =~ ^emulator-[0-9]+$ ]] || fail "Usage: $0 emulator-5554 [--reading] [Gradle options...]"
 serial=$1
 shift
+phases=(install restart offline)
+if [[ ${1:-} == --reading ]]; then
+    phases=(hideAll readHidden)
+    shift
+fi
 device() { adb -s "$serial" "$@"; }
 app=com.github.gwx90.revenera.foss.dev
 [[ $(device shell getprop ro.kernel.qemu) == 1 ]] || fail "Use a dedicated emulator."
@@ -40,7 +45,7 @@ else
 fi
 expected=${expected%% *}
 verify_apk
-for phase in install restart offline; do
+for phase in "${phases[@]}"; do
     offline
     device shell am force-stop "$app"
     echo "Running $phase"

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.github.gwx90.revenera.core.designsystem.LibraryEntry
 import com.github.gwx90.revenera.core.designsystem.LocalFloatingDockInset
 import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.pixelSpatialSpec
@@ -101,6 +103,9 @@ internal fun HomeModuleList(
         ),
         verticalArrangement = DashboardGaps,
     ) {
+        if (!host.editing && ShortcutsModule !in modules) item {
+            ShelfMenu(host)
+        }
         if (modules.isEmpty()) item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (host.editing) Text("没有可见模块，请从底栏添加模块或恢复默认。", Modifier.padding(16.dp))
@@ -135,6 +140,34 @@ internal fun HomeModuleList(
                     module.Content(host, Modifier.fillMaxWidth())
                     // Exclude underlying buttons from hit testing without consuming vertical list scroll.
                     if (host.editing) Box(Modifier.matchParentSize().pointerInput(Unit) {})
+                }
+            }
+        }
+    }
+}
+
+// The launcher belongs to the host. Opening it must not start any hidden count subscriptions.
+@Composable
+private fun ShelfMenu(host: HomeModuleHost) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Box {
+            FilledTonalButton(onClick = { expanded = true }) {
+                Text("书库")
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (entry in LibraryEntry.entries) {
+                    val name = when (entry) {
+                        LibraryEntry.LOCAL -> "本地漫画"
+                        LibraryEntry.HISTORY -> "阅读历史"
+                        LibraryEntry.FOLLOW -> "追更"
+                        LibraryEntry.IMAGES -> "图片收藏"
+                    }
+                    DropdownMenuItem(text = { Text(name) }, onClick = {
+                        expanded = false
+                        host.dispatch(HomeAction.Shortcut(entry))
+                    })
                 }
             }
         }

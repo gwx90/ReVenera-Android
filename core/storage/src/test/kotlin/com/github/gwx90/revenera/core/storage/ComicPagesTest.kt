@@ -25,6 +25,20 @@ class ComicPagesTest {
         }
     }
 
+    @Test fun sharedReadingFixtureHasTheSameOrderAndPixelsAsTheNativeClients() {
+        val archive = File(requireNotNull(System.getProperty("reading.fixture")))
+        ComicPages.open(archive).use { book ->
+            book.verify()
+            assertEquals("cover.png", book.cover.path)
+            assertEquals(listOf("卷一/第2话/1.png", "卷一/第2话/2.png", "卷二/第10话/2.png", "卷二/第10话/10.png"),
+                book.pages.map { it.path })
+            assertEquals(listOf(BookChapter("卷一/第2话", 1, 2), BookChapter("卷二/第10话", 3, 4)), book.chapters)
+            val third = book.openPage(2, 1).use { javax.imageio.ImageIO.read(it) }
+            assertEquals(0x18826b, third.getRGB(0, 0) and 0xffffff)
+            assertEquals(0xf8faf4, third.getRGB(0, 96) and 0xffffff)
+        }
+    }
+
     @Test fun materializedArchivePageOutlivesBookUntilReleased() = runBlocking {
         val cache = temp.newFolder()
         val input = archive("1/1.png" to png, "2/1.png" to (png + 2))
