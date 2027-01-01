@@ -76,7 +76,7 @@ impl Ui {
                     ui.run_keyword(Scope::One(key.clone()), &term);
                 }
             });
-            flow.append(&chip);
+            books::append_card(&flow, &chip);
         }
         body.append(&flow);
     }

@@ -273,7 +273,7 @@ impl Ui {
                 actions.append(&gtk::Image::from_icon_name("mail-unread-symbolic"));
             }
             card.append(&actions);
-            shelf.append(&card);
+            books::append_card(&shelf, &card);
         }
         slot.append(&shelf);
         if count > books::BATCH * (1 + self.nav.borrow().batch) {

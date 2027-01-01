@@ -607,7 +607,7 @@ impl Ui {
                 ] {
                     let button = self.shortcut(section);
                     button.set_width_request(112);
-                    shortcuts.append(&button);
+                    append_card(&shortcuts, &button);
                 }
                 body.append(&shortcuts);
             } else if module == RECENT {
@@ -859,10 +859,20 @@ impl Ui {
                 self,
                 move |_| ui.details(&book)
             ));
-            shelf.append(&button);
+            append_card(&shelf, &button);
         }
         body.append(&shelf);
     }
+}
+
+// FlowBox normally gives each cell its own focus stop. In an unselectable
+// grid the child controls already handle activation and announce their names.
+pub(super) fn append_card(grid: &gtk::FlowBox, content: &impl IsA<gtk::Widget>) {
+    let cell = gtk::FlowBoxChild::builder()
+        .focusable(false)
+        .child(content)
+        .build();
+    grid.append(&cell);
 }
 
 pub(super) fn flow(max: u32, spacing: u32) -> gtk::FlowBox {
@@ -992,7 +1002,7 @@ impl Ui {
             match config.view {
                 View::Grid => {
                     button.set_css_classes(&["flat", "book"]);
-                    grid.append(&button);
+                    append_card(&grid, &button);
                 }
                 View::List => {
                     button.add_css_class("flat");

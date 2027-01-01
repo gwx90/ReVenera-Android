@@ -155,7 +155,7 @@ impl Ui {
             );
         });
         card.append(&actions);
-        shelf.append(&card);
+        books::append_card(shelf, &card);
     }
 
     fn bookmark_card(self: &Rc<Self>, shelf: &gtk::FlowBox, item: &LocalPicture) {
@@ -240,7 +240,7 @@ impl Ui {
             );
         });
         card.append(&actions);
-        shelf.append(&card);
+        books::append_card(shelf, &card);
     }
     fn picture_actions(
         self: &Rc<Self>,

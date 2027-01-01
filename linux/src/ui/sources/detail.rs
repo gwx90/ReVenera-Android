@@ -147,7 +147,7 @@ impl Ui {
                     ui.navigate(Page::Online(work.clone()), Some(focus.clone()));
                 }
             });
-            shelf.append(&button);
+            books::append_card(&shelf, &button);
         }
         if shelf.first_child().is_none() {
             body.append(&label(tr("没有可显示的漫画，请检查屏蔽词。"), "dim-label"));
