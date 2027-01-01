@@ -77,20 +77,54 @@ class WebDavClient(
     private fun url(file: RemoteFile) = folder.newBuilder().addPathSegment(file.name).build()
 
     private suspend fun <T> request(builder: Request.Builder, consume: (ResponseBody) -> T): T =
+        exchange(builder) { consume(it.body) }
+
+    private suspend fun <T> exchange(builder: Request.Builder, consume: (Response) -> T): T =
         withContext(Dispatchers.IO) {
             val call = client.newCall(builder.header("Authorization", auth).build())
             val signal = Job(coroutineContext.job)
             signal.invokeOnCompletion { if (it != null) call.cancel() }
             try {
                 call.execute().use { response ->
+                    if (response.code == 412) throw BackupProblem("远端文件已变化，请先下载核对")
                     if (!response.isSuccessful) throw BackupProblem("WebDAV 请求失败（HTTP ${response.code}）")
-                    consume(response.body)
+                    consume(response)
                 }
             } finally {
                 signal.complete()
                 coroutineContext.ensureActive()
             }
         }
+
+    private fun exchangeRequest(): Request.Builder {
+        if (!folder.isHttps) throw BackupProblem("跨平台书库需要 HTTPS 连接")
+        return Request.Builder().url(folder.newBuilder().addPathSegment("ReVenera.json").build())
+    }
+
+    internal suspend fun pullLibrary(): Pair<ByteArray, String> {
+        val job = currentCoroutineContext().job
+        return exchange(exchangeRequest()) { response ->
+            val bytes = ByteArrayOutputStream()
+            response.body.byteStream().transfer(bytes, TEXT_LIMIT, checkActive = job::ensureActive)
+            bytes.toByteArray() to response.header("ETag").orEmpty().takeIf(::strongTag).orEmpty()
+        }
+    }
+
+    private fun strongTag(value: String) = value.length in 2..512 && value.first() == '"' && value.last() == '"' &&
+        value.drop(1).dropLast(1).all { it.code in 33..126 && it != '"' }
+
+    internal fun libraryWrite(bytes: ByteArray, etag: String): Request.Builder {
+        require(bytes.size <= TEXT_LIMIT && (etag.isEmpty() || strongTag(etag)))
+        val builder = exchangeRequest()
+        if (etag.isEmpty()) builder.header("If-None-Match", "*") else builder.header("If-Match", etag)
+        return builder.put(bytes.toRequestBody("application/json".toMediaType()))
+    }
+
+    internal suspend fun pushLibrary(bytes: ByteArray, etag: String): String {
+        return exchange(libraryWrite(bytes, etag)) {
+            it.header("ETag").orEmpty().takeIf(::strongTag).orEmpty()
+        }
+    }
 
     internal suspend fun list(): List<RemoteFile> {
         val xml = """<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"""

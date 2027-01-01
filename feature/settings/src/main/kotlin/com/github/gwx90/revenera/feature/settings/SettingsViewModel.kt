@@ -265,6 +265,56 @@ internal class SettingsViewModel @Inject constructor(
         "备份已保存到下载目录"
     }
 
+    val portable = MutableStateFlow<PortablePreview?>(null)
+    private var reviewedTag = ""
+    private var reviewedConfig = emptyList<String>()
+    private var pendingTag = ""
+    private var pendingConfig = emptyList<String>()
+
+    fun savePortable() = runTask("导出跨平台书库") {
+        startup.backup.exportPortable()
+        "跨平台书库已保存到下载目录"
+    }
+
+    fun previewPortable(uri: Uri) = runTask("检查跨平台书库") {
+        pendingConfig = emptyList()
+        pendingTag = ""
+        portable.value = checkNotNull(context.contentResolver.openInputStream(uri)).use {
+            startup.backup.inspectPortable(it)
+        }
+        null
+    }
+
+    fun applyPortable(plan: PortablePreview) = runTask("合并跨平台书库") {
+        portable.value = null
+        startup.backup.applyPortable(plan)
+        if (pendingConfig.isNotEmpty() && pendingConfig == store.current().webdav) {
+            reviewedConfig = pendingConfig
+            reviewedTag = pendingTag
+        }
+        pendingConfig = emptyList()
+        "已合并书库，未匹配的在线进度将在打开详情时核对"
+    }
+
+    fun downloadPortable(config: List<String>) = runTask("下载跨平台书库") {
+        reviewedTag = ""
+        val client = startup.client(store.current().copy(webdav = config))
+        val (preview, etag) = startup.backup.pullPortable(client)
+        pendingTag = etag
+        pendingConfig = config
+        portable.value = preview
+        null
+    }
+
+    fun uploadPortable(config: List<String>) = runTask("上传跨平台书库") {
+        val current = store.current()
+        check(config == current.webdav)
+        val client = startup.client(current)
+        reviewedTag = startup.backup.pushPortable(client, if (config == reviewedConfig) reviewedTag else "")
+        reviewedConfig = config
+        "已上传 ReVenera.json"
+    }
+
     fun restore(uri: Uri) = runTask("导入备份") {
         val resolver = context.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -288,6 +338,9 @@ internal class SettingsViewModel @Inject constructor(
         val current = store.current()
         if (config.isNotEmpty()) startup.client(current.copy(webdav = config))
         if (config != current.webdav) {
+            reviewedTag = ""
+            reviewedConfig = emptyList()
+            pendingConfig = emptyList()
             implicit.setWebdavAutoSync(false)
             store.update { it.copy(webdav = config) }
         }

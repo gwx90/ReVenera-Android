@@ -36,6 +36,8 @@ class LibraryBackup(
     private val sources = context.filesDir.resolve(SOURCES)
     private val root = context.noBackupFilesDir.resolve("library-restore")
     private val pending = root.resolve("pending")
+    private val portablePending = root.resolve("portable-pending")
+    private val portable = PortableBackup(context, db, settings)
     private val previous = root.resolve("previous")
 
     // Do not hold the transfer mutex while recording edits. A PUT may take longer than the debounce.
@@ -69,7 +71,7 @@ class LibraryBackup(
             try {
                 block(work)
             } finally {
-                if (!pending.exists()) root.deleteRecursively()
+                if (!pending.exists() && !portablePending.exists()) root.deleteRecursively()
             }
         }
     }
@@ -78,6 +80,17 @@ class LibraryBackup(
 
     private suspend fun recoverLocked() {
         if (!root.exists()) return
+        if (portablePending.exists()) {
+            val undo = previous.resolve(APP_DATA).backupObject()
+            db.withTransaction {
+                db.openHelper.writableDatabase.replaceRows(
+                    previous.resolve(NATIVE_DB), setOf("history", "favorite_folders", "favorite_items"),
+                ) {}
+                for (id in undo.getValue("tasks").jsonArray) db.downloadTaskDao().delete(id.jsonPrimitive.content)
+                settings.applyPortable(undo.str("pending")) { it.mergePortable(undo, emptyMap(), rollback = true) }
+            }
+            check(portablePending.delete())
+        }
         if (pending.exists()) {
             val snapshot = previous.resolve(APP_DATA).backupObject()
             val rows = previous.resolve(NATIVE_DB)
@@ -97,6 +110,36 @@ class LibraryBackup(
         val job = currentCoroutineContext().job
         publish(context.contentResolver, "${System.currentTimeMillis() / 1000}.venera", "application/zip", false, job::ensureActive) {
             file.inputStream().use { input -> input.transfer(it, BACKUP_ZIP_LIMIT, checkActive = job::ensureActive) }
+        }
+    }
+
+    internal suspend fun portableContent(): String = exclusive { portable.content() }
+
+    suspend fun exportPortable(): Uri = exclusive {
+        val bytes = portable.content().toByteArray()
+        val job = currentCoroutineContext().job
+        publish(context.contentResolver, "ReVenera-${System.currentTimeMillis()}.json", "application/json", false, job::ensureActive) {
+            it.write(bytes)
+        }
+    }
+
+    suspend fun pullPortable(client: WebDavClient): Pair<PortablePreview, String> = exclusive { work ->
+        val (bytes, tag) = client.pullLibrary()
+        bytes.inputStream().use { portable.inspect(it, work) } to tag
+    }
+
+    suspend fun pushPortable(client: WebDavClient, etag: String): String = exclusive {
+        client.pushLibrary(portable.content().toByteArray(), etag)
+    }
+
+    suspend fun inspectPortable(input: InputStream): PortablePreview = exclusive { portable.inspect(input, it) }
+
+    suspend fun applyPortable(plan: PortablePreview): Unit = exclusive {
+        try {
+            portable.apply(plan, previous, portablePending)
+        } catch (failure: Throwable) {
+            if (portablePending.exists()) withContext(NonCancellable) { recoverLocked() }
+            throw failure
         }
     }
 

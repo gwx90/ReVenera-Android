@@ -1,0 +1,151 @@
+package com.github.gwx90.revenera.core.storage
+
+import com.github.gwx90.revenera.core.database.entity.HistoryEntity
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import okio.ByteString.Companion.encodeUtf8
+
+internal const val PORTABLE = "revenera.portable"
+internal const val LOCAL = "@local"
+internal fun identity(first: String, second: String): String =
+    ("${first.toByteArray().size}:$first$second").encodeUtf8().sha256().hex()
+
+internal fun JsonObject.rows(key: String): List<JsonObject> = this[key]?.jsonArray?.map { it.jsonObject }.orEmpty()
+internal fun JsonObject.str(key: String): String = this[key]?.jsonPrimitive?.also { require(it.isString) }?.content.orEmpty()
+internal fun JsonObject.number(key: String): Int? = this[key]?.jsonPrimitive?.also { require(!it.isString) }?.int
+private fun JsonObject.only(vararg fields: String) = require(fields.toSet().containsAll(keys))
+private val digest = Regex("[a-f0-9]{64}")
+private fun localName(id: String) = require(id.toByteArray().size <= 1024 && safeName(id) == id && '/' !in id && ':' !in id)
+
+private fun JsonObject.validateBook() {
+    only("key", "id", "title", "subtitle", "tags", "details")
+    for (key in listOf("key", "id", "title", "subtitle")) {
+        val value = str(key)
+        require(value.toByteArray().size <= 8192 && (key == "subtitle" || value.isNotBlank()) && '\u0000' !in value)
+    }
+    require(str("key") != SourceKeys.LOCAL)
+    if (str("key") == LOCAL) localName(str("id"))
+    this["tags"]?.jsonArray?.let { list ->
+        require(list.size <= 256 && list.all { it.jsonPrimitive.isString && it.jsonPrimitive.content.toByteArray().size <= 1024 })
+    }
+}
+
+internal fun JsonObject.validatePortable() {
+    if (str("format") != PORTABLE || number("version") != 1) throw BackupProblem("不支持的跨平台书库版本")
+    only("format", "version", "host", "folders", "favorites", "downloads", "pictures", "order", "insert")
+    require(str("order") in listOf("", "first", "last", "keep") && str("insert") in listOf("", "first", "last"))
+    val folders = get("folders")?.jsonArray.orEmpty().map {
+        require(it.jsonPrimitive.isString)
+        it.jsonPrimitive.content.also { name ->
+            require(name.isNotBlank() && name.length <= 128 && name == name.trim() && !name.any(Char::isISOControl))
+        }
+    }
+    val names = folders.toSet()
+    require(names.size == folders.size && names.size <= 4096)
+    require(rows("favorites").size <= 100000 && rows("downloads").size <= 65536)
+    val seen = mutableSetOf<Triple<String, String, String>>()
+    for (row in rows("favorites")) {
+        row.only("folder", "book", "updated", "latest")
+        val book = row.getValue("book").jsonObject
+        book.validateBook()
+        require(row.str("folder") in names && seen.add(Triple(row.str("folder"), book.str("key"), book.str("id"))))
+    }
+    for (row in rows("downloads")) {
+        row.only("book", "chapter", "position")
+        val book = row.getValue("book").jsonObject
+        book.validateBook()
+        val chapter = row.getValue("chapter").jsonObject
+        chapter.only("group", "id", "title")
+        require(book.str("key") != LOCAL && row.number("position") in 0..65535)
+        require("id" in chapter && "title" in chapter && chapter.keys.all { chapter.str(it).toByteArray().size <= 8192 })
+    }
+    val host = getValue("host").jsonObject
+    host.only("online", "local", "preferences", "pictures")
+    host["preferences"]?.jsonObject?.let {
+        it.only("mode", "start", "theme")
+        require(it.str("theme") in listOf("", "system", "dark", "light"))
+        require(it.str("mode") in modeKeys && it.str("start") in startKeys)
+    }
+    for (kind in listOf("online", "local", "pictures")) {
+        val rows = host.rows(kind)
+        require(rows.size <= if (kind == "online") 2048 else 10000)
+        for (r in rows) {
+            val page = requireNotNull(r.number("page"))
+            val total = r.number("total") ?: 0
+            require(page > 0 && (total == 0 || total >= page))
+            if (kind == "online") {
+                r.only("book", "chapter", "page", "total", "android")
+                require(r.str("book").matches(digest) && r.str("chapter").matches(digest))
+                r["android"]?.jsonObject?.let { a ->
+                    a.only("key", "id", "title", "eid", "ep", "group", "read")
+                    for (k in listOf("key", "id", "title", "eid", "read")) {
+                        require(k in a && '\u0000' !in a.str(k) && a.str(k).toByteArray().size <= if (k == "read") 262144 else 8192)
+                    }
+                    require(a.str("key").trim() !in listOf("", "local", LOCAL) && a.str("id").isNotBlank())
+                    require((a.number("ep") ?: 0) > 0 && (a.number("group") ?: 1) > 0)
+                    require(identity(a.str("key"), a.str("id")) == r.str("book") && identity("", a.str("eid")) == r.str("chapter"))
+                }
+            } else {
+                r.only("id", "title", "digest", "group", "chapter", "mode", "page", "pageKey", "total")
+                localName(r.str("id"))
+                require(r.str("digest").isEmpty() || r.str("digest").matches(digest))
+                require(r.str("mode") in modeKeys)
+                for (k in listOf("title", "group", "chapter", "pageKey")) require(r.str(k).toByteArray().size <= 8192)
+            }
+        }
+    }
+}
+
+internal fun HistoryEntity.portableRow() = buildJsonObject {
+    put("book", identity(sourceKey, comicId))
+    put("chapter", identity("", eid.orEmpty()))
+    put("page", page)
+    put("total", maxPage?.takeIf { it >= page } ?: 0)
+    putJsonObject("android") {
+        put("key", sourceKey)
+        put("id", comicId)
+        put("title", title)
+        put("eid", eid.orEmpty())
+        put("ep", ep)
+        chapterGroup?.let { put("group", it) }
+        put("read", readEpisodes)
+    }
+}
+
+// A foreign digest has no ordinal. Resolve it only against the real directory,
+// before the details page records its visit. Never guess from a download order.
+suspend fun resolvePortableProgress(store: AppSettingsStore, history: HistoryRepository, details: ComicDetails) {
+    val pending = store.pendingBookmarks()
+    if (pending.isEmpty()) return
+    withContext(Dispatchers.Default) {
+        val key = identity(details.sourceKey, details.id)
+        val marks = Json.parseToJsonElement(pending).jsonArray.map { it.jsonObject }
+        val point = marks.firstOrNull { it.str("book") == key } ?: return@withContext
+        val chapter = point.str("chapter")
+        val chapters = details.chapters
+        val groups = when (chapters) {
+            is ComicChapters.Grouped -> chapters.groups
+            is ComicChapters.Flat -> mapOf("" to chapters.chapters)
+            null -> mapOf("" to mapOf("" to ""))
+        }
+        val matches = groups.entries.mapIndexedNotNull { index, (group, entries) ->
+            val ep = entries.keys.indexOfFirst { identity(group, it) == chapter }
+            if (ep < 0) null else Triple(index + 1, ep + 1, entries.keys.elementAt(ep))
+        }
+        val (group, ep, eid) = matches.singleOrNull() ?: return@withContext
+        val old = history.find(details.id, details.sourceKey)
+        if (old == null || old.updatedAtEpochMs <= point.getValue("importedAt").jsonPrimitive.long) {
+            history.recordVisit(HistoryRecord(
+                details.id, details.title, details.cover, System.currentTimeMillis(), details.sourceKey,
+                details.subtitle.orEmpty(), ep, point.number("page")!!, group.takeIf { chapters is ComicChapters.Grouped },
+                old?.readEpisodes.orEmpty(), point.number("total")?.takeIf { it > 0 }, eid.ifEmpty { null },
+            ))
+        }
+        val rest = marks.filterNot { it.str("book") == key }
+        store.consumeBookmarks(pending, if (rest.isEmpty()) "" else JsonArray(rest).toString())
+    }
+}

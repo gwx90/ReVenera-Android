@@ -60,6 +60,24 @@ class WebDavTest {
         db.close()
     }
 
+    @Test fun portableSyncGuardsTheSameFileAndRejectsWeakEtags() {
+        val https = client("https://dav.example.org/books")
+        val data = "{}".toByteArray()
+        val first = https.libraryWrite(data, "").build()
+        assertEquals("PUT", first.method)
+        assertEquals("https://dav.example.org/books/ReVenera.json", first.url.toString())
+        assertEquals("*", first.header("If-None-Match"))
+        assertNull(first.header("If-Match"))
+        val overwrite = https.libraryWrite(data, "\"v2\"").build()
+        assertEquals("\"v2\"", overwrite.header("If-Match"))
+        assertNull(overwrite.header("If-None-Match"))
+        for (tag in listOf("*", "W/\"old\"", "\"a\",\"b\"", "\"a\nb\"")) {
+            assertThrows(IllegalArgumentException::class.java) { https.libraryWrite(data, tag) }
+        }
+        assertThrows(BackupProblem::class.java) { client().libraryWrite(data, "") }
+        assertEquals(0, server.requestCount)
+    }
+
     @Test fun homeNasAndCleartextPolicy() {
         for (address in listOf("localhost", "127.0.0.1", "nas.local", "disk.lan", "nas.home.arpa", "192.168.1.2")) {
             assertTrue(client("http://$address").local)

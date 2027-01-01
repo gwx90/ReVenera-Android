@@ -276,6 +276,21 @@ internal fun DavOptions(vm: SettingsViewModel, config: List<String>, configure: 
             TextButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); guard(config) { vm.sync(config, SyncAction.UPLOAD) } }) { Text("上传") }
             TextButton(shapes = ButtonDefaults.shapes(), onClick = { haptics.tap(); if (pending) confirmDownload = true else download() }) { Text("下载新版") }
         }
+        var sendLibrary by remember(config) { mutableStateOf(false) }
+        OptionRow("下载跨平台书库", "预览并合并 ReVenera.json", 0, 2) {
+            guard(config) { vm.downloadPortable(config) }
+        }
+        OptionRow("上传跨平台书库", "仅手动同步，需要 HTTPS", 1, 2) { sendLibrary = true }
+        if (sendLibrary) AlertDialog(
+            onDismissRequest = { sendLibrary = false },
+            title = { Text("上传跨平台书库？") },
+            text = { Text("上传阅读记录、收藏、按章下载计划和通用偏好，不上传账号和原书。首次上传只新建文件。覆盖前请先下载并合并，远端变化时会停止上传。") },
+            confirmButton = { TextButton(onClick = {
+                sendLibrary = false
+                guard(config) { vm.uploadPortable(config) }
+            }) { Text("上传") } },
+            dismissButton = { TextButton(onClick = { sendLibrary = false }) { Text("取消") } },
+        )
         if (confirmDownload) AlertDialog(
             onDismissRequest = { confirmDownload = false },
             title = { Text("使用云端新版覆盖本机？") },

@@ -1,0 +1,145 @@
+package com.github.gwx90.revenera.core.storage
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.test.core.app.ApplicationProvider
+import com.github.gwx90.revenera.core.database.di.DatabaseModule
+import com.github.gwx90.revenera.core.database.entity.*
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
+import com.github.gwx90.revenera.core.datastore.*
+import com.github.gwx90.revenera.core.model.*
+import java.io.File
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
+import org.junit.*
+import org.junit.Assert.*
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class PortableBackupTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val db = DatabaseModule.provideDatabase(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val settings = AppSettingsStore(PreferenceDataStoreFactory.create(scope = scope) {
+        context.filesDir.resolve("portable.preferences_pb")
+    })
+    private val implicit = ImplicitDataStore(PreferenceDataStoreFactory.create(scope = scope) {
+        context.filesDir.resolve("implicit.preferences_pb")
+    })
+    private val backup = LibraryBackup(context, db, settings, implicit, { emptyList() }) { error("no script reload") }
+    private val sample = File(requireNotNull(System.getProperty("library.fixture"))).readText()
+    private suspend fun preview(text: String = sample) = text.byteInputStream().use { backup.inspectPortable(it) }
+
+    @After fun close() {
+        scope.cancel()
+        db.close()
+    }
+
+    @Test fun crossPlatformSampleRestoresRenamedArchiveAndDefersUnknownOnlineChapter() = runBlocking {
+        val dir = context.filesDir.resolve("local/new-name").apply { mkdirs() }
+        File(requireNotNull(System.getProperty("reading.fixture"))).copyTo(dir.resolve("book.cbz"))
+        dir.resolve("record.json").writeText("""{"title":"改名"}""")
+        db.localComicDao().upsert(LocalComicEntity("id", "local", "改名", directory = dir.path, cover = "", createdAt = 0))
+        settings.update { it.copy(authorizationRequired = true, webdav = listOf("secret")) }
+        val plan = preview()
+        assertEquals(2, plan.favorites)
+        assertEquals(1, plan.downloads)
+        assertTrue(db.favoriteDao().observeAllItems().first().isEmpty())
+        repeat(2) { backup.applyPortable(if (it == 0) plan else preview()) }
+        assertEquals(2, db.favoriteDao().observeAllItems().first().size)
+        assertNotNull(db.favoriteDao().findItem("默认收藏", "id", "local"))
+        val local = requireNotNull(db.historyDao().find("id", "local"))
+        assertEquals(2, local.ep)
+        assertEquals(2, local.page)
+        ShelfFiles(context).use { shelf ->
+            shelf.open(dir).use { comic ->
+                assertArrayEquals(comic.openPage(4).use { it.readBytes() }, comic.openPage(local.ep, local.page).use { it.readBytes() })
+            }
+        }
+        val task = db.downloadTaskDao().observeAll().first().single()
+        assertEquals("PAUSED", task.status)
+        assertEquals("""["e/2"]""", task.requestedChaptersJson)
+        assertNull(task.imagesMapJson)
+        assertTrue(settings.current().authorizationRequired)
+        assertEquals(listOf("secret"), settings.current().webdav)
+        assertEquals(ThemeMode.DARK, settings.current().themeMode)
+        val details = ComicDetails("007", "f5_a", "风眼", "url", chapters = ComicChapters.Grouped(
+            linkedMapOf("上卷" to linkedMapOf("e/2" to "另一章"), "下卷" to linkedMapOf("e/2" to "归途"))))
+        resolvePortableProgress(settings, HistoryRepository(db.historyDao()), details)
+        val point = requireNotNull(db.historyDao().find("007", "f5_a"))
+        assertEquals(2, point.chapterGroup)
+        assertEquals(1, point.ep)
+        assertEquals("e/2", point.eid)
+        assertEquals(2, point.page)
+        assertEquals(MoveFavoriteAfterRead.START, settings.current().moveFavoriteAfterRead)
+        Unit
+    }
+
+    @Test fun portableRoundTripOmitsDeviceStateAndDetectsChangesBeforeCommit() = runBlocking {
+        val row = HistoryEntity("same", "jm", "作品", cover = "https://secret/cover", updatedAt = 7, ep = 3,
+            chapterGroup = 2, eid = "a/b", page = 4, readEpisodes = "2-1,2-3")
+        db.historyDao().upsert(row)
+        settings.update { it.copy(webdav = listOf("secret"), proxy = "secret") }
+        val raw = backup.portableContent()
+        assertFalse(raw.contains("secret"))
+        val stale = preview(raw)
+        db.historyDao().clear()
+        assertTrue(runCatching { backup.applyPortable(stale) }.exceptionOrNull() is BackupProblem)
+        assertTrue(db.historyDao().observeAll().first().isEmpty())
+        backup.applyPortable(preview(raw))
+        val saved = db.historyDao().find("same", "jm")!!
+        assertEquals(row.copy(cover = "", updatedAt = saved.updatedAt), saved)
+        for (invalid in listOf(sample.replace("\"version\": 1", "\"version\": 2"),
+            sample.replace("\"page\": 4", "\"page\": 0"), sample.replace("chapters.cbz","../bad"),
+            sample.replace("\"theme\": \"dark\"", "\"proxy\": \"secret\""))) {
+            assertTrue(runCatching { preview(invalid) }.isFailure)
+        }
+        assertEquals(saved, db.historyDao().find("same", "jm"))
+        Unit
+    }
+
+    @Test fun startupRollsBackBothStoresAfterInterruptedRestore() = runBlocking(Dispatchers.IO) {
+        db.favoriteDao().ensureFolderAtomic("保留")
+        val user = settings.current()
+        val base = context.noBackupFilesDir.resolve("library-restore")
+        val previous = base.resolve("previous").apply { mkdirs() }
+        db.openHelper.writableDatabase.snapshotRows(
+            previous.resolve(NATIVE_DB), setOf("history", "favorite_folders", "favorite_items"),
+        ) {}
+        previous.resolve(APP_DATA).writeText(buildJsonObject {
+            user.portableSettings(true).forEach { (key, value) -> put(key, value) }
+            put("pending", "")
+            putJsonArray("tasks") { add("new") }
+            putJsonObject("layers") {}
+        }.toString())
+        base.resolve("portable-pending").createNewFile()
+        db.favoriteDao().ensureFolderAtomic("部分恢复")
+        for (id in listOf("old", "new")) {
+            db.downloadTaskDao().upsert(DownloadTaskEntity(id, "IMAGES", id, "remote", "title", status = "PAUSED"))
+        }
+        settings.applyPortable("[]") { it.copy(themeMode = ThemeMode.DARK) }
+        repeat(2) { backup.recover() }
+        assertEquals(user.themeMode, settings.current().themeMode)
+        assertEquals("", settings.pendingBookmarks())
+        assertEquals(listOf("old"), db.downloadTaskDao().ids())
+        assertEquals(listOf("保留"), db.favoriteDao().observeFolders().first().map { it.folderName })
+        assertFalse(base.exists())
+    }
+
+    @Test fun sqlFailureKeepsOriginalShelfQueueAndPreferences() = runBlocking {
+        db.favoriteDao().ensureFolderAtomic("已有")
+        val before = settings.current()
+        val plan = preview()
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER deny BEFORE INSERT ON download_tasks BEGIN SELECT RAISE(ABORT, 'storage'); END")
+        assertTrue(runCatching { backup.applyPortable(plan) }.isFailure)
+        assertEquals(listOf("已有"), db.favoriteDao().observeFolders().first().map { it.folderName })
+        assertTrue(db.downloadTaskDao().observeAll().first().isEmpty())
+        assertEquals(before, settings.current())
+        Unit
+    }
+}

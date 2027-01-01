@@ -170,6 +170,7 @@ class ComicDetailsViewModel @Inject constructor(
             try {
                 val details = source.loadDetails(comicId)
                 ensureActive()
+                com.github.gwx90.revenera.core.storage.resolvePortableProgress(settings, history, details)
                 recordVisit(details)
                 val appSettings = settings.current()
                 val tagGroups = withContext(Dispatchers.IO) {

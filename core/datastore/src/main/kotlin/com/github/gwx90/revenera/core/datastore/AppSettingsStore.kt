@@ -3,6 +3,7 @@ package com.github.gwx90.revenera.core.datastore
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.github.gwx90.revenera.core.datastore.di.SettingsPreferences
 import com.github.gwx90.revenera.core.model.ThemeColorKey
 import java.util.UUID
@@ -48,6 +49,23 @@ class AppSettingsStore @Inject constructor(
     suspend fun current(): AppSettings {
         ensureDeviceId()
         return dataStore.data.first().toAppSettings()
+    }
+
+    // Digests that have not yet been associated with an installed source.
+    // Kept out of AppSettings, .venera and automatic WebDAV snapshots.
+    private val bookmarks = stringPreferencesKey("unresolvedPortableBookmarks")
+
+    suspend fun pendingBookmarks(): String = dataStore.data.first()[bookmarks].orEmpty()
+
+    suspend fun consumeBookmarks(expected: String, next: String) {
+        dataStore.edit { prefs -> if (prefs[bookmarks] == expected) prefs[bookmarks] = next }
+    }
+
+    suspend fun applyPortable(pending: String, transform: (AppSettings) -> AppSettings) {
+        dataStore.edit { prefs ->
+            prefs.writeAppSettings(transform(prefs.toAppSettings()))
+            prefs[bookmarks] = pending
+        }
     }
 
     /** Reads the settings, applies [transform], and persists every key atomically. */
