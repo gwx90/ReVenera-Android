@@ -116,6 +116,9 @@ private struct SourceChannels: View {
                 if !source.periods.isEmpty && (ranking || info.discover.isEmpty) {
                     rankingSection(revision: revision)
                 } else if !info.discover.isEmpty {
+                    if source.periods.isEmpty {
+                        Text("这个漫画源没有排行榜。").font(ReadingFont.metadata).foregroundStyle(.secondary)
+                    }
                     channels(info.discover, revision: revision)
                 } else {
                     Text("这个漫画源没有发现频道或排行榜。").foregroundStyle(.secondary)

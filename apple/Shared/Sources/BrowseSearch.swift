@@ -34,6 +34,10 @@ struct BrowseSearch: View {
             } else {
                 Section {
                     scope
+                    if active.contains(where: { $0.builtin == "xkcd" }) {
+                        Text("搜索 xkcd 可输入期号，例如 614。关键词仅匹配最新一期的标题与简介。")
+                            .font(ReadingFont.metadata).foregroundStyle(.secondary)
+                    }
                     HStack(spacing: Space.related) {
                         TextField("输入作品名或标签", text: $query)
                             .submitLabel(.search)
@@ -144,7 +148,7 @@ private struct BrowseSuggestions: View {
     }
 
     var body: some View {
-        if !info.tags.isEmpty || info.suggest {
+        if info.search && (!info.tags.isEmpty || info.suggest) {
             VStack(alignment: .leading, spacing: Space.related) {
                 if !tags.isEmpty {
                     Text(source.name + " · 标签").font(ReadingFont.title)

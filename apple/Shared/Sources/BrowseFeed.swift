@@ -80,7 +80,7 @@ struct BrowseFeed: View {
                 }
             }
             HStack {
-                if kind == .search {
+                if current.supportsLanguage {
                     Picker("语言", selection: $language) {
                         Text("不限").tag("")
                         Text("中文").tag("zh")

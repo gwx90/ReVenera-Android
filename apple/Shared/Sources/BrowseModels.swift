@@ -55,6 +55,11 @@ struct BrowseQuery: Equatable {
     var channel = ""
     var options = [String]()
     var language = ""
+
+    // B1 only appends the language option for these two source keys.
+    var supportsLanguage: Bool {
+        kind == .search && (key == "nhentai" || key == "ehentai") && !keyword.contains("language:")
+    }
 }
 
 /// Each source owns its pagination state. A failure never advances the cursor.
@@ -80,7 +85,8 @@ struct BrowseListing {
         generation = UUID()
         let request = SourceRequest(op: "feed", key: current.key, kind: current.kind.rawValue,
                                     keyword: current.keyword, channel: current.channel,
-                                    options: current.options, language: current.language, page: page + 1,
+                                    options: current.options, language: current.supportsLanguage ? current.language : "",
+                                    page: page + 1,
                                     cursor: cursor, lane: lane)
         return Load(request: request, generation: generation)
     }

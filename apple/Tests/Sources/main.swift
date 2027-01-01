@@ -117,6 +117,14 @@ let cloud = BrowseBook(key: "source_1", id: "007", title: "风眼", subtitle: ""
 let alternative = BrowseBook(key: "source_2", id: "007", title: "另一部", subtitle: "", cover: "",
                              tags: [], details: false)
 let search = BrowseQuery(key: cloud.key, revision: 1, kind: .search, keyword: "风", options: ["forward"])
+precondition(!search.supportsLanguage)
+for name in ["nhentai", "ehentai"] {
+    var scoped = BrowseQuery(key: name, revision: 0, kind: .search, keyword: "风")
+    precondition(scoped.supportsLanguage)
+    scoped.keyword = "风 language:chinese"
+    precondition(!scoped.supportsLanguage)
+    precondition(!BrowseQuery(key: name, revision: 0, kind: .rank).supportsLanguage)
+}
 var refreshed = search
 refreshed.options = ["reverse"]
 var listing = BrowseListing()
