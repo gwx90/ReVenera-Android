@@ -118,6 +118,9 @@ enum ReaderReview {
                     MacReview.emit("STEP AX found " + element)
                     return
                 }
+                if attempt == 11 {
+                    MacReview.emit("STEP AX expected " + element + ", found " + identifiers.sorted().joined(separator: ", "))
+                }
                 continue
             }
             let count = identifiers.filter { $0.hasPrefix("shortcut.") }.count
@@ -168,9 +171,13 @@ enum ReaderReview {
             throw Failure(step: "Discover and search must agree on the first book")
         }
         // Present the same detail component with the real source identity.
-        let host = NSHostingController(rootView: SourceSheet(title: "作品详情") {
+        // A separate hosting controller doesn't inherit the review window's
+        // accessibility environment when no assistive technology is active.
+        let content = SourceSheet(title: "作品详情") {
             BrowseDetailPage(identity: book.identity)
-        })
+        }
+        .environment(\.accessibilityEnabled, true)
+        let host = NSHostingController(rootView: content)
         let sheet = NSWindow(contentViewController: host)
         sheet.setContentSize(NSSize(width: 620, height: 690))
         window.beginSheet(sheet, completionHandler: nil)
@@ -178,7 +185,12 @@ enum ReaderReview {
             window.endSheet(sheet)
             reader.select(.home)
         }
-        try await inspect(sheet, expecting: "browse.read")
+        do {
+            try await inspect(sheet, expecting: "browse.read")
+        } catch {
+            try? await MacReview.capture("OnlineDetail", sheet)
+            throw error
+        }
         try await MacReview.capture("OnlineDetail", sheet)
     }
 
