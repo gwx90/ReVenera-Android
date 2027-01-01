@@ -8,6 +8,7 @@ on:
       - 'docs/images/logo.png'
       - 'ReVenera-Core/**'
       - 'protocol/home/v1/**'
+      - 'protocol/reading/**'
       - 'apple/prepare_samples.py'
       - '.github/workflows/windows-home.yml'
   workflow_dispatch:

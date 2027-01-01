@@ -7,6 +7,7 @@ on:
       - 'apple/**'
       - 'ReVenera-Core/**'
       - 'protocol/home/v1/**'
+      - 'protocol/reading/**'
       - 'docs/images/logo.png'
       - '.github/workflows/ios-home.yml'
   workflow_dispatch:
@@ -73,3 +74,34 @@ jobs:
           path: |
             apple/build/client-results.json
             apple/build/Tests.*/
+
+  mac:
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare the host tests
+        run: |
+          xcodebuild -version
+          rustc --version
+          python3 -m venv "$RUNNER_TEMP/protocol"
+          "$RUNNER_TEMP/protocol/bin/python3" -m pip install -r protocol/home/v1/requirements.txt
+          echo "$RUNNER_TEMP/protocol/bin" >> "$GITHUB_PATH"
+      - name: Check Swift bindings, local library and module layout
+        run: apple/verify.sh
+      - name: Build and verify both macOS configurations
+        run: |
+          apple/macOS/build.sh Debug
+          apple/macOS/build.sh Release
+      - name: Review native app windows and restoration
+        run: python3 -B apple/macOS/review.py
+      - name: Save app window screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-home-results
+          retention-days: 7
+          if-no-files-found: warn
+          path: apple/build/MacReview/*.png
