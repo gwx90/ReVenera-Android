@@ -273,6 +273,12 @@ internal sealed partial class ReaderWindow
         await Ready("online.read");
         Require(here.Online?.Detail is { Author: "林舟", Chapters.Length: 2, Related.Length: 1, Thumbnails.Length: 2 },
             "Source-specific details and chapters");
+        var order = (ToggleSwitch)await Ready("online.reverse");
+        Require(order.OffContent as string == "正序" && order.OnContent as string == "倒序",
+            "Chapter ordering uses localized switch labels");
+        order.IsOn = true;
+        Require(here.Online!.Reversed, "Reverse the directory without changing chapter identities");
+        order.IsOn = false;
         await Capture("OnlineDetails");
         await Invoke(await Ready("online.chapter.1"));
         await Ready("jump");

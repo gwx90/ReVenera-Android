@@ -215,14 +215,18 @@ internal sealed partial class ReaderWindow
             void Open(int index, string id) => owner.Navigate(
                 owner.here with { Chapter = detail.Chapters[index], Reading = true }, id);
             int resume = owner.library.LastChapter(detail);
-            var chapters = new StackPanel { Spacing = 12 };
-            string title = resume < 0 ? "开始阅读" : $"继续阅读 · {detail.Chapters[resume].Label} · " +
-                $"第 {owner.library.OnlinePageFor(detail.Book, detail.Chapters[resume]) + 1} 页";
+            bool standalone = detail.Chapters.Length == 1 && detail.Chapters[0].Id.Length == 0;
+            string title = "开始阅读";
+            if (resume >= 0)
+            {
+                var episode = detail.Chapters[resume];
+                var label = standalone ? "" : episode.Label + " · ";
+                title = $"继续阅读 · {label}第 {owner.library.OnlinePageFor(detail.Book, episode) + 1} 页";
+            }
             body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
                 "online.read", "AccentButtonStyle"));
-            if (detail.Chapters.Length == 1 && string.IsNullOrWhiteSpace(detail.Chapters[0].Title)) return;
-            var reverse = Identify(new ToggleSwitch { Header = "章节倒序", IsOn = work.Reversed }, "online.reverse", "章节倒序");
-            owner.controls["online.reverse"] = reverse;
+            if (standalone) return;
+            var chapters = new StackPanel { Spacing = 12 };
             void ListChapters()
             {
                 chapters.Children.Clear();
@@ -243,9 +247,17 @@ internal sealed partial class ReaderWindow
                     chapters.Children.Add(choices);
                 }
             }
-            reverse.Toggled += (_, _) => { work.Reversed = reverse.IsOn; ListChapters(); };
+            if (detail.Chapters.Length > 1)
+            {
+                var reverse = Identify(new ToggleSwitch
+                {
+                    Header = "章节顺序", OnContent = "倒序", OffContent = "正序", IsOn = work.Reversed
+                }, "online.reverse", "章节倒序");
+                owner.controls["online.reverse"] = reverse;
+                reverse.Toggled += (_, _) => { work.Reversed = reverse.IsOn; ListChapters(); };
+                body.Children.Add(reverse);
+            }
             ListChapters();
-            body.Children.Add(reverse);
             body.Children.Add(chapters);
         }
     }
