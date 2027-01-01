@@ -77,7 +77,7 @@ internal sealed partial class ReaderWindow
             foreach (var tag in tags.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct())
             {
                 string id = prefix + "." + index++;
-                grid.Children.Add(owner.ButtonFor(Text(tag, "CaptionTextBlockStyle"), "搜索标签 " + tag,
+                grid.Children.Add(owner.ButtonFor(Text(tag, "CaptionTextBlockStyle"), L("搜索标签 ", "Search tag ") + tag,
                     () => owner.OpenSearch(tag, key, id), id));
             }
             Arrange(grid, 120, 6);
@@ -106,9 +106,9 @@ internal sealed partial class ReaderWindow
                 cover.Children.Add(info);
                 var card = new StackPanel { Spacing = 8 };
                 if (book.Details)
-                    card.Children.Add(owner.ButtonFor(cover, $"打开 {title}，{book.Subtitle}，来自 {source.Name}", () =>
+                    card.Children.Add(owner.ButtonFor(cover, L($"打开 {title}，{book.Subtitle}，来自 {source.Name}", $"Open {title}, {book.Subtitle}, from {source.Name}"), () =>
                         owner.Navigate(new(owner.here.Section, Online: new(book)), id), id, "ShelfCard"));
-                else card.Children.Add(Identify(cover, id, title + "，来自 " + source.Name));
+                else card.Children.Add(Identify(cover, id, title + L("，来自 ", ", from ") + source.Name));
                 if (source.Search) Tags(card, book.Key, book.Tags, id + ".tag");
                 cards.Children.Add(card);
             }
@@ -131,7 +131,7 @@ internal sealed partial class ReaderWindow
                     else
                     {
                         body.Children.Add(Heading(offline.Book.Title));
-                        body.Children.Add(Text("已下载到本机"));
+                        body.Children.Add(Text(L("已下载到本机", "Downloaded on this device")));
                         Chapters(body, work, offline);
                         owner.RestoreOnline();
                     }
@@ -140,8 +140,8 @@ internal sealed partial class ReaderWindow
                 {
                     if (!active.IsCancellationRequested)
                     {
-                        body.Children.Add(Text(e is SourceFailure f ? f.Message : "无法读取本机下载的章节。"));
-                        body.Children.Add(owner.ActionButton("查看下载", Destinations[Section.Downloads].Icon,
+                        body.Children.Add(Text(e is SourceFailure f ? SourceMessage(f) : L("无法读取本机下载的章节。", "Cannot read downloaded chapters.")));
+                        body.Children.Add(owner.ActionButton(L("查看下载", "View downloads"), Destinations[Section.Downloads].Icon,
                             () => owner.Select(Section.Downloads), "online.downloads"));
                     }
                 }
@@ -150,8 +150,8 @@ internal sealed partial class ReaderWindow
             var item = state.Items.FirstOrDefault(i => i.Key == key);
             if (item == null)
             {
-                body.Children.Add(Text("此漫画源已移除。"));
-                body.Children.Add(owner.ActionButton("管理漫画源", Destinations[Section.Sources].Icon,
+                body.Children.Add(Text(L("此漫画源已移除。", "This source was removed.")));
+                body.Children.Add(owner.ActionButton(L("管理漫画源", "Manage sources"), Destinations[Section.Sources].Icon,
                     () => owner.Select(Section.Sources), "sources.manage"));
                 return;
             }
@@ -164,7 +164,7 @@ internal sealed partial class ReaderWindow
             {
                 if (work.Detail == null || work.Revision != Revision(item))
                 {
-                    body.Children.Add(Identify(new ProgressBar { IsIndeterminate = true }, "online.loading", "正在读取漫画详情"));
+                    body.Children.Add(Identify(new ProgressBar { IsIndeterminate = true }, "online.loading", L("正在读取漫画详情", "Loading comic details")));
                     var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, id = work.Book.Id }, active);
                     active.ThrowIfCancellationRequested();
                     if (result.Book.Key != key || result.Book.Id != work.Book.Id) throw new SourceFailure("wrong_source");
@@ -180,7 +180,7 @@ internal sealed partial class ReaderWindow
                 }
                 body.Children.Add(Heading(detail.Book.Title));
                 body.Children.Add(Row(Text(item.Name, "BodyStrongTextBlockStyle"),
-                    owner.ActionButton("刷新详情", "\uE72C", () =>
+                    owner.ActionButton(L("刷新详情", "Refresh details"), "\uE72C", () =>
                     {
                         work.Detail = null;
                         owner.Show(owner.here);
@@ -190,8 +190,8 @@ internal sealed partial class ReaderWindow
                 metadata.ColumnDefinitions.Add(new ColumnDefinition());
                 metadata.Children.Add(Artwork(key, detail.Book.Cover, 112, active));
                 var summary = new StackPanel { Spacing = 8 };
-                if (detail.Author.Length != 0) summary.Children.Add(Text("作者 · " + detail.Author));
-                if (detail.Rating.Length != 0) summary.Children.Add(Text("评分 · " + detail.Rating));
+                if (detail.Author.Length != 0) summary.Children.Add(Text(L("作者 · ", "Author · ") + detail.Author));
+                if (detail.Rating.Length != 0) summary.Children.Add(Text(L("评分 · ", "Rating · ") + detail.Rating));
                 if (detail.Book.Subtitle.Length > 0 && detail.Book.Subtitle != detail.Author)
                     summary.Children.Add(Text(detail.Book.Subtitle));
                 if (detail.Description.Length != 0) summary.Children.Add(Text(detail.Description));
@@ -203,12 +203,12 @@ internal sealed partial class ReaderWindow
                 if (detail.Chapters.Length != 0) Chapters(body, work, detail);
                 if (detail.Thumbnails.Length != 0)
                 {
-                    body.Children.Add(Heading("预览", true));
+                    body.Children.Add(Heading(L("预览", "Preview"), true));
                     var strip = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
                     int number = 0;
                     foreach (var reference in detail.Thumbnails)
                     {
-                        string label = $"预览图 {++number}";
+                        string label = L("预览图 ", "Preview ") + ++number;
                         strip.Children.Add(CommandImage(label, reference, key, "online.preview." + number, active));
                     }
                     Arrange(strip, 152, 6);
@@ -216,12 +216,12 @@ internal sealed partial class ReaderWindow
                 }
                 if (detail.Related.Length != 0)
                 {
-                    body.Children.Add(Heading("相关推荐", true));
+                    body.Children.Add(Heading(L("相关推荐", "Related"), true));
                     Cards(body, item, detail.Related, active, "online.related");
                 }
                 if (detail.Comments.Length != 0)
                 {
-                    body.Children.Add(Heading("评论", true));
+                    body.Children.Add(Heading(L("评论", "Comments"), true));
                     foreach (string text in detail.Comments) body.Children.Add(Text(text));
                 }
                 owner.RestoreOnline();
@@ -242,7 +242,7 @@ internal sealed partial class ReaderWindow
                 : Math.Max(0, owner.library.LastChapter(detail));
             if (index < 0 || index >= detail.Chapters.Length)
             {
-                body.Children.Add(Text("此章节不可用，请返回详情重新选择。"));
+                body.Children.Add(Text(L("此章节不可用，请返回详情重新选择。", "Chapter unavailable. Choose another one in Details.")));
                 return;
             }
             owner.here = owner.here with { Chapter = detail.Chapters[index] };
@@ -274,7 +274,7 @@ internal sealed partial class ReaderWindow
                     Height = Math.Clamp(owner.nav.ActualHeight - 260, 160, 520) }
             };
             var dialog = Dialog(label, view, "");
-            dialog.CloseButtonText = "关闭";
+            dialog.CloseButtonText = L("关闭", "Close");
             await Show(dialog);
         }
 
@@ -284,12 +284,13 @@ internal sealed partial class ReaderWindow
                 owner.here with { Chapter = detail.Chapters[index], Reading = true }, id);
             int resume = owner.library.LastChapter(detail);
             bool standalone = detail.Chapters.Length == 1 && detail.Chapters[0].Id.Length == 0;
-            string title = "开始阅读";
+            string title = L("开始阅读", "Start reading");
             if (resume >= 0)
             {
                 var episode = detail.Chapters[resume];
                 var label = standalone ? "" : episode.Label + " · ";
-                title = $"继续阅读 · {label}第 {owner.library.OnlinePageFor(detail, episode) + 1} 页";
+                var pageNumber = owner.library.OnlinePageFor(detail, episode) + 1;
+                title = L($"继续阅读 · {label}第 {pageNumber} 页", $"Continue reading · {label}Page {pageNumber}");
             }
             body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
                 "online.read", "AccentButtonStyle"));
@@ -307,8 +308,8 @@ internal sealed partial class ReaderWindow
                     {
                         var chapter = detail.Chapters[index];
                         string id = "online.chapter." + index;
-                        var text = string.IsNullOrWhiteSpace(chapter.Title) ? $"第 {index + 1} 话" : chapter.Title;
-                        choices.Children.Add(owner.ButtonFor(Text(text), "阅读 " + chapter.Label,
+                        var text = string.IsNullOrWhiteSpace(chapter.Title) ? L($"第 {index + 1} 话", $"Chapter {index + 1}") : chapter.Title;
+                        choices.Children.Add(owner.ButtonFor(Text(text), L("阅读 ", "Read ") + chapter.Label,
                             () => Open(index, id), id));
                     }
                     Arrange(choices, 168, 5);
@@ -319,8 +320,8 @@ internal sealed partial class ReaderWindow
             {
                 var reverse = Identify(new ToggleSwitch
                 {
-                    Header = "章节顺序", OnContent = "倒序", OffContent = "正序", IsOn = work.Reversed
-                }, "online.reverse", "章节倒序");
+                    Header = L("章节顺序", "Chapter order"), OnContent = L("倒序", "Descending"), OffContent = L("正序", "Ascending"), IsOn = work.Reversed
+                }, "online.reverse", L("章节倒序", "Reverse order"));
                 owner.controls["online.reverse"] = reverse;
                 reverse.Toggled += (_, _) => { work.Reversed = reverse.IsOn; ListChapters(); };
                 body.Children.Add(reverse);

@@ -30,7 +30,7 @@ internal sealed partial class ReaderWindow : Window
     };
     private readonly AutoSuggestBox search = new()
     {
-        PlaceholderText = "搜索漫画或来源", QueryIcon = new SymbolIcon(Symbol.Find),
+        PlaceholderText = L("搜索漫画或来源", "Search comics or sources"), QueryIcon = new SymbolIcon(Symbol.Find),
         HorizontalAlignment = HorizontalAlignment.Stretch
     };
     private readonly InfoBar notice = new() { Severity = InfoBarSeverity.Warning };
@@ -70,7 +70,7 @@ internal sealed partial class ReaderWindow : Window
             else if (Enum.TryParse<Section>(e.InvokedItemContainer?.Tag as string, out var section)) Select(section);
         };
         nav.BackRequested += (_, _) => Back();
-        Identify(search, "search", "搜索漫画或来源");
+        Identify(search, "search", L("搜索漫画或来源", "Search comics or sources"));
         search.QuerySubmitted += (_, e) =>
         {
             if (OnlineSearch) onlinePane?.Submit(e.ChosenSuggestion as string ?? e.QueryText);
@@ -85,8 +85,8 @@ internal sealed partial class ReaderWindow : Window
         var actions = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 12, 16, 12) };
         actions.ColumnDefinitions.Add(new ColumnDefinition());
         actions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var open = ActionButton("打开漫画", "\uE8E5", Pick, "open", primary: true);
-        ToolTipService.SetToolTip(open, "导入漫画副本，支持多选 (Ctrl+O)");
+        var open = ActionButton(L("打开漫画", "Open comic"), "\uE8E5", Pick, "open", primary: true);
+        ToolTipService.SetToolTip(open, L("导入漫画副本，支持多选 (Ctrl+O)", "Import copies of one or more comics (Ctrl+O)"));
         Grid.SetColumn(open, 1);
         actions.Children.Add(search);
         actions.Children.Add(open);
@@ -104,8 +104,16 @@ internal sealed partial class ReaderWindow : Window
             // Minimal NavigationView draws back and pane buttons over the content.
             var leading = nav.DisplayMode == NavigationViewDisplayMode.Minimal ? 104 : 16;
             actions.Padding = new Thickness(leading, 12, 16, 12);
-            open.Content = surface.ActualWidth < 480 ? Icon("\uE8E5") : Row(Icon("\uE8E5"), Text("打开漫画"));
+            open.Content = surface.ActualWidth < 480 ? Icon("\uE8E5") : Row(Icon("\uE8E5"), Text(L("打开漫画", "Open comic")));
         }
+        refreshActions = () =>
+        {
+            PositionActions();
+            Identify(open, "open", L("打开漫画", "Open comic"));
+            ToolTipService.SetToolTip(open, L("导入漫画副本，支持多选 (Ctrl+O)", "Import copies of one or more comics (Ctrl+O)"));
+            unlock.Content = L("使用 Windows Hello 解锁", "Unlock with Windows Hello");
+            Identify(unlock, "privacy.unlock", (string)unlock.Content);
+        };
         nav.DisplayModeChanged += (_, _) => PositionActions();
         surface.SizeChanged += (_, e) =>
         {
@@ -179,9 +187,12 @@ internal sealed partial class ReaderWindow : Window
         Section.Downloads => "Downloads", Section.Search => "Search online", _ => "Settings"
     });
 
+    private readonly Action refreshActions;
+
     private void UpdateNavigation()
     {
-        foreach (var option in nav.MenuItems.OfType<NavigationViewItem>().Append((NavigationViewItem)nav.SettingsItem))
+        refreshActions();
+        foreach (var option in nav.MenuItems.Append(nav.SettingsItem).OfType<NavigationViewItem>())
         {
             var section = Enum.TryParse<Section>(option.Tag as string, out var id) ? id : Section.Settings;
             option.Content = NavName(section);
@@ -195,7 +206,7 @@ internal sealed partial class ReaderWindow : Window
         started = true;
         StartCollection();
         Show(new(library.Start));
-        if (library.ReadOnly) Warn("设置文件无法读取，已保留原文件。仍可打开漫画，暂时无法保存收藏和进度。");
+        if (library.ReadOnly) Warn(L("设置文件无法读取，已保留原文件。仍可打开漫画，暂时无法保存收藏和进度。", "Settings unavailable. Original file kept. You can open comics. Favorites and progress cannot be saved."));
 #if DEBUG
         if (Review.Enabled) RunReview();
 #endif
@@ -294,7 +305,7 @@ internal sealed partial class ReaderWindow : Window
         here = destination;
         search.ItemsSource = null;
         search.IsSuggestionListOpen = false;
-        search.PlaceholderText = OnlineSearch ? "搜索在线漫画，按 Enter 确认" : "搜索本地漫画或来源";
+        search.PlaceholderText = OnlineSearch ? L("搜索在线漫画，按 Enter 确认", "Search online, then press Enter") : L("搜索本地漫画或来源", "Search local comics or sources");
         AutomationProperties.SetName(search, search.PlaceholderText);
         string input = OnlineSearch ? here.Browse!.Draft : here.Query;
         if (search.Text != input) search.Text = input;
@@ -316,7 +327,7 @@ internal sealed partial class ReaderWindow : Window
             ShowSources(discover: true);
             return;
         }
-        var heading = here.Query.Length > 0 ? "搜索结果" : here.Origin ? "本地漫画" : NavName(here.Section);
+        var heading = here.Query.Length > 0 ? L("搜索结果", "Search results") : here.Origin ? L("本地漫画", "Local comics") : NavName(here.Section);
         page.Children.Add(Heading(here.SettingsPage switch
         {
             "preferences" => L("应用与阅读设置", "App and reading settings"),
@@ -325,9 +336,9 @@ internal sealed partial class ReaderWindow : Window
         }));
         if (here.Query.Length > 0)
         {
-            page.Children.Add(ActionButton("在线搜索此关键词", Destinations[Section.Search].Icon,
+            page.Children.Add(ActionButton(L("在线搜索此关键词", "Search online for this term"), Destinations[Section.Search].Icon,
                 () => OpenSearch(here.Query, "", "search.online"), "search.online"));
-            Books(library.Search(here.Query), "没有找到相关漫画，请换个关键词。");
+            Books(library.Search(here.Query), L("没有找到相关漫画，请换个关键词。", "No comics found. Try a different search."));
             return;
         }
         switch (here.Section)
@@ -341,22 +352,22 @@ internal sealed partial class ReaderWindow : Window
                 break;
             case Section.History: History(); break;
             case Section.Categories when !here.Origin:
-                page.Children.Add(Card("本地漫画", Destinations[Section.Local].Icon, () => Navigate(here with { Origin = true }), "category"));
+                page.Children.Add(Card(L("本地漫画", "Local comics"), Destinations[Section.Local].Icon, () => Navigate(here with { Origin = true }), "category"));
                 ShowSources(discover: true);
                 break;
             case Section.Search:
                 ShowSources(discover: true);
                 break;
             case Section.Local:
-                page.Children.Add(Row(FolderButton(), ActionButton("下载", Destinations[Section.Downloads].Icon,
+                page.Children.Add(Row(FolderButton(), ActionButton(L("下载", "Downloads"), Destinations[Section.Downloads].Icon,
                     () => Navigate(new(Section.Downloads), "local.downloads"), "local.downloads")));
-                Books(library.Books, "还没有漫画。导入本地文件即可离线阅读。");
+                Books(library.Books, L("还没有漫画。导入本地文件即可离线阅读。", "Import local files to read offline."));
                 break;
             case Section.Explore:
                 ShowSources(discover: true);
-                page.Children.Add(Heading("本地书架", true));
+                page.Children.Add(Heading(L("本地书架", "On this device"), true));
                 goto case Section.Categories;
-            case Section.Categories: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
+            case Section.Categories: Books(library.Books, L("还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。", "Import a PDF or comic archive to read offline.")); break;
             case Section.Sources: ShowSources(discover: false); break;
             case Section.Settings:
                 if (here.SettingsPage == "preferences") PreferencesPage();

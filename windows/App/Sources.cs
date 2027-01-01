@@ -41,7 +41,7 @@ internal sealed partial class ReaderWindow
             Panel.Children.Add(status);
             Panel.Children.Add(progress);
             Panel.Children.Add(content);
-            Identify(progress, "sources.loading", "正在处理漫画源");
+            Identify(progress, "sources.loading", L("正在处理漫画源", "Working on source"));
             Run(async () =>
             {
                 shelf = await owner.OpenShelf();
@@ -66,9 +66,9 @@ internal sealed partial class ReaderWindow
                     try { await Redraw(); }
                     catch (Exception) { }
                 if (token.IsCancellationRequested) return;
-                Report(error is SourceFailure failure ? failure.Message : "操作失败，请检查文件和访问权限后重试。");
+                Report(error is SourceFailure failure ? SourceMessage(failure) : L("操作失败，请检查文件和访问权限后重试。", "Check the file and permissions, then try again."));
                 if (content.Content == null)
-                    content.Content = owner.ActionButton("重试", "\uE72C", () => owner.Show(owner.here), "sources.retry");
+                    content.Content = owner.ActionButton(L("重试", "Retry"), "\uE72C", () => owner.Show(owner.here), "sources.retry");
             }
             finally
             {
@@ -120,7 +120,7 @@ internal sealed partial class ReaderWindow
             content.Content = body;
             if (!state.Persistent)
                 body.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning,
-                    Message = "无法使用 Windows 账号保护密钥。登录信息和源设置只会保留到应用关闭。" });
+                    Message = L("无法使用 Windows 账号保护密钥。登录信息和源设置只会保留到应用关闭。", "Cannot protect the key with your Windows account. Sign-in and source settings will be lost when the app closes.") });
             if (discover)
             {
                 browsing?.Cancel();
@@ -136,89 +136,89 @@ internal sealed partial class ReaderWindow
         private void Manage(StackPanel body, ShelfState state)
         {
             var add = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-            add.Children.Add(Command("添加 Komga", "sources.komga", Komga, true));
-            add.Children.Add(Command("添加 xkcd", "sources.xkcd", () => Install(new { op = "prepare", builtin = "xkcd" }, script: false)));
+            add.Children.Add(Command(L("添加 Komga", "Add Komga"), "sources.komga", Komga, true));
+            add.Children.Add(Command(L("添加 xkcd", "Add xkcd"), "sources.xkcd", () => Install(new { op = "prepare", builtin = "xkcd" }, script: false)));
             if (state.External)
             {
-                add.Children.Add(Command("从目录添加", "sources.catalog", Catalog));
-                add.Children.Add(Command("从网址添加", "sources.url", FromUrl));
-                add.Children.Add(Command("导入 JS 文件", "sources.file", FromFile));
+                add.Children.Add(Command(L("从目录添加", "Add from catalog"), "sources.catalog", Catalog));
+                add.Children.Add(Command(L("从网址添加", "Add from URL"), "sources.url", FromUrl));
+                add.Children.Add(Command(L("导入 JS 文件", "Import JS file"), "sources.file", FromFile));
             }
             if (state.External && state.Items.Any(i => i.Builtin.Length == 0))
-                add.Children.Add(Command("检查更新", "sources.updates", () => CheckUpdates(state)));
+                add.Children.Add(Command(L("检查更新", "Check for updates"), "sources.updates", () => CheckUpdates(state)));
             Arrange(add, 148, add.Children.Count);
             body.Children.Add(add);
-            if (!state.External) body.Children.Add(Text("当前分发渠道仅支持内置来源。"));
+            if (!state.External) body.Children.Add(Text(L("当前分发渠道仅支持内置来源。", "This edition supports built-in sources only.")));
             if (state.Items.Length == 0)
-                body.Children.Add(Text("尚未添加来源。可连接自己的 Komga 服务器，或添加公开漫画 xkcd。"));
+                body.Children.Add(Text(L("尚未添加来源。可连接自己的 Komga 服务器，或添加公开漫画 xkcd。", "Connect to your Komga server or add the public xkcd source to get started.")));
             else
-                body.Children.Add(Heading("已添加的来源", true));
+                body.Children.Add(Heading(L("已添加的来源", "Installed sources"), true));
             foreach (var item in state.Items)
             {
                 string key = item.Key;
                 bool selected = key == state.Selected;
                 var header = new StackPanel { Spacing = 4 };
-                header.Children.Add(Text(item.Name + (selected ? "  ·  当前来源" : ""), "BodyStrongTextBlockStyle"));
-                header.Children.Add(Text($"{item.Key}  ·  {item.Version}  ·  {item.AccountStatus}", "CaptionTextBlockStyle"));
+                header.Children.Add(Text(item.Name + (selected ? L("  ·  当前来源", "  ·  Current source") : ""), "BodyStrongTextBlockStyle"));
+                header.Children.Add(Text($"{item.Key}  ·  {item.Version}  ·  {AccountLabel(item)}", "CaptionTextBlockStyle"));
                 var details = new StackPanel { Spacing = 12 };
                 var expander = Identify(new Expander
                 {
                     Header = header, Content = details, IsExpanded = owner.expandedSource == key,
                     HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
-                }, "sources.item." + key, $"{item.Name}，{item.AccountStatus}" + (selected ? "，当前来源" : ""));
+                }, "sources.item." + key, $"{item.Name}，{AccountLabel(item)}" + (selected ? L("，当前来源", ", current source") : ""));
                 expander.Expanding += (_, _) => owner.expandedSource = key;
                 expander.Collapsed += (_, _) => { if (owner.expandedSource == key) owner.expandedSource = null; };
                 owner.controls["sources.item." + key] = expander;
                 body.Children.Add(expander);
-                var enabled = Identify(new ToggleSwitch { Header = "启用来源", IsOn = item.Enabled },
-                    "sources.enable." + key, "启用来源 " + item.Name);
+                var enabled = Identify(new ToggleSwitch { Header = L("启用来源", "Enable source"), IsOn = item.Enabled },
+                    "sources.enable." + key, L("启用来源 ", "Enable source ") + item.Name);
                 owner.controls["sources.enable." + key] = enabled;
                 enabled.Toggled += (_, _) => Run(() => Change(new { op = "enable", key, value = enabled.IsOn }, key),
                     "sources.enable." + key);
                 details.Children.Add(enabled);
                 if (item.Origins.Length > 0)
-                    details.Children.Add(Text("允许访问的站点\n" + string.Join("\n", item.Origins)));
+                    details.Children.Add(Text(L("允许访问的站点\n", "Allowed sites\n") + string.Join("\n", item.Origins)));
                 if (item.Ranking.Length > 0)
                 {
-                    var grant = Identify(new ToggleSwitch { Header = "允许排行榜读取此来源", IsOn = item.Granted,
-                        IsEnabled = item.Enabled || item.Granted }, "sources.grant." + key, "允许排行榜读取 " + item.Name);
+                    var grant = Identify(new ToggleSwitch { Header = L("允许排行榜读取此来源", "Allow rankings to read this source"), IsOn = item.Granted,
+                        IsEnabled = item.Enabled || item.Granted }, "sources.grant." + key, L("允许排行榜读取 ", "Allow rankings to read ") + item.Name);
                     grant.Toggled += (_, _) => Run(() => Change(new { op = "grant", key, value = grant.IsOn }, key),
                         "sources.grant." + key);
                     owner.controls["sources.grant." + key] = grant;
                     details.Children.Add(grant);
                 }
-                else details.Children.Add(Text("此来源没有排行榜。"));
+                else details.Children.Add(Text(L("此来源没有排行榜。", "This source has no rankings.")));
                 var actions = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
                 if (item.Enabled)
                 {
                     if (selected)
-                        actions.Children.Add(owner.ButtonFor("前往发现", "前往发现", () => owner.Navigate(
+                        actions.Children.Add(owner.ButtonFor(L("前往发现", "Explore"), L("前往发现", "Explore"), () => owner.Navigate(
                             new(Section.Explore), "sources.discover"), "sources.discover"));
-                    else actions.Children.Add(Command("设为当前来源", "sources.select." + key,
+                    else actions.Children.Add(Command(L("设为当前来源", "Use this source"), "sources.select." + key,
                         () => Change(new { op = "select", key }, key)));
                     if (item.Search || item.Ranking.Length != 0)
-                        actions.Children.Add(Command("测试连接", "sources.probe." + key, () => Probe(item)));
+                        actions.Children.Add(Command(L("测试连接", "Test connection"), "sources.probe." + key, () => Probe(item)));
                     Accounts(actions, item);
                 }
                 if (item.Logged)
-                    actions.Children.Add(Command("退出登录", "sources.logout." + key,
+                    actions.Children.Add(Command(L("退出登录", "Sign out"), "sources.logout." + key,
                         () => Change(new { op = "logout", key }, key)));
                 StackPanel? settings = null;
                 if (state.External && item.Builtin.Length == 0)
                 {
                     if (item.Url.Length != 0)
-                        details.Children.Add(Text("更新地址 · " + item.Url, "CaptionTextBlockStyle"));
+                        details.Children.Add(Text(L("更新地址 · ", "Update URL · ") + item.Url, "CaptionTextBlockStyle"));
                     if (item.Enabled)
                     {
                         settings = new StackPanel { Spacing = 12 };
-                        actions.Children.Add(Command("源设置", "sources.settings." + key,
+                        actions.Children.Add(Command(L("源设置", "Source settings"), "sources.settings." + key,
                             () => EditSettings(key, settings)));
                     }
-                    actions.Children.Add(Command("编辑脚本", "sources.edit." + key, () => EditScript(item)));
+                    actions.Children.Add(Command(L("编辑脚本", "Edit script"), "sources.edit." + key, () => EditScript(item)));
                 }
-                actions.Children.Add(Command("移除", "sources.remove." + key, async () =>
+                actions.Children.Add(Command(L("移除", "Remove"), "sources.remove." + key, async () =>
                 {
-                    if (await Confirm("移除 " + item.Name + "？", Text("将删除此来源、登录信息和读取权限。"), "移除"))
+                    if (await Confirm(L("移除 ", "Remove ") + item.Name + "？", Text(L("将删除此来源、登录信息和读取权限。", "The source, account session and permissions will be removed.")), L("移除", "Remove")))
                         await Change(new { op = "remove", key }, key);
                 }));
                 Arrange(actions, 152, 4);
@@ -234,7 +234,7 @@ internal sealed partial class ReaderWindow
             {
                 var book = await shelf.Run<SourceBook>(new { op = "probe", key = item.Key }, token, item.Key);
                 if (!token.IsCancellationRequested)
-                    Report("已连接 " + item.Name + (book.Title.Length == 0 ? "" : " · " + book.Title), true);
+                    Report(L("已连接 ", "Connected to ") + item.Name + (book.Title.Length == 0 ? "" : " · " + book.Title), true);
             }
             catch (SourceFailure error) when (error.Code is "login_required" or "login_expired")
             {
@@ -247,7 +247,7 @@ internal sealed partial class ReaderWindow
         {
             if (!item.Enabled)
             {
-                if (!await Confirm("启用 " + item.Name + "？", Text("将启用并切换到此来源。"), "启用"))
+                if (!await Confirm(L("启用 ", "Enable ") + item.Name + "？", Text(L("将启用并切换到此来源。", "This will enable and switch to this source.")), L("启用", "Enable")))
                 {
                     await Redraw();
                     return;

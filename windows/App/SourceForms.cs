@@ -14,7 +14,7 @@ internal sealed partial class ReaderWindow
         private ContentDialog Dialog(string title, UIElement body, string primary) => new()
         {
             XamlRoot = owner.nav.XamlRoot, RequestedTheme = owner.nav.RequestedTheme,
-            Title = title, Content = body, PrimaryButtonText = primary, CloseButtonText = "取消",
+            Title = title, Content = body, PrimaryButtonText = primary, CloseButtonText = L("取消", "Cancel"),
             DefaultButton = ContentDialogButton.Close
         };
 
@@ -44,15 +44,15 @@ internal sealed partial class ReaderWindow
 
         private async Task Komga()
         {
-            var server = new TextBox { Header = "服务器地址，可含子路径", PlaceholderText = "https://komga.example.org" };
-            if (await Confirm("连接 Komga", server, "下一步"))
+            var server = new TextBox { Header = L("服务器地址，可含子路径", "Server address, including optional path"), PlaceholderText = "https://komga.example.org" };
+            if (await Confirm(L("连接 Komga", "Connect to Komga"), server, L("下一步", "Next")))
                 await Install(new { op = "prepare", builtin = "komga", server = server.Text.Trim() }, script: false);
         }
 
         private async Task FromUrl()
         {
-            var field = new TextBox { Header = "脚本地址", PlaceholderText = "https://example.org/source.js" };
-            if (await Confirm("从网址添加漫画源", field, "预览"))
+            var field = new TextBox { Header = L("脚本地址", "Script URL"), PlaceholderText = "https://example.org/source.js" };
+            if (await Confirm(L("从网址添加漫画源", "Add source from URL"), field, L("预览", "Preview")))
                 await Install(new { op = "prepare", url = field.Text.Trim() });
         }
 
@@ -81,24 +81,24 @@ internal sealed partial class ReaderWindow
 
         private async Task Catalog()
         {
-            var choices = new ComboBox { Header = "漫画源目录", ItemsSource = new[] { "官方", "社区", "自定义" },
+            var choices = new ComboBox { Header = L("漫画源目录", "Source catalog"), ItemsSource = new[] { L("官方", "Official"), L("社区", "Community"), L("自定义", "Custom") },
                 SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-            var custom = new TextBox { Header = "目录地址", PlaceholderText = "https://example.org/index.json",
+            var custom = new TextBox { Header = L("目录地址", "Catalog URL"), PlaceholderText = "https://example.org/index.json",
                 Visibility = Visibility.Collapsed };
             choices.SelectionChanged += (_, _) =>
                 custom.Visibility = choices.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
             var form = new StackPanel { Spacing = 12, Children = { choices, custom } };
-            if (!await Confirm("从目录添加", form, "查看目录")) return;
+            if (!await Confirm(L("从目录添加", "Add from catalog"), form, L("查看目录", "View catalog"))) return;
             string url = choices.SelectedIndex switch { 0 => "official", 1 => "community", _ => custom.Text.Trim() };
             var entries = await shelf.Run<CatalogEntry[]>(new { op = "catalog", url }, token);
             var state = await shelf.Run<ShelfState>(new { op = "state" }, token);
-            if (entries.Length == 0) { Report("这个目录中没有漫画源。"); return; }
+            if (entries.Length == 0) { Report(L("这个目录中没有漫画源。", "No sources in this catalog.")); return; }
             var installed = state.Items.ToDictionary(s => s.Key, s => s.Version);
             var list = Identify(new ListView { MaxHeight = 360, SelectionMode = ListViewSelectionMode.Single,
                 ItemsSource = entries.Select(item => $"{item.Name}  ·  {item.Version}  ·  {item.Key}" +
-                    (installed.TryGetValue(item.Key, out var version) ? $"（已安装 {version}）" : "")).ToArray() },
-                "sources.catalog.entries", "选择要安装或更新的漫画源");
-            var dialog = Dialog("选择漫画源", list, "预览");
+                    (installed.TryGetValue(item.Key, out var version) ? L($"（已安装 {version}）", $" (installed {version})") : "")).ToArray() },
+                "sources.catalog.entries", L("选择要安装或更新的漫画源", "Choose a source to install or update"));
+            var dialog = Dialog(L("选择漫画源", "Choose source"), list, L("预览", "Preview"));
             dialog.IsPrimaryButtonEnabled = false;
             list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
             if (!await Show(dialog)) return;
@@ -112,14 +112,14 @@ internal sealed partial class ReaderWindow
             token.ThrowIfCancellationRequested();
             var panel = new StackPanel { Spacing = 12 };
             panel.Children.Add(Text($"{preview.Name}  ·  {preview.Version}\n{preview.Key}", "BodyStrongTextBlockStyle"));
-            if (script) panel.Children.Add(Text("只安装你信任的脚本。它会运行代码，可读取你提交的账号信息并向获准站点发送请求。"));
-            if (preview.Update) panel.Children.Add(Text("更新会清除旧的登录信息和排行榜授权。"));
-            var origins = new TextBox { Header = "允许访问的 HTTPS 站点，每行一个", AcceptsReturn = true,
+            if (script) panel.Children.Add(Text(L("只安装你信任的脚本。它会运行代码，可读取你提交的账号信息并向获准站点发送请求。", "Only install trusted scripts. They execute code, can read submitted credentials and can contact permitted websites.")));
+            if (preview.Update) panel.Children.Add(Text(L("更新会清除旧的登录信息和排行榜授权。", "Updating will clear your sign-in and ranking permissions.")));
+            var origins = new TextBox { Header = L("允许访问的 HTTPS 站点，每行一个", "Allowed HTTPS sites, one per line"), AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap, MaxHeight = 168, Text = string.Join("\n", preview.Origins) };
             if (script) panel.Children.Add(origins);
             else panel.Children.Add(Text(string.Join("\n", preview.Origins)));
-            if (!await Confirm(preview.Update ? "更新漫画源" : "添加漫画源", panel,
-                preview.Update ? "确认更新" : "确认添加")) return;
+            if (!await Confirm(preview.Update ? L("更新漫画源", "Update source") : L("添加漫画源", "Add source"), panel,
+                preview.Update ? L("确认更新", "Update") : L("确认添加", "Add"))) return;
             owner.expandedSource = preview.Key;
             object commit = script
                 ? new { op = "commit", ticket = preview.Ticket,
@@ -132,22 +132,22 @@ internal sealed partial class ReaderWindow
         {
             string key = item.Key;
             if (item.Login)
-                actions.Children.Add(Command(item.Logged ? "重新登录" : "账号登录",
+                actions.Children.Add(Command(item.Logged ? L("重新登录", "Sign in again") : L("账号登录", "Sign in with password"),
                     "sources.login." + key, () => SignIn(item), true));
             if (item.Cookies.Length != 0)
-                actions.Children.Add(Command("Cookie 登录", "sources.cookies." + key, () => Cookies(item)));
+                actions.Children.Add(Command(L("Cookie 登录", "Sign in with cookies"), "sources.cookies." + key, () => Cookies(item)));
             if (Secure(item.Website, out var site))
-                actions.Children.Add(Command("网页登录", "sources.web." + key, () => WebLogin(item, site)));
+                actions.Children.Add(Command(L("网页登录", "Web sign-in"), "sources.web." + key, () => WebLogin(item, site)));
             if (Secure(item.Register, out var registration))
-                actions.Children.Add(Command("注册账号", "sources.register." + key, async () =>
+                actions.Children.Add(Command(L("注册账号", "Create account"), "sources.register." + key, async () =>
                 {
-                    if (await Confirm("在浏览器中注册？", Text(registration.AbsoluteUri), "打开"))
+                    if (await Confirm(L("在浏览器中注册？", "Create account in browser?"), Text(registration.AbsoluteUri), L("打开", "Open")))
                         await Launcher.LaunchUriAsync(registration);
                 }));
         }
 
         private static TextBlock AccountHint(SourceItem item) =>
-            Text($"仅向信任的来源提交登录信息。\n{item.Key}\n" + string.Join("\n", item.Origins));
+            Text(L($"仅向信任的来源提交登录信息。\n{item.Key}\n", $"Only submit credentials to trusted sources.\n{item.Key}\n") + string.Join("\n", item.Origins));
 
         private async Task CompleteLogin(object request, SourceItem item)
         {
@@ -157,12 +157,12 @@ internal sealed partial class ReaderWindow
 
         private async Task SignIn(SourceItem item)
         {
-            var user = new TextBox { Header = "账号", IsSpellCheckEnabled = false, IsTextPredictionEnabled = false };
-            var password = new PasswordBox { Header = "密码" };
+            var user = new TextBox { Header = L("账号", "Username"), IsSpellCheckEnabled = false, IsTextPredictionEnabled = false };
+            var password = new PasswordBox { Header = L("密码", "Password") };
             var form = new StackPanel { Spacing = 12, Children = { AccountHint(item), user, password } };
             try
             {
-                if (await Confirm("登录 " + item.Name, form, "登录"))
+                if (await Confirm(L("登录 ", "Sign in to ") + item.Name, form, L("登录", "Sign in")))
                     await CompleteLogin(new { op = "login", key = item.Key, username = user.Text.Trim(),
                         password = password.Password }, item);
             }
@@ -176,7 +176,7 @@ internal sealed partial class ReaderWindow
             foreach (var field in fields) form.Children.Add(field);
             try
             {
-                if (await Confirm("登录 " + item.Name, form, "提交 Cookie"))
+                if (await Confirm(L("登录 ", "Sign in to ") + item.Name, form, L("提交 Cookie", "Submit cookies")))
                     await CompleteLogin(new { op = "cookies", key = item.Key,
                         values = fields.Select(field => field.Password).ToArray() }, item);
             }

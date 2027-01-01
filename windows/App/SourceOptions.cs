@@ -12,28 +12,28 @@ internal sealed partial class ReaderWindow
         {
             if (!state.Items.Any(i => i.Builtin.Length == 0 && i.Url.Length != 0))
             {
-                Report("已安装的脚本没有提供更新地址。");
+                Report(L("已安装的脚本没有提供更新地址。", "No update URLs provided by installed scripts."));
                 return;
             }
             var updates = await shelf.Run<AvailableUpdates>(new { op = "updates" }, token);
             token.ThrowIfCancellationRequested();
             int failed = updates.Failed.Length;
-            string failures = failed == 0 ? "" : $"有 {failed} 个来源检查失败，可稍后重试。";
+            string failures = failed == 0 ? "" : L($"有 {failed} 个来源检查失败，可稍后重试。", $"Could not check {failed} sources. Try again later.");
             if (updates.Items.Length == 0)
             {
-                Report("未发现可用更新。" + failures, failed == 0);
+                Report(L("未发现可用更新。", "No updates found.") + failures, failed == 0);
                 return;
             }
             var versions = state.Items.ToDictionary(i => i.Key, i => i.Version);
             var select = new ComboBox
             {
-                Header = "选择一个来源进行更新", HorizontalAlignment = HorizontalAlignment.Stretch,
+                Header = L("选择一个来源进行更新", "Choose a source to update"), HorizontalAlignment = HorizontalAlignment.Stretch,
                 ItemsSource = updates.Items.Select(i => $"{i.Name} · {i.Key}  {versions.GetValueOrDefault(i.Key)} → {i.Version}").ToArray(),
                 SelectedIndex = 0
             };
             var panel = new StackPanel { Spacing = 12, Children = { select } };
             if (failed != 0) panel.Children.Add(Text(failures));
-            if (!await Confirm($"有 {updates.Items.Length} 个来源可更新", panel, "预览更新")) return;
+            if (!await Confirm(L($"有 {updates.Items.Length} 个来源可更新", $"Updates available for {updates.Items.Length} sources"), panel, L("预览更新", "Preview update"))) return;
             var entry = updates.Items[select.SelectedIndex];
             await Install(new { op = "prepare", key = entry.Key, url = entry.Url, minimum = entry.Version });
         }
@@ -44,14 +44,14 @@ internal sealed partial class ReaderWindow
             token.ThrowIfCancellationRequested();
             var editor = new TextBox
             {
-                Header = $"保留标识 {item.Key}。确认更新后须重新登录和授权。",
+                Header = L($"保留标识 {item.Key}。确认更新后须重新登录和授权。", $"Keep the ID {item.Key}. Sign in again and grant permissions after the update."),
                 Text = source.Script, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
                 FontFamily = new FontFamily("Consolas"), IsSpellCheckEnabled = false, IsTextPredictionEnabled = false,
                 Height = Math.Clamp(owner.nav.ActualHeight - 304, 176, 420)
             };
             ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
             ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
-            if (!await Confirm("编辑脚本 · " + item.Name, editor, "预览修改")) return;
+            if (!await Confirm(L("编辑脚本 · ", "Edit script · ") + item.Name, editor, L("预览修改", "Preview changes"))) return;
             string script = editor.Text.ReplaceLineEndings("\n");
             if (script != source.Script.ReplaceLineEndings("\n"))
                 await Install(new { op = "prepare", key = item.Key, script });
@@ -85,7 +85,7 @@ internal sealed partial class ReaderWindow
                     }
                     catch (SourceFailure failure)
                     {
-                        Report(failure.Code == "invalid_arguments" ? "输入格式不正确，请检查后重试。" : failure.Message);
+                        Report(failure.Code == "invalid_arguments" ? L("输入格式不正确，请检查后重试。", "Check the input format and try again.") : SourceMessage(failure));
                     }
                     if (!token.IsCancellationRequested) Render();
                 }, focus);
@@ -94,8 +94,8 @@ internal sealed partial class ReaderWindow
             void Render()
             {
                 Clear();
-                panel.Children.Add(Heading("源设置", true));
-                if (fields.Length == 0) panel.Children.Add(Text("此来源没有可调整的设置。"));
+                panel.Children.Add(Heading(L("源设置", "Source settings"), true));
+                if (fields.Length == 0) panel.Children.Add(Text(L("此来源没有可调整的设置。", "No settings available for this source.")));
                 foreach (var field in fields)
                 {
                     string id = prefix + field.Key;
@@ -125,12 +125,12 @@ internal sealed partial class ReaderWindow
                             input.TextChanged += (_, _) => drafts[field.Key] = input.Text;
                             owner.controls[id] = input;
                             panel.Children.Add(input);
-                            panel.Children.Add(owner.ButtonFor("保存", "保存 " + field.Title,
+                            panel.Children.Add(owner.ButtonFor(L("保存", "Save"), L("保存 ", "Save ") + field.Title,
                                 () => Save(field, input.Text, id), id + ".save"));
                             break;
                         case "callback":
                             panel.Children.Add(Text(field.Title));
-                            string label = field.ButtonText.Length > 0 ? field.ButtonText : "执行";
+                            string label = field.ButtonText.Length > 0 ? field.ButtonText : L("执行", "Run");
                             panel.Children.Add(owner.ButtonFor(label, field.Title + " · " + label,
                                 () => Save(field, "", id), id));
                             break;

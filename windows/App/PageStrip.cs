@@ -93,7 +93,7 @@ internal sealed class PageStrip
         {
             var image = new Image { Source = images[number], Stretch = Stretch.Uniform };
             ReaderWindow.Identify(image, number == selected ? "page" : "page." + number,
-                                  $"第 {number + 1} 页，共 {reading.Total} 页");
+                                  ReaderWindow.L($"第 {number + 1} 页，共 {reading.Total} 页", $"Page {number + 1} of {reading.Total}"));
             shown.Add(number, image);
             strip.Children.Add(image);
         }

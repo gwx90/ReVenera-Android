@@ -23,8 +23,8 @@ internal sealed partial class ReaderWindow
 
     private void ProvidePicture(DataTransferManager sender, DataRequestedEventArgs args)
     {
-        if (sharedPicture == null) { args.Request.FailWithDisplayText("请在图片收藏中选择要分享的图片。"); return; }
-        args.Request.Data.Properties.Title = "ReVenera 收藏图片";
+        if (sharedPicture == null) { args.Request.FailWithDisplayText(L("请在图片收藏中选择要分享的图片。", "Select a saved picture to share.")); return; }
+        args.Request.Data.Properties.Title = L("ReVenera 收藏图片", "ReVenera saved picture");
         args.Request.Data.SetBitmap(sharedPicture);
         sharedPicture = null;
     }
@@ -104,15 +104,15 @@ internal sealed partial class ReaderWindow
             return button;
         }
 
-        private Button PictureFiles(string id, Func<Task<byte[]>> fetch) => More("保存和分享", id + ".file",
-            ("保存图片…", async () =>
+        private Button PictureFiles(string id, Func<Task<byte[]>> fetch) => More(L("保存和分享", "Save and share"), id + ".file",
+            (L("保存图片…", "Save picture…"), async () =>
             {
                 var bytes = await fetch();
                 bool jpeg = bytes is [0xFF, 0xD8, ..];
-                if (await owner.SaveCopy(bytes, "收藏图片", jpeg ? ".jpg" : ".png", jpeg ? "JPEG" : "PNG", token))
-                    Report("已保存图片。", true);
+                if (await owner.SaveCopy(bytes, L("收藏图片", "Save picture"), jpeg ? ".jpg" : ".png", jpeg ? "JPEG" : "PNG", token))
+                    Report(L("已保存图片。", "Picture saved."), true);
             }),
-            ("分享图片…", async () => await owner.SharePicture(await fetch(), token)));
+            (L("分享图片…", "Share picture…"), async () => await owner.SharePicture(await fetch(), token)));
 
         private async Task ImportFolder()
         {
@@ -137,27 +137,27 @@ internal sealed partial class ReaderWindow
             owner.selectedFolder = result.Imported;
             owner.favoritesQuery = "";
             await Redraw();
-            Report("已导入「" + result.Imported + "」。", true);
+            Report(L($"已导入「{result.Imported}」。", $"Imported {result.Imported}."), true);
         }
 
         private async Task ExportFolder(string folder)
         {
             var result = await shelf.Browse<ExportedFolder>(new { op = "exportFolder", folder }, token);
-            if (await owner.SaveCopy(Encoding.UTF8.GetBytes(result.Content), "收藏文件夹", ".json", "JSON", token))
-                Report("已导出收藏文件夹。", true);
+            if (await owner.SaveCopy(Encoding.UTF8.GetBytes(result.Content), L("收藏文件夹", "Favorites folder"), ".json", "JSON", token))
+                Report(L("已导出收藏文件夹。", "Favorites folder exported."), true);
         }
 
         private async Task SyncFolder(SourceItem source, RemoteFolder remote)
         {
-            var name = new TextBox { Header = "本地文件夹名称", MaxLength = 128, Text = source.Name + " · " + remote.Title };
-            var limit = new NumberBox { Header = "最多同步的页数（可留空）", Minimum = 1, Maximum = 200,
-                PlaceholderText = "所有页面", SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
+            var name = new TextBox { Header = L("本地文件夹名称", "Local folder name"), MaxLength = 128, Text = source.Name + " · " + remote.Title };
+            var limit = new NumberBox { Header = L("最多同步的页数（可留空）", "Maximum pages to sync (optional)"), Minimum = 1, Maximum = 200,
+                PlaceholderText = L("所有页面", "All pages"), SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
             var panel = new StackPanel { Spacing = 12, Children =
             {
-                Text("将网络收藏加入本地新文件夹或之前关联的文件夹。已有收藏会保留，服务器内容不变。"),
+                Text(L("将网络收藏加入本地新文件夹或之前关联的文件夹。已有收藏会保留，服务器内容不变。", "Add remote favorites to a new or linked local folder. Existing favorites and the server stay unchanged.")),
                 name, limit
             } };
-            if (!await Confirm("同步「" + remote.Title + "」到本机？", panel, "同步")) return;
+            if (!await Confirm(L($"同步「{remote.Title}」到本机？", $"Sync {remote.Title} to this device?"), panel, L("同步", "Sync"))) return;
             var request = new Dictionary<string, object>
             {
                 ["op"] = "syncFolder", ["key"] = source.Key, ["folder"] = remote.Id, ["name"] = name.Text.Trim()
@@ -168,24 +168,24 @@ internal sealed partial class ReaderWindow
             owner.selectedFolder = name.Text.Trim();
             owner.favoritesQuery = "";
             await Redraw();
-            Report($"同步完成，新增 {result.Added} 部漫画。", true);
+            Report(L($"同步完成，新增 {result.Added} 部漫画。", $"Sync complete. Added {result.Added} comics."), true);
         }
 
         private async Task Transfer(string from, string[] folders, SavedBook[] books)
         {
             var targets = folders.Where(f => f != from).ToArray();
-            if (targets.Length == 0) { Report("请先新建一个目标文件夹。"); return; }
-            if (books.Length == 0) { Report("当前没有可选择的收藏。"); return; }
-            var destination = new ComboBox { Header = "目标文件夹", ItemsSource = targets, SelectedIndex = 0,
+            if (targets.Length == 0) { Report(L("请先新建一个目标文件夹。", "Create a destination folder first.")); return; }
+            if (books.Length == 0) { Report(L("当前没有可选择的收藏。", "No favorites available.")); return; }
+            var destination = new ComboBox { Header = L("目标文件夹", "Destination folder"), ItemsSource = targets, SelectedIndex = 0,
                 HorizontalAlignment = HorizontalAlignment.Stretch };
-            var copy = new CheckBox { Content = "保留原文件夹中的收藏" };
+            var copy = new CheckBox { Content = L("保留原文件夹中的收藏", "Keep a copy in the original folder") };
             var selected = Identify(new ListView
             {
                 SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = Math.Clamp(owner.nav.ActualHeight - 372, 132, 360),
                 ItemsSource = books.Select(f => f.Book.Title + " · " + f.Book.Key).ToArray()
-            }, "saved.transfer.books", "选择收藏");
+            }, "saved.transfer.books", L("选择收藏", "Select favorites"));
             var form = new StackPanel { Spacing = 8, Children = { destination, copy, selected } };
-            var dialog = Dialog("移动或复制收藏", form, "保存");
+            var dialog = Dialog(L("移动或复制收藏", "Move or copy favorites"), form, L("保存", "Save"));
             dialog.IsPrimaryButtonEnabled = false;
             selected.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = selected.SelectedItems.Count > 0;
             if (!await Show(dialog)) return;
@@ -195,7 +195,7 @@ internal sealed partial class ReaderWindow
             await shelf.Collection(new { op = "transfer", from, folder, books = chosen, copy = copy.IsChecked == true }, token);
             owner.selectedFolder = folder;
             await Redraw();
-            Report($"已将 {chosen.Length} 部漫画保存到「{folder}」。", true);
+            Report(L($"已将 {chosen.Length} 部漫画保存到「{folder}」。", $"Saved {chosen.Length} comics to {folder}."), true);
         }
     }
 }

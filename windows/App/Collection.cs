@@ -45,7 +45,7 @@ internal sealed partial class ReaderWindow
     private async void SyncStars()
     {
         try { await (await OpenShelf()).SyncLocal(library, lifetime.Token); }
-        catch (Exception e) { if (!lifetime.IsCancellationRequested) Warn(e.Message); }
+        catch (Exception e) { if (!lifetime.IsCancellationRequested) Warn(SourceMessage(e)); }
     }
 
     // A rapid Back followed by opening another title must observe visits in
@@ -60,7 +60,7 @@ internal sealed partial class ReaderWindow
             if (book.Local) await shelf.SyncLocal(library, lifetime.Token);
             await shelf.Collection(new { op = "read", book.Key, book.Id }, lifetime.Token);
         }
-        catch (Exception e) { if (!lifetime.IsCancellationRequested) Warn(e.Message); }
+        catch (Exception e) { if (!lifetime.IsCancellationRequested) Warn(SourceMessage(e)); }
     }
 
     // This consumer belongs to the window, not the selected navigation page.
@@ -83,7 +83,7 @@ internal sealed partial class ReaderWindow
         catch (Exception error)
         {
             if (!lifetime.IsCancellationRequested)
-                Warn("下载已中断，可在下载队列中重试。" + (error is SourceFailure ? error.Message : ""));
+                Warn(L("下载已中断，可在下载队列中重试。", "Download interrupted. Retry in Downloads.") + (error is SourceFailure ? SourceMessage(error) : ""));
         }
         finally { draining = false; }
     }
@@ -101,7 +101,7 @@ internal sealed partial class ReaderWindow
         var dialog = new ContentDialog
         {
             XamlRoot = nav.XamlRoot, RequestedTheme = nav.RequestedTheme, Title = title, Content = body,
-            PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+            PrimaryButtonText = primary, CloseButtonText = L("取消", "Cancel"), DefaultButton = ContentDialogButton.Close
         };
         picking = true;
         try { return await Present(dialog) == ContentDialogResult.Primary && !token.IsCancellationRequested; }
@@ -116,17 +116,17 @@ internal sealed partial class ReaderWindow
             var shelf = await OpenShelf();
             var state = await shelf.SyncLocal(library, token);
             var membership = state.Favorites.Where(f => f.Book.Same(book)).Select(f => f.Folder).ToArray();
-            var folders = new ComboBox { Header = "收藏文件夹", HorizontalAlignment = HorizontalAlignment.Stretch,
+            var folders = new ComboBox { Header = L("收藏文件夹", "Favorites folder"), HorizontalAlignment = HorizontalAlignment.Stretch,
                 ItemsSource = state.Folders, SelectedItem = from ?? membership.FirstOrDefault() ?? state.DefaultFor(library) };
-            var create = new TextBox { Header = "或新建文件夹", MaxLength = 64, PlaceholderText = "文件夹名称" };
+            var create = new TextBox { Header = L("或新建文件夹", "Or create a folder"), MaxLength = 64, PlaceholderText = L("文件夹名称", "Folder name") };
             var form = new StackPanel { Spacing = 12, Children = { folders, create } };
-            var copy = new CheckBox { Content = "保留原文件夹中的收藏", IsChecked = from == null };
+            var copy = new CheckBox { Content = L("保留原文件夹中的收藏", "Keep a copy in the original folder"), IsChecked = from == null };
             if (membership.Length > 0)
             {
-                form.Children.Add(Text("已收藏到 " + string.Join("、", membership)));
+                form.Children.Add(Text(L("已收藏到 ", "Saved to ") + string.Join("、", membership)));
                 form.Children.Add(copy);
             }
-            if (!await Ask(from == null ? "收藏到文件夹" : "移动或复制收藏", form, "保存", token)) return;
+            if (!await Ask(from == null ? L("收藏到文件夹", "Add to folder") : L("移动或复制收藏", "Move or copy favorites"), form, L("保存", "Save"), token)) return;
             string folder = create.Text.Trim();
             if (folder.Length == 0) folder = (string)folders.SelectedItem;
             else if (!state.Folders.Contains(folder)) await shelf.Collection(new { op = "folder", folder }, token);
@@ -138,9 +138,9 @@ internal sealed partial class ReaderWindow
                 if (selectedFolder.Length > 0) selectedFolder = folder;
                 Show(here);
             }
-            Inform("已收藏到「" + folder + "」。");
+            Inform(L($"已收藏到「{folder}」。", $"Saved to {folder}."));
         }
-        catch (Exception e) { if (!token.IsCancellationRequested) Warn(e.Message); }
+        catch (Exception e) { if (!token.IsCancellationRequested) Warn(SourceMessage(e)); }
     }
 
     private sealed partial class SourcePane
@@ -176,11 +176,11 @@ internal sealed partial class ReaderWindow
         private void AddBookActions(StackPanel body, OnlineDetails detail)
         {
             var tools = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
-            tools.Children.Add(owner.ActionButton("收藏到文件夹", "\uE734",
+            tools.Children.Add(owner.ActionButton(L("收藏到文件夹", "Add to folder"), "\uE734",
                 () => owner.ChooseFolder(detail.Book, detail.Chapters, updateTime: detail.UpdateTime), "online.favorite"));
-            if (detail.Remote) tools.Children.Add(Command("网络收藏", "online.remote", () => RemoteDialog(detail.Book)));
+            if (detail.Remote) tools.Children.Add(Command(L("网络收藏", "Remote favorites"), "online.remote", () => RemoteDialog(detail.Book)));
             if (detail.Chapters.Length != 0)
-                tools.Children.Add(Command("下载章节", "online.download", () => ChooseChapters(detail)));
+                tools.Children.Add(Command(L("下载章节", "Download chapters"), "online.download", () => ChooseChapters(detail)));
             Arrange(tools, 160, 3);
             body.Children.Add(tools);
         }
@@ -192,7 +192,7 @@ internal sealed partial class ReaderWindow
             {
                 if (!owner.library.Books.Contains(book.Id))
                 {
-                    Report("未找到该书的本地副本，请先导入对应的漫画。");
+                    Report(L("未找到该书的本地副本，请先导入对应的漫画。", "This book is missing. Import the original comic first."));
                     return;
                 }
                 owner.Navigate(new(owner.here.Section, Book: book.Id, Reading: reading), focus);
@@ -202,8 +202,8 @@ internal sealed partial class ReaderWindow
                 Chapter: chapter, GoToPage: page), focus);
         }
 
-        private static string SourceName(ShelfState sources, OnlineBook book) => book.Local ? "本地漫画" :
-            sources.Items.FirstOrDefault(i => i.Key == book.Key)?.Name ?? book.Key + "（已移除）";
+        private static string SourceName(ShelfState sources, OnlineBook book) => book.Local ? L("本地漫画", "Local comics") :
+            sources.Items.FirstOrDefault(i => i.Key == book.Key)?.Name ?? book.Key + L("（已移除）", " (removed)");
 
         private Button BookCard(OnlineBook book, string subtitle, string id, Action open, UIElement? artwork = null)
         {
@@ -217,7 +217,7 @@ internal sealed partial class ReaderWindow
             caption.Children.Add(Text(subtitle, "CaptionTextBlockStyle"));
             Grid.SetColumn(caption, 1);
             panel.Children.Add(caption);
-            return owner.ButtonFor(panel, $"打开 {book.Title}，{subtitle}", open, id, "ShelfCard");
+            return owner.ButtonFor(panel, L($"打开 {book.Title}，{subtitle}", $"Open {book.Title}, {subtitle}"), open, id, "ShelfCard");
         }
     }
 }

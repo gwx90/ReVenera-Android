@@ -431,6 +431,11 @@ internal sealed partial class ReaderWindow
         var key = library.State.PageKeys[book];
         Select(Section.Settings);
         await Invoke(controls["settings.preferences"]);
+        ((ComboBox)controls["prefs.language"]).SelectedIndex = 3;
+        Require(nav.Language == "en-US" && (string)((ComboBox)controls["prefs.start"]).Header == "Start page" &&
+            search.PlaceholderText == "Search local comics or sources", "Language refreshes the current page and toolbar");
+        ((ComboBox)controls["prefs.language"]).SelectedIndex = 1;
+        Require(nav.Language == "zh-CN" && new Library(Review.Temp).State.Language == "zh-CN", "Language persists");
         var selected = (ComboBox)controls["prefs.start"];
         selected.SelectedIndex = 2;
         Require(new Library(Review.Temp).Start == Section.Favorites, "Startup choice persists");

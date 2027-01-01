@@ -190,11 +190,12 @@ internal sealed partial class Library
                              saved.Pages.GetValueOrDefault(book), token);
     }
 
-    internal string Position(string book)
+    internal string Position(string book, Func<string, string, string>? localize = null)
     {
-        if (!state.Pages.TryGetValue(book, out uint index)) return "本地漫画";
+        localize ??= (zh, _) => zh;
+        if (!state.Pages.TryGetValue(book, out uint index)) return localize("本地漫画", "Local comic");
         var label = state.Chapters.GetValueOrDefault(book);
-        return (string.IsNullOrEmpty(label) ? "" : label + " · ") + $"第 {index + 1} 页";
+        return (string.IsNullOrEmpty(label) ? "" : label + " · ") + localize($"第 {index + 1} 页", $"Page {index + 1}");
     }
 
     internal void Record(string book, uint page, ComicPage? entry = null, bool opened = false)

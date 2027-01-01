@@ -18,7 +18,7 @@ internal sealed partial class ReaderWindow
         {
             var reply = await Shelf.Browse<OnlinePages>(new { op = Offline ? "offlinePages" : "pages", key = Detail.Book.Key,
                 id = Detail.Book.Id, chapter = Chapter.Id, group = Chapter.Group }, token);
-            if (reply.Images.Length == 0) throw new InvalidDataException("此章节暂时没有可读的页面。");
+            if (reply.Images.Length == 0) throw new InvalidDataException(L("此章节暂时没有可读的页面。", "No pages available in this chapter."));
             images = reply.Images;
             return new((uint)images.Length, null);
         }
@@ -48,7 +48,7 @@ internal sealed partial class ReaderWindow
         uint? missing = null;
         int[] starts = [];
         var strip = new PageStrip();
-        var viewport = Identify(strip.View, "reader.viewport", "漫画阅读区，使用方向键或 Page Up 和 Page Down 翻页");
+        var viewport = Identify(strip.View, "reader.viewport", L("漫画阅读区，使用方向键或 Page Up 和 Page Down 翻页", "Reader. Turn pages with the arrow keys or Page Up and Page Down."));
 #if DEBUG
         if (Review.Enabled) reviewViewport = viewport;
 #endif
@@ -70,9 +70,9 @@ internal sealed partial class ReaderWindow
         Button previous = null!, next = null!, picture = null!;
         ComboBox modes = null!;
         ComboBox directions = null!;
-        var status = Text("正在打开…");
+        var status = Text(L("正在打开…", "Opening…"));
         var chapters = Identify(new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch,
-            Visibility = Visibility.Collapsed }, "chapter", "分组与章节");
+            Visibility = Visibility.Collapsed }, "chapter", L("分组与章节", "Volume and chapter"));
         controls["chapter"] = chapters;
         void SwitchChapter(int chapter, bool fromEnd = false)
         {
@@ -100,8 +100,8 @@ internal sealed partial class ReaderWindow
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition());
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var earlier = Tool("chapter.previous", "上一章", "\uE892", () => SwitchChapter(online.Index - 1));
-            var later = Tool("chapter.next", "下一章", "\uE893", () => SwitchChapter(online.Index + 1));
+            var earlier = Tool("chapter.previous", L("上一章", "Previous chapter"), "\uE892", () => SwitchChapter(online.Index - 1));
+            var later = Tool("chapter.next", L("下一章", "Next chapter"), "\uE893", () => SwitchChapter(online.Index + 1));
             earlier.IsEnabled = online.HasPrevious;
             later.IsEnabled = online.HasNext;
             Grid.SetColumn(chapters, 1);
@@ -114,7 +114,7 @@ internal sealed partial class ReaderWindow
         else page.Children.Add(chapters);
 
         jump = Identify(new NumberBox { Width = 104, Minimum = 1, SmallChange = 1,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact }, "jump", "跳转到第几页");
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact }, "jump", L("跳转到第几页", "Go to page"));
         controls["jump"] = jump;
         jump.ValueChanged += (_, args) =>
         {
@@ -138,8 +138,8 @@ internal sealed partial class ReaderWindow
             ToolTipService.SetToolTip(button, label);
             return button;
         }
-        previous = Tool("previous", "上一页", "\uE76B", () => Move(false));
-        next = Tool("next", "下一页", "\uE76C", () => Move(true));
+        previous = Tool("previous", L("上一页", "Previous page"), "\uE76B", () => Move(false));
+        next = Tool("next", L("下一页", "Next page"), "\uE76C", () => Move(true));
         var navigation = Row();
         void Direction()
         {
@@ -154,19 +154,19 @@ internal sealed partial class ReaderWindow
             navigation.Children.Add(rtl ? previous : next);
         }
         Direction();
-        var zoom = Tool("zoom", "放大", "\uE8A3", () => viewport.ChangeView(null, null,
+        var zoom = Tool("zoom", L("放大", "Zoom in"), "\uE8A3", () => viewport.ChangeView(null, null,
             Math.Min(5, viewport.ZoomFactor + .25f)));
-        var smaller = Tool("smaller", "缩小", "\uE71F", () => viewport.ChangeView(null, null,
+        var smaller = Tool("smaller", L("缩小", "Zoom out"), "\uE71F", () => viewport.ChangeView(null, null,
             Math.Max(1, viewport.ZoomFactor - .25f)));
-        var fit = Tool("fit", "适应窗口", "\uE9A6", strip.ResetZoom);
+        var fit = Tool("fit", L("适应窗口", "Fit to window"), "\uE9A6", strip.ResetZoom);
 
         void StoreReading(bool changeMode)
         {
             if (library.ReadOnly) return;
             try { library.Adjust(key, changeMode ? mode : null, changeMode ? null : direction); }
-            catch (Exception e) { Warn(e.Message); }
+            catch (Exception e) { Warn(SourceMessage(e)); }
         }
-        modes = Choice("mode", "阅读模式", ["单页", "双页", "连续"], (int)mode, selected =>
+        modes = Choice("mode", L("阅读模式", "Reading mode"), [L("单页", "Single"), L("双页", "Spread"), L("连续", "Continuous")], (int)mode, selected =>
         {
             if (busy || mode == (ReaderMode)selected) return;
             mode = (ReaderMode)selected;
@@ -174,7 +174,7 @@ internal sealed partial class ReaderWindow
             Turn(index);
         });
         modes.Header = null;
-        directions = Choice("direction", "阅读方向", ["从左向右", "从右向左", "从上向下"], (int)direction, selected =>
+        directions = Choice("direction", L("阅读方向", "Direction"), [L("从左向右", "Left to right"), L("从右向左", "Right to left"), L("从上向下", "Top to bottom")], (int)direction, selected =>
         {
             if (busy || direction == (ReaderDirection)selected) return;
             direction = (ReaderDirection)selected;
@@ -195,19 +195,19 @@ internal sealed partial class ReaderWindow
             {
                 if (reading.Span(index, mode) == 2)
                 {
-                    var choose = new ComboBox { Header = "选择页面",
-                        ItemsSource = new[] { $"第 {index + 1} 页", $"第 {index + 2} 页" } };
+                    var choose = new ComboBox { Header = L("选择页面", "Select page"),
+                        ItemsSource = new[] { L($"第 {index + 1} 页", $"Page {index + 1}"), L($"第 {index + 2} 页", $"Page {index + 2}") } };
                     choose.SelectedIndex = 0;
-                    if (!await Ask("收藏图片", choose, "收藏", token)) return;
+                    if (!await Ask(L("收藏图片", "Save picture"), choose, L("收藏", "Favorites"), token)) return;
                     target += (uint)choose.SelectedIndex;
                 }
                 if (online == null) library.SavePicture(book, target, reading.Entry(target));
                 else await online.Save(target, token);
-                if (!token.IsCancellationRequested) Inform($"已收藏第 {target + 1} 页。");
+                if (!token.IsCancellationRequested) Inform(L($"已收藏第 {target + 1} 页。", $"Saved page {target + 1}."));
             }
-            catch (Exception e) { if (!token.IsCancellationRequested) Warn(e.Message); }
+            catch (Exception e) { if (!token.IsCancellationRequested) Warn(SourceMessage(e)); }
         }
-        picture = Tool("reader.picture", "收藏图片", "\uE91B", SavePage);
+        picture = Tool("reader.picture", L("收藏图片", "Save picture"), "\uE91B", SavePage);
         if (settings.DoubleTap == true) viewport.DoubleTapped += (_, e) =>
         {
             if (busy) return;
@@ -299,7 +299,7 @@ internal sealed partial class ReaderWindow
                         catch (Exception e) when (e is not OperationCanceledException)
                         {
                             // A damaged neighbour must not prevent opening the requested page.
-                            if (!token.IsCancellationRequested) Warn("相邻页面无法预载，可手动翻页重试。");
+                            if (!token.IsCancellationRequested) Warn(L("相邻页面无法预载，可手动翻页重试。", "Cannot preload nearby pages. Turn the page to retry."));
                         }
                     }
                 }
@@ -327,7 +327,7 @@ internal sealed partial class ReaderWindow
                     lastRead = MarkRead(lastRead, online?.Detail.Book ?? library.LocalBook(book));
                 }
                 if (missing == requested)
-                    Warn("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。");
+                    Warn(L("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。", "The original chapter or page is missing. Using the saved page number until you turn the page."));
                 else if (!library.ReadOnly)
                 {
                     try
@@ -336,7 +336,7 @@ internal sealed partial class ReaderWindow
                         if (online == null) library.Record(book, index, reading.Entry(index), firstPage);
                         else library.RecordOnline(online.Detail.Book, online.Chapter, index, reading.Total);
                     }
-                    catch (Exception) { Warn("无法保存页码，请检查存储空间和访问权限。"); }
+                    catch (Exception) { Warn(L("无法保存页码，请检查存储空间和访问权限。", "Cannot save position. Check free space and permissions.")); }
                 }
             }
             catch (OperationCanceledException) { }
@@ -348,13 +348,13 @@ internal sealed partial class ReaderWindow
                     jump.Value = index + 1;
                     chapters.SelectedIndex = online?.Index ?? Array.FindLastIndex(starts, n => n <= index);
                 }
-                status.Text = "加载失败";
+                status.Text = L("加载失败", "Loading failed");
                 online?.Report(error);
-                Warn(error is InvalidDataException or SourceFailure ? error.Message :
-                    online == null ? "无法打开该页，请检查书库副本和访问权限。" : "无法读取在线页面，请检查网络后重试。");
+                Warn(error is InvalidDataException or SourceFailure ? SourceMessage(error) :
+                    online == null ? L("无法打开该页，请检查书库副本和访问权限。", "Cannot open this page. Check your library copy and permissions.") : L("无法读取在线页面，请检查网络后重试。", "Cannot load the online page. Check your connection."));
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 page.Children.Insert(page.Children.IndexOf(viewport),
-                    ActionButton("重试", "\uE72C", () => Turn(requested, reopen: true), "retry"));
+                    ActionButton(L("重试", "Retry"), "\uE72C", () => Turn(requested, reopen: true), "retry"));
             }
             finally
             {

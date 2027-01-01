@@ -11,11 +11,11 @@ internal sealed partial class ReaderWindow
         private async Task WebLogin(SourceItem item, Uri site)
         {
             var browser = Identify(new WebView2 { Height = Math.Clamp(owner.nav.ActualHeight - 320, 184, 440) },
-                "sources.webview", "在隔离的浏览器中登录 " + item.Name);
+                "sources.webview", L("在隔离的浏览器中登录 ", "Use isolated browser to sign in to ") + item.Name);
             var address = Text(site.GetLeftPart(UriPartial.Authority), "BodyStrongTextBlockStyle");
             var panel = new StackPanel { Spacing = 8, Children = { address, browser,
-                Text($"完成登录会把当前地址、标题、匹配的 Cookie 和站点本地存储交给 {item.Name}。") } };
-            var dialog = Dialog("网页登录", panel, "完成登录");
+                Text(L($"完成登录会把当前地址、标题、匹配的 Cookie 和站点本地存储交给 {item.Name}。", $"Completing sign-in shares the current URL, title, matching cookies and local storage with {item.Name}.")) } };
+            var dialog = Dialog(L("网页登录", "Web sign-in"), panel, L("完成登录", "Complete sign-in"));
             dialog.IsPrimaryButtonEnabled = false;
             var directory = Directory.CreateTempSubdirectory("ReVenera-Web-");
             object? request = null;
@@ -58,7 +58,7 @@ internal sealed partial class ReaderWindow
                     {
                         if (closed) return;
                         dialog.IsPrimaryButtonEnabled = args.IsSuccess && OnSite(web.Source);
-                        if (!args.IsSuccess) address.Text = "加载失败，请关闭后重试。";
+                        if (!args.IsSuccess) address.Text = L("加载失败，请关闭后重试。", "Loading failed. Close and try again.");
                     };
                     web.Navigate(site.AbsoluteUri);
                 }

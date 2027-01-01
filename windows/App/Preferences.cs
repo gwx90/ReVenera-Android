@@ -14,20 +14,56 @@ internal sealed partial class ReaderWindow
         locale = library.State.Language;
         if (locale == "system")
         {
-            var language = CultureInfo.InstalledUICulture.Name;
-            locale = language is "zh-TW" or "zh-HK" or "zh-MO" ? "zh-TW" :
+            var language = CultureInfo.CurrentUICulture.Name;
+            locale = language is "zh-TW" or "zh-HK" or "zh-MO" || language.StartsWith("zh-Hant") ? "zh-TW" :
                 language.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-CN" : "en-US";
         }
         nav.Language = locale;
     }
 
-    private static string L(string zh, string en)
+    internal static string L(string zh, string en)
     {
         if (locale == "en-US") return en;
         if (locale != "zh-TW") return zh;
         try { return Microsoft.VisualBasic.Strings.StrConv(zh, Microsoft.VisualBasic.VbStrConv.TraditionalChinese, 0x0404) ?? zh; }
         catch (ArgumentException) { return zh; }
     }
+
+    private static string AccountLabel(SourceItem item) => L(item.AccountStatus,
+        !item.Enabled ? "Disabled" : item.Logged ? "Signed in" : item.HasAccount ? "Signed out" : "No sign-in needed");
+
+    private static string SourceMessage(Exception error) => error is not SourceFailure source ? error.Message :
+        L(error.Message, source.Code switch
+        {
+            "no_source" => "Add or choose a source first.",
+            "disabled" => "Enable this source to continue.",
+            "login_required" => "Sign in to this source to retry.",
+            "login_expired" => "Session expired. Sign in to retry.",
+            "login_failed" => "Cannot sign in. Check your account.",
+            "denied" => "Allow rankings to read this source.",
+            "no_ranking" => "This ranking is unavailable. Choose another source.",
+            "offline" => "Cannot connect. Check offline mode, network and server address.",
+            "timeout" => "Connection timed out. Try again.",
+            "busy" => "Source busy. Try again.",
+            "cancelled" => "Cancelled.",
+            "unsupported" => "Unsupported source feature.",
+            "storage" => "Check storage and permissions to access source data.",
+            "limit" => "Size or item limit exceeded.",
+            "conflict" => "Choose another name. An existing folder has no link to this remote folder.",
+            "duplicate" => "Name already in use. Choose another name.",
+            "missing_folder" => "Folder missing. Refresh and try again.",
+            "missing_page" => "Page missing or damaged. Download it again.",
+            "not_downloaded" => "Chapter download incomplete.",
+            "no_space" => "Free up storage and try again.",
+            "older_version" => "This script is older than the installed version.",
+            "wrong_source" => "Update stopped. This script belongs to another source.",
+            "stale" => "Source changed. Please review it again.",
+            "invalid_origin" => "Site access denied. Check the HTTPS address.",
+            "invalid_arguments" => "Check your input and try again.",
+            "invalid_source" => "Check the script or catalog.",
+            "web" => "Check the website and WebView2 runtime or use another sign-in method.",
+            _ => "Source returned an invalid response. Try again or check for updates."
+        });
 
     private void Saved(Action update)
     {
