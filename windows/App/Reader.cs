@@ -6,12 +6,34 @@ namespace ReVenera;
 
 internal sealed partial class ReaderWindow
 {
-    private void Reader(string book)
+    private sealed record OnlineReader(SourceShelf Shelf, OnlineDetails Detail, int Index, bool FromEnd,
+                                       Action<Exception?> Report)
     {
-        page.Children.Add(Heading(library.Title(book), true));
+        internal OnlineChapter Chapter => Detail.Chapters[Index];
+        internal bool HasPrevious => Index > 0;
+        internal bool HasNext => Index + 1 < Detail.Chapters.Length;
+        private string[] images = [];
+
+        internal async Task<Reading> Open(CancellationToken token)
+        {
+            var reply = await Shelf.Browse<OnlinePages>(new { op = "pages", key = Detail.Book.Key,
+                id = Detail.Book.Id, chapter = Chapter.Id, group = Chapter.Group }, token);
+            if (reply.Images.Length == 0) throw new InvalidDataException("此章节暂时没有可读的页面。");
+            images = reply.Images;
+            return new((uint)images.Length, null);
+        }
+
+        internal Task<WriteableBitmap> Image(uint index, CancellationToken token) =>
+            ComicSource.Online(Shelf, Detail.Book.Key, images[index], false, token);
+    }
+
+    private void Reader(string book, OnlineReader? online = null)
+    {
+        page.Children.Add(Heading(online == null ? library.Title(book) : online.Detail.Book.Title, true));
         var token = change.Token;
-        var path = library.FileFor(book);
-        var index = library.State.Pages.GetValueOrDefault(book);
+        var path = online == null ? library.FileFor(book) : "";
+        var index = online == null ? library.State.Pages.GetValueOrDefault(book)
+            : library.OnlinePageFor(online.Detail.Book, online.Chapter);
         var mode = library.State.Mode;
         var direction = library.State.Direction;
         bool busy = false, opened = false;
@@ -19,7 +41,7 @@ internal sealed partial class ReaderWindow
         uint? missing = null;
         int[] starts = [];
         var strip = new PageStrip();
-        var viewport = strip.View;
+        var viewport = Identify(strip.View, "reader.viewport", "漫画阅读区，使用方向键或 Page Up 和 Page Down 翻页");
 #if DEBUG
         if (Review.Enabled) reviewViewport = viewport;
 #endif
@@ -31,7 +53,11 @@ internal sealed partial class ReaderWindow
         void Changed(object sender, SizeChangedEventArgs e) => Resize();
         scroll.SizeChanged += Changed;
         viewport.Unloaded += (_, _) => scroll.SizeChanged -= Changed;
-        viewport.Loaded += (_, _) => Resize();
+        viewport.Loaded += (_, _) =>
+        {
+            Resize();
+            if (online != null) viewport.Focus(FocusState.Programmatic);
+        };
 
         NumberBox jump = null!;
         Button previous = null!, next = null!;
@@ -41,13 +67,44 @@ internal sealed partial class ReaderWindow
         var chapters = Identify(new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch,
             Visibility = Visibility.Collapsed }, "chapter", "分组与章节");
         controls["chapter"] = chapters;
+        void SwitchChapter(int chapter, bool fromEnd = false)
+        {
+            if (token.IsCancellationRequested || online == null || chapter < 0 ||
+                chapter >= online.Detail.Chapters.Length || chapter == online.Index) return;
+            Show(here with { Chapter = online.Detail.Chapters[chapter], FromEnd = fromEnd });
+        }
+        if (online != null)
+        {
+            chapters.ItemsSource = online.Detail.Chapters.Select(c => c.Label).ToArray();
+            chapters.SelectedIndex = online.Index;
+            if (online.Detail.Chapters.Length > 1) chapters.Visibility = Visibility.Visible;
+        }
         chapters.SelectionChanged += (_, _) =>
         {
+            if (busy) return;
             int chapter = chapters.SelectedIndex;
-            if (!busy && chapter >= 0 && chapter < starts.Length) Turn((uint)starts[chapter]);
+            if (online != null) SwitchChapter(chapter);
+            else if (chapter >= 0 && chapter < starts.Length) Turn((uint)starts[chapter]);
         };
         chapters.SizeChanged += (_, _) => { if (viewport.IsLoaded) Resize(); };
-        page.Children.Add(chapters);
+        if (online != null && online.Detail.Chapters.Length > 1)
+        {
+            var toolbar = new Grid { ColumnSpacing = 8 };
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition());
+            toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var earlier = Tool("chapter.previous", "上一章", "\uE892", () => SwitchChapter(online.Index - 1));
+            var later = Tool("chapter.next", "下一章", "\uE893", () => SwitchChapter(online.Index + 1));
+            earlier.IsEnabled = online.HasPrevious;
+            later.IsEnabled = online.HasNext;
+            Grid.SetColumn(chapters, 1);
+            Grid.SetColumn(later, 2);
+            toolbar.Children.Add(earlier);
+            toolbar.Children.Add(chapters);
+            toolbar.Children.Add(later);
+            page.Children.Add(toolbar);
+        }
+        else page.Children.Add(chapters);
 
         jump = Identify(new NumberBox { Width = 104, Minimum = 1, SmallChange = 1,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact }, "jump", "跳转到第几页");
@@ -65,6 +122,7 @@ internal sealed partial class ReaderWindow
             if (busy || reading == null) return;
             uint target = forward ? index + reading.Span(index, mode) : reading.Previous(index, mode);
             if (target != index && target < reading.Total) Turn(target);
+            else if (online != null) SwitchChapter(online.Index + (forward ? 1 : -1), !forward);
         }
         strip.Turn += Move;
         Button Tool(string id, string label, string glyph, Action invoke)
@@ -141,7 +199,12 @@ internal sealed partial class ReaderWindow
                 if (!library.ReadOnly) notice.IsOpen = false;
                 if (source == null || reopen)
                 {
-                    if (Library.IsPdf(book))
+                    if (online != null)
+                    {
+                        source = await online.Open(token);
+                        requested = online.FromEnd && reading == null ? source.Total - 1 : Math.Min(requested, source.Total - 1);
+                    }
+                    else if (Library.IsPdf(book))
                     {
                         var result = await PdfSource.Render(path, requested, 2048, token);
                         source = new(result.Total, null);
@@ -164,6 +227,7 @@ internal sealed partial class ReaderWindow
                 async Task<WriteableBitmap> Load(uint page)
                 {
                     if (!reopen && strip.Bitmap(page) is { } cached) return cached;
+                    if (online != null) return await online.Image(page, token);
                     return source.Entry(page) is { } entry ? await ComicSource.Render(path, entry.Key, token)
                                                            : (await PdfSource.Render(path, page, 2048, token)).Image;
                 }
@@ -190,12 +254,13 @@ internal sealed partial class ReaderWindow
                     chapters.ItemsSource = starts.Select(i => archive.Pages[i].Label).ToArray();
                     chapters.Visibility = Visibility.Visible;
                 }
+                online?.Report(null);
                 strip.Display(source, requested, images, new(mode, direction), offset);
                 reading = source;
                 index = requested;
                 jump.Maximum = reading.Total;
                 jump.Value = index + 1;
-                chapters.SelectedIndex = Array.FindLastIndex(starts, n => n <= index);
+                chapters.SelectedIndex = online?.Index ?? Array.FindLastIndex(starts, n => n <= index);
                 status.Text = (span == 2 ? $"–{index + 2} " : "") + $"/ {reading.Total}";
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 if (missing == requested)
@@ -205,7 +270,8 @@ internal sealed partial class ReaderWindow
                     try
                     {
                         missing = null;
-                        library.Record(book, index, reading.Entry(index), !opened);
+                        if (online == null) library.Record(book, index, reading.Entry(index), !opened);
+                        else library.RecordOnline(online.Detail.Book, online.Chapter, index);
                         opened = true;
                     }
                     catch (Exception) { Warn("无法保存页码，请检查存储空间和访问权限。"); }
@@ -218,10 +284,12 @@ internal sealed partial class ReaderWindow
                 if (reading != null)
                 {
                     jump.Value = index + 1;
-                    chapters.SelectedIndex = Array.FindLastIndex(starts, n => n <= index);
+                    chapters.SelectedIndex = online?.Index ?? Array.FindLastIndex(starts, n => n <= index);
                 }
                 status.Text = "加载失败";
-                Warn(error is InvalidDataException ? error.Message : "无法打开该页，请检查书库副本和访问权限。");
+                online?.Report(error);
+                Warn(error is InvalidDataException or SourceFailure ? error.Message :
+                    online == null ? "无法打开该页，请检查书库副本和访问权限。" : "无法读取在线页面，请检查网络后重试。");
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 page.Children.Insert(page.Children.IndexOf(viewport),
                     ActionButton("重试", "\uE72C", () => Turn(requested, reopen: true), "retry"));
@@ -230,9 +298,10 @@ internal sealed partial class ReaderWindow
             {
                 if (!token.IsCancellationRequested)
                 {
-                    previous.IsEnabled = reading != null && index > 0;
-                    next.IsEnabled = reading != null && index + reading.Span(index, mode) < reading.Total;
-                    jump.IsEnabled = chapters.IsEnabled = reading != null;
+                    previous.IsEnabled = reading != null && (index > 0 || online?.HasPrevious == true);
+                    next.IsEnabled = reading != null && (index + reading.Span(index, mode) < reading.Total || online?.HasNext == true);
+                    jump.IsEnabled = reading != null;
+                    chapters.IsEnabled = reading != null || online != null;
                     modes.IsEnabled = directions.IsEnabled = true;
                 }
                 busy = false;

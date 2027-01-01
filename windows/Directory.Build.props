@@ -9,7 +9,7 @@
     <None Include="$(MSBuildThisFileDirectory)..\protocol\reading\chapters.cbz" Link="chapters.cbz"
           Condition="'$(MSBuildProjectName)' == 'Checks' Or '$(Configuration)' == 'Debug'"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="$(MSBuildThisFileDirectory)..\protocol\source\v1\source.js;$(MSBuildThisFileDirectory)..\protocol\source\v1\second.js"
+    <None Include="$(MSBuildThisFileDirectory)..\protocol\source\v1\source.js;$(MSBuildThisFileDirectory)..\protocol\source\v1\second.js;$(MSBuildThisFileDirectory)..\protocol\source\v1\browse.js"
           Link="SourceFixtures\%(Filename)%(Extension)"
           Condition="'$(MSBuildProjectName)' == 'Checks' Or '$(Configuration)' == 'Debug'"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

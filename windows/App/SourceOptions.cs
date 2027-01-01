@@ -80,6 +80,7 @@ internal sealed partial class ReaderWindow
                     {
                         fields = await shelf.Run<SourceSetting[]>(new
                             { op = "setting", key, field = field.Key, input }, token, key);
+                        owner.sourceRevision[key] = owner.sourceRevision.GetValueOrDefault(key) + 1;
                         drafts.Remove(field.Key);
                     }
                     catch (SourceFailure failure)

@@ -105,13 +105,13 @@ internal sealed partial class SourceShelf : SafeHandleZeroOrMinusOneIsInvalid
 
     private sealed record Response<T>(bool Ok, T? Data, string? Error);
 
-    internal unsafe T Request<T>(object request, CancellationToken token = default, string key = "") where T : class
+    internal unsafe T Request<T>(object request, CancellationToken token = default, string? key = "") where T : class
     {
         token.ThrowIfCancellationRequested();
         var json = JsonSerializer.SerializeToUtf8Bytes(request, RequestOptions);
         try
         {
-            using var registration = token.Register(() => Interrupt(key));
+            using var registration = key == null ? default : token.Register(() => Interrupt(key));
             token.ThrowIfCancellationRequested();
             fixed (byte* input = json)
             {

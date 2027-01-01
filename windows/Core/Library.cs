@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace ReVenera;
 
 internal enum ColorMode { System, Light, Dark }
-internal enum Section { Home, Favorites, Explore, Categories, Local, History, Updates, Pictures, Sources, Settings }
+internal enum Section { Home, Favorites, Explore, Categories, Local, History, Updates, Pictures, Sources, Settings, Search }
 
 internal record WindowBounds(int Left, int Top, int Width, int Height)
 {
@@ -20,6 +20,8 @@ internal record Preferences
 {
     public int Version { get; init; } = 1;
     public string[] Favorites { get; init; } = [];
+    public OnlineMark[] OnlineMarks { get; init; } = [];
+    public string[] Searches { get; init; } = [];
     public string[] History { get; init; } = [];
     public Dictionary<string, string> Titles { get; init; } = [];
     public Dictionary<string, uint> Pages { get; init; } = [];
@@ -63,6 +65,8 @@ internal sealed partial class Library
             var saved = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(metadata));
             if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
                 || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
+                || saved.OnlineMarks == null || saved.OnlineMarks.Any(m => m == null)
+                || saved.Searches == null || saved.Searches.Any(string.IsNullOrEmpty)
                 || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode) || !Enum.IsDefined(saved.Direction)
                 || !Enum.IsDefined(saved.Theme) || !IsLayout(saved.Layout, saved.Feeds))
                 throw new InvalidDataException();

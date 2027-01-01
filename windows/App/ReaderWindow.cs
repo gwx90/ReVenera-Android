@@ -15,6 +15,7 @@ internal sealed partial class ReaderWindow : Window
     {
         [Section.Home] = ("首页", "\uE80F"), [Section.Favorites] = ("收藏", "\uE734"),
         [Section.Explore] = ("发现", "\uE774"), [Section.Categories] = ("分类", "\uECA5"),
+        [Section.Search] = ("在线搜索", "\uE721"),
         [Section.Local] = ("本地漫画", "\uE8F1"), [Section.History] = ("阅读历史", "\uE81C"),
         [Section.Updates] = ("追更", "\uEA8F"), [Section.Pictures] = ("图片收藏", "\uE91B"),
         [Section.Sources] = ("管理漫画源", "\uE909"), [Section.Settings] = ("设置", "\uE713")
@@ -36,7 +37,8 @@ internal sealed partial class ReaderWindow : Window
     private readonly ScrollViewer scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly Grid surface = new();
     private sealed record Location(Section Section, string Query = "", string? Book = null, bool Reading = false,
-                                   bool Origin = false);
+                                   bool Origin = false, BrowseView? Browse = null, Work? Online = null,
+                                   OnlineChapter? Chapter = null, bool FromEnd = false);
     private Location here = new(Section.Home);
     private readonly Stack<(Location Place, double Offset, string? Focus)> trail = new();
     private readonly Dictionary<string, Control> controls = [];
@@ -66,10 +68,16 @@ internal sealed partial class ReaderWindow : Window
         };
         nav.BackRequested += (_, _) => Back();
         Identify(search, "search", "搜索漫画或来源");
-        search.QuerySubmitted += (_, e) => Find(e.QueryText);
+        search.QuerySubmitted += (_, e) =>
+        {
+            if (OnlineSearch) onlinePane?.Submit(e.ChosenSuggestion as string ?? e.QueryText);
+            else Find(e.QueryText);
+        };
         search.TextChanged += (_, e) =>
         {
-            if (e.Reason == AutoSuggestionBoxTextChangeReason.UserInput) Find(search.Text);
+            if (e.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            if (OnlineSearch) onlinePane?.Suggest(search.Text);
+            else Find(search.Text);
         };
         var actions = new Grid { ColumnSpacing = 12, Padding = new Thickness(16, 12, 16, 12) };
         actions.ColumnDefinitions.Add(new ColumnDefinition());
@@ -183,7 +191,7 @@ internal sealed partial class ReaderWindow : Window
     private void Select(Section section)
     {
         if (nav.DisplayMode != NavigationViewDisplayMode.Expanded) nav.IsPaneOpen = false;
-        if (here != new Location(section)) Navigate(new(section));
+        if (here with { Browse = null } != new Location(section)) Navigate(new(section));
     }
 
     private void Remember(string? focus = null) => trail.Push((here, scroll.VerticalOffset, focus));
@@ -198,13 +206,23 @@ internal sealed partial class ReaderWindow : Window
     {
         if (!trail.TryPop(out var previous)) return;
         Show(previous.Place);
+        if ((here.Online != null || here.Browse != null) && here.Book == null && !here.Origin)
+        {
+            restoreOnline = (previous.Offset, previous.Focus);
+            if (previous.Focus != null && controls.ContainsKey(previous.Focus)) RestoreOnline();
+        }
+        else Restore(previous.Offset, previous.Focus);
+    }
+
+    private void Restore(double offset, string? focus)
+    {
         var token = change.Token;
         DispatcherQueue.TryEnqueue(() =>
         {
             if (token.IsCancellationRequested) return;
             scroll.UpdateLayout();
-            scroll.ChangeView(null, previous.Offset, null, true);
-            if (previous.Focus != null && controls.TryGetValue(previous.Focus, out var control))
+            scroll.ChangeView(null, offset, null, true);
+            if (focus != null && controls.TryGetValue(focus, out var control))
                 control.Focus(FocusState.Keyboard);
         });
     }
@@ -223,8 +241,18 @@ internal sealed partial class ReaderWindow : Window
         }
         else if (!destination.Reading && here.Reading && restorePane && nav.DisplayMode == NavigationViewDisplayMode.Expanded)
             nav.IsPaneOpen = true;
+        restoreOnline = null;
+        onlinePane = null;
+        if (destination is { Book: null, Online: null, Origin: false, Query.Length: 0, Browse: null } &&
+            destination.Section is Section.Explore or Section.Categories or Section.Search)
+            destination = destination with { Browse = new() };
         here = destination;
-        if (search.Text != here.Query) search.Text = here.Query;
+        search.ItemsSource = null;
+        search.IsSuggestionListOpen = false;
+        search.PlaceholderText = OnlineSearch ? "搜索在线漫画，按 Enter 确认" : "搜索本地漫画或来源";
+        AutomationProperties.SetName(search, search.PlaceholderText);
+        string input = OnlineSearch ? here.Browse!.Draft : here.Query;
+        if (search.Text != input) search.Text = input;
         nav.SelectedItem = here.Section == Section.Settings ? nav.SettingsItem :
             nav.MenuItems.OfType<NavigationViewItem>().First(n => n.Tag as string == here.Section.ToString());
         nav.IsBackEnabled = trail.Count > 0;
@@ -238,9 +266,20 @@ internal sealed partial class ReaderWindow : Window
             else Details(name);
             return;
         }
+        if (here.Online != null)
+        {
+            ShowSources(discover: true);
+            return;
+        }
         var heading = here.Query.Length > 0 ? "搜索结果" : here.Origin ? "本地漫画" : Destinations[here.Section].Title;
         page.Children.Add(Heading(heading));
-        if (here.Query.Length > 0) { Books(library.Search(here.Query), "没有找到相关漫画，请换个关键词。"); return; }
+        if (here.Query.Length > 0)
+        {
+            page.Children.Add(ActionButton("在线搜索此关键词", Destinations[Section.Search].Icon,
+                () => OpenSearch(here.Query, "", "search.online"), "search.online"));
+            Books(library.Search(here.Query), "没有找到相关漫画，请换个关键词。");
+            return;
+        }
         switch (here.Section)
         {
             case Section.Home: Home(); break;
@@ -248,6 +287,10 @@ internal sealed partial class ReaderWindow : Window
             case Section.History: History(); break;
             case Section.Categories when !here.Origin:
                 page.Children.Add(Card("本地漫画", Destinations[Section.Local].Icon, () => Navigate(here with { Origin = true }), "category"));
+                ShowSources(discover: true);
+                break;
+            case Section.Search:
+                ShowSources(discover: true);
                 break;
             case Section.Local:
                 page.Children.Add(FolderButton());

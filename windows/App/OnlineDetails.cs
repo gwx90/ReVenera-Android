@@ -1,0 +1,252 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace ReVenera;
+
+internal sealed partial class ReaderWindow
+{
+    private sealed partial class SourcePane
+    {
+        private Grid Artwork(string key, string reference, double width, CancellationToken active)
+        {
+            var frame = new Grid { Width = width, Height = width * 4 / 3 };
+            var placeholder = Icon("\uE8F1");
+            frame.Children.Add(placeholder);
+            if (reference.Length == 0) return frame;
+            var image = new Image { Stretch = Stretch.Uniform };
+            frame.Children.Add(image);
+            // A long list should only fetch covers near the viewport. Never give
+            // an untrusted image reference to the XAML URI loader.
+            CancellationTokenSource? loading = null;
+            image.EffectiveViewportChanged += async (_, args) =>
+            {
+                if (active.IsCancellationRequested) return;
+                var bounds = args.EffectiveViewport;
+                if (bounds.Bottom < -240 || bounds.Top > frame.Height + 240 || bounds.Height <= 0)
+                {
+                    loading?.Cancel();
+                    image.Source = null;
+                    placeholder.Visibility = Visibility.Visible;
+                    return;
+                }
+                if (image.Source != null || loading != null) return;
+                using var scope = CancellationTokenSource.CreateLinkedTokenSource(active);
+                loading = scope;
+                try
+                {
+                    var bitmap = await ComicSource.Online(shelf, key, reference, true, scope.Token);
+                    scope.Token.ThrowIfCancellationRequested();
+                    image.Source = bitmap;
+                    placeholder.Visibility = Visibility.Collapsed;
+                }
+                catch (Exception) { } // Titles and navigation survive missing covers.
+                finally { if (loading == scope) loading = null; }
+            };
+            image.Unloaded += (_, _) => loading?.Cancel();
+            return frame;
+        }
+
+        private void Tags(StackPanel area, string key, string[] tags, string prefix)
+        {
+            if (tags.Length == 0) return;
+            var grid = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
+            int index = 0;
+            foreach (var tag in tags.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct())
+            {
+                string id = prefix + "." + index++;
+                grid.Children.Add(owner.ButtonFor(Text(tag, "CaptionTextBlockStyle"), "搜索标签 " + tag,
+                    () => owner.OpenSearch(tag, key, id), id));
+            }
+            Arrange(grid, 120, 6);
+            area.Children.Add(grid);
+        }
+
+        private void Cards(StackPanel area, SourceItem source, IReadOnlyList<OnlineBook> books,
+                           CancellationToken active, string prefix, bool ranked = false)
+        {
+            var cards = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
+            for (int index = 0; index < books.Count; index++)
+            {
+                var book = books[index];
+                if (book.Key != source.Key) continue;
+                string id = $"{prefix}.{source.Key}.{index}";
+                string title = ranked ? $"{index + 1:00}  {book.Title}" : book.Title;
+                var info = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                info.Children.Add(Text(title, "BodyStrongTextBlockStyle"));
+                if (book.Subtitle.Length > 0) info.Children.Add(Text(book.Subtitle));
+                info.Children.Add(Text(source.Name, "CaptionTextBlockStyle"));
+                var cover = new Grid { ColumnSpacing = 12 };
+                cover.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                cover.ColumnDefinitions.Add(new ColumnDefinition());
+                cover.Children.Add(Artwork(book.Key, book.Cover, 72, active));
+                Grid.SetColumn(info, 1);
+                cover.Children.Add(info);
+                var card = new StackPanel { Spacing = 8 };
+                if (book.Details)
+                    card.Children.Add(owner.ButtonFor(cover, $"打开 {title}，{book.Subtitle}，来自 {source.Name}", () =>
+                        owner.Navigate(new(owner.here.Section, Online: new(book)), id), id, "ShelfCard"));
+                else card.Children.Add(Identify(cover, id, title + "，来自 " + source.Name));
+                if (source.Search) Tags(card, book.Key, book.Tags, id + ".tag");
+                cards.Children.Add(card);
+            }
+            Arrange(cards, 288, 3);
+            area.Children.Add(cards);
+        }
+
+        private async void Details(StackPanel body, ShelfState state, Work work, CancellationToken active)
+        {
+            string key = work.Book.Key;
+            var item = state.Items.FirstOrDefault(i => i.Key == key);
+            if (item == null)
+            {
+                body.Children.Add(Text("此漫画源已移除。"));
+                body.Children.Add(owner.ActionButton("管理漫画源", Destinations[Section.Sources].Icon,
+                    () => owner.Select(Section.Sources), "sources.manage"));
+                return;
+            }
+            if (!item.Enabled)
+            {
+                Failure(body, item, new SourceFailure("disabled"), null);
+                return;
+            }
+            try
+            {
+                if (work.Detail == null || work.Revision != Revision(item))
+                {
+                    body.Children.Add(Identify(new ProgressBar { IsIndeterminate = true }, "online.loading", "正在读取漫画详情"));
+                    var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, id = work.Book.Id }, active);
+                    active.ThrowIfCancellationRequested();
+                    if (result.Book.Key != key || result.Book.Id != work.Book.Id) throw new SourceFailure("wrong_source");
+                    work.Detail = result;
+                    work.Revision = Revision(item);
+                    body.Children.Clear();
+                }
+                var detail = work.Detail;
+                if (owner.here.Reading && owner.here.Chapter is { } chapter)
+                {
+                    int index = Array.FindIndex(detail.Chapters, c => c.Id == chapter.Id && c.Group == chapter.Group);
+                    if (index < 0) { body.Children.Add(Text("此章节已移除，请返回详情重新选择。")); return; }
+                    owner.Reader(detail.Book.Title, new OnlineReader(shelf, detail, index, owner.here.FromEnd, error =>
+                    {
+                        body.Children.Clear();
+                        if (error is SourceFailure { Code: "login_required" or "login_expired" } failure)
+                            Failure(body, item, failure, null);
+                    }));
+                    return;
+                }
+                body.Children.Add(Heading(detail.Book.Title));
+                body.Children.Add(Row(Text(item.Name, "BodyStrongTextBlockStyle"),
+                    owner.ActionButton("刷新详情", "\uE72C", () =>
+                    {
+                        work.Detail = null;
+                        owner.Show(owner.here);
+                    }, "online.detail.refresh")));
+                var metadata = new Grid { ColumnSpacing = 16 };
+                metadata.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                metadata.ColumnDefinitions.Add(new ColumnDefinition());
+                metadata.Children.Add(Artwork(key, detail.Book.Cover, 112, active));
+                var summary = new StackPanel { Spacing = 8 };
+                if (detail.Author.Length != 0) summary.Children.Add(Text("作者 · " + detail.Author));
+                if (detail.Rating.Length != 0) summary.Children.Add(Text("评分 · " + detail.Rating));
+                if (detail.Book.Subtitle.Length > 0 && detail.Book.Subtitle != detail.Author)
+                    summary.Children.Add(Text(detail.Book.Subtitle));
+                if (detail.Description.Length != 0) summary.Children.Add(Text(detail.Description));
+                Grid.SetColumn(summary, 1);
+                metadata.Children.Add(summary);
+                body.Children.Add(metadata);
+                if (item.Search) Tags(body, key, detail.Book.Tags, "online.tag");
+                if (detail.Chapters.Length != 0) Chapters(body, work, detail);
+                if (detail.Thumbnails.Length != 0)
+                {
+                    body.Children.Add(Heading("预览", true));
+                    var strip = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+                    int number = 0;
+                    foreach (var reference in detail.Thumbnails)
+                    {
+                        string label = $"预览图 {++number}";
+                        strip.Children.Add(CommandImage(label, reference, key, "online.preview." + number, active));
+                    }
+                    Arrange(strip, 152, 6);
+                    body.Children.Add(strip);
+                }
+                if (detail.Related.Length != 0)
+                {
+                    body.Children.Add(Heading("相关推荐", true));
+                    Cards(body, item, detail.Related, active, "online.related");
+                }
+                if (detail.Comments.Length != 0)
+                {
+                    body.Children.Add(Heading("评论", true));
+                    foreach (string text in detail.Comments) body.Children.Add(Text(text));
+                }
+                owner.RestoreOnline();
+            }
+            catch (Exception error)
+            {
+                if (active.IsCancellationRequested) return;
+                body.Children.Clear();
+                Failure(body, item, error, () => owner.Show(owner.here));
+            }
+        }
+
+        private Button CommandImage(string label, string reference, string key, string id, CancellationToken active)
+        {
+            return owner.ButtonFor(Artwork(key, reference, 112, active), label, () => Run(async () =>
+            {
+                var bitmap = await ComicSource.Online(shelf, key, reference, false, active);
+                var view = new ScrollViewer
+                {
+                    ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 5,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Content = new Image { Source = bitmap, Stretch = Stretch.Uniform, Width = 312,
+                        Height = Math.Clamp(owner.nav.ActualHeight - 260, 160, 520) }
+                };
+                var dialog = Dialog(label, view, "");
+                dialog.CloseButtonText = "关闭";
+                await Show(dialog);
+            }, id), id);
+        }
+
+        private void Chapters(StackPanel body, Work work, OnlineDetails detail)
+        {
+            void Open(int index, string id) => owner.Navigate(
+                owner.here with { Chapter = detail.Chapters[index], Reading = true }, id);
+            int resume = owner.library.LastChapter(detail);
+            var chapters = new StackPanel { Spacing = 12 };
+            string title = resume < 0 ? "开始阅读" : $"继续阅读 · {detail.Chapters[resume].Label} · " +
+                $"第 {owner.library.OnlinePageFor(detail.Book, detail.Chapters[resume]) + 1} 页";
+            body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
+                "online.read", "AccentButtonStyle"));
+            if (detail.Chapters.Length == 1 && string.IsNullOrWhiteSpace(detail.Chapters[0].Title)) return;
+            var reverse = Identify(new ToggleSwitch { Header = "章节倒序", IsOn = work.Reversed }, "online.reverse", "章节倒序");
+            owner.controls["online.reverse"] = reverse;
+            void ListChapters()
+            {
+                chapters.Children.Clear();
+                var order = Enumerable.Range(0, detail.Chapters.Length);
+                foreach (var group in (work.Reversed ? order.Reverse() : order).GroupBy(i => detail.Chapters[i].Group))
+                {
+                    if (group.Key.Length > 0) chapters.Children.Add(Heading(group.Key, true));
+                    var choices = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+                    foreach (int index in group)
+                    {
+                        var chapter = detail.Chapters[index];
+                        string id = "online.chapter." + index;
+                        var text = string.IsNullOrWhiteSpace(chapter.Title) ? $"第 {index + 1} 话" : chapter.Title;
+                        choices.Children.Add(owner.ButtonFor(Text(text), "阅读 " + chapter.Label,
+                            () => Open(index, id), id));
+                    }
+                    Arrange(choices, 168, 5);
+                    chapters.Children.Add(choices);
+                }
+            }
+            reverse.Toggled += (_, _) => { work.Reversed = reverse.IsOn; ListChapters(); };
+            ListChapters();
+            body.Children.Add(reverse);
+            body.Children.Add(chapters);
+        }
+    }
+}

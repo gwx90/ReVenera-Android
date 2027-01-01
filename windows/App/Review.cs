@@ -90,7 +90,7 @@ internal sealed partial class ReaderWindow
                 if (data[i] is > 125 and < 200 && data[i + 1] > 202 && data[i + 2] > 224) yellow++;
             Require(yellow > 400, "Visible second-page moon");
         }
-        if (name == "Chapter")
+        if (name is "Chapter" or "OnlineReader")
         {
             var data = pixels.ToArray();
             int green = 0;
@@ -246,6 +246,55 @@ internal sealed partial class ReaderWindow
         await Ready("sources.preview");
         Require(Descendants(page).OfType<InfoBar>().Any(info => info.IsOpen && info.Message.Contains("另一部")),
             "Preview a source without rankings");
+
+        script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "browse.js"));
+        preview = await shelf.Run<InstallPreview>(new { op = "prepare", script }, change.Token);
+        await shelf.Run<ShelfState>(new { op = "commit", ticket = preview.Ticket }, change.Token);
+        const string first = "online.book.f5_a.0";
+        const string next = "online.next.f5_a";
+        Select(Section.Categories);
+        await Ready(first);
+        Require(here.Browse!.Feeds["f5_a"].Feed.Kind == "category", "Open a source category beside local books");
+        Select(Section.Explore);
+        await Invoke(await Ready(next));
+        await Ready("online.book.f5_a.1");
+        Require(here.Browse!.Feeds["f5_a"].Feed is { Kind: "discover", Page: 2 }, "Cursor continuation in discovery");
+
+        OpenSearch("风", BrowseView.All, null);
+        await Ready("online.refresh.b2_other");
+        await Ready(first);
+        Require(here.Browse!.Feeds["b2_other"].Feed.Books.Single() is { Id: "007", Details: false }
+            && here.Browse.Feeds["f5_a"].Feed.Books[0] is { Id: "007", Details: true }, "Independent search capabilities");
+        await Invoke(await Ready(next));
+        await Ready("online.book.f5_a.1");
+        controls[first].StartBringIntoView();
+        await Capture("OnlineSearch");
+        await Invoke(await Ready(first));
+        await Ready("online.read");
+        Require(here.Online?.Detail is { Author: "林舟", Chapters.Length: 2, Related.Length: 1, Thumbnails.Length: 2 },
+            "Source-specific details and chapters");
+        await Capture("OnlineDetails");
+        await Invoke(await Ready("online.chapter.1"));
+        await Ready("jump");
+        Require(here is { Reading: true, Chapter: { Id: "e/2", Group: "下卷" } }, "Selected volume and chapter");
+        await Capture("OnlineReader");
+        await Invoke(await Ready("next"));
+        await Ready("jump");
+        Require(((NumberBox)controls["jump"]).Value == 2, "Second online page");
+        Back();
+        await Invoke(await Ready("online.read"));
+        await Ready("jump");
+        Require(((NumberBox)controls["jump"]).Value == 2 && here.Chapter?.Id == "e/2", "Resume the same online chapter");
+        Back();
+        await Ready("online.read");
+        Back();
+        await Ready(first);
+        Require(here.Browse is { Keyword: "风", Source: BrowseView.All } && here.Browse.Feeds["f5_a"].Feed.Page == 2,
+            "Back restores the multi-source query and both pages");
+        onlinePane!.Submit("");
+        await Ready("online.history.clear");
+        await Invoke(controls["online.history.clear"]);
+        Require(library.State.Searches.Length == 0, "Clear online search history");
     }
 
     private async Task ReviewLocalReading()
@@ -432,6 +481,7 @@ internal sealed partial class ReaderWindow
             Find("");
             await ReviewSources();
             foreach (Section section in Enum.GetValues<Section>()) Select(section);
+            Select(Section.Settings);
             nav.RequestedTheme = ElementTheme.Dark;
             AppWindow.Resize(new(560, 680));
             nav.IsPaneOpen = false;
