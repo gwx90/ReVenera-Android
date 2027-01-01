@@ -34,6 +34,11 @@ class PortableBackupTest {
     private val sample = File(requireNotNull(System.getProperty("library.fixture"))).readText()
     private suspend fun preview(text: String = sample) = text.byteInputStream().use { backup.inspectPortable(it) }
 
+    private suspend fun remote(text: String = sample): PortablePreview {
+        val work = context.cacheDir.resolve("preview").apply { mkdirs() }
+        return text.byteInputStream().use { PortableBackup(context, db, settings).inspect(it, work, "\"v1\"") }
+    }
+
     @After fun close() {
         scope.cancel()
         db.close()
@@ -47,7 +52,7 @@ class PortableBackupTest {
         settings.update { it.copy(authorizationRequired = true, webdav = listOf("secret")) }
         val plan = preview()
         assertEquals(2, plan.favorites)
-        assertEquals("\"v1\"", plan.replacementTag("\"v1\""))
+        assertNull(plan.replacement())
         assertEquals(1, plan.downloads)
         assertTrue(db.favoriteDao().observeAllItems().first().isEmpty())
         repeat(2) { backup.applyPortable(if (it == 0) plan else preview()) }
@@ -185,15 +190,54 @@ class PortableBackupTest {
         assertFalse(base.exists())
     }
 
+    @Test fun conditionalUploadChecksActualBookCopiesChaptersAndSyncScope() = runBlocking {
+        val dir = context.filesDir.resolve("local/retitled").apply { mkdirs() }
+        File(requireNotNull(System.getProperty("reading.fixture"))).copyTo(dir.resolve("book.cbz"))
+        dir.resolve("record.json").writeText("""{"title":"新文件名"}""")
+        db.localComicDao().upsert(LocalComicEntity("new", "local", "新文件名", directory = dir.path, cover = "", createdAt = 0))
+        val grant = requireNotNull(backup.applyPortable(remote()))
+        assertEquals("\"v1\"", grant.tag)
+        val storage = PortableBackup(context, db, settings)
+        assertEquals(backup.portableContent(), storage.content(grant))
+        settings.update { it.copy(disableSyncFields = AppSettingsKeys.READER_MODE) }
+        assertTrue(runCatching { storage.content(grant) }.exceptionOrNull() is BackupProblem)
+        settings.update { it.copy(disableSyncFields = "") }
+        val file = dir.resolve("book.cbz")
+        val moved = dir.resolve("missing.cbz")
+        assertTrue(file.renameTo(moved))
+        assertTrue(runCatching { storage.content(grant) }.exceptionOrNull() is BackupProblem)
+        assertTrue(moved.renameTo(file))
+        assertEquals(backup.portableContent(), storage.content(grant))
+
+        // The same queued book has a different chapter on the other device.
+        val other = remote(sample.replace("\"id\": \"e/2\"", "\"id\": \"e/3\""))
+        val blocked = requireNotNull(backup.applyPortable(other))
+        assertTrue(runCatching { storage.content(blocked) }.exceptionOrNull() is BackupProblem)
+        assertEquals(backup.portableContent(), storage.content(grant))
+    }
+
+    @Test fun partialPreferenceImportCannotReplaceRemoteBackup() = runBlocking {
+        val raw = """{"format":"revenera.portable","version":1,"host":{"preferences":{"theme":"dark"}}}"""
+        assertEquals("\"v1\"", remote(raw).replacement()?.tag)
+        settings.update { it.copy(disableSyncFields = AppSettingsKeys.THEME_MODE) }
+        val partial = remote(raw)
+        assertNull(partial.replacement())
+        assertEquals(1, partial.skipped)
+        val unsupported = raw.replace("\"theme\":\"dark\"", "\"start\":\"history\"")
+        assertNull(remote(unsupported).replacement())
+        backup.applyPortable(partial)
+        assertFalse(backup.portableContent().contains("\"theme\""))
+    }
+
     @Test fun skippedContentDoesNotAuthorizeOverwritingRemoteLibrary() = runBlocking {
-        val plan = preview()
+        val plan = remote()
         assertTrue(plan.skipped > 0)
-        assertEquals("", plan.replacementTag("\"v1\""))
+        assertNull(plan.replacement())
         val pictures = """{"id":"chapters.cbz","page":1}"""
         val raw = """{"format":"revenera.portable","version":1,"host":{"pictures":[$pictures]}}"""
-        val partial = preview(raw)
+        val partial = remote(raw)
         assertEquals(1, partial.skipped)
-        assertEquals("", partial.replacementTag("\"v1\""))
+        assertNull(partial.replacement())
     }
 
     @Test fun sqlFailureKeepsOriginalShelfQueueAndPreferences() = runBlocking {

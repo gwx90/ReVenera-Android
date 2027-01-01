@@ -123,21 +123,23 @@ class LibraryBackup(
         }
     }
 
-    suspend fun pullPortable(client: WebDavClient): Pair<PortablePreview, String> = exclusive { work ->
+    suspend fun pullPortable(client: WebDavClient): PortablePreview = exclusive { work ->
         val (bytes, tag) = client.pullLibrary()
-        val preview = bytes.inputStream().use { portable.inspect(it, work) }
-        preview to preview.replacementTag(tag)
+        bytes.inputStream().use { portable.inspect(it, work, tag) }
     }
 
-    suspend fun pushPortable(client: WebDavClient, etag: String): String = exclusive {
-        client.pushLibrary(portable.content().toByteArray(), etag)
+    suspend fun pushPortable(client: WebDavClient, replacement: PortableReplacement?): Unit = exclusive {
+        client.pushLibrary(portable.content(replacement).toByteArray(), replacement?.tag.orEmpty())
+        Unit
     }
 
     suspend fun inspectPortable(input: InputStream): PortablePreview = exclusive { portable.inspect(input, it) }
 
-    suspend fun applyPortable(plan: PortablePreview): Unit = exclusive {
+    suspend fun applyPortable(plan: PortablePreview): PortableReplacement? = exclusive {
+        val replacement = plan.replacement()
         try {
             portable.apply(plan, previous, portablePending)
+            replacement
         } catch (failure: Throwable) {
             if (portablePending.exists()) withContext(NonCancellable) { recoverLocked() }
             throw failure

@@ -120,10 +120,8 @@ class WebDavClient(
         return builder.put(bytes.toRequestBody("application/json".toMediaType()))
     }
 
-    internal suspend fun pushLibrary(bytes: ByteArray, etag: String): String {
-        return exchange(libraryWrite(bytes, etag)) {
-            it.header("ETag").orEmpty().takeIf(::strongTag).orEmpty()
-        }
+    internal suspend fun pushLibrary(bytes: ByteArray, etag: String) {
+        exchange(libraryWrite(bytes, etag)) { Unit }
     }
 
     internal suspend fun list(): List<RemoteFile> {

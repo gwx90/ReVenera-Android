@@ -266,9 +266,8 @@ internal class SettingsViewModel @Inject constructor(
     }
 
     val portable = MutableStateFlow<PortablePreview?>(null)
-    private var reviewedTag = ""
+    private var reviewed: PortableReplacement? = null
     private var reviewedConfig = emptyList<String>()
-    private var pendingTag = ""
     private var pendingConfig = emptyList<String>()
 
     fun savePortable() = runTask("导出跨平台书库") {
@@ -278,7 +277,6 @@ internal class SettingsViewModel @Inject constructor(
 
     fun previewPortable(uri: Uri) = runTask("检查跨平台书库") {
         pendingConfig = emptyList()
-        pendingTag = ""
         portable.value = checkNotNull(context.contentResolver.openInputStream(uri)).use {
             startup.backup.inspectPortable(it)
         }
@@ -286,12 +284,13 @@ internal class SettingsViewModel @Inject constructor(
     }
 
     fun applyPortable(plan: PortablePreview) = runTask("合并跨平台书库") {
-        portable.value = null
-        startup.backup.applyPortable(plan)
+        if (!portable.compareAndSet(plan, null)) return@runTask null
+        reviewed = null
+        val replacement = startup.backup.applyPortable(plan)
         val remote = pendingConfig.isNotEmpty() && pendingConfig == store.current().webdav
         if (remote) {
             reviewedConfig = pendingConfig
-            reviewedTag = pendingTag
+            reviewed = replacement
         }
         pendingConfig = emptyList()
         if (remote && plan.skipped > 0) "已合并可用记录，有跳过的项目，无法覆盖远端书库"
@@ -299,10 +298,9 @@ internal class SettingsViewModel @Inject constructor(
     }
 
     fun downloadPortable(config: List<String>) = runTask("下载跨平台书库") {
-        reviewedTag = ""
+        reviewed = null
         val client = startup.client(store.current().copy(webdav = config))
-        val (preview, etag) = startup.backup.pullPortable(client)
-        pendingTag = etag
+        val preview = startup.backup.pullPortable(client)
         pendingConfig = config
         portable.value = preview
         null
@@ -312,12 +310,15 @@ internal class SettingsViewModel @Inject constructor(
         val current = store.current()
         check(config == current.webdav)
         val client = startup.client(current)
-        reviewedTag = startup.backup.pushPortable(client, if (config == reviewedConfig) reviewedTag else "")
-        reviewedConfig = config
+        val replacement = reviewed.takeIf { config == reviewedConfig }
+        reviewed = null
+        reviewedConfig = emptyList()
+        startup.backup.pushPortable(client, replacement)
         "已上传 ReVenera.json"
     }
 
     fun restore(uri: Uri) = runTask("导入备份") {
+        reviewed = null
         val resolver = context.contentResolver
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -340,7 +341,7 @@ internal class SettingsViewModel @Inject constructor(
         val current = store.current()
         if (config.isNotEmpty()) startup.client(current.copy(webdav = config))
         if (config != current.webdav) {
-            reviewedTag = ""
+            reviewed = null
             reviewedConfig = emptyList()
             pendingConfig = emptyList()
             implicit.setWebdavAutoSync(false)
@@ -350,6 +351,7 @@ internal class SettingsViewModel @Inject constructor(
     }
 
     fun sync(config: List<String>, action: SyncAction) = runTask("WebDAV 同步") {
+        if (action == SyncAction.DOWNLOAD) reviewed = null
         val result = startup.sync(startup.client(store.current().copy(webdav = config)), action)
         if (action == SyncAction.DOWNLOAD) refreshSources()
         result

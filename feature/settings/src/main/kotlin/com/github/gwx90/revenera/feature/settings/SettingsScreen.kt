@@ -531,7 +531,7 @@ private fun BackupOptions(vm: SettingsViewModel) {
             title = { Text("合并跨平台书库？") },
             text = { Text(buildString {
                 append("匹配本地漫画 ${plan.local} 本，在线记录 ${plan.online} 本，收藏 ${plan.favorites} 项，下载计划 ${plan.downloads} 章。")
-                if (plan.skipped > 0) append("跳过 ${plan.skipped} 项未匹配的本地记录或图片收藏。")
+                if (plan.skipped > 0) append("跳过 ${plan.skipped} 项未匹配、重复或本机无法同步的记录与偏好。")
                 append("\n\n合并收藏并更新同书进度及通用偏好。在线记录会在打开详情时核对章节。新增下载保持暂停，现有任务和设备权限保留。")
             }, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = { vm.applyPortable(plan) }) { Text("合并") } },

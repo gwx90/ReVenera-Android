@@ -68,3 +68,17 @@ internal fun AppSettings.mergePortable(
         comicSpecificSettings = local,
     )
 }
+
+// A preference explicitly excluded by the owner or unsupported on this
+// platform must not be silently removed from another device's backup.
+internal fun AppSettings.skippedPreferences(data: JsonObject): Int {
+    val host = data.getValue("host").jsonObject
+    val prefs = host["preferences"]?.jsonObject ?: JsonObject(emptyMap())
+    val proposed = JsonObject(data + ("preferences" to prefs))
+    val exported = mergePortable(proposed, emptyMap()).portableSettings()
+    val global = exported.getValue("preferences").jsonObject
+    val perBook = Keys.COMIC_SPECIFIC_SETTINGS !in customSyncExcludedKeys && Keys.READER_MODE !in customSyncExcludedKeys
+    return prefs.count { (key, value) -> value.jsonPrimitive.content.isNotEmpty() && global[key] != value } +
+        listOf("order", "insert").count { data.str(it).isNotEmpty() && data[it] != exported[it] } +
+        host.rows("local").count { it.str("mode").isNotEmpty() && (!perBook || it.str("mode") !in modes) }
+}

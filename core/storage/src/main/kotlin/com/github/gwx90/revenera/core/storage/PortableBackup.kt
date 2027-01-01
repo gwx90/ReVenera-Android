@@ -21,20 +21,24 @@ import okio.ByteString.Companion.toByteString
 /** The approved bytes live in memory, never reopen a potentially changed document URI. */
 class PortablePreview internal constructor(
     internal val data: JsonObject, internal val revision: String, internal val mapped: Map<String, PortableBooks.Copy>,
+    settings: AppSettings, private val remoteTag: String,
 ) {
     internal val host = data.getValue("host").jsonObject
     val online = host.rows("online").map { it.str("book") }.distinct().size
-    val local = host.rows("local").count { it.str("id") in mapped }
+    val local = host.rows("local").mapNotNull { mapped[it.str("id")]?.row?.comicId }.distinct().size
     val favorites = data.rows("favorites").count {
         val book = it.getValue("book").jsonObject
         book.str("key") != LOCAL || book.str("id") in mapped
     }
     val downloads = data.rows("downloads").size
     val skipped = host.rows("local").size - local + data.rows("favorites").size - favorites +
-        host.rows("pictures").size + data.rows("pictures").size
+        host.rows("pictures").size + data.rows("pictures").size +
+        (host.rows("online").size - online) + settings.skippedPreferences(data)
+    private val excluded = settings.customSyncExcludedKeys
 
     // An incomplete local copy must not authorize replacing a richer remote one.
-    internal fun replacementTag(tag: String) = if (skipped == 0) tag else ""
+    internal fun replacement() = if (skipped == 0 && remoteTag.isNotEmpty())
+        PortableReplacement(remoteTag, this, excluded) else null
 }
 
 internal class PortableBackup(
@@ -73,6 +77,7 @@ internal class PortableBackup(
             }
         }
         val current = settings.current()
+        append(current.disableSyncFields)
         append(current.portableSettings().toString())
         append(current.comicSpecificSettings.toString())
         append(settings.pendingBookmarks())
@@ -80,7 +85,7 @@ internal class PortableBackup(
         return value.digest().toByteString().hex()
     }
 
-    suspend fun inspect(input: InputStream, work: File): PortablePreview {
+    suspend fun inspect(input: InputStream, work: File, remoteTag: String = ""): PortablePreview {
         val job = currentCoroutineContext().job
         val file = work.resolve("exchange.json")
         file.outputStream().use { input.transfer(it, TEXT_LIMIT, checkActive = job::ensureActive) }
@@ -94,10 +99,10 @@ internal class PortableBackup(
         val map = (marks.keys + localIds).mapNotNull { name ->
             books.match(name, marks[name]?.str("digest").orEmpty())?.let { name to it }
         }.toMap()
-        return PortablePreview(data, stamp, map)
+        return PortablePreview(data, stamp, map, settings.current(), remoteTag)
     }
 
-    suspend fun content(): String {
+    suspend fun content(replacement: PortableReplacement? = null): String {
         val job = currentCoroutineContext().job
         val books = PortableBooks(context, local.bySource(SourceKeys.LOCAL), job)
         val stamp = db.withTransaction { revision() }
@@ -157,6 +162,7 @@ internal class PortableBackup(
             putJsonArray("folders") { folders.forEach { add(it.folderName) } }
         }
         data.validatePortable()
+        replacement?.checkExport(data, prefs)
         if (stamp != db.withTransaction { revision() }) throw BackupProblem("导出期间书库有变化，请重试")
         return data.toString().also { require(it.toByteArray().size <= TEXT_LIMIT) }
     }
