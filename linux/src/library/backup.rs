@@ -263,10 +263,16 @@ impl Library {
                 missing.insert(item.id.clone());
             }
         }
-        for id in local_favorites {
-            let id = map.get(&id).unwrap_or(&id);
-            if self.books.contains(id) {
+        for original in local_favorites {
+            let id = map.get(&original).unwrap_or(&original);
+            // An unread favorite may not have a position or bookmark. Check
+            // its enumerated copy as well, counting each missing book once.
+            if self.books.contains(id)
+                && self.path(id).symlink_metadata().is_ok_and(|m| m.is_file())
+            {
                 next.favorites.insert(id.clone());
+            } else {
+                missing.insert(original);
             }
         }
         for item in host.local.into_iter().rev() {
@@ -448,6 +454,29 @@ mod tests {
         assert_eq!(r.state.profile.overrides["Rename.cbz"], Mode::RightToLeft);
         assert_eq!(r.state.pictures[0].id, "Rename.cbz");
     }
+    #[test]
+    fn a_favorite_without_history_still_requires_its_local_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path().into()).unwrap();
+        let review = || inspect(Host::default());
+        assert_eq!(lib.plan(review()).unwrap().missing, 1);
+
+        lib.books.push("Travel.cbz".into());
+        assert_eq!(lib.plan(review()).unwrap().missing, 1);
+        fs::write(lib.path("Travel.cbz"), b"sample").unwrap();
+        assert_eq!(lib.plan(review()).unwrap().missing, 0);
+
+        let saved = lib.backup_host(&[]).unwrap();
+        let mut review = inspect(saved);
+        review.local_favorites.push("missing.cbz".into());
+        review.host.local.push(Local {
+            id: "missing.cbz".into(),
+            page: 1,
+            ..Local::default()
+        });
+        assert_eq!(lib.plan(review).unwrap().missing, 1);
+    }
+
     #[test]
     fn bad_namesake_stale_preview_and_failed_apply_cannot_overwrite_state() {
         let (_dir, mut lib) = setup();

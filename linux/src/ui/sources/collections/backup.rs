@@ -86,18 +86,18 @@ pub(super) struct Pending {
 }
 
 impl Desk {
-    fn upload_tag(&self, target: &str) -> String {
+    fn take_upload_tag(&self, target: &str) -> String {
+        // Consume the reviewed version before exporting. Another request
+        // must not reuse it after a cancellation, failure or successful PUT.
         self.server_revision
-            .borrow()
-            .as_ref()
+            .take()
             .filter(|r| r.target == target)
-            .map(|r| r.etag.clone())
+            .map(|r| r.etag)
             .unwrap_or_default()
     }
 
-    fn begin_pull(&self) {
-        // A cancelled, failed or partially matched pull must not authorize
-        // replacing the remote file with the incomplete local library.
+    fn begin_import(&self) {
+        // Neither a local file nor an unfinished pull grants remote writes.
         self.server_revision.take();
     }
 
@@ -107,11 +107,9 @@ impl Desk {
         partial: bool,
         result: Result<T, String>,
     ) -> Result<T, String> {
-        let data = result?;
-        if let Some(remote) = remote {
-            self.server_revision.replace((!partial).then_some(remote));
-        }
-        Ok(data)
+        self.server_revision
+            .replace(remote.filter(|_| !partial && result.is_ok()));
+        result
     }
 }
 
@@ -313,6 +311,7 @@ impl Ui {
         let current = || !self.closed.get() && !self.privacy.hidden();
         let target = Revision::target(&request, &exclude)?;
         if matches!(op, Operation::Export | Operation::Push) {
+            let etag = (op == Operation::Push).then(|| self.desk().take_upload_tag(&target));
             let lib = self.library.borrow().clone();
             let export = shelf.clone();
             self.toast(tr("正在准备备份…"));
@@ -328,15 +327,14 @@ impl Ui {
             if !current() {
                 return Ok(());
             }
-            if op == Operation::Export {
+            let Some(etag) = etag else {
                 self.save_as(
                     tr("导出书库备份"),
                     "ReVenera.json",
                     result.content.into_bytes(),
                 );
                 return Ok(());
-            }
-            let etag = self.desk().upload_tag(&target);
+            };
             let confirm = adw::AlertDialog::builder()
                 .heading(if etag.is_empty() {
                     tr("新建服务器备份？")
@@ -359,16 +357,13 @@ impl Ui {
             request["op"] = json!("syncPush");
             request["content"] = Value::String(result.content);
             request["etag"] = Value::String(etag);
-            let result = gio::spawn_blocking(move || perform::<Reply>(&shelf, request))
+            gio::spawn_blocking(move || perform::<Reply>(&shelf, request))
                 .await
                 .map_err(|_| "storage")??;
-            self.desk().server_revision.replace(Some(Revision {
-                target,
-                etag: result.etag,
-            }));
             self.toast(tr("书库备份已上传"));
             return Ok(());
         }
+        self.desk().begin_import();
         let pending = if op == Operation::Import {
             let picker = gtk::FileDialog::builder()
                 .title(tr("导入书库备份"))
@@ -388,7 +383,6 @@ impl Ui {
                 remote: None,
             }
         } else {
-            self.desk().begin_pull();
             request["op"] = json!("syncPull");
             let reader = shelf.clone();
             self.toast(tr("正在读取服务器备份…"));
@@ -521,25 +515,52 @@ fn remote_updates_require_a_complete_confirmed_merge_on_the_same_target() {
         })
     };
     desk.finish_merge(received(), false, Ok(())).unwrap();
-    assert_eq!(desk.upload_tag(&target), "version");
+    assert_eq!(desk.take_upload_tag(&target), "version");
+    desk.finish_merge(received(), false, Ok(())).unwrap();
     assert_eq!(
-        desk.upload_tag(&Revision::target(&request, &["history".into()]).unwrap()),
+        desk.take_upload_tag(&Revision::target(&request, &["history".into()]).unwrap()),
         ""
     );
     for field in ["username", "url"] {
+        desk.finish_merge(received(), false, Ok(())).unwrap();
         let mut other = request.clone();
         other[field] = json!("different");
-        assert_eq!(desk.upload_tag(&Revision::target(&other, &[]).unwrap()), "");
+        assert_eq!(
+            desk.take_upload_tag(&Revision::target(&other, &[]).unwrap()),
+            ""
+        );
     }
-    desk.begin_pull();
-    assert_eq!(desk.upload_tag(&target), "");
+    desk.finish_merge(received(), false, Ok(())).unwrap();
+    desk.begin_import();
+    assert_eq!(desk.take_upload_tag(&target), "");
     let result: Result<(), String> = Err("conflict".into());
     assert!(desk.finish_merge(received(), false, result).is_err());
-    assert_eq!(desk.upload_tag(&target), "");
+    assert_eq!(desk.take_upload_tag(&target), "");
     desk.finish_merge(received(), true, Ok(())).unwrap();
-    assert_eq!(desk.upload_tag(&target), "");
+    assert_eq!(desk.take_upload_tag(&target), "");
     desk.finish_merge(None, false, Ok(())).unwrap();
-    assert_eq!(desk.upload_tag(&target), "");
+    assert_eq!(desk.take_upload_tag(&target), "");
+}
+
+#[test]
+fn each_remote_merge_authorizes_only_one_upload_attempt() {
+    let desk = Desk::default();
+    let merge = || {
+        let received = Revision {
+            target: "books".into(),
+            etag: "\"one\"".into(),
+        };
+        desk.finish_merge(Some(received), false, Ok(())).unwrap();
+    };
+    merge();
+    assert_eq!(desk.take_upload_tag("books"), "\"one\"");
+    assert_eq!(desk.take_upload_tag("books"), "");
+    merge();
+    assert_eq!(desk.take_upload_tag("different selection"), "");
+    assert_eq!(desk.take_upload_tag("books"), "");
+    merge();
+    desk.finish_merge(None, false, Ok(())).unwrap();
+    assert_eq!(desk.take_upload_tag("books"), "");
 }
 
 #[test]
