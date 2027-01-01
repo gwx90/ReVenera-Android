@@ -24,7 +24,8 @@ final class ReaderUITests: XCTestCase {
     private func tab(_ app: XCUIApplication, _ id: String, _ label: String) {
         let sidebar = app.buttons["tab." + id].firstMatch
         if sidebar.exists && sidebar.isHittable {
-            XCTAssertFalse(app.tabBars.firstMatch.isHittable)
+            let bar = app.tabBars.firstMatch
+            XCTAssertFalse(bar.exists && bar.isHittable)
             sidebar.tap()
             return
         }
@@ -323,6 +324,8 @@ final class ReaderUITests: XCTestCase {
     }
 
     func testOfflineDownloadsAndPictureAfterRestart() {
+        // Multiple launches and accessibility snapshots on slow hosted iPads.
+        executionTimeAllowance = 300
         let app = launch(["-browseReview"], isolated: true)
         func element(_ id: String) -> XCUIElement {
             app.descendants(matching: .any).matching(identifier: id).firstMatch

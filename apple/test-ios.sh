@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 options=(-project ReVenera.xcodeproj -scheme ReVenera -configuration Debug -derivedDataPath "$PWD/build/DerivedData")
 runtime=
-allowance=180
+allowance=300
 suite=${1:-all}
 case "$suite" in
     build|all)
