@@ -234,7 +234,10 @@ class LibraryBackup(
         val before = settings.backupSnapshot()
         val old = previous.resolve(SOURCES)
         check(old.mkdirs())
-        previous.resolve(APP_DATA).store(JsonObject(before + ("dataVersion" to JsonPrimitive(current.dataVersion))))
+        val undo = before + ("dataVersion" to JsonPrimitive(current.dataVersion))
+        // Only the private rollback journal may carry pending portable bookmarks.
+        previous.resolve(APP_DATA).store(JsonObject(if ("history" in tables)
+            undo + ("pendingBookmarks" to JsonPrimitive(settings.pendingBookmarks())) else undo))
         val added = buildJsonArray {
             for (item in incoming) {
                 job.ensureActive()
@@ -266,7 +269,7 @@ class LibraryBackup(
                         Files.move(item.toPath(), sources.resolve(item.name).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
                     }
                 }
-                settings.restoreSnapshot(data, remoteVersion)
+                settings.restoreSnapshot(data, remoteVersion, if ("history" in tables) "" else null)
                 job.ensureActive()
             }
             if (incoming.isNotEmpty()) {
@@ -306,7 +309,8 @@ class LibraryBackup(
             copySource(item, temp, currentCoroutineContext().job)
             Files.move(temp.toPath(), sources.resolve(item.name).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
         }
-        settings.restoreSnapshot(snapshot, snapshot.getValue("dataVersion").jsonPrimitive.int)
+        settings.restoreSnapshot(snapshot, snapshot.getValue("dataVersion").jsonPrimitive.int,
+            snapshot["pendingBookmarks"]?.jsonPrimitive?.content)
         if (added.isNotEmpty() || old.isNotEmpty()) {
             reload(removed.asSequence().map { it.nameWithoutExtension to null } +
                 old.asSequence().filter { it.extension == "data" }.map { it.nameWithoutExtension to it.backupObject() })

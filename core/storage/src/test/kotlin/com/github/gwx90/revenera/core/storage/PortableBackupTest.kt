@@ -103,6 +103,54 @@ class PortableBackupTest {
         Unit
     }
 
+    @Test fun ungroupedRoundTripRequiresAUniqueIdAndIgnoresMetadataOnlyVisits() = runBlocking {
+        val input = sample.replace(identity("下卷", "e/2"), identity("", "e/2"))
+        val history = HistoryRepository(db.historyDao())
+        backup.applyPortable(preview(input))
+        val details = ComicDetails("007", "f5_a", "风眼", "url", chapters = ComicChapters.Grouped(
+            linkedMapOf("上卷" to linkedMapOf("e/2" to "另一章"), "下卷" to linkedMapOf("e/2" to "归途"))))
+        assertNull(resolvePortableProgress(settings, history, details))
+        assertTrue(runCatching { resolvePortableProgress(settings, history, details, true) }.exceptionOrNull() is BackupProblem)
+        assertNull(history.find("007", "f5_a"))
+        history.recordMetadataVisit("007", "f5_a", "风眼", "", "", System.currentTimeMillis() + 1, 1)
+        val json = Json.parseToJsonElement(backup.portableContent()).jsonObject
+        assertEquals(2, json.getValue("host").jsonObject.rows("online").single().number("page"))
+        val unique = details.copy(chapters = ComicChapters.Grouped(
+            linkedMapOf("上卷" to linkedMapOf("e/1" to "另一章"), "下卷" to linkedMapOf("e/2" to "归途"))))
+        val saved = requireNotNull(resolvePortableProgress(settings, history, unique, true))
+        assertEquals(2, saved.page)
+        assertEquals(2, saved.chapterGroup)
+        assertEquals("", settings.pendingBookmarks())
+    }
+
+    @Test fun newerReadWinsWithoutDuplicatingAnUnresolvedPosition() = runBlocking {
+        val row = HistoryEntity("007", "f5_a", "风眼", cover = "", updatedAt = 1, eid = "e/1")
+        db.historyDao().upsert(row)
+        backup.applyPortable(preview())
+        db.historyDao().upsert(row.copy(page = 5, updatedAt = System.currentTimeMillis()))
+        val json = Json.parseToJsonElement(backup.portableContent()).jsonObject
+        val only = json.getValue("host").jsonObject.rows("online").single()
+        assertEquals(5, only.number("page"))
+        assertEquals(identity("", "e/1"), only.str("chapter"))
+        val details = ComicDetails("007", "f5_a", "风眼", "url", chapters = ComicChapters.Grouped(
+            linkedMapOf("下卷" to linkedMapOf("e/2" to "归途"))))
+        val history = HistoryRepository(db.historyDao())
+        assertNull(resolvePortableProgress(settings, history, details))
+        assertEquals(5, history.find("007", "f5_a")?.page)
+        assertEquals("", settings.pendingBookmarks())
+    }
+
+    @Test fun nativeHistoryReplacementClearsPendingBookmarks() = runBlocking {
+        val row = HistoryEntity("007", "f5_a", "风眼", cover = "", updatedAt = 1, eid = "e/1")
+        db.historyDao().upsert(row)
+        val original = backup.exportTo { it.readBytes() }
+        backup.applyPortable(preview())
+        assertTrue(settings.pendingBookmarks().isNotEmpty())
+        original.inputStream().use { backup.import(it, false) }
+        assertEquals("", settings.pendingBookmarks())
+        assertEquals(row, db.historyDao().find("007", "f5_a"))
+    }
+
     @Test fun startupRollsBackBothStoresAfterInterruptedRestore() = runBlocking(Dispatchers.IO) {
         db.favoriteDao().ensureFolderAtomic("保留")
         val user = settings.current()

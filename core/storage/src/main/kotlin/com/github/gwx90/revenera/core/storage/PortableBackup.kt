@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.withTransaction
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
 import com.github.gwx90.revenera.core.database.entity.*
+import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.datastore.*
 import com.github.gwx90.revenera.core.model.SourceKeys
 import java.io.File
@@ -101,7 +102,10 @@ internal class PortableBackup(
         val stamp = db.withTransaction { revision() }
         val prefs = settings.current()
         val global = prefs.portableSettings()
-        val online = mutableListOf<JsonObject>()
+        val pending = settings.pendingBookmarks()
+        val unresolved = if (pending.isEmpty()) emptyMap() else Json.parseToJsonElement(pending).jsonArray
+            .map { it.jsonObject }.associateBy { it.str("book") }
+        val online = linkedMapOf<String, JsonObject>()
         val localRows = linkedMapOf<String, JsonObject>()
         for (row in history.observeAll().first()) {
             job.ensureActive()
@@ -113,12 +117,13 @@ internal class PortableBackup(
                     AppSettingsKeys.READER_MODE !in prefs.customSyncExcludedKeys
                 ) modeName(layer[AppSettingsKeys.READER_MODE]?.jsonPrimitive?.content.orEmpty()) else null
                 localRows[copy.name] = copy.mark(row, mode)
-            } else online.add(row.portableRow())
+            } else {
+                val key = identity(row.sourceKey, row.comicId)
+                if (unresolved[key]?.isPendingFor(row.toModel()) != true) online[key] = row.portableRow()
+            }
         }
-        val pending = settings.pendingBookmarks()
-        if (pending.isNotEmpty()) {
-            val foreign = Json.parseToJsonElement(pending).jsonArray.map { JsonObject(it.jsonObject - "importedAt") }
-            online.addAll(0, foreign)
+        for ((key, point) in unresolved) {
+            online.putIfAbsent(key, JsonObject(point - "importedAt" - "baseline"))
         }
         val saved = buildJsonArray {
             for (f in favorites.observeAllItems().first()) {
@@ -141,7 +146,7 @@ internal class PortableBackup(
             put("version", 1)
             putJsonObject("host") {
                 put("local", JsonArray(localRows.values.toList()))
-                put("online", JsonArray(online))
+                put("online", JsonArray(online.values.toList()))
                 put("preferences", global.getValue("preferences"))
             }
             for (key in listOf("order", "insert")) global[key]?.let { put(key, it) }
@@ -217,11 +222,14 @@ internal class PortableBackup(
             db.openHelper.writableDatabase.snapshotRows(previous.resolve(NATIVE_DB), dbRows, job::ensureActive)
             addFavorites(plan)
             history.upsertAll(localHistory)
+            val baselines = if (online.none { "android" !in it }) emptyMap() else
+                history.observeAll().first().associate { identity(it.sourceKey, it.comicId) to it.toModel().positionStamp() }
             for ((index, point) in online.withIndex()) {
                 job.ensureActive()
                 val a = point["android"]?.jsonObject
                 if (a == null) {
-                    foreign[point.str("book")] = JsonObject(point + ("importedAt" to JsonPrimitive(now)))
+                    val key = point.str("book")
+                    foreign[key] = JsonObject(point + ("baseline" to JsonPrimitive(baselines[key] ?: null.positionStamp())))
                 } else {
                     val old = history.find(a.str("id"), a.str("key"))
                     history.upsert(HistoryEntity(

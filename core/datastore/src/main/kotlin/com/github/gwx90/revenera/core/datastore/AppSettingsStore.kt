@@ -182,8 +182,11 @@ class AppSettingsStore @Inject constructor(
 
     suspend fun backupSnapshot(): JsonObject = dataStore.data.first().snapshot()
 
-    suspend fun restoreSnapshot(snapshot: JsonObject, version: Int? = null) {
-        dataStore.edit { it.restore(snapshot, version) }
+    suspend fun restoreSnapshot(snapshot: JsonObject, version: Int? = null, pendingBookmarks: String? = null) {
+        dataStore.edit {
+            it.restore(snapshot, version)
+            if (pendingBookmarks != null) it[bookmarks] = pendingBookmarks
+        }
     }
 
     // ---- sync helpers ---------------------------------------------------

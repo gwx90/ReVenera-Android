@@ -116,36 +116,64 @@ internal fun HistoryEntity.portableRow() = buildJsonObject {
     }
 }
 
-// A foreign digest has no ordinal. Resolve it only against the real directory,
-// before the details page records its visit. Never guess from a download order.
-suspend fun resolvePortableProgress(store: AppSettingsStore, history: HistoryRepository, details: ComicDetails) {
+// Metadata-only visits change timestamps and may fill in the default group.
+// Keep the pending position until a real page or chapter changes.
+internal fun HistoryRecord?.positionStamp() = identity(
+    "${this?.ep ?: 1}:${this?.page ?: 1}:${if (this?.eid.isNullOrEmpty()) 0 else chapterGroup ?: 0}",
+    this?.eid.orEmpty(),
+)
+
+internal fun JsonObject.isPendingFor(record: HistoryRecord?): Boolean =
+    if ("baseline" in this) str("baseline") == record.positionStamp()
+    else record == null || record.updatedAtEpochMs <= getValue("importedAt").jsonPrimitive.long
+
+private fun findPortableChapter(details: ComicDetails, chapter: String): Triple<Int, Int, String>? {
+    val groups = when (val chapters = details.chapters) {
+        is ComicChapters.Grouped -> chapters.groups
+        is ComicChapters.Flat -> mapOf("" to chapters.chapters)
+        null -> mapOf("" to mapOf("" to ""))
+    }
+    var fallback: Triple<Int, Int, String>? = null
+    var duplicates = false
+    for ((index, entry) in groups.entries.withIndex()) {
+        for ((ep, eid) in entry.value.keys.withIndex()) {
+            if (entry.key.isNotEmpty() && identity(entry.key, eid) == chapter) return Triple(index + 1, ep + 1, eid)
+            if (identity("", eid) == chapter) {
+                if (fallback != null) duplicates = true
+                fallback = Triple(index + 1, ep + 1, eid)
+            }
+        }
+    }
+    return fallback.takeUnless { duplicates }
+}
+
+// A foreign digest has no ordinal. Only resolve against the full directory.
+// A direct reader launch must not turn an unresolved position into page one.
+suspend fun resolvePortableProgress(
+    store: AppSettingsStore, history: HistoryRepository, details: ComicDetails, direct: Boolean = false,
+): HistoryRecord? {
     val pending = store.pendingBookmarks()
-    if (pending.isEmpty()) return
-    withContext(Dispatchers.Default) {
+    if (pending.isEmpty()) return null
+    return withContext(Dispatchers.Default) {
         val key = identity(details.sourceKey, details.id)
         val marks = Json.parseToJsonElement(pending).jsonArray.map { it.jsonObject }
-        val point = marks.firstOrNull { it.str("book") == key } ?: return@withContext
-        val chapter = point.str("chapter")
-        val chapters = details.chapters
-        val groups = when (chapters) {
-            is ComicChapters.Grouped -> chapters.groups
-            is ComicChapters.Flat -> mapOf("" to chapters.chapters)
-            null -> mapOf("" to mapOf("" to ""))
-        }
-        val matches = groups.entries.mapIndexedNotNull { index, (group, entries) ->
-            val ep = entries.keys.indexOfFirst { identity(group, it) == chapter }
-            if (ep < 0) null else Triple(index + 1, ep + 1, entries.keys.elementAt(ep))
-        }
-        val (group, ep, eid) = matches.singleOrNull() ?: return@withContext
+        val point = marks.firstOrNull { it.str("book") == key } ?: return@withContext null
         val old = history.find(details.id, details.sourceKey)
-        if (old == null || old.updatedAtEpochMs <= point.getValue("importedAt").jsonPrimitive.long) {
-            history.recordVisit(HistoryRecord(
+        val restored = if (point.isPendingFor(old)) {
+            val match = findPortableChapter(details, point.str("chapter"))
+            if (match == null) {
+                if (direct) throw BackupProblem("无法确认原章节，请从详情页手动选章")
+                return@withContext null
+            }
+            val (group, ep, eid) = match
+            HistoryRecord(
                 details.id, details.title, details.cover, System.currentTimeMillis(), details.sourceKey,
-                details.subtitle.orEmpty(), ep, point.number("page")!!, group.takeIf { chapters is ComicChapters.Grouped },
+                details.subtitle.orEmpty(), ep, point.number("page")!!, group.takeIf { details.chapters is ComicChapters.Grouped },
                 old?.readEpisodes.orEmpty(), point.number("total")?.takeIf { it > 0 }, eid.ifEmpty { null },
-            ))
-        }
+            ).also { history.recordVisit(it) }
+        } else null
         val rest = marks.filterNot { it.str("book") == key }
         store.consumeBookmarks(pending, if (rest.isEmpty()) "" else JsonArray(rest).toString())
+        restored
     }
 }
