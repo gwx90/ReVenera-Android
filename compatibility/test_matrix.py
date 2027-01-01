@@ -1,5 +1,6 @@
 """B5 repository checks. No device, network, user data or publisher private key is needed."""
 
+import hashlib
 import json
 import re
 import socket
@@ -145,6 +146,46 @@ class Compatibility(unittest.TestCase):
                 cases = read_json(ROOT / f"protocol/{suite}/v{version}/cases.json")
                 self.assertIs(type(cases["version"]), int)
                 self.assertEqual(cases["version"], version)
+
+    def test_portable_library_interoperability(self):
+        version = PROTOCOLS["library"]
+        upgrade = MATRIX["libraryUpgrade"]
+        sample = ROOT / f"protocol/library/v{version}/reading.json"
+        data = read_json(sample)
+        self.assertEqual((data["format"], data["version"]), (upgrade["format"], version))
+        self.assertLess(sample.stat().st_size, upgrade["maxBytes"])
+        self.assertEqual(upgrade["maxBytes"], 16 << 20)
+        self.assertRegex(upgrade["baseline"], r"^[0-9a-f]{40}$")
+        self.check_values("ReVenera-Core/tests/shelf.rs", r'protocol/library/v(\d+)/reading\.json', version)
+        self.check_values("ReVenera-Core/src/shelf/personal/backup.rs",
+                          r'const FORMAT: &str = "([^"]+)"', data["format"])
+        book = data["host"]["local"][0]
+        archive = ROOT / "protocol/reading" / book["id"]
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), book["digest"])
+        self.assertEqual((book["group"], book["chapter"], book["page"], book["total"]), ("卷二", "第10话", 4, 4))
+        with ZipFile(archive) as pages:
+            self.assertEqual(book["pageKey"], "卷二/第10话/10.png")
+            self.assertTrue(pages.read(book["pageKey"]).startswith(b"\x89PNG"))
+        saved = data["host"]["online"][0]
+        plan = data["downloads"][0]
+        for kind, first in (("book", "key"), ("chapter", "group")):
+            entry = plan[kind]
+            a, b = entry[first].encode(), entry["id"].encode()
+            self.assertEqual(saved[kind], hashlib.sha256(str(len(a)).encode() + b":" + a + b).hexdigest())
+        self.assertEqual(saved["page"], 2)
+        self.assertEqual(data["favorites"][0]["book"], plan["book"])
+        self.assertEqual(set(data["host"]["preferences"]), {"theme", "mode", "start"})
+
+    def test_android_storage_ownership(self):
+        upgrade = MATRIX["libraryUpgrade"]
+        version = upgrade["roomVersion"]
+        root = "core/database/src/main/kotlin/com/github/gwx90/revenera/core/database"
+        self.check_values(f"{root}/ReVeneraDatabase.kt", r"const val VERSION: Int = (\d+)", version)
+        db = read_json(next((ROOT / "core/database/schemas").glob(f"*/{version}.json")))["database"]
+        self.assertEqual((db["version"], db["identityHash"]), (version, upgrade["roomIdentity"]))
+        tables = {row["tableName"]: {col["columnName"] for col in row["fields"]} for row in db["entities"]}
+        self.assertTrue({"ep", "chapter_group", "page", "eid", "read_episodes"} <= tables["history"])
+        self.assertTrue({"status", "requested_chapters_json"} <= tables["download_tasks"])
 
     def test_weekly_archives_on_full_and_reduced_host(self):
         # Capability negotiation only. Android's real package verifier checks the signatures.

@@ -4,7 +4,8 @@
   "protocols": {
     "home": {"manifest": 1, "hostApi": 1, "layout": 2, "rvp": 1, "suite": 1},
     "rules": 1,
-    "source": 1
+    "source": 1,
+    "library": 1
   },
   "quickJsNg": "0.18.0",
   "sourceAppVersion": "1.6.5",
@@ -23,8 +24,15 @@
     },
     "linux": {
       "version": "0.1.0", "gtk": "4.12", "adwaita": "1.5", "signedModules": false,
-      "debVersion": "0.1.0~preview2", "debArchitecture": "amd64"
+      "debVersion": "0.1.0~preview3", "debArchitecture": "amd64"
     }
+  },
+  "libraryUpgrade": {
+    "baseline": "b2a8baa382742b718c0965949da825dee166db7b",
+    "format": "revenera.portable",
+    "maxBytes": 16777216,
+    "roomVersion": 3,
+    "roomIdentity": "79abf01ff0650515cf8be7e45bca5611"
   },
   "androidUpgrade": {
     "baseline": "da85d2c44f42dae112ad4356f513ca3e7538f10a",
