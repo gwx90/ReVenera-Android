@@ -4,7 +4,7 @@ import SwiftUI
 
 @Observable
 final class PersonalLayout {
-    static let slots = ["local.shortcuts", "local.recent"]
+    static let slots = MacLayoutDraft.personalIDs
     static let names = ["local.shortcuts": "快捷入口", "local.recent": "最近阅读"]
     var store: MacLayoutStore
     let warning: String?
@@ -63,6 +63,7 @@ final class MacReader {
     var location = MacLocation()
     var columns = NavigationSplitViewVisibility.all
     var document: PDFDocument?
+    var archive: ShelfTitle?
     var find = false
     var page = 0
     private var previousColumns = NavigationSplitViewVisibility.all
@@ -96,7 +97,7 @@ final class MacReader {
     }
 
     func back() {
-        if document != nil { closeReader() }
+        if document != nil || archive != nil { closeReader() }
         else if current != nil { location.title = nil }
         else if !location.query.isEmpty { location.query = "" }
         else if location.origin != nil { location.origin = nil }
@@ -112,6 +113,13 @@ final class MacReader {
     func lastPage(_ book: ShelfTitle) -> Int { library.lastPage(book) }
 
     func read(_ book: ShelfTitle) {
+        if book.isArchive {
+            show(book)
+            previousColumns = columns
+            columns = .detailOnly
+            archive = book
+            return
+        }
         guard let file = book.file, let pdf = PDFDocument(url: file), !pdf.isLocked, pdf.pageCount > 0 else {
             editor.problem = "无法打开这本漫画。请检查文件是否完整，或重新导入。"
             return
@@ -132,7 +140,8 @@ final class MacReader {
     }
 
     private func closeReader() {
-        guard document != nil else { return }
+        guard document != nil || archive != nil else { return }
+        archive = nil
         document = nil
         columns = previousColumns
     }
@@ -144,29 +153,27 @@ final class MacReader {
         if ReaderReview.enabled { ReaderReview.panel = panel }
         #endif
         panel.title = "打开漫画"
-        panel.message = "将 PDF 副本保存到本地书库，原文件保留在原位置。"
-        panel.allowedContentTypes = [.pdf]
+        panel.message = "支持 PDF、ZIP、CBZ、7Z 和 CB7。只保存副本，原件保留在原位置。"
+        panel.allowedContentTypes = ComicFile.types
         panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
+        panel.allowsMultipleSelection = true
         editor.choosingFile = true
         panel.beginSheetModal(for: window) { response in
-            guard response == .OK, let url = panel.url else {
+            let urls = panel.urls
+            guard response == .OK, !urls.isEmpty else {
                 self.editor.choosingFile = false
                 return
             }
             Task { @MainActor in
                 defer {
-                    url.stopAccessingSecurityScopedResource()
+                    for url in urls { url.stopAccessingSecurityScopedResource() }
                     self.editor.choosingFile = false
                 }
-                do {
-                    let id = try await self.library.importPDF(url)
-                    if let book = self.library.book(id) { self.read(book) }
-                } catch let error as CocoaError where error.code == .fileWriteFileExists {
-                    self.editor.problem = "书库中已有同名漫画。请在本地漫画中打开，或更名后再导入。"
-                } catch {
-                    self.editor.problem = "无法导入。请确认 PDF 未加密、未损坏且允许读取。"
-                }
+                let outcome = await self.library.importBooks(urls)
+                if outcome.added.count == 1, let id = outcome.added.first, let book = self.library.book(id) {
+                    self.read(book)
+                } else if !outcome.added.isEmpty { self.select(.local) }
+                self.editor.problem = outcome.error
             }
         }
     }

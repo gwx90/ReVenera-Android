@@ -20,7 +20,47 @@ private struct LayoutDocument: Codable {
     let orderedIds, hiddenIds: [String]
 }
 
+// The app-private file includes local collection grants. Layout exchange still
+// uses only the original two IDs, and cannot change any module's permissions.
+private struct StoredModules: Codable {
+    let schemaVersion: Int
+    let modules: LocalLayout
+}
+
 struct MacLayoutDraft: Equatable {
+    private var local: LocalLayout?
+    static let personalIDs = ["local.shortcuts", "local.recent"]
+
+    var modules: LocalLayout {
+        if let local { return local }
+        return LocalLayout(order.map {
+            LocalModule($0 == "local.shortcuts" ? .shortcuts : .recent, enabled: !hidden.contains($0))
+        })
+    }
+
+    mutating func configure(_ layout: LocalLayout) {
+        guard defaults == Self.personalIDs, layout.valid else { return }
+        local = layout
+        let present = layout.slots.map(\.id).filter(defaults.contains)
+        order = present + defaults.filter { !present.contains($0) }
+        hidden = Set(defaults).subtracting(layout.visible.map(\.id))
+    }
+
+    fileprivate func storedData() throws -> Data {
+        guard let local else { return try encoded() }
+        let data = try JSONEncoder().encode(StoredModules(schemaVersion: 2, modules: local))
+        guard data.count <= MacLayoutStore.maxBytes else { throw MacLayoutError.tooLarge }
+        return data
+    }
+
+    fileprivate mutating func restore(_ data: Data) throws {
+        if defaults == Self.personalIDs, let state = try? JSONDecoder().decode(StoredModules.self, from: data) {
+            guard state.schemaVersion == 2 else { throw MacLayoutError.unsupportedVersion }
+            guard state.modules.valid else { throw MacLayoutError.invalid }
+            configure(state.modules)
+        } else { try load(data) }
+    }
+
     fileprivate(set) var revision = UUID()
     fileprivate let defaults: [String]
     private(set) var order: [String]
@@ -82,6 +122,19 @@ struct MacLayoutDraft: Equatable {
               doc.hiddenIds.count == off.count, off.isSubset(of: ids) else { throw MacLayoutError.invalid }
         order = doc.orderedIds
         hidden = off
+        if var local {
+            let previous = local.slots
+            var placements = order.makeIterator()
+            func legacy(_ id: String) -> LocalModule {
+                LocalModule(id == "local.shortcuts" ? .shortcuts : .recent, enabled: !hidden.contains(id))
+            }
+            local.slots = previous.map { slot in
+                guard defaults.contains(slot.id), let id = placements.next() else { return slot }
+                return legacy(id)
+            }
+            while let id = placements.next() { local.slots.append(legacy(id)) }
+            configure(local)
+        }
     }
 }
 
@@ -112,7 +165,7 @@ struct MacLayoutStore {
         let data = try Self.read(file)
         guard data != saved else { return }
         var updated = MacLayoutDraft(defaults: current.defaults)
-        if let data { try updated.load(data) }
+        if let data { try updated.restore(data) }
         saved = data
         current = updated
     }
@@ -128,7 +181,7 @@ struct MacLayoutStore {
         if let file, try Self.read(file) != saved { throw MacLayoutError.conflict }
         guard draft != current else { return }
         if let file {
-            let bytes = try draft.encoded()
+            let bytes = try draft.storedData()
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: file, options: .atomic)
             saved = bytes

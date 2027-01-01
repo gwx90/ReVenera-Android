@@ -7,6 +7,7 @@ struct LibraryScreens: View {
     let wide: Bool
     let edit: () -> Void
     let pick: () -> Void
+    let resume: (ShelfTitle) -> Void
     @EnvironmentObject private var library: ReaderLibrary
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
@@ -88,7 +89,7 @@ struct LibraryScreens: View {
                         Text("从一本漫画开始")
                             .font(ReadingFont.heading)
                             .accessibilityAddTraits(.isHeader)
-                        Text("导入本地 PDF，随时离线阅读。")
+                        Text("支持 PDF、CBZ、ZIP、7Z 和 CB7。导入后可离线阅读。")
                             .font(ReadingFont.body)
                             .foregroundStyle(.secondary)
                         Button(action: pick) {
@@ -105,31 +106,47 @@ struct LibraryScreens: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, Space.related)
-                } else if library.showsRecent, let last = library.recent.first {
-                    GroupTitle("最近阅读")
-                    TitleRow(book: last).readingSurface()
-                } else {
-                    GroupTitle("我的漫画")
-                    TitleRow(book: library.visible[0]).readingSurface()
                 }
-                if library.showsShortcuts {
-                    VStack(alignment: .leading, spacing: Space.item) {
-                        GroupTitle("快捷入口")
-                        let columns = Array(repeating: GridItem(.flexible(), spacing: Space.item),
-                                            count: layout.largeText ? 1 : (layout.canPair ? 4 : 2))
-                        LazyVGrid(columns: columns, spacing: Space.item) {
-                            ForEach([ShelfLink.local, .history, .updates, .pictures]) { link in
-                                NavigationLink(value: ReaderRoute.shelf(link)) {
-                                    Label(link.title, systemImage: link.icon)
-                                        .labelStyle(.titleAndIcon)
-                                        .font(ReadingFont.title)
-                                        .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
-                                        .padding(.horizontal, Space.inset).padding(.vertical, Space.related)
-                                        .readingSurface().contentShape(Rectangle())
-                                }.accessibilityIdentifier("quick." + link.rawValue)
+                ForEach(library.layout.visible) { slot in
+                    switch slot.kind {
+                    case .shortcuts:
+                        VStack(alignment: .leading, spacing: Space.item) {
+                            GroupTitle("快捷入口")
+                            let columns = Array(repeating: GridItem(.flexible(), spacing: Space.item),
+                                                count: layout.largeText ? 1 : (layout.canPair ? 4 : 2))
+                            LazyVGrid(columns: columns, spacing: Space.item) {
+                                ForEach([ShelfLink.local, .history, .updates, .pictures]) { link in
+                                    NavigationLink(value: ReaderRoute.shelf(link)) {
+                                        Label("\(link.title) · \(library.count(for: link))", systemImage: link.icon)
+                                            .labelStyle(.titleAndIcon)
+                                            .font(ReadingFont.title)
+                                            .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
+                                            .padding(.horizontal, Space.inset).padding(.vertical, Space.related)
+                                            .readingSurface().contentShape(Rectangle())
+                                    }.accessibilityIdentifier("quick." + link.rawValue)
+                                }
                             }
                         }
+                    case .recent:
+                        if let last = library.recent.first {
+                            VStack(alignment: .leading, spacing: Space.item) {
+                                GroupTitle(slot.kind.label)
+                                TitleRow(book: last).readingSurface()
+                                Button { resume(last) } label: {
+                                    Label("接着读 · \(library.progress(last))", systemImage: "book.fill")
+                                }
+                                .accessibilityIdentifier("home.resume")
+                            }
+                        } else if let first = library.visible.first {
+                            GroupTitle("我的漫画")
+                            TitleRow(book: first).readingSurface()
+                        }
+                    case .daily, .ranking:
+                        LocalPanel(slot: slot, library: library, open: { trail.path.append(.work($0.id)) }, edit: edit)
                     }
+                }
+                if library.layout.visible.isEmpty {
+                    Button("添加首页模块", action: edit)
                 }
                 VStack(spacing: 0) {
                     if !library.showsShortcuts {
@@ -210,6 +227,7 @@ struct ShelfScreen: View {
     @Binding var trail: ReaderTrail
     let edit: () -> Void
     let pick: () -> Void
+    @State private var cleaning = false
     @EnvironmentObject private var library: ReaderLibrary
 
     var body: some View {
@@ -221,7 +239,7 @@ struct ShelfScreen: View {
         case .settings:
             List {
                 Section("首页") {
-                    Button(action: edit) { Label("自定义首页", systemImage: "slider.horizontal.3") }
+                    Button(action: edit) { Label("模块", systemImage: "slider.horizontal.3") }
                         .accessibilityIdentifier("settings.edit")
                     ShelfButton(.sources)
                 }
@@ -244,14 +262,14 @@ struct ShelfScreen: View {
                     }
                 }
             } else {
-                EmptyShelf(icon: "globe", title: "暂无漫画源", text: "当前版本支持本地 PDF，尚未开放网络漫画源。") {
+                EmptyShelf(icon: "globe", title: "暂无漫画源", text: "可在首页模块中选择本地书库、收藏或历史。尚未开放网络漫画源。") {
                     ShelfButton(.local)
                 }
             }
         case .local:
             let local = library.visible.filter { $0.file != nil }
             if local.isEmpty {
-                EmptyShelf(icon: link.icon, title: "书库还是空的", text: "从「文件」中选择一本 PDF 漫画。") {
+                EmptyShelf(icon: link.icon, title: "书库还是空的", text: "从「文件」选择 PDF、ZIP、CBZ、7Z 或 CB7，副本保存在本地书库。") {
                     Button("导入漫画", action: pick).accessibilityIdentifier("local.import")
                 }
             } else {
@@ -263,7 +281,11 @@ struct ShelfScreen: View {
                 EmptyShelf(icon: link.icon, title: "暂无阅读历史", text: "打开漫画后，可以从这里再次找到它。") {
                     ShelfButton(.local)
                 }
-            } else { TitleList(books: library.recent, trail: $trail) }
+            } else {
+                TitleList(books: library.recent, trail: $trail)
+                    .toolbar { Button("管理") { cleaning = true } }
+                    .sheet(isPresented: $cleaning) { HistoryCleaner(library: library) }
+            }
         case .updates:
             EmptyShelf(icon: link.icon, title: "暂无更新", text: "这里会显示你关注的连载漫画更新。") { ShelfButton(.sources) }
         case .pictures:
@@ -318,11 +340,11 @@ private struct TitleRow: View {
     var body: some View {
         NavigationLink(value: ReaderRoute.work(book.id)) {
             HStack(spacing: Space.inset) {
-                TitleCover(book: book).frame(width: Metric.thumbnail)
+                LocalCover(book: book).frame(width: Metric.thumbnail)
                 VStack(alignment: .leading, spacing: Space.tight) {
                     Text(book.name).font(ReadingFont.title)
                     let index = library.lastPage(book)
-                    Text(index > 0 ? "\(book.origin) · 第 \(index + 1) 页" : book.origin)
+                    Text(index > 0 || !library.lastKey(book).isEmpty ? book.origin + " · " + library.progress(book) : book.origin)
                         .foregroundStyle(.secondary).font(ReadingFont.metadata)
                 }
                 Spacer()
@@ -336,31 +358,6 @@ private struct TitleRow: View {
     }
 }
 
-private struct TitleCover: View {
-    let book: ShelfTitle
-    @State private var thumbnail: UIImage?
-    var body: some View {
-        Color.clear.aspectRatio(Metric.coverRatio, contentMode: .fit)
-            .overlay {
-                if let url = book.file {
-                    if let thumbnail {
-                        Image(uiImage: thumbnail).resizable().scaledToFit()
-                    } else {
-                        Image(systemName: "doc.richtext").font(.title).foregroundStyle(.secondary)
-                            .task(id: url) {
-                                let image = await Task.detached(priority: .utility) {
-                                    PDFDocument(url: url)?.page(at: 0)?.thumbnail(of: CGSize(width: 360, height: 480), for: .mediaBox)
-                                }.value
-                                if !Task.isCancelled { thumbnail = image }
-                            }
-                    }
-                } else { CoverArt(sourceKey: book.id.source, comicID: book.id.comic) }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: Metric.coverRadius))
-            .accessibilityHidden(true)
-    }
-}
-
 struct WorkScreen: View {
     let book: ShelfTitle
     let read: () -> Void
@@ -368,14 +365,15 @@ struct WorkScreen: View {
     var body: some View {
         ReadingPage { layout in
             VStack(spacing: Space.inset) {
-                TitleCover(book: book).frame(width: min(layout.contentWidth, Metric.detailCover))
+                LocalCover(book: book).frame(width: min(layout.contentWidth, Metric.detailCover))
                 Text(book.name).font(ReadingFont.book).accessibilityIdentifier("work.title")
                 Text(book.origin).foregroundStyle(.secondary).accessibilityIdentifier("work.origin")
                 let index = library.lastPage(book)
-                let action = index > 0 ? "继续阅读 · 第 \(index + 1) 页" : "开始阅读"
+                let action = index > 0 || !library.lastKey(book).isEmpty ? "继续阅读 · " + library.progress(book) : "开始阅读"
                 Button(book.file == nil ? "预览封面" : action, action: read)
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .accessibilityIdentifier("work.open")
+                BookManagement(book: book, library: library)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
@@ -399,9 +397,13 @@ struct DocumentScreen: View {
         NavigationStack {
             Group {
                 if let url = title.file {
-                    PDFReader(book: title, url: url, library: library)
+                    if title.isArchive {
+                        ComicReader(book: title, file: url, library: library)
+                    } else {
+                        PDFReader(book: title, url: url, library: library)
+                    }
                 } else {
-                    TitleCover(book: title).padding(Space.section)
+                    LocalCover(book: title).padding(Space.section)
                 }
             }
             .navigationTitle(title.name)

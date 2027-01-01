@@ -6,6 +6,7 @@ struct ReaderShelf: View {
     @State private var reader: MacReader
     @SceneStorage("revenera.mac.reader.v1") private var snapshot: Data?
     @State private var restored = false
+    @State private var cleaning = false
     @Environment(\.openWindow) private var openWindow
     @Environment(\.readingReducedMotion) private var reducedMotion
     @Environment(\.opaqueControls) private var opaque
@@ -49,6 +50,10 @@ struct ReaderShelf: View {
             }
             reader.location = saved
         }
+        .onChange(of: library.ids) { _, ids in
+            if let id = reader.location.title, !ids.contains(id) { reader.select(reader.location.section) }
+        }
+        .sheet(isPresented: $cleaning) { HistoryCleaner(library: library) }
         .onChange(of: reader.location) { _, value in
             if restored, reader.defaults === UserDefaults.standard { snapshot = try? JSONEncoder().encode(value) }
         }
@@ -93,10 +98,13 @@ struct ReaderShelf: View {
                 Button("下一页", systemImage: "chevron.right") { reader.go(to: reader.page + 1) }
                     .disabled(reader.page + 1 == pdf.pageCount).keyboardShortcut(.rightArrow, modifiers: [])
             }
-        } else {
+        } else if reader.archive == nil {
+            if reader.location.section == .history, reader.current == nil, !library.recent.isEmpty {
+                ToolbarItem { Button("管理阅读历史", systemImage: "checklist") { cleaning = true } }
+            }
             ToolbarItem {
                 Button("打开漫画", systemImage: "plus", action: reader.importBook)
-                    .help("打开 PDF 并保存副本（⌘O）").disabled(reader.editor.busy)
+                    .help("打开漫画并保存副本（⌘O）").disabled(reader.editor.busy)
                     .accessibilityIdentifier("reader.open")
             }
             if reader.location == MacLocation() {
@@ -122,6 +130,8 @@ struct ReaderShelf: View {
     @ViewBuilder private var content: some View {
         if let pdf = reader.document {
             MacPages(document: pdf, reader: reader).id(ObjectIdentifier(pdf))
+        } else if let book = reader.archive, let file = book.file {
+            ComicReader(book: book, file: file, library: library).id(book.id)
         } else if let book = reader.current {
             ReadingPage { _ in
                 VStack(spacing: Space.inset) {
@@ -130,12 +140,13 @@ struct ReaderShelf: View {
                     Text(book.origin).foregroundStyle(.secondary)
                     HStack(spacing: Space.item) {
                         if book.file != nil {
-                            Button(reader.lastPage(book) > 0 ? "继续阅读 · 第 \(reader.lastPage(book) + 1) 页" : "开始阅读",
+                            Button(reader.lastPage(book) > 0 || !library.lastKey(book).isEmpty ? "继续阅读 · " + library.progress(book) : "开始阅读",
                                    systemImage: "book") { reader.read(book) }.buttonStyle(.borderedProminent)
                         }
                         star(book)
                     }
                     .controlSize(.large)
+                    BookManagement(book: book, library: library)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -181,14 +192,14 @@ struct ReaderShelf: View {
         case .updates:
             ContentUnavailableView {
                 Label("暂无更新", systemImage: "bell")
-            } description: { Text("本地 PDF 没有连载更新。") } actions: {
+            } description: { Text("本地文件没有连载更新。") } actions: {
                 Button("管理漫画源") { reader.select(.sources) }
             }
         case .pictures: empty("还没有收藏图片", "photo.on.rectangle", "暂未支持从阅读器收藏单页。")
         case .sources:
             ContentUnavailableView {
                 Label("尚未接入网络漫画源", systemImage: "globe")
-            } description: { Text("可先导入本地 PDF，离线阅读和收藏。") } actions: {
+            } description: { Text("可先导入本地漫画，离线阅读和收藏。") } actions: {
                 Button("打开漫画…", action: reader.importBook)
             }
         }
@@ -206,7 +217,7 @@ struct ReaderShelf: View {
         VStack(spacing: Space.item) {
             WelcomeArt().frame(width: 288, height: 144).accessibilityHidden(true)
             Text("从一本漫画开始").font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
-            Text("导入本地 PDF，随时离线阅读。").foregroundStyle(.secondary)
+            Text("支持 PDF、CBZ、ZIP、7Z 和 CB7。导入后可离线阅读。").foregroundStyle(.secondary)
             Button("打开漫画…", systemImage: "plus", action: reader.importBook)
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(reader.editor.busy)
         }
@@ -214,13 +225,13 @@ struct ReaderShelf: View {
     }
 
     private var home: some View {
-        let modules = reader.editor.store.current.visibleIDs
+        let modules = reader.editor.store.current.modules.visible
         return ReadingPage { layout in
             VStack(alignment: .leading, spacing: Space.section) {
                 if let warning = reader.editor.layoutWarning { Label(warning, systemImage: "exclamationmark.triangle") }
                 if library.visible.isEmpty { welcome }
-                ForEach(modules, id: \.self) { slot in
-                    if slot == "local.shortcuts" {
+                ForEach(modules) { slot in
+                    if slot.kind == .shortcuts {
                         heading("快捷入口")
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.item),
                                                  count: layout.contentWidth < 600 ? 2 : 4), spacing: Space.item) {
@@ -229,6 +240,9 @@ struct ReaderShelf: View {
                                     VStack(spacing: Space.related) {
                                         Image(systemName: entry.label.1).font(.title2).foregroundStyle(.tint)
                                         Text(entry.label.0).font(ReadingFont.title)
+                                        if let link = ShelfLink(rawValue: entry.rawValue) {
+                                            Text("\(library.count(for: link))").foregroundStyle(.secondary)
+                                        }
                                     }
                                     .padding(.vertical, Space.inset).frame(maxWidth: .infinity).readingSurface()
                                     .contentShape(Rectangle())
@@ -238,6 +252,8 @@ struct ReaderShelf: View {
                                 .accessibilityIdentifier("shortcut." + entry.rawValue)
                             }
                         }
+                    } else if slot.kind == .daily || slot.kind == .ranking {
+                        LocalPanel(slot: slot, library: library, open: reader.show, edit: reader.editor.edit)
                     } else if let recent = library.recent.first {
                         heading("继续阅读")
                         Button { reader.read(recent) } label: {
@@ -245,7 +261,7 @@ struct ReaderShelf: View {
                                 thumbnail(recent, width: Metric.wideReadingCover)
                                 VStack(alignment: .leading, spacing: Space.related) {
                                     Text(recent.name).font(.title.bold())
-                                    Text("第 \(reader.lastPage(recent) + 1) 页").foregroundStyle(.secondary)
+                                    Text(library.progress(recent)).foregroundStyle(.secondary)
                                     Label("继续阅读", systemImage: "book.fill").foregroundStyle(.tint)
                                 }
                                 Spacer()
@@ -254,7 +270,7 @@ struct ReaderShelf: View {
                             .padding(Space.inset).readingSurface().contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(Text("继续阅读，\(recent.name)，第 \(reader.lastPage(recent) + 1) 页"))
+                        .accessibilityLabel(Text("继续阅读，\(recent.name)，\(library.progress(recent))"))
                         .accessibilityIdentifier("reader.resume")
                     }
                 }
@@ -312,30 +328,7 @@ struct ReaderShelf: View {
     }
 
     private func thumbnail(_ book: ShelfTitle, width: CGFloat?) -> some View {
-        Color.clear.aspectRatio(Metric.coverRatio, contentMode: .fit)
-            .frame(width: width)
-            .overlay { MacThumbnail(book: book).id(book.id) }
-            .clipShape(RoundedRectangle(cornerRadius: Metric.coverRadius))
-            .accessibilityHidden(true)
-    }
-}
-
-private struct MacThumbnail: View {
-    let book: ShelfTitle
-    @State private var cover: NSImage?
-    var body: some View {
-        Group {
-            if let cover { Image(nsImage: cover).resizable().scaledToFill() }
-            else if book.file == nil { CoverArt(sourceKey: book.id.source, comicID: book.id.comic) }
-            else { Image(systemName: "doc.richtext").font(.largeTitle).foregroundStyle(.secondary) }
-        }
-        .task(id: book.id) {
-            guard let file = book.file else { return }
-            let image = await Task.detached(priority: .utility) {
-                PDFDocument(url: file)?.page(at: 0)?.thumbnail(of: CGSize(width: 480, height: 640), for: .mediaBox)
-            }.value
-            if !Task.isCancelled { cover = image }
-        }
+        LocalCover(book: book).frame(width: width)
     }
 }
 

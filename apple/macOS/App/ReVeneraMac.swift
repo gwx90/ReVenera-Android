@@ -128,19 +128,24 @@ struct ShelfCommands: Commands {
 private struct MacSettings: View {
     let layout: PersonalLayout
     @ObservedObject var library: ReaderLibrary
+    @State private var editing: PersonalEditor?
     @AppStorage("pdf.fitWidth") private var fitWidth = false
     var body: some View {
         Form {
             Section("首页") {
-                ForEach(layout.store.current.order, id: \.self) { id in
-                    LabeledContent(PersonalLayout.names[id] ?? id,
-                                   value: layout.store.current.hidden.contains(id) ? "已隐藏" : "显示")
+                ForEach(layout.store.current.modules.slots) { slot in
+                    LabeledContent(slot.heading, value: slot.enabled ? "显示" : "已隐藏")
                 }
+                Button("管理模块…") {
+                    let editor = PersonalEditor(layout)
+                    editor.edit()
+                    editing = editor
+                }.disabled(layout.warning != nil)
                 Text("在书架窗口按 ⇧⌘L 调整模块顺序和可见性。").foregroundStyle(.secondary)
             }
             Section("本地书库") {
                 LabeledContent("已导入的漫画", value: "\(library.visible.count) 本")
-                Text("打开 PDF 会在本机保存副本。收藏、历史和页码仅保存在这台 Mac 上。")
+                Text("打开漫画会在本机保存副本。收藏、历史和页码仅保存在这台 Mac 上。")
                     .foregroundStyle(.secondary)
             }
             Section("阅读") {
@@ -149,5 +154,8 @@ private struct MacSettings: View {
         }
         .formStyle(.grouped)
         .frame(width: 448, height: 400)
+        .sheet(isPresented: Binding(get: { editing?.draft != nil }, set: { if !$0 { editing = nil } })) {
+            if let editing { LayoutEditor(shelf: editing, names: PersonalLayout.names) }
+        }
     }
 }

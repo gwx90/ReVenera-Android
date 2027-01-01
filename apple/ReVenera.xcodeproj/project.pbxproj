@@ -10,6 +10,8 @@
 		A00000000000000000000016 /* HomeView.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000002 /* HomeView.swift */; };
 		D10000000000000000000016 /* ReaderNavigation.swift in Sources */ = { isa = PBXBuildFile; fileRef = D10000000000000000000002 /* ReaderNavigation.swift */; };
 		D20000000000000000000016 /* ReaderLibrary.swift in Sources */ = { isa = PBXBuildFile; fileRef = D20000000000000000000002 /* ReaderLibrary.swift */; };
+		E40200000000000000000000 /* ComicReader.swift in Sources */ = { isa = PBXBuildFile; fileRef = E40200000000000000000001 /* ComicReader.swift */; };
+		E40100000000000000000000 /* LocalControls.swift in Sources */ = { isa = PBXBuildFile; fileRef = E40100000000000000000001 /* LocalControls.swift */; };
 		D30000000000000000000016 /* ReaderWindow.swift in Sources */ = { isa = PBXBuildFile; fileRef = D30000000000000000000002 /* ReaderWindow.swift */; };
 		D40000000000000000000016 /* LibraryScreens.swift in Sources */ = { isa = PBXBuildFile; fileRef = D40000000000000000000002 /* LibraryScreens.swift */; };
 		D50000000000000000000016 /* WelcomeArt.swift in Sources */ = { isa = PBXBuildFile; fileRef = D50000000000000000000002 /* WelcomeArt.swift */; };
@@ -19,6 +21,7 @@
 		A00000000000000000000019 /* CoverArt.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000005 /* CoverArt.swift */; };
 		A0000000000000000000001A /* HomeLibrary.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000006 /* HomeLibrary.swift */; };
 		B0000000000000000000001A /* ReadingLayout.swift in Sources */ = { isa = PBXBuildFile; fileRef = B00000000000000000000006 /* ReadingLayout.swift */; };
+		E40000000000000000000000 /* LocalContent.swift in Sources */ = { isa = PBXBuildFile; fileRef = E40000000000000000000001 /* LocalContent.swift */; };
 		A0000000000000000000001B /* HomeSession.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000007 /* HomeSession.swift */; };
 		A0000000000000000000001D /* ReVeneraCore.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; };
 		A0000000000000000000001F /* HomeSamples in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000C /* HomeSamples */; };
@@ -58,6 +61,8 @@
 		A00000000000000000000002 /* HomeView.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeView.swift"; sourceTree = "<group>"; };
 		D10000000000000000000002 /* ReaderNavigation.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderNavigation.swift"; sourceTree = "<group>"; };
 		D20000000000000000000002 /* ReaderLibrary.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderLibrary.swift"; sourceTree = "<group>"; };
+		E40200000000000000000001 /* ComicReader.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ComicReader.swift"; sourceTree = "<group>"; };
+		E40100000000000000000001 /* LocalControls.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalControls.swift"; sourceTree = "<group>"; };
 		D30000000000000000000002 /* ReaderWindow.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderWindow.swift"; sourceTree = "<group>"; };
 		D40000000000000000000002 /* LibraryScreens.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryScreens.swift"; sourceTree = "<group>"; };
 		D50000000000000000000002 /* WelcomeArt.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WelcomeArt.swift"; sourceTree = "<group>"; };
@@ -67,6 +72,7 @@
 		A00000000000000000000005 /* CoverArt.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CoverArt.swift"; sourceTree = "<group>"; };
 		A00000000000000000000006 /* HomeLibrary.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeLibrary.swift"; sourceTree = "<group>"; };
 		B00000000000000000000006 /* ReadingLayout.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReadingLayout.swift"; sourceTree = "<group>"; };
+		E40000000000000000000001 /* LocalContent.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalContent.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
 		D10000000000000000000008 /* ReaderUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderUITests.swift"; sourceTree = "<group>"; };
@@ -104,6 +110,8 @@
 				A00000000000000000000002 /* HomeView.swift */,
 				D10000000000000000000002 /* ReaderNavigation.swift */,
 				D20000000000000000000002 /* ReaderLibrary.swift */,
+				E40200000000000000000001 /* ComicReader.swift */,
+				E40100000000000000000001 /* LocalControls.swift */,
 				D30000000000000000000002 /* ReaderWindow.swift */,
 				D40000000000000000000002 /* LibraryScreens.swift */,
 				D50000000000000000000002 /* WelcomeArt.swift */,
@@ -121,6 +129,7 @@
 			children = (
 				A00000000000000000000006 /* HomeLibrary.swift */,
 				B00000000000000000000006 /* ReadingLayout.swift */,
+				E40000000000000000000001 /* LocalContent.swift */,
 				A00000000000000000000007 /* HomeSession.swift */,
 			);
 			path = Shared;
@@ -259,6 +268,8 @@
 				A00000000000000000000016 /* HomeView.swift in Sources */,
 				D10000000000000000000016 /* ReaderNavigation.swift in Sources */,
 				D20000000000000000000016 /* ReaderLibrary.swift in Sources */,
+				E40200000000000000000000 /* ComicReader.swift in Sources */,
+				E40100000000000000000000 /* LocalControls.swift in Sources */,
 				D30000000000000000000016 /* ReaderWindow.swift in Sources */,
 				D40000000000000000000016 /* LibraryScreens.swift in Sources */,
 				D50000000000000000000016 /* WelcomeArt.swift in Sources */,
@@ -268,6 +279,7 @@
 				A00000000000000000000019 /* CoverArt.swift in Sources */,
 				A0000000000000000000001A /* HomeLibrary.swift in Sources */,
 				B0000000000000000000001A /* ReadingLayout.swift in Sources */,
+				E40000000000000000000000 /* LocalContent.swift in Sources */,
 				A0000000000000000000001B /* HomeSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

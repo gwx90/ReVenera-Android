@@ -48,7 +48,8 @@ struct ReaderWindow: View {
         .onChange(of: navigation) { state in
             if restored { saved = try? JSONEncoder().encode(state) }
         }
-        .onChange(of: library.disabledSources) { _ in
+        .onChange(of: library.ids) { _ in
+            if let current = reading, library.book(current.id) == nil { reading = nil }
             navigation = ReaderNavigation.restore(try? JSONEncoder().encode(navigation), valid: library.ids)
         }
         .sheet(isPresented: $editing) {
@@ -57,20 +58,24 @@ struct ReaderWindow: View {
         .fullScreenCover(item: $reading) { title in
             DocumentScreen(title: title)
         }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.pdf]) { result in
+        .fileImporter(isPresented: $choosing, allowedContentTypes: ComicFile.types, allowsMultipleSelection: true) { result in
             let tab = navigation.active
             importing = true
             Task {
                 defer { importing = false }
                 do {
-                    let id = try await library.importPDF(result.get())
-                    navigation[tab].path.append(.work(id))
-                } catch let problem as CocoaError where problem.code == .fileWriteFileExists {
-                    error = "书库中已有同名文件。请更名后再试。"
+                    let outcome = await library.importBooks(try result.get())
+                    if outcome.added.count == 1, let id = outcome.added.first {
+                        navigation[tab].path.append(.work(id))
+                    } else if !outcome.added.isEmpty {
+                        navigation.active = .home
+                        navigation.activePath = [.shelf(.local)]
+                    }
+                    self.error = outcome.error
                 } catch let problem as CocoaError where problem.code == .userCancelled {
                     return
                 } catch {
-                    self.error = "请检查文件权限、可用空间，选择未加密且可以打开的 PDF。"
+                    self.error = "请检查文件权限，然后重新选择漫画。"
                 }
             }
         }
@@ -150,7 +155,8 @@ struct ReaderWindow: View {
             navigation[tab] = updated
         })
         return NavigationStack(path: trail.path) {
-            LibraryScreens(tab: tab, trail: trail, wide: wide, edit: { editing = true }, pick: pick)
+            LibraryScreens(tab: tab, trail: trail, wide: wide, edit: { editing = true }, pick: pick,
+                           resume: { reading = $0 })
                 .navigationDestination(for: ReaderRoute.self) { route in
                     switch route {
                     case let .work(id):
@@ -181,25 +187,25 @@ struct ReaderWindow: View {
 private struct HomeOptions: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var library: ReaderLibrary
-    @State private var shortcuts: Bool
-    @State private var recent: Bool
+    @State private var original: LocalLayout
+    @State private var draft: LocalLayout
 
     init(library: ReaderLibrary) {
         self.library = library
-        _shortcuts = State(initialValue: library.showsShortcuts)
-        _recent = State(initialValue: library.showsRecent)
+        _draft = State(initialValue: library.layout)
+        _original = State(initialValue: library.layout)
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("首页模块") {
-                    Toggle("快捷入口", isOn: $shortcuts).accessibilityIdentifier("edit.shortcuts")
-                    Toggle("最近阅读", isOn: $recent)
+            VStack {
+                if original != library.layout {
+                    Text("另一个窗口已更改首页，请重新载入后再编辑。")
+                    Button("重新载入") { original = library.layout; draft = library.layout }
                 }
-                Button("恢复默认") { recent = true; shortcuts = true }
+                ModuleForm(layout: $draft)
             }
-            .navigationTitle("自定义首页")
+            .navigationTitle("首页模块")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -207,9 +213,9 @@ private struct HomeOptions: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") {
-                        library.configure(shortcuts: shortcuts, recent: recent)
+                        library.modules(draft)
                         dismiss()
-                    }.accessibilityIdentifier("edit.done")
+                    }.accessibilityIdentifier("edit.done").disabled(original != library.layout)
                 }
             }
         }

@@ -58,7 +58,11 @@ struct LayoutEditor: View {
             Text("勾选要显示的模块，用箭头调整顺序。保存后，所有窗口都会使用这个布局。")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let draft = shelf.draft {
+            if let personal = shelf as? PersonalEditor {
+                ModuleForm(layout: Binding(get: { personal.draft?.modules ?? personal.store.current.modules },
+                                           set: { personal.draft?.configure($0) }))
+                    .frame(height: 372)
+            } else if let draft = shelf.draft {
                 VStack(spacing: Space.item) {
                     ForEach(draft.order, id: \.self) { id in
                         row(id, draft)
@@ -77,7 +81,7 @@ struct LayoutEditor: View {
                 .accessibilityIdentifier("layout.conflict")
             }
             HStack(spacing: Space.related) {
-                Button("恢复默认") { shelf.draft?.reset() }
+                if !(shelf is PersonalEditor) { Button("恢复默认") { shelf.draft?.reset() } }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存") { shelf.save() }
