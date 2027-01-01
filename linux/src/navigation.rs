@@ -82,6 +82,19 @@ impl Navigation {
         }
     }
 
+    // Search is a destination of its own. Its previous sidebar section is
+    // retained for Back and window restoration, but is not the current view.
+    pub fn searching(&self) -> bool {
+        std::iter::once(&self.page)
+            .chain(self.history.iter().rev().map(|place| &place.page))
+            .find_map(|page| match page {
+                Page::Search(_) => Some(true),
+                Page::List(_) | Page::Source(_) | Page::SourceSettings(_) => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
     pub fn open(&mut self, page: Page, offset: f64, focus: Option<String>) {
         // The same keyword can be followed as a tag on a different source.
         if page == self.page && !matches!(page, Page::Search(_)) {
@@ -123,8 +136,11 @@ fn return_through_search_keeps_focus_and_section() {
         120.,
         Some("远行.pdf".into()),
     );
+    assert!(nav.searching());
     nav.open(Page::List(Section::Settings), 0., None);
+    assert!(!nav.searching());
     nav.back().unwrap();
+    assert!(nav.searching());
     assert_eq!(nav.section, Section::Local);
     let found = nav.back().unwrap();
     assert_eq!(found.offset, 120.);

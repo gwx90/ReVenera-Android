@@ -104,7 +104,8 @@ impl Ui {
         }
     }
     fn search_targets(self: &Rc<Self>, body: &gtk::Box, sources: &[Source], scope: &Scope) {
-        let group = group(body, "搜索选项");
+        let default = self.library.borrow().state.online.scope == *scope;
+        let group = group(body, if default { "" } else { "搜索选项" });
         let mut choices = vec![Choice {
             id: "local".into(),
             title: "本地漫画".into(),
@@ -148,7 +149,6 @@ impl Ui {
             ui.view_state().borrow_mut().scope = Some(scope);
             ui.refresh();
         }));
-        let default = self.library.borrow().state.online.scope == *scope;
         if !default {
             let save = gtk::Button::with_label("设为默认");
             let weak = Rc::downgrade(self);

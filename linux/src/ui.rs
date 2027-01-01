@@ -319,7 +319,7 @@ impl Ui {
                         if let Some(ui) = weak.upgrade() {
                             glib::idle_add_local_once(move || {
                                 if ui.split.shows_sidebar() {
-                                    ui.sync_sidebar(ui.nav.borrow().section);
+                                    ui.sync_sidebar();
                                 }
                             });
                         }
@@ -429,8 +429,13 @@ impl Ui {
         reader.is_some_and(|reader| reader.key(key))
     }
 
-    fn sync_sidebar(&self, section: Section) {
-        let index = MENU.iter().position(|item| item.0 == section).unwrap();
+    fn sync_sidebar(&self) {
+        let nav = self.nav.borrow();
+        if nav.searching() {
+            self.sidebar.unselect_all();
+            return;
+        }
+        let index = MENU.iter().position(|item| item.0 == nav.section).unwrap();
         if let Some(row) = self.sidebar.row_at_index(index as i32) {
             self.sidebar.select_row(Some(&row));
             if self.split.shows_sidebar()
@@ -540,7 +545,7 @@ impl Ui {
         }
         let nav = self.nav.borrow();
         self.back.set_visible(!nav.history.is_empty());
-        self.sync_sidebar(nav.section);
+        self.sync_sidebar();
         self.editing_search.set(true);
         self.search.set_visible(matches!(nav.page, Page::Search(_)));
         if let Page::Search(text) = &nav.page {

@@ -1,5 +1,6 @@
 """Use KWin under Xvfb as a nested Wayland compositor and an X11 window manager."""
 import os
+from pathlib import Path
 import subprocess as sp
 import time
 
@@ -79,6 +80,42 @@ def exercise():
     key("ctrl+comma")
     ui.control("check box", "自动隐藏工具栏")
     key("Escape")
+    key("ctrl+3")
+    ui.press("管理漫画源")
+    # KWin provides input through Xvfb, including on the nested Wayland seat.
+    row = ui.control("list item", "从文件导入")
+    for _ in range(28):
+        row.clear_cache()
+        if row.get_state_set().contains(ui.Atspi.StateType.FOCUSED):
+            break
+        key("Tab")
+    key("Return")
+    ui.control("dialog", "导入漫画源")
+    time.sleep(0.5)
+    key("ctrl+l")
+    fixture = Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js"
+    key("ctrl+a")
+    xdo("type", "--clearmodifiers", "--delay", "2", str(fixture))
+    # X11 can append a directory completion after the current insertion point.
+    time.sleep(0.4)
+    key("shift+End")
+    key("Delete")
+    key("Return")
+    ui.respond("确认安装")
+    ui.control("list item", "云帆")
+    key("ctrl+4")
+    ui.press("打开 风眼，云帆")
+    ui.control("list item", "启程")
+    snapshot("Browse")
+    ui.press("开始阅读")
+    ui.control("label", "1 / 2")
+    key("bracketright")
+    ui.control("label", "下卷 · 归途")
+    key("Right")
+    ui.control("label", "2 / 2")
+    snapshot("BrowseReader")
+    key("Escape")
+    ui.check(ui.control("label", "下卷 · 归途 · 第 2 页"), BACKEND + " source category, chapter and progress")
     key("ctrl+q")
     ui.check(ui.process.wait(timeout=7) == 0, BACKEND + " clean application exit")
     ui.check(not any(term in ui.LOG.read_text() for term in ("CRITICAL", "WARNING", "panicked")),
