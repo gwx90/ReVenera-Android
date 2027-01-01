@@ -33,6 +33,8 @@
 | 管理首页 | 可安装包、添加副本和分开授权 | 设置 → 模块，支持列表、网格和横向书架 | 系统设置与窗口编辑器共用个人布局，保留冲突检查 | 设置里可选来源、调序并切换列表、网格和轮播 | 在原生偏好设置中启停、排序、添加和配置，取消时放弃草稿 |
 | 本地找书与阅读 | 导入、详情和选章 | 系统文件面板导入、分卷选章、滚动、翻页和缩放 | ⌘O 选书，工具栏搜索，方向键翻页 | Ctrl+O 选书，按书名搜索、上下文菜单收藏，支持双页 | Ctrl+O 选书，右键或 Shift+F10 打开书目菜单，F11 全屏阅读，工具栏常显或自动隐藏 |
 | [在线找书与阅读](./browse.md) | 推荐、排行、分类、搜索、标签、详情与选章 | 发现与排行、在线分类和多源搜索，分卷、轻扫与缩放 | 工具栏打开在线搜索和分类，方向键翻页，Esc 关闭 | 导航窗格进入在线搜索，按来源重试，章节菜单和页码框定位 | Ctrl+3 发现，Ctrl+4 分类，Ctrl+F 选搜索范围，按 Esc 回到原封面 |
+| [收藏与追更](./collections.md#收藏夹和追更) | 多文件夹、图片收藏、网络同步与更新提醒 | 在收藏页整理书目，长按作品操作，阅读工具栏收藏图片 | 侧栏显示更新，右键整理书目，原生分享和导出 | Ctrl+F 过滤收藏，管理菜单批量移动或复制，系统分享 | 侧栏打开追更，从原生偏好设置调整收藏行为，保存图片或复制到剪贴板 |
+| [下载与离线](./collections.md#下载与存储) | 章节与整包下载，使用系统服务 | 从收藏、设置或侧栏进下载管理，后台受系统时限约束 | 侧栏查看多窗口共享的下载队列 | 从本地书库或导航窗格管理队列，最小化继续下载 | 从侧栏管理离线章节、队列和缓存，重启接续 |
 | 关闭后再打开 | 保存章节、收藏与下载 | 保存星标、最近阅读、布局、页码和归档页键 | 共享书库和历史，各窗口独立保存选择 | 恢复书库、星标、历史、页键、布局和窗口位置 | 恢复书库、星标、历史、页键、布局、窗口尺寸和分区 |
 
 ### F1–F3 本地功能
@@ -63,7 +65,7 @@
 
 ### 从样例过渡到真实页面
 
-[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。Apple、Windows 和 Linux 通过共享核心管理漫画源，Android 继续使用 Kotlin 宿主。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
+[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。[F6 和 F7](./collections.md)支持收藏与追更、图片管理和按章离线阅读。Apple、Windows 和 Linux 通过共享核心管理漫画源与下载，Android 继续使用 Kotlin 宿主。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
 
 ### F4 验证记录
 
@@ -100,8 +102,26 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 | Windows | [C# 与 Rust 互调](../windows/Checks/BrowseChecks.cs)验证两源搜索、筛选、取消、排行、分卷、页图字节、进度重开与清空历史。[x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53153550837/job/164597954317) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53153550837/job/164597954624) 的 WinUI 实窗验证自选范围、取消、切换章节顺序、下卷第 2 页续读和返回两页搜索结果。两者均通过高对比度、安装和升级检查 |
 | Linux | [Wayland 实窗](../linux/tests/wayland.py)共通过 120 项，其中 20 项 F5 离线检查覆盖分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点。重启前后下卷第 2 页截图一致。[KWin](../linux/tests/kwin.py) 的 Wayland 和 X11 各通过 7 项 |
 
-共享核心已联网读取 xkcd 第 614 期、详情和 PNG。[Linux Release](../linux/README.md#验收) 从添加来源、输入期号到实际显示正文、工具栏自动隐藏和返回后焦点恢复，5 项联网检查通过。Komga 使用受控响应核对书库、搜索、分册和图片请求。未连接真实私人服务器。在线收藏、下载和离线重开分别见 F6、F7。实际发行包和各渠道联网能力留在 C6。
+共享核心已联网读取 xkcd 第 614 期、详情和 PNG。[Linux Release](../linux/README.md#验收) 从添加来源、输入期号到实际显示正文、工具栏自动隐藏和返回后焦点恢复，5 项联网检查通过。Komga 使用受控响应核对书库、搜索、分册和图片请求。未连接真实私人服务器。在线收藏、下载和离线重开见 [F6、F7](./collections.md)。实际发行包和各渠道联网能力留在 C6。
 
+### B3、F6、F7 验证记录
+
+先看[分平台入口和复测步骤](./collections.md)。以下用例区分本地应用运行、模拟器、真实公网与受控数据。
+
+| 范围 | 可复查的结果 |
+|---|---|
+| Android | [Room 与收藏测试](../feature/favorites/src/test/kotlin/com/github/gwx90/revenera/feature/favorites/RemoteFavoritesTest.kt)对照同一份网络收藏脚本和文件。修复重命名时 Room 先发布新列表导致选中项丢失的问题。该用例另连续复跑 4 次通过。数据库、收藏、追更、下载、阅读器和详情共 215 项通过。A3 迁移另通过 27 项。[Android 构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53162716369/job/164626686010)还验证了两种 ABI 和切换 Rust 规则后的调试包 |
+| 共享核心 | [来源和存储](../ReVenera-Core/tests/shelf.rs)、[受控传输](../ReVenera-Core/src/shelf/tests.rs)等共 51 项离线测试通过。模拟超时、断网、写入限额、缺页和图片损坏。暂停、删除和撤销来源权限后，迟到的响应不会使未完成章节变成可读。另联网下载 xkcd 第 614 期，清缓存、移除来源并重开后逐字节对照正文 |
+| 跨端顺序与追更 | 先下载下卷再补上卷，或在两卷入队后优先下载下卷，均按原目录离线阅读。按 Android 的[日期规则](../feature/follow/src/main/kotlin/com/github/gwx90/revenera/feature/follow/FollowChecks.kt)读取作品更新时间和中英文标签日期，核对跨日、位数变化和无效日期 |
+| 大图与缓存 | Linux 单独运行 `large_pages_are_decoded_individually_and_cache_is_bounded`，解码 4096 × 4096 RGB 图片并拒绝宽 32,769 像素的输入。写入 24 个各 2 MiB 的缓存条目后保留 32 MiB，撤销后归零。此测试进程峰值 RSS 为 57,848 KiB，实际设备的渲染内存需分开测量 |
+| Apple 绑定 | [Swift 回放](../apple/Tests/SourceShelf/main.swift)对照同编号作品、三种阅读后排序、跨文件夹转移、JSON 往返、网络同步冲突、下载暂停重启、停源后阅读和独立图片副本 |
+| iPhone 和 iPad 模拟器 | iOS 和 iPadOS 26.5 的 [iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53161557369/job/164623053802) 和 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53161557369/job/164623053585) 各通过 15 项界面测试。[离线重启用例](../apple/Tests/UI/ReaderUITests.swift)下载两卷，清缓存、结束进程、停用测试源，重开下卷后收藏第 2 页。翻回第 1 页退出，再从图片收藏打开。两端的正文区域分别为 1206 × 1608、1815 × 2420 像素，同一设备两次显示的第 2 页逐像素一致 |
+| Mac | [原生窗口检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53162716517/job/164626686591)核对单独下载下卷、离线阅读入口、双窗口及恢复。Debug 和 Release 均通过 |
+| Windows | [.NET 与 Rust](../windows/Checks/CollectionChecks.cs)核对旧星标、缺少原件的收藏、文件往返、分页同步、三种阅读后排序、授权中断与恢复、断网后原图和收藏图片。[x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235890/job/164631506589) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235890/job/164631506348) 实窗均通过收藏标签筛选、网络文件夹、手动查更、卸源后离线阅读和图片书签检查。高对比度、用户级安装和升级保留书库均通过 |
+| Linux | [GTK 实窗](../linux/tests/wayland.py)验证阅读后排序、手动检查、网络收藏与本地书目、原页定位，清缓存并删除来源后在离线进程重新打开下卷第 2 页。隔离 D-Bus 会话验证追更动作在运行中和冷启动时的跳转及返回。Sway 分组通过 158 项离线检查，其中收藏和离线流程、书单交换及通知分别为 24、9、4 项。[KWin](../linux/tests/kwin.py) 的 Wayland 与 X11 各通过 9 项 |
+| Linux 公网 | 从 [Debian 包](../linux/README.md#验收)解出的 Release 程序搜索并下载 xkcd 第 614 期。清缓存、移除来源并重启后，通过下载页打开。线上与离线两张完整窗口截图逐像素一致。共通过 7 项检查 |
+
+**仍需在目标设备验收。** 真机测试按计划暂缓。联网用例没有访问私人 Komga 或个人网络收藏账号。真实账号、系统通知投递和冷启动点击、后台时间耗尽、用户文件选择与系统分享面板等按平台留在 C6。移动商店构建不加载云帆脚本。Android 的推送中继和整包归档下载仍为 Android 专有，其他客户端使用应用内检查和按章下载。
 
 ### 后续页面检查
 
