@@ -28,7 +28,7 @@ internal sealed partial class ReaderWindow
             owner.picking = true;
             try
             {
-                var result = await dialog.ShowAsync();
+                var result = await owner.Present(dialog);
                 token.ThrowIfCancellationRequested();
                 return result == ContentDialogResult.Primary;
             }

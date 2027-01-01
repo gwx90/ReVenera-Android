@@ -104,7 +104,7 @@ internal sealed partial class ReaderWindow
             PrimaryButtonText = primary, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
         };
         picking = true;
-        try { return await dialog.ShowAsync() == ContentDialogResult.Primary && !token.IsCancellationRequested; }
+        try { return await Present(dialog) == ContentDialogResult.Primary && !token.IsCancellationRequested; }
         finally { picking = false; }
     }
 

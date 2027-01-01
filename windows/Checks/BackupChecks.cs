@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 
 namespace ReVenera;
 
@@ -75,6 +76,25 @@ internal static class BackupChecks
             plan = await old.Inspect(shelf, content, default);
             try { await old.Restore(shelf, plan, new(true)); throw new InvalidOperationException("Accepted cancellation"); }
             catch (OperationCanceledException) { }
+            // Deny the native manifest rename after the Windows file has
+            // been replaced. Neither copy may retain the failed import.
+            var manifest = Path.Combine(old.SourceRoot, "personal", "library.json");
+            File.Move(manifest, manifest + ".saved");
+            Directory.CreateDirectory(manifest);
+            try
+            {
+                await old.Restore(shelf, plan, default);
+                throw new InvalidOperationException("Accepted inaccessible manifest");
+            }
+            catch (SourceFailure error) when (error.Code == "storage") { }
+            finally
+            {
+                Directory.Delete(manifest);
+                File.Move(manifest + ".saved", manifest);
+            }
+            Check(File.ReadAllBytes(path).SequenceEqual(original) && !File.Exists(path + ".rollback"));
+            Check(new Library(target).State.Pages[renamed] == 0);
+            Check((await shelf.Collection(new { op = "library" })).Downloads.Length == 0);
             old.SetLaunch(Section.Local);
             try { await old.Restore(shelf, plan, default); throw new InvalidOperationException("Accepted local edits"); }
             catch (SourceFailure error) when (error.Code == "conflict") { }
@@ -124,6 +144,25 @@ internal static class BackupChecks
             Check(await shelf.Network(new(true, 5)) == new NetworkSettings(true, 5));
             Check(await shelf.Network(new(false, 20)) == new NetworkSettings(false, 20));
             Check((await shelf.Collection(new { op = "library" })).Downloads.Single().Status == "paused");
+        }
+        var android = new Library(Path.Combine(root, "来自 Android"));
+        using (var shelf = new SourceShelf(android.SourceRoot, false, key))
+        {
+            var json = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reading.json")))!;
+            var mark = json["host"]!["online"]![0]!;
+            mark["chapter"] = Library.Identity("", "e/2");
+            mark["android"] = new JsonObject
+            {
+                ["key"] = "f5_a", ["id"] = "007", ["title"] = "风眼",
+                ["eid"] = "e/2", ["ep"] = 2, ["group"] = 2, ["read"] = "1,2"
+            };
+            var plan = await android.Inspect(shelf, json.ToJsonString(), default);
+            await android.Restore(shelf, plan, default);
+            var reopened = new Library(Path.Combine(root, "来自 Android"));
+            Check(reopened.LastChapter(detail) == 1 && reopened.OnlinePageFor(detail, detail.Chapters[1]) == 1);
+            var other = detail.Chapters[1] with { Group = "另一卷" };
+            var ambiguous = detail with { Chapters = [.. detail.Chapters, other] };
+            Check(reopened.LastChapter(ambiguous) == -1 && reopened.OnlinePageFor(ambiguous, other) == 0);
         }
         Console.WriteLine("Windows backup: merge, portable bookmarks, chapter bytes, stale revision rollback, device boundaries and late originals passed");
     }

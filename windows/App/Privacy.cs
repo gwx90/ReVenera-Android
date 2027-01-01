@@ -31,7 +31,9 @@ internal sealed partial class ReaderWindow
 
     private Grid PrivateRoot()
     {
-        useHello = File.Exists(LockMarker);
+        // Do not silently disable a configured lock when reading it is denied.
+        try { _ = File.GetAttributes(LockMarker); useHello = true; }
+        catch (FileNotFoundException) { useHello = false; }
         var root = new Grid { Children = { nav, veil } };
         var heading = Heading("ReVenera");
         var action = L("使用 Windows Hello 解锁", "Unlock with Windows Hello");
@@ -39,7 +41,7 @@ internal sealed partial class ReaderWindow
         Identify(unlock, "privacy.unlock", action);
         unlock.Click += async (_, _) =>
         {
-            if (!await VerifyOwner()) return;
+            if (!await VerifyOwner() || inactive) return;
             Cover(false);
             StartIfReady();
             if (pendingNotification is { } identity)
@@ -64,16 +66,32 @@ internal sealed partial class ReaderWindow
         return root;
     }
 
+    private ContentDialog? openDialog;
+
+    private async Task<ContentDialogResult> Present(ContentDialog dialog)
+    {
+        if (covered || openDialog != null) return ContentDialogResult.None;
+        openDialog = dialog;
+        try
+        {
+            var result = await dialog.ShowAsync();
+            return covered ? ContentDialogResult.None : result;
+        }
+        finally { openDialog = null; }
+    }
+
     private void Cover(bool hide)
     {
         covered = hide;
         if (hide && currentPassword != null) currentPassword.Password = "";
         if (hide && nav.XamlRoot != null)
         {
+            openDialog?.Hide();
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(nav.XamlRoot))
             {
-                if (popup.Child is ContentDialog dialog) dialog.Hide();
-                else popup.IsOpen = false;
+                // ContentDialog has an internal popup. Hide() owns its
+                // deferrals. Closing that popup directly can strand the form.
+                if (openDialog == null) popup.IsOpen = false;
             }
         }
         nav.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
@@ -98,7 +116,12 @@ internal sealed partial class ReaderWindow
                 UserConsentVerificationResult.Verified && !lifetime.IsCancellationRequested) return true;
         }
         catch (Exception) { failure = L("Windows Hello 暂不可用。", "Windows Hello is unavailable."); }
-        finally { verifying = false; unlock.IsEnabled = true; }
+        finally
+        {
+            verifying = false;
+            unlock.IsEnabled = true;
+            if (inactive && Private) Cover(true);
+        }
         if (covered) lockStatus.Text = failure;
         else Warn(failure);
         return false;
@@ -106,7 +129,7 @@ internal sealed partial class ReaderWindow
 
     private async void ToggleHello()
     {
-        if (covered || picking || verifying || !await VerifyOwner()) return;
+        if (covered || picking || verifying || !await VerifyOwner() || inactive) return;
         try
         {
             if (useHello) File.Delete(LockMarker);

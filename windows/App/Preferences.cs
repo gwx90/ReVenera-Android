@@ -169,7 +169,7 @@ internal sealed partial class ReaderWindow
         picking = true;
         try
         {
-            var action = await dialog.ShowAsync();
+            var action = await Present(dialog);
             if (token.IsCancellationRequested || covered || action == ContentDialogResult.None) return;
             var next = action == ContentDialogResult.Secondary ? new ReaderLayer() : new ReaderLayer(
                 (ReaderMode?)Index(mode), (ReaderDirection?)Index(direction), Enabled(numbers), Enabled(zoom),

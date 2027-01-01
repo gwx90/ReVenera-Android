@@ -72,7 +72,7 @@ internal sealed partial class ReaderWindow
                 Content = Text($"将「{folder.DisplayName}」中的图片导入为一本 CBZ 漫画，按子目录分章。原文件会保留。"),
                 PrimaryButtonText = "导入", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested) return;
+            if (await Present(dialog) != ContentDialogResult.Primary || token.IsCancellationRequested) return;
             string book = await library.ImportFolderAsync(folder.Path, token);
             token.ThrowIfCancellationRequested();
             OpenImport(book);
@@ -118,7 +118,7 @@ internal sealed partial class ReaderWindow
                 PrimaryButtonText = "保存", CloseButtonText = "取消"
             };
             input.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(input.Text);
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested) return;
+            if (await Present(dialog) != ContentDialogResult.Primary || token.IsCancellationRequested) return;
             library.Rename(book, input.Text);
             Show(here);
         }
@@ -158,7 +158,7 @@ internal sealed partial class ReaderWindow
                 choice.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = choice.SelectedItems.Count > 0;
                 body.Children.Add(choice);
             }
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested) return;
+            if (await Present(dialog) != ContentDialogResult.Primary || token.IsCancellationRequested) return;
             if (remove && book != null) { library.Remove(book); SyncStars(); }
             else if (choice != null) library.ClearProgress(choice.SelectedItems.Cast<string>().ToArray());
             else library.ClearProgress(book != null ? [book] : library.State.History);

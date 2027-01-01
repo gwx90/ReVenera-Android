@@ -132,6 +132,12 @@ internal sealed partial class ReaderWindow : Window
         });
         Shortcut(VirtualKey.Left, VirtualKeyModifiers.Menu, Back);
         Shortcut(VirtualKey.Escape, VirtualKeyModifiers.None, Back);
+        AppWindow.Closing += (_, args) =>
+        {
+            if (!library.Restoring) return;
+            args.Cancel = true;
+            Warn(L("正在恢复书库，请稍后再关闭窗口。", "Restoring your library. Wait for this to finish before closing."));
+        };
         Closed += (_, _) =>
         {
             change.Cancel();

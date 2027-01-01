@@ -223,6 +223,7 @@ internal sealed partial class Library
     }
 
     private bool restoring;
+    internal bool Restoring => restoring;
     internal async Task<CollectionState> Restore(SourceShelf shelf, RestorePlan plan, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
