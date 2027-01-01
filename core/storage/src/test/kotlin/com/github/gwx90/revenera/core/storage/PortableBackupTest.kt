@@ -47,6 +47,7 @@ class PortableBackupTest {
         settings.update { it.copy(authorizationRequired = true, webdav = listOf("secret")) }
         val plan = preview()
         assertEquals(2, plan.favorites)
+        assertEquals("\"v1\"", plan.replacementTag("\"v1\""))
         assertEquals(1, plan.downloads)
         assertTrue(db.favoriteDao().observeAllItems().first().isEmpty())
         repeat(2) { backup.applyPortable(if (it == 0) plan else preview()) }
@@ -128,6 +129,17 @@ class PortableBackupTest {
         assertEquals(listOf("old"), db.downloadTaskDao().ids())
         assertEquals(listOf("保留"), db.favoriteDao().observeFolders().first().map { it.folderName })
         assertFalse(base.exists())
+    }
+
+    @Test fun skippedContentDoesNotAuthorizeOverwritingRemoteLibrary() = runBlocking {
+        val plan = preview()
+        assertTrue(plan.skipped > 0)
+        assertEquals("", plan.replacementTag("\"v1\""))
+        val pictures = """{"id":"chapters.cbz","page":1}"""
+        val raw = """{"format":"revenera.portable","version":1,"host":{"pictures":[$pictures]}}"""
+        val partial = preview(raw)
+        assertEquals(1, partial.skipped)
+        assertEquals("", partial.replacementTag("\"v1\""))
     }
 
     @Test fun sqlFailureKeepsOriginalShelfQueueAndPreferences() = runBlocking {

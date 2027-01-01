@@ -125,7 +125,8 @@ class LibraryBackup(
 
     suspend fun pullPortable(client: WebDavClient): Pair<PortablePreview, String> = exclusive { work ->
         val (bytes, tag) = client.pullLibrary()
-        bytes.inputStream().use { portable.inspect(it, work) } to tag
+        val preview = bytes.inputStream().use { portable.inspect(it, work) }
+        preview to preview.replacementTag(tag)
     }
 
     suspend fun pushPortable(client: WebDavClient, etag: String): String = exclusive {

@@ -31,6 +31,9 @@ class PortablePreview internal constructor(
     val downloads = data.rows("downloads").size
     val skipped = host.rows("local").size - local + data.rows("favorites").size - favorites +
         host.rows("pictures").size + data.rows("pictures").size
+
+    // An incomplete local copy must not authorize replacing a richer remote one.
+    internal fun replacementTag(tag: String) = if (skipped == 0) tag else ""
 }
 
 internal class PortableBackup(

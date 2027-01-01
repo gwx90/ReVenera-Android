@@ -288,12 +288,14 @@ internal class SettingsViewModel @Inject constructor(
     fun applyPortable(plan: PortablePreview) = runTask("合并跨平台书库") {
         portable.value = null
         startup.backup.applyPortable(plan)
-        if (pendingConfig.isNotEmpty() && pendingConfig == store.current().webdav) {
+        val remote = pendingConfig.isNotEmpty() && pendingConfig == store.current().webdav
+        if (remote) {
             reviewedConfig = pendingConfig
             reviewedTag = pendingTag
         }
         pendingConfig = emptyList()
-        "已合并书库，未匹配的在线进度将在打开详情时核对"
+        if (remote && plan.skipped > 0) "已合并可用记录，有跳过的项目，无法覆盖远端书库"
+        else "已合并书库，未匹配的在线进度将在打开详情时核对"
     }
 
     fun downloadPortable(config: List<String>) = runTask("下载跨平台书库") {
