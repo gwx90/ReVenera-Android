@@ -63,13 +63,16 @@ if __name__ == "__main__":
     model = sys.argv[1]
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip()
     inventory = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "--json"]))
+    fresh = os.environ.get("REVENERA_FRESH_SIMULATOR") == "1"
+    if fresh:
+        inventory["devices"] = {}
     try:
         device, runtime = choose(inventory, sdk, model)
     except ValueError as error:
         sys.exit(str(error))
     if runtime is None:
         print(device)
-    elif os.environ.get("GITHUB_ACTIONS") == "true":
+    elif fresh or os.environ.get("GITHUB_ACTIONS") == "true":
         subprocess.run(["xcrun", "simctl", "create", "ReVenera " + model, device, runtime], check=True)
     else:
         sys.exit(f"Create an {model} simulator in Xcode for {runtime}.")

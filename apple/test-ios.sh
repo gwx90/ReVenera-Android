@@ -89,6 +89,9 @@ run_simulator_tests() (
         echo "Created $type on $runtime"
     else
         device=$(python3 -B simulator.py "$model") || return 1
+        if [[ "${REVENERA_FRESH_SIMULATOR:-0}" == 1 ]]; then
+            trap 'xcrun simctl shutdown "$device" || true; xcrun simctl delete "$device"' EXIT
+        fi
     fi
     echo "Testing on $model $device"
     xcrun simctl bootstatus "$device" -b || return 1
