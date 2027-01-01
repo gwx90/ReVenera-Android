@@ -33,6 +33,7 @@ enum MacReview {
     private static var activity: NSObjectProtocol?
 
     static func start() {
+        emit("REVIEW_PID \(ProcessInfo.processInfo.processIdentifier)")
         emit("STEP startup")
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                         reason: "Review ReVenera windows")
@@ -74,18 +75,11 @@ enum MacReview {
         try await Task.sleep(for: .milliseconds(650))
     }
 
-    static func capture(_ name: String, _ window: NSWindow) async throws {
-        emit("STEP capture \(name)")
-        try await settle()
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        if name == "HomeDark", window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua {
-            throw Failure("Window did not adopt the dark appearance")
-        }
+    private static func snapshot(_ window: NSWindow) async throws -> CGImage {
         guard #available(macOS 14.4, *) else { throw Failure("Window review requires macOS 14.4") }
         let ours = try await SCShareableContent.currentProcess
         guard let source = ours.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) })
-        else { throw Failure("Window is not visible for \(name)") }
+        else { throw Failure("Review window is not visible") }
         let filter = SCContentFilter(desktopIndependentWindow: source)
         let configuration = SCStreamConfiguration()
         configuration.showsCursor = false
@@ -93,7 +87,74 @@ enum MacReview {
         configuration.includeChildWindows = true
         configuration.width = Int(source.frame.width * window.backingScaleFactor)
         configuration.height = Int(source.frame.height * window.backingScaleFactor)
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+    }
+
+    private static func contentSnapshot(_ window: NSWindow) throws -> CGImage {
+        // ScreenCaptureKit can be unavailable in a runner's GUI session.
+        // Render only the app's own disposable view hierarchy. This cannot
+        // capture the desktop, another app, or the user's library.
+        guard let view = window.attachedSheet?.contentView ?? window.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { throw Failure("Unable to allocate an app view snapshot") }
+        view.layoutSubtreeIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let image = bitmap.cgImage else { throw Failure("Unable to render app view") }
+        return image
+    }
+
+    private static func rendered(_ image: CGImage, _ name: String) -> Bool {
+        // Test the pixels drawn by the actual reader. A visible page number
+        // alone does not prove that the requested image finished rendering.
+        let side = 96
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                    bytesPerRow: side * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        var dark = 0, light = 0, matching = 0, low = 255, high = 0
+        let fourth = name == "Upgrade-Advanced" || name == "Upgrade-Rollback"
+        let target = fourth ? (71, 78, 172) : (24, 130, 107)
+        for offset in stride(from: 0, to: pixels.count, by: 4) where pixels[offset + 3] > 100 {
+            let r = Int(pixels[offset]), g = Int(pixels[offset + 1]), b = Int(pixels[offset + 2])
+            let intensity = (r + g + b) / 3
+            low = min(low, intensity)
+            high = max(high, intensity)
+            if intensity < 132 { dark += 1 }
+            if intensity > 230 { light += 1 }
+            if abs(r - target.0) < 25, abs(g - target.1) < 25, abs(b - target.2) < 25 { matching += 1 }
+        }
+        if name.hasPrefix("Upgrade-") { return matching > side * side / 20 }
+        if name.hasPrefix("Public-") { return dark > 20 && light > side * side / 6 }
+        return high - low > 24
+    }
+
+    static func capture(_ name: String, _ window: NSWindow) async throws {
+        emit("STEP capture \(name) visible=\(window.occlusionState.contains(.visible)) key=\(window.isKeyWindow)")
+        try await settle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        if name == "HomeDark", window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua {
+            throw Failure("Window did not adopt the dark appearance")
+        }
+        let image: CGImage
+        do {
+            let native = try await snapshot(window)
+            guard rendered(native, name) else { throw Failure("Unexpected window content") }
+            image = native
+            emit("STEP ScreenCaptureKit \(name)")
+        } catch {
+            let issue = error as NSError
+            emit("STEP AppKit content capture \(name), native unavailable \(issue.domain) \(issue.code)")
+            let content = try contentSnapshot(window)
+            guard rendered(content, name) else { throw Failure("Missing rendered pixels for \(name)") }
+            image = content
+        }
         let bitmap = NSBitmapImageRep(cgImage: image)
         guard let data = bitmap.representation(using: .png, properties: [:]) else {
             throw Failure("PNG export failed for \(name)")

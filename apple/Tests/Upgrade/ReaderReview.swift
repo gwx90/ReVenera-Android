@@ -32,14 +32,16 @@ extension ReaderReview {
                     "Restored grouped chapter and page")
         try require(index.pages[page].group == "卷二" && index.pages[page].chapter == "第10话", "Correct volume")
         reader.read(book)
-        try await inspect(window, expecting: "comic.page." + String(page + 1))
+        // The reader exposes its page chooser on macOS. The capture also
+        // checks that the actual page has the expected green or violet pixels.
+        try await inspect(window, expecting: "comic.position")
         try await MacReview.capture("Upgrade-" + (phase ?? ""), window)
         if phase == "Current" {
             reader.select(.home)
             try await MacReview.settle()
             record(3)
             reader.read(book)
-            try await inspect(window, expecting: "comic.page.4")
+            try await inspect(window, expecting: "comic.position")
             try await MacReview.capture("Upgrade-Advanced", window)
         }
         defaults.synchronize()

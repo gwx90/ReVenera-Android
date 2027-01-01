@@ -42,6 +42,7 @@ enum ReaderReview {
     private static var activity: NSObjectProtocol?
 
     static func start() {
+        MacReview.emit("REVIEW_PID \(ProcessInfo.processInfo.processIdentifier)")
         MacReview.emit("STEP reader startup " + (live?.phase ?? "library"))
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                         reason: "Review ReVenera reader windows")
@@ -138,7 +139,7 @@ enum ReaderReview {
 
         // SwiftUI may publish the new view's accessibility children after the
         // first rendered frame. Each attempt inspects one complete tree.
-        let attempts = live != nil && element == "browse.page" ? 72 : 12
+        let attempts = live != nil && element == "picture.save" ? 72 : 12
         for attempt in 0..<attempts {
             if attempt > 0 { try await MacReview.settle() }
             seen.removeAll()
@@ -309,7 +310,9 @@ enum ReaderReview {
         sheet.setContentSize(NSSize(width: 780, height: 640))
         window.beginSheet(sheet, completionHandler: nil)
         defer { window.endSheet(sheet) }
-        try await inspect(sheet, expecting: "browse.page")
+        // In macOS the scroll canvas may not expose the image as a separate
+        // AX node. This button appears only after the page has been decoded.
+        try await inspect(sheet, expecting: "picture.save")
         try await MacReview.capture("Public-" + phase, sheet)
         try require(BrowseHistory.shared.value.last(in: detail)?.page == 0, "Displayed issue and saved reading position")
         if phase == "online" {

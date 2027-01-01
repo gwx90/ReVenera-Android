@@ -1,5 +1,9 @@
 """Run the debug app against its own windows. No desktop capture or system input."""
 import base64
+import os
+import re
+import signal
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +19,31 @@ READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryS
           "OnlineDiscover", "OnlineDetail", "SavedDownloads"}
 
 
+def stop_review(output, token):
+    """Stop only the exact debug process that wrote this private report."""
+    match = re.search(rb"^REVIEW_PID ([1-9][0-9]*)$", output, re.MULTILINE)
+    if not match or int(match[1]) < 2:
+        return
+    pid = int(match[1])
+
+    def same_launch():
+        process = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        command = process.stdout.strip()
+        return (process.returncode == 0 and
+                any(command.startswith(str(path) + " ") for path in (APP, APP.resolve())) and
+                f" -reviewRun {token} " in command)
+
+    for action in (signal.SIGTERM, signal.SIGKILL):
+        if not same_launch():
+            return
+        try:
+            os.kill(pid, action)
+        except ProcessLookupError:
+            return
+        time.sleep(1)
+
+
 def check(flag, expected, *args):
     TARGET.mkdir(exist_ok=True)
     if b"-reviewMac" not in APP.read_bytes() and not (APP.parent / "ReVenera.debug.dylib").exists():
@@ -23,15 +52,20 @@ def check(flag, expected, *args):
     with tempfile.TemporaryDirectory(dir=TARGET) as folder:
         report = Path(folder) / "events"
         report.touch()
+        token = str(uuid.uuid4())
         command = ["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
-                   "--args", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", flag, *args]
+                   "--args", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-reviewRun", token, flag, *args]
         try:
             status = subprocess.run(command, stdin=subprocess.DEVNULL, timeout=120 if args else 60).returncode
         except subprocess.TimeoutExpired:
             # Preserve app-specific diagnostic events even when LaunchServices
             # cannot return control before the temporary file is removed.
             print("Timed out waiting for", flag, *args[:2], flush=True)
+            stop_review(report.read_bytes(), token)
             status = 124
+        except KeyboardInterrupt:
+            stop_review(report.read_bytes(), token)
+            raise
         output = report.read_bytes()
     saved = set()
     for line in output.splitlines():

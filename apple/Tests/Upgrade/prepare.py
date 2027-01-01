@@ -15,11 +15,19 @@ def inject(folder, mac, profile):
         (app / "Tests/UI/ReaderUITests.swift").write_text(test)
         return
 
+    # Both apps use the same debug-only capture and pixel checks. No code
+    # in the archive reader, library or application storage is replaced.
+    helper = Path("macOS/App/MacReview.swift")
+    (app / helper).write_bytes((HERE.parents[1] / helper).read_bytes())
     # The Mac review already starts a sandboxed app with a private library.
     # Keep its accessibility inspection, screenshot and failure reporting.
     # Retain this one profile for exactly the next two launches.
     source = app / "macOS/App/ReaderReview.swift"
     original = source.read_text()
+    if "REVIEW_PID " not in original:
+        original = original.replace("        windows.append((window, reader))",
+                                    '        MacReview.emit("REVIEW_PID " + String(ProcessInfo.processInfo.processIdentifier))\n'
+                                    '        windows.append((window, reader))')
     original, count = re.subn(r'private static let suite = .*',
                               f'private static let suite = "ReVeneraReview-{profile}"', original)
     if count != 1:
