@@ -248,8 +248,11 @@ internal sealed partial class ReaderWindow : Window
             case Section.Categories when !here.Origin:
                 page.Children.Add(Card("本地漫画", Destinations[Section.Local].Icon, () => Navigate(here with { Origin = true }), "category"));
                 break;
-            case Section.Categories:
             case Section.Local:
+                page.Children.Add(FolderButton());
+                Books(library.Books, "还没有漫画。导入本地文件即可离线阅读。");
+                break;
+            case Section.Categories:
             case Section.Explore: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
             case Section.Updates: Empty("本地漫画没有连载更新。", Section.Sources); break;
             case Section.Pictures: Empty("暂未支持从阅读器收藏单页。", Section.Local); break;

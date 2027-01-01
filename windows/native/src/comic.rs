@@ -17,6 +17,10 @@ enum Request {
         path: String,
         key: String,
     },
+    Folder {
+        path: String,
+        destination: String,
+    },
 }
 
 fn report(error: ComicError) -> i32 {
@@ -40,6 +44,11 @@ fn read(input: &[u8]) -> Result<Vec<u8>, i32> {
             .map(String::into_bytes)
             .map_err(report),
         Request::Page { path, key } => revenera_core::comic_page(path, key).map_err(report),
+        Request::Folder { path, destination } => {
+            revenera_core::comic_from_folder(path, destination)
+                .map(|()| b"true".to_vec())
+                .map_err(report)
+        }
     }
 }
 

@@ -59,6 +59,9 @@ internal static partial class Archive
         return index;
     }
 
+    public static void FromFolder(string path, string destination, CancellationToken token) =>
+        Request(new { action = "folder", path, destination }, token);
+
     public static byte[] Image(string path, string key, CancellationToken token) =>
         Request(new { action = "page", path, key }, token);
 }

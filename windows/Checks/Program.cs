@@ -72,6 +72,23 @@ try
     Check(Layout.Visible(Library.Modules, restart.State.Layout).Length == 2);
     var cbz = Path.Combine(root.FullName, "多卷.cbz");
     File.Copy(Path.Combine(AppContext.BaseDirectory, "chapters.cbz"), cbz);
+    var folder = Path.Combine(root.FullName, "山谷");
+    ZipFile.ExtractToDirectory(cbz, folder);
+    var original = Path.Combine(folder, "卷二", "第10话", "2.png");
+    var originalPage = File.ReadAllBytes(original);
+    Reject<OperationCanceledException>(() => restart.ImportFolderAsync(folder, new CancellationToken(true)).GetAwaiter().GetResult());
+    string album = await restart.ImportFolderAsync(folder, default);
+    Check(album == "山谷.cbz" && restart.Index(album, default).Chapters.SequenceEqual([0, 2]));
+    Check(Archive.Image(restart.FileFor(album), "卷二/第10话/2.png", default).SequenceEqual(originalPage));
+    Reject<IOException>(() => restart.ImportFolderAsync(folder, default).GetAwaiter().GetResult());
+    restart.Remove(album);
+    Check(File.ReadAllBytes(original).SequenceEqual(originalPage));
+    var badFolder = Directory.CreateDirectory(Path.Combine(root.FullName, "损坏"));
+    File.WriteAllText(Path.Combine(badFolder.FullName, "1.png"), "broken");
+    Reject<InvalidDataException>(() => restart.ImportFolderAsync(badFolder.FullName, default).GetAwaiter().GetResult());
+    Check(Directory.EnumerateFiles(Path.Combine(dir, "Books")).Single() == restart.FileFor(name));
+    Console.WriteLine("Folder: grouped CBZ, duplicate, cancellation, original files and staging cleanup passed");
+
     using (var archive = ZipFile.Open(cbz, ZipArchiveMode.Update))
     using (var extra = archive.CreateEntry("metadata.json").Open())
         extra.Write("""{"title":"  晴日  "}"""u8);

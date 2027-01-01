@@ -79,6 +79,9 @@ internal sealed partial class ReaderWindow
             var button = ActionButton("选择漫画", "\uE710", Pick, "choose", true);
             button.HorizontalAlignment = HorizontalAlignment.Center;
             welcome.Children.Add(button);
+            var folder = FolderButton();
+            folder.HorizontalAlignment = HorizontalAlignment.Center;
+            welcome.Children.Add(folder);
             page.Children.Add(welcome);
         }
         var modules = library.VisibleModules();

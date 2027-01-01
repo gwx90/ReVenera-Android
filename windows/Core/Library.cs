@@ -98,27 +98,38 @@ internal sealed partial class Library
         || Path.GetFileNameWithoutExtension(name).Contains(text, StringComparison.CurrentCultureIgnoreCase)
         || "本地漫画".Contains(text, StringComparison.CurrentCultureIgnoreCase));
 
-    internal async Task<string> ImportAsync(string path, Func<string, Task<bool>> validate, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var name = Path.GetFileName(path);
-        if (!IsBookName(name)) throw new InvalidDataException("请选择 PDF、CBZ、ZIP、CB7 或 7Z 文件。");
-        if (Books.Contains(name, StringComparer.OrdinalIgnoreCase))
-            throw new IOException("已有同名漫画，请从书库打开，或更改外部文件名后再导入。");
-        var staging = Path.Combine(folder, "." + Guid.NewGuid() + Path.GetExtension(name));
-        try
+    internal Task<string> ImportAsync(string path, Func<string, Task<bool>> validate, CancellationToken token) =>
+        SaveImport(Path.GetFileName(path), async staging =>
         {
             await using (var input = File.OpenRead(path))
             await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None,
                                                      81920, FileOptions.Asynchronous))
                 await input.CopyToAsync(output, token);
-            string? title = null;
-            if (IsPdf(name))
+            if (!IsPdf(staging))
+                return (await Task.Run(() => Archive.Index(staging, true, "", 0, token), token)).Title;
+            if (!await validate(staging)) throw new InvalidDataException("无法打开，请检查 PDF 是否损坏或加密。");
+            return null;
+        }, token);
+
+    internal Task<string> ImportFolderAsync(string path, CancellationToken token) =>
+        SaveImport(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) + ".cbz", staging =>
+            Task.Run<string?>(() =>
             {
-                if (!await validate(staging)) throw new InvalidDataException("无法打开，请检查 PDF 是否损坏或加密。");
-            }
-            else
-                title = (await Task.Run(() => Archive.Index(staging, true, "", 0, token), token)).Title;
+                Archive.FromFolder(path, staging, token);
+                // The folder encoder has already verified every image.
+                return Archive.Index(staging, false, "", 0, token).Title;
+            }, token), token);
+
+    private async Task<string> SaveImport(string name, Func<string, Task<string?>> prepare, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!IsBookName(name)) throw new InvalidDataException("请选择 PDF、CBZ、ZIP、CB7、7Z 或图片文件夹。");
+        if (Books.Contains(name, StringComparer.OrdinalIgnoreCase))
+            throw new IOException("已有同名漫画，请从书库打开，或更改外部文件名后再导入。");
+        var staging = Path.Combine(folder, "." + Guid.NewGuid() + Path.GetExtension(name));
+        try
+        {
+            string? title = await prepare(staging);
             token.ThrowIfCancellationRequested();
             string destination = Path.Combine(folder, name);
             File.Move(staging, destination, overwrite: false);

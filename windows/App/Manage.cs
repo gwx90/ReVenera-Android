@@ -47,6 +47,40 @@ internal sealed partial class ReaderWindow
         finally { picking = false; }
     }
 
+    private Button FolderButton()
+    {
+        var button = ActionButton("导入图片文件夹", "\uE8B7", PickFolder, "folder");
+        ToolTipService.SetToolTip(button, "将文件夹导入为一本漫画，按子目录分章，保留原文件。");
+        return button;
+    }
+
+    private async void PickFolder()
+    {
+        if (picking) return;
+        picking = true;
+        var token = change.Token;
+        try
+        {
+            var picker = new FolderPicker { FileTypeFilter = { "*" }, SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+            var folder = await picker.PickSingleFolderAsync();
+            if (folder == null || token.IsCancellationRequested) return;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = nav.XamlRoot, RequestedTheme = nav.RequestedTheme, Title = "导入图片文件夹？",
+                Content = Text($"将「{folder.DisplayName}」中的图片导入为一本 CBZ 漫画，按子目录分章。原文件会保留。"),
+                PrimaryButtonText = "导入", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested) return;
+            string book = await library.ImportFolderAsync(folder.Path, token);
+            token.ThrowIfCancellationRequested();
+            OpenImport(book);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { if (!token.IsCancellationRequested) Warn(ImportMessage(e)); }
+        finally { picking = false; }
+    }
+
     private static string ImportMessage(Exception e) => e is InvalidDataException or IOException
         ? e.Message : "无法读取文件，请确认访问权限或重新选择。";
 
@@ -55,6 +89,11 @@ internal sealed partial class ReaderWindow
         var token = change.Token;
         string book = await library.ImportAsync(path, PdfSource.Valid, token);
         token.ThrowIfCancellationRequested();
+        OpenImport(book);
+    }
+
+    private void OpenImport(string book)
+    {
         Navigate(new(Section.Local, Book: book));
         Navigate(here with { Reading = true }, "read");
     }
