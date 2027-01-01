@@ -237,6 +237,24 @@ fn public_xkcd() {
     let data = ok(&s, json!({"op":"probe","key":"xkcd"}));
     assert!(!data["title"].as_str().unwrap().is_empty());
     assert!(data["id"].as_str().unwrap().parse::<u32>().unwrap() > 0);
+    // Published example from xkcd.com/json.html, stable across new issues.
+    let hit = ok(
+        &s,
+        json!({"op":"feed","kind":"search","key":"xkcd","keyword":"#614"}),
+    );
+    assert_eq!(hit["comics"][0]["id"], "614");
+    let info = ok(&s, json!({"op":"detail","key":"xkcd","id":"614"}));
+    assert_eq!(info["book"]["title"], hit["comics"][0]["title"]);
+    assert_eq!(info["chapters"][0]["id"], "");
+    let pages = ok(
+        &s,
+        json!({"op":"pages","key":"xkcd","id":"614","chapter":""}),
+    );
+    let page = ok(
+        &s,
+        json!({"op":"image","key":"xkcd","url":pages["images"][0]}),
+    );
+    assert!(!page["bytes"].as_str().unwrap().is_empty());
 }
 
 #[test]

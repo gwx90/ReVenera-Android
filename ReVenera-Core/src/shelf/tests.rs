@@ -189,3 +189,171 @@ fn update_checks_only_preview_newer_versions_and_do_not_run_them() {
         json!([])
     );
 }
+
+#[test]
+#[cfg(feature = "comics")]
+fn komga_routes_library_series_chapters_and_authenticated_images_under_the_same_base() {
+    let (_dir, s) = setup(|req, _| {
+        assert_eq!(req.uri().host(), Some("komga.invalid"));
+        assert_eq!(req.uri().port_u16(), Some(8443));
+        assert_eq!(req.headers()["authorization"], "Basic cmVhZGVyOnBhc3M=");
+        match req.uri().path() {
+            "/sub/api/v2/users/me" => reply(r#"{"id":"user"}"#),
+            "/sub/api/v1/libraries" => reply(r#"[{"id":"doc","name":"文库"}]"#),
+            "/sub/api/v1/series/list" => {
+                assert_eq!(req.method(), "POST");
+                let body: Value = serde_json::from_slice(req.body()).unwrap();
+                let query = req.uri().query().unwrap();
+                if body["fullTextSearch"] == "风" {
+                    assert!(query.contains("page=1&size=20&sort=lastModifiedDate,desc"));
+                } else {
+                    assert_eq!(
+                        body["condition"],
+                        json!({"libraryId":{"operator":"is","value":"doc"}})
+                    );
+                    assert!(query.starts_with("page=0&"));
+                }
+                reply(
+                    r#"{"content":[{"id":"007","name":"file","metadata":{"title":"航线"}}],"totalPages":3}"#,
+                )
+            }
+            "/sub/api/v1/series/007" => reply(
+                r#"{"id":"007","metadata":{"title":"航线","genres":["海洋"]},"booksMetadata":{"authors":[{"name":"林舟"}]}}"#,
+            ),
+            "/sub/api/v1/series/007/books" => reply(
+                r#"{"content":[{"id":"10","name":"start"},{"id":"2","name":"end"},{"id":"deleted","deleted":true}]}"#,
+            ),
+            "/sub/api/v1/books/10/pages" => reply(r#"[{"number":1},{"number":2}]"#),
+            "/sub/api/v1/books/10/pages/2" => {
+                Ok(Response::builder().status(401).body(vec![]).unwrap())
+            }
+            "/sub/api/v1/books/10/pages/1" | "/sub/api/v1/series/007/thumbnail" => {
+                use std::io::Read;
+                let fixture = include_bytes!("../../../protocol/reading/chapters.cbz");
+                let mut zip = zip::ZipArchive::new(std::io::Cursor::new(fixture)).unwrap();
+                let mut bytes = vec![];
+                zip.by_name("cover.png")
+                    .unwrap()
+                    .read_to_end(&mut bytes)
+                    .unwrap();
+                Ok(Response::new(bytes))
+            }
+            _ => Err("unsupported"),
+        }
+    });
+    install(
+        &s,
+        json!({"op":"prepare","builtin":"komga","server":"https://komga.invalid:8443/sub/"}),
+    );
+    let search = json!({"op":"feed","key":"komga","kind":"search","keyword":"风","page":2,"options":["latest"]});
+    assert_eq!(s.execute(&search), Err("login_required"));
+    s.execute(&json!({"op":"login","key":"komga","username":"reader","password":"pass"}))
+        .unwrap();
+    let entry = s
+        .execute(&json!({"op":"browseInfo","key":"komga"}))
+        .unwrap();
+    assert_eq!(entry["categories"][0]["title"], "文库");
+    let library=s.execute(&json!({"op":"feed","kind":"category","key":"komga","channel":entry["categories"][0]["id"]})).unwrap();
+    assert_eq!(library["comics"][0]["title"], "航线");
+    let hits = s.execute(&search).unwrap();
+    assert_eq!(hits["more"], true);
+    let info = s
+        .execute(&json!({"op":"detail","key":"komga","id":"007"}))
+        .unwrap();
+    assert_eq!(info["author"], "林舟");
+    assert_eq!(
+        info["chapters"],
+        json!([{"id":"10","title":"start","group":""},{"id":"2","title":"end","group":""}])
+    );
+    let pages = s
+        .execute(&json!({"op":"pages","key":"komga","id":"007","chapter":"10"}))
+        .unwrap();
+    assert!(!pages.to_string().contains("komga.invalid"));
+    let image = |url: &Value| s.execute(&json!({"op":"image","key":"komga","url":url}));
+    let cover = &info["book"]["cover"];
+    assert_eq!(image(cover).unwrap(), image(&pages["images"][0]).unwrap());
+    assert_eq!(image(&pages["images"][1]), Err("login_expired"));
+    assert_eq!(image(cover), Err("stale"));
+    assert_eq!(s.execute(&search), Err("login_required"));
+}
+
+#[test]
+fn different_windows_and_covers_do_not_cancel_search_but_a_new_query_does() {
+    let (ready, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let (_dir, s) = setup(move |req, _| {
+        if req.uri().path() == "/old" {
+            ready.send(()).unwrap();
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+        }
+        reply(
+            r#"{"comics":[{"id":"007","title":"book","cover":"https://denied.invalid/cover.png"}]}"#,
+        )
+    });
+    let script = r#"class Concurrent extends ComicSource {
+        key="concurrent"; name="Concurrent"; version="1.0.0";
+        search={load:async term => JSON.parse((await Network.get("https://allowed.invalid/" + term)).body)}
+    }"#;
+    let preview = s.execute(&json!({"op":"prepare","script":script})).unwrap();
+    s.execute(
+        &json!({"op":"commit","ticket":preview["ticket"],"origins":["https://allowed.invalid"]}),
+    )
+    .unwrap();
+    let request = |q: &str, lane: &str| json!({"op":"feed","key":"concurrent","kind":"search","keyword":q,"lane":lane});
+    let pending = s.clone();
+    let first = thread::spawn(move || pending.execute(&request("old", "one")));
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+    let other = s.execute(&request("current", "two")).unwrap();
+    let url = &other["comics"][0]["cover"];
+    assert!(!url.as_str().unwrap().contains("denied"));
+    assert_eq!(
+        s.execute(&json!({"op":"image","key":"concurrent","url":url})),
+        Err("invalid_origin")
+    );
+    assert!(s.execute(&request("replacement", "one")).is_ok());
+    release.send(()).unwrap();
+    assert_eq!(first.join().unwrap(), Err("cancelled"));
+}
+
+#[test]
+fn browsing_applies_language_defaults_and_stops_repeated_cursors() {
+    let (_dir, s) = setup(|_, _| Err("offline"));
+    let script = r#"class Demo extends ComicSource {
+        key="nhentai"; name="QA"; version="1.0.0";
+        search={
+            optionList:[{label:"Sort",options:["asc-A","desc-D"],default:"desc"}],
+            loadNext:(q,opts,next)=>({comics:[{id:1,title:q+":"+opts.join()}],next:"same"})
+        }
+        category={parts:[{type:"dynamic",loader:()=>[{label:"Ocean",target:{page:"category",attributes:{category:"ocean",param:"42"}}}]}]}
+        categoryComics={optionLoader:(cat,param)=>[{label:cat,options:[param+"-Selected"]}],
+            load:(cat,param,opts,page)=>({comics:[{id:2,title:cat+":"+opts[0]}],maxPage:1})}
+        explore=[{type:"mixed",title:"Mix",load:()=>({data:[[{id:"1",title:"A"}],{comics:[{id:"1",title:"duplicate"},{id:"2",title:"B"}]}],maxPage:1})}]
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    let mut query =
+        json!({"op":"feed","key":"nhentai","kind":"search","keyword":" wind ","language":"zh"});
+    let first = s.execute(&query).unwrap();
+    assert_eq!(first["comics"][0]["title"], "wind language:chinese:desc");
+    query["page"] = json!(2);
+    query["cursor"] = first["cursor"].clone();
+    assert_eq!(s.execute(&query).unwrap()["more"], false);
+    let mut menu = json!({"op":"browseInfo","key":"nhentai"});
+    let info = s.execute(&menu).unwrap();
+    menu["channel"] = info["categories"][0]["id"].clone();
+    assert_eq!(
+        s.execute(&menu).unwrap()["categoryFilters"][0]["value"],
+        "42"
+    );
+    let books = s
+        .execute(&json!({"op":"feed","kind":"category","key":"nhentai","channel":menu["channel"]}))
+        .unwrap();
+    assert_eq!(books["comics"][0]["title"], "ocean:42");
+    let mixed = s
+        .execute(&json!({"op":"feed","kind":"discover","key":"nhentai","channel":"0"}))
+        .unwrap();
+    assert_eq!(mixed["comics"].as_array().unwrap().len(), 2);
+}

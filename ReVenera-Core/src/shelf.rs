@@ -556,10 +556,11 @@ impl SourceShelf {
                     serde_json::from_str(&vm.metadata()).map_err(|_| "invalid_source")?;
                 let caps = &meta["capabilities"];
                 let reply = if op == "probe" && item.search {
+                    let keyword = if item.builtin.is_empty() { "风" } else { "" };
                     if caps["search"] == true {
-                        invoke("search.load", json!(["风", [], 1]))?
+                        invoke("search.load", json!([keyword, [], 1]))?
                     } else {
-                        invoke("search.loadNext", json!(["风", [], null]))?
+                        invoke("search.loadNext", json!([keyword, [], null]))?
                     }
                 } else {
                     let period = |s: &String| s.split('-').next().unwrap_or_default().to_owned();

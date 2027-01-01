@@ -179,7 +179,12 @@ pub(super) fn prepare(
         return Err("invalid_arguments");
     }
     match builtin {
-        "xkcd" => item.origins = vec!["https://xkcd.com".to_owned()],
+        "xkcd" => {
+            item.origins = vec![
+                "https://xkcd.com".to_owned(),
+                "https://imgs.xkcd.com".to_owned(),
+            ]
+        }
         "komga" => {
             let server = location(text(req, "server"))?;
             item.server = server.as_str().trim_end_matches('/').to_owned();
