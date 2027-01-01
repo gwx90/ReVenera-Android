@@ -122,3 +122,8 @@ pub fn resolve_layout(
         can_save,
     })
 }
+
+#[cfg(feature = "sources")]
+mod sources;
+#[cfg(feature = "sources")]
+pub use sources::{SourceCancellation, SourceError, SourceSession, SourceTransport};
