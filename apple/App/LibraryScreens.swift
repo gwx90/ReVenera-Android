@@ -361,7 +361,7 @@ struct TitleList: View {
                     rows.scrollTargetLayout()
                 } else { rows }
             }
-            .modifier(KeepPosition(anchor: $trail.firstVisible))
+            .modifier(KeepPosition(anchor: $trail.firstVisible, end: $trail.endOfList, last: filtered.last?.id))
             .background(ReadingColors.page)
         }
     }
@@ -375,9 +375,31 @@ struct TitleList: View {
 
 private struct KeepPosition: ViewModifier {
     @Binding var anchor: TitleID?
+    @Binding var end: TitleID?
+    let last: TitleID?
+
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 17, *) { content.scrollPosition(id: $anchor, anchor: .top) }
-        else { content }
+        if #available(iOS 18, *) {
+            ScrollViewReader { proxy in
+                content
+                    .scrollPosition(id: $anchor, anchor: .top)
+                    .onAppear {
+                        if let end, end == last { proxy.scrollTo(end, anchor: .bottom) }
+                    }
+                    .onScrollGeometryChange(for: Bool.self) { geometry in
+                        ReaderTrail.reachedEnd(offset: geometry.contentOffset.y, height: geometry.contentSize.height,
+                                               viewport: geometry.containerSize.height, top: geometry.contentInsets.top,
+                                               bottom: geometry.contentInsets.bottom)
+                    } action: { old, new in
+                        if old != new { end = new ? last : nil }
+                    }
+                    .onChange(of: last) { _, value in
+                        if value != end { end = nil }
+                    }
+            }
+        } else if #available(iOS 17, *) {
+            content.scrollPosition(id: $anchor, anchor: .top)
+        } else { content }
     }
 }
 
