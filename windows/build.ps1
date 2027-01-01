@@ -65,7 +65,7 @@ if ($Review) {
     Remove-Item "$report\Review.txt" -ErrorAction SilentlyContinue
     $started = Get-Date
     $process = Start-Process "$PWD\out\Debug\ReVenera.exe" -WorkingDirectory "$PWD\out\Debug" -ArgumentList "--review" -PassThru
-    if (!$process.WaitForExit(90000)) {
+    if (!$process.WaitForExit(150000)) {
         $process.Kill()
         throw "Windows UI review timed out"
     }

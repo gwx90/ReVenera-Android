@@ -23,9 +23,10 @@ internal sealed partial class ReaderWindow
         internal readonly Dictionary<string, (SourceStamp Revision, OnlineFeed Feed)> Feeds = [];
     }
 
-    private sealed class Work(OnlineBook book)
+    private sealed class Work(OnlineBook book, bool offline = false)
     {
         internal OnlineBook Book => book;
+        internal bool Offline => offline;
         internal OnlineDetails? Detail;
         internal SourceStamp Revision;
         internal bool Reversed;

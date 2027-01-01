@@ -6,7 +6,7 @@ namespace ReVenera;
 
 internal sealed partial class ReaderWindow
 {
-    private sealed record OnlineReader(SourceShelf Shelf, OnlineDetails Detail, int Index, bool FromEnd,
+    private sealed record OnlineReader(SourceShelf Shelf, OnlineDetails Detail, int Index, bool FromEnd, bool Offline,
                                        Action<Exception?> Report)
     {
         internal OnlineChapter Chapter => Detail.Chapters[Index];
@@ -16,12 +16,16 @@ internal sealed partial class ReaderWindow
 
         internal async Task<Reading> Open(CancellationToken token)
         {
-            var reply = await Shelf.Browse<OnlinePages>(new { op = "pages", key = Detail.Book.Key,
+            var reply = await Shelf.Browse<OnlinePages>(new { op = Offline ? "offlinePages" : "pages", key = Detail.Book.Key,
                 id = Detail.Book.Id, chapter = Chapter.Id, group = Chapter.Group }, token);
             if (reply.Images.Length == 0) throw new InvalidDataException("此章节暂时没有可读的页面。");
             images = reply.Images;
             return new((uint)images.Length, null);
         }
+
+        internal Task<CollectionState> Save(uint page, CancellationToken token) =>
+            Shelf.Collection(new { op = "picture", book = Detail.Book, chapter = Chapter,
+                page, url = images[page] }, token);
 
         internal Task<WriteableBitmap> Image(uint index, CancellationToken token) =>
             ComicSource.Online(Shelf, Detail.Book.Key, images[index], false, token);
@@ -32,8 +36,9 @@ internal sealed partial class ReaderWindow
         page.Children.Add(Heading(online == null ? library.Title(book) : online.Detail.Book.Title, true));
         var token = change.Token;
         var path = online == null ? library.FileFor(book) : "";
-        var index = online == null ? library.State.Pages.GetValueOrDefault(book)
-            : library.OnlinePageFor(online.Detail.Book, online.Chapter);
+        var destination = here;
+        var index = destination.GoToPage ?? (online == null ? library.State.Pages.GetValueOrDefault(book)
+            : library.OnlinePageFor(online.Detail.Book, online.Chapter));
         var mode = library.State.Mode;
         var direction = library.State.Direction;
         bool busy = false, opened = false;
@@ -60,7 +65,7 @@ internal sealed partial class ReaderWindow
         };
 
         NumberBox jump = null!;
-        Button previous = null!, next = null!;
+        Button previous = null!, next = null!, picture = null!;
         ComboBox modes = null!;
         ComboBox directions = null!;
         var status = Text("正在打开…");
@@ -71,7 +76,7 @@ internal sealed partial class ReaderWindow
         {
             if (token.IsCancellationRequested || online == null || chapter < 0 ||
                 chapter >= online.Detail.Chapters.Length || chapter == online.Index) return;
-            Show(here with { Chapter = online.Detail.Chapters[chapter], FromEnd = fromEnd });
+            Show(here with { Chapter = online.Detail.Chapters[chapter], FromEnd = fromEnd, GoToPage = null });
         }
         if (online != null)
         {
@@ -180,7 +185,28 @@ internal sealed partial class ReaderWindow
         buttons.SizeChanged += (_, _) => { if (viewport.IsLoaded) Resize(); };
         buttons.Children.Add(navigation);
         buttons.Children.Add(Row(modes, directions));
-        buttons.Children.Add(Row(smaller, zoom, fit));
+        async void SavePage()
+        {
+            if (busy || reading == null || token.IsCancellationRequested || picking) return;
+            var target = index;
+            try
+            {
+                if (reading.Span(index, mode) == 2)
+                {
+                    var choose = new ComboBox { Header = "选择页面",
+                        ItemsSource = new[] { $"第 {index + 1} 页", $"第 {index + 2} 页" } };
+                    choose.SelectedIndex = 0;
+                    if (!await Ask("收藏图片", choose, "收藏", token)) return;
+                    target += (uint)choose.SelectedIndex;
+                }
+                if (online == null) library.SavePicture(book, target, reading.Entry(target));
+                else await online.Save(target, token);
+                if (!token.IsCancellationRequested) Inform($"已收藏第 {target + 1} 页。");
+            }
+            catch (Exception e) { if (!token.IsCancellationRequested) Warn(e.Message); }
+        }
+        picture = Tool("reader.picture", "收藏图片", "\uE91B", SavePage);
+        buttons.Children.Add(Row(smaller, zoom, fit, picture));
         Arrange(buttons, 264, 3);
         page.Children.Add(buttons);
         page.Children.Add(viewport);
@@ -190,7 +216,7 @@ internal sealed partial class ReaderWindow
         {
             if (busy || token.IsCancellationRequested) return;
             busy = true;
-            previous.IsEnabled = next.IsEnabled = jump.IsEnabled = chapters.IsEnabled =
+            picture.IsEnabled = previous.IsEnabled = next.IsEnabled = jump.IsEnabled = chapters.IsEnabled =
                 modes.IsEnabled = directions.IsEnabled = false;
             try
             {
@@ -215,7 +241,7 @@ internal sealed partial class ReaderWindow
                     {
                         // A retry can follow a repaired or reordered archive. Rebuild
                         // the index and bypass bitmaps from the previous copy.
-                        var key = source?.Entry(requested)?.Key;
+                        var key = source?.Entry(requested)?.Key ?? (destination.GoToPage.HasValue ? destination.PageKey : null);
                         var comic = await Task.Run(() => key == null ? library.Index(book, token)
                             : Archive.Index(path, false, key, requested, token), token);
                         token.ThrowIfCancellationRequested();
@@ -263,6 +289,13 @@ internal sealed partial class ReaderWindow
                 chapters.SelectedIndex = online?.Index ?? Array.FindLastIndex(starts, n => n <= index);
                 status.Text = (span == 2 ? $"–{index + 2} " : "") + $"/ {reading.Total}";
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
+                bool firstPage = !opened;
+                if (firstPage)
+                {
+                    opened = true;
+                    if (online != null || library.Favorites.Contains(book))
+                        MarkRead(online?.Detail.Book ?? library.LocalBook(book));
+                }
                 if (missing == requested)
                     Warn("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。");
                 else if (!library.ReadOnly)
@@ -270,9 +303,8 @@ internal sealed partial class ReaderWindow
                     try
                     {
                         missing = null;
-                        if (online == null) library.Record(book, index, reading.Entry(index), !opened);
+                        if (online == null) library.Record(book, index, reading.Entry(index), firstPage);
                         else library.RecordOnline(online.Detail.Book, online.Chapter, index);
-                        opened = true;
                     }
                     catch (Exception) { Warn("无法保存页码，请检查存储空间和访问权限。"); }
                 }
@@ -301,6 +333,7 @@ internal sealed partial class ReaderWindow
                     previous.IsEnabled = reading != null && (index > 0 || online?.HasPrevious == true);
                     next.IsEnabled = reading != null && (index + reading.Span(index, mode) < reading.Total || online?.HasNext == true);
                     jump.IsEnabled = reading != null;
+                    picture.IsEnabled = reading != null && missing != index;
                     chapters.IsEnabled = reading != null || online != null;
                     modes.IsEnabled = directions.IsEnabled = true;
                 }

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace ReVenera;
 
 internal enum ColorMode { System, Light, Dark }
-internal enum Section { Home, Favorites, Explore, Categories, Local, History, Updates, Pictures, Sources, Settings, Search }
+internal enum Section { Home, Favorites, Explore, Categories, Local, History, Updates, Pictures, Sources, Settings, Search, Downloads }
 
 internal record WindowBounds(int Left, int Top, int Width, int Height)
 {
@@ -20,6 +20,9 @@ internal record Preferences
 {
     public int Version { get; init; } = 1;
     public string[] Favorites { get; init; } = [];
+    public LocalPicture[] LocalPictures { get; init; } = [];
+    public bool AutomaticChecks { get; init; }
+    public bool UpdateAlerts { get; init; }
     public OnlineMark[] OnlineMarks { get; init; } = [];
     public SearchScope SearchScope { get; init; } = new("", []);
     public string[] Searches { get; init; } = [];
@@ -49,7 +52,7 @@ internal sealed partial class Library
     internal bool ReadOnly { get; }
     internal string[] Books { get; private set; }
     internal IEnumerable<string> History => state.History.Where(Books.Contains);
-    internal IEnumerable<string> Favorites => Books.Where(state.Favorites.Contains);
+    internal IEnumerable<string> Favorites => state.Favorites.Where(Books.Contains);
 
     internal Library(string directory)
     {
@@ -66,6 +69,7 @@ internal sealed partial class Library
             var saved = JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(metadata));
             if (saved is not { Version: 1, Favorites: not null, History: not null, Pages: not null }
                 || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
+                || saved.LocalPictures == null || saved.LocalPictures.Any(p => p is not { Book: not null, Key: not null, Label: not null } || !IsBookName(p.Book))
                 || saved.OnlineMarks == null || saved.OnlineMarks.Any(m => m == null)
                 || saved.SearchScope is not { Target: not null, Keys: not null } || saved.SearchScope.Keys.Any(string.IsNullOrEmpty)
                 || saved.Searches == null || saved.Searches.Any(string.IsNullOrEmpty)
@@ -215,7 +219,9 @@ internal sealed partial class Library
         string staged = Path.Combine(folder, "." + Guid.NewGuid() + ".tmp");
         var titles = new Dictionary<string, string>(state.Titles);
         titles.Remove(book);
-        var next = WithoutProgress([book]) with { Titles = titles, Favorites = state.Favorites.Where(b => b != book).ToArray() };
+        var next = WithoutProgress([book]) with { Titles = titles,
+            LocalPictures = state.LocalPictures.Where(p => p.Book != book).ToArray(),
+            Favorites = state.Favorites.Where(b => b != book).ToArray() };
         File.Move(path, staged);
         try { Save(next); }
         catch { File.Move(staged, path); throw; }

@@ -10,7 +10,7 @@ internal static class ComicSource
     // large archives in parallel. Thumbnails never replace the reader's source.
     private static readonly SemaphoreSlim gate = new(2);
 
-    internal static async Task<WriteableBitmap> Render(string path, string? key, CancellationToken token)
+    internal static async Task<WriteableBitmap> Render(string path, string? key, CancellationToken token, bool thumbnail = false)
     {
         await gate.WaitAsync(token);
         try
@@ -21,7 +21,7 @@ internal static class ComicSource
                 return Archive.Image(path, entry, token);
             }, token);
             token.ThrowIfCancellationRequested();
-            return await Decode(bytes, key == null, token);
+            return await Decode(bytes, thumbnail || key == null, token);
         }
         finally { gate.Release(); }
     }

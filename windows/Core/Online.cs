@@ -6,15 +6,21 @@ namespace ReVenera;
 internal sealed record BrowseChoice(string Id, string Title);
 internal sealed record BrowseFilter(string Title, BrowseChoice[] Options, string Value);
 internal sealed record BrowseInfo(bool Search, bool Details, bool Read, BrowseChoice[] Discover, BrowseChoice[] Categories,
-    BrowseFilter[] Filters, BrowseFilter[] CategoryFilters, string[] Tags, bool Suggest);
+    BrowseFilter[] Filters, BrowseFilter[] CategoryFilters, string[] Tags, bool Suggest, bool Remote = false);
 internal sealed record Suggestions(string[] Tags);
-internal sealed record OnlineBook(string Key, string Id, string Title, string Subtitle, string Cover, string[] Tags, bool Details);
+internal sealed record OnlineBook(string Key, string Id, string Title, string Subtitle, string Cover, string[] Tags, bool Details,
+                                  string? FavoriteId = null)
+{
+    internal bool Local => Key == "@local";
+    internal bool Same(OnlineBook other) => (Key, Id) == (other.Key, other.Id);
+}
 internal sealed record OnlineChapter(string Id, string Title, string Group)
 {
+    internal bool Same(OnlineChapter other) => (Group, Id) == (other.Group, other.Id);
     internal string Label => string.IsNullOrWhiteSpace(Title) ? "单话" : Group.Length == 0 ? Title : $"{Group} · {Title}";
 }
 internal sealed record OnlineDetails(OnlineBook Book, string Author, string Description, string Rating,
-    OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments);
+    OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments, bool Remote = false, string UpdateTime = "");
 internal sealed record OnlinePage(OnlineBook[] Comics, bool More, string Cursor);
 internal sealed record OnlinePages(string[] Images);
 internal sealed record OnlineImage(byte[] Bytes);
@@ -88,6 +94,8 @@ internal sealed partial class Library
     // storing source URLs, joining IDs with separators or persisting image refs.
     private static string Identity(string a, string b) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { a, b })));
+
+    internal static string NotificationId(OnlineBook book) => Identity(book.Key, book.Id);
 
     internal uint OnlinePageFor(OnlineBook book, OnlineChapter chapter)
     {

@@ -44,9 +44,7 @@ internal sealed partial class ReaderWindow
             Identify(progress, "sources.loading", "正在处理漫画源");
             Run(async () =>
             {
-                if (owner.sourceSession is not { IsFaulted: false })
-                    owner.sourceSession = Task.Run(() => SourceSession.Open(owner.library.SourceRoot));
-                shelf = await owner.sourceSession;
+                shelf = await owner.OpenShelf();
                 await Redraw();
             });
         }
@@ -112,10 +110,11 @@ internal sealed partial class ReaderWindow
         private async Task Redraw(ShelfState? state = null)
         {
             token.ThrowIfCancellationRequested();
-            state ??= await shelf.Run<ShelfState>(new { op = "state" }, token);
+            state ??= await shelf.Browse<ShelfState>(new { op = "state" }, token);
             token.ThrowIfCancellationRequested();
             foreach (var id in owner.controls.Keys.Where(k => k.StartsWith("sources.", StringComparison.Ordinal)
-                || k.StartsWith("online.", StringComparison.Ordinal)).ToArray())
+                || k.StartsWith("online.", StringComparison.Ordinal)
+                || k.StartsWith("saved.", StringComparison.Ordinal)).ToArray())
                 owner.controls.Remove(id);
             var body = new StackPanel { Spacing = 12 };
             content.Content = body;
@@ -128,6 +127,7 @@ internal sealed partial class ReaderWindow
                 browsing?.Dispose();
                 browsing = CancellationTokenSource.CreateLinkedTokenSource(token);
                 if (owner.here.Online is { } work) Details(body, state, work, browsing.Token);
+                else if (owner.InCollection) await ShowCollection(body, state, browsing.Token);
                 else Browse(body, state, browsing.Token);
             }
             else Manage(body, state);

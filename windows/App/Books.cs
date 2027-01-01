@@ -192,6 +192,9 @@ internal sealed partial class ReaderWindow
         favorite.Click += (_, _) => Toggle(book);
         menu.Items.Add(read);
         menu.Items.Add(favorite);
+        var save = new MenuFlyoutItem { Text = "收藏到文件夹…", Icon = Icon("\uE8B7") };
+        save.Click += (_, _) => ChooseFolder(library.LocalBook(book), []);
+        menu.Items.Add(save);
         var rename = new MenuFlyoutItem { Text = "编辑书名", Icon = Icon("\uE70F") };
         rename.Click += (_, _) => Rename(book);
         menu.Items.Add(rename);
@@ -211,7 +214,7 @@ internal sealed partial class ReaderWindow
 
     private void Toggle(string book)
     {
-        try { library.Toggle(book); Show(here); }
+        try { library.Toggle(book); SyncStars(); Show(here); }
         catch (Exception e) { Warn(e.Message); }
     }
 
@@ -223,6 +226,7 @@ internal sealed partial class ReaderWindow
         var saved = library.Favorites.Contains(book);
         page.Children.Add(ActionButton(saved ? "取消收藏" : "加入收藏", saved ? "\uE735" : "\uE734",
                                         () => Toggle(book), "star"));
+        page.Children.Add(ActionButton("收藏到文件夹…", "\uE8B7", () => ChooseFolder(library.LocalBook(book), []), "star.folder"));
         bool started = library.State.Pages.ContainsKey(book);
         if (started) page.Children.Add(Text(library.Position(book)));
         string title = started ? "继续阅读" : "开始阅读";

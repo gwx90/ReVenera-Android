@@ -18,6 +18,7 @@ internal sealed partial class ReaderWindow : Window
         [Section.Search] = ("在线搜索", "\uE721"),
         [Section.Local] = ("本地漫画", "\uE8F1"), [Section.History] = ("阅读历史", "\uE81C"),
         [Section.Updates] = ("追更", "\uEA8F"), [Section.Pictures] = ("图片收藏", "\uE91B"),
+        [Section.Downloads] = ("下载", "\uE896"),
         [Section.Sources] = ("管理漫画源", "\uE909"), [Section.Settings] = ("设置", "\uE713")
     };
     private readonly Library library;
@@ -38,7 +39,8 @@ internal sealed partial class ReaderWindow : Window
     private readonly Grid surface = new();
     private sealed record Location(Section Section, string Query = "", string? Book = null, bool Reading = false,
                                    bool Origin = false, BrowseView? Browse = null, Work? Online = null,
-                                   OnlineChapter? Chapter = null, bool FromEnd = false);
+                                   OnlineChapter? Chapter = null, bool FromEnd = false,
+                                   uint? GoToPage = null, string PageKey = "");
     private Location here = new(Section.Home);
     private readonly Stack<(Location Place, double Offset, string? Focus)> trail = new();
     private readonly Dictionary<string, Control> controls = [];
@@ -127,6 +129,7 @@ internal sealed partial class ReaderWindow : Window
         Closed += (_, _) =>
         {
             change.Cancel();
+            StopCollection();
             CloseSources();
             PdfSource.Close();
             var p = AppWindow.Position;
@@ -152,6 +155,7 @@ internal sealed partial class ReaderWindow : Window
             }
             PositionActions();
             loaded = true;
+            StartCollection();
             Show(new(library.State.Selected));
             if (library.ReadOnly) Warn("设置文件无法读取，已保留原文件。仍可打开漫画，暂时无法保存收藏和进度。");
 #if DEBUG
@@ -206,7 +210,7 @@ internal sealed partial class ReaderWindow : Window
     {
         if (!trail.TryPop(out var previous)) return;
         Show(previous.Place);
-        if ((here.Online != null || here.Browse != null) && here.Book == null && !here.Origin)
+        if ((here.Online != null || here.Browse != null || InCollection) && here.Book == null && !here.Origin)
         {
             restoreOnline = (previous.Offset, previous.Focus);
             if (previous.Focus != null && controls.ContainsKey(previous.Focus)) RestoreOnline();
@@ -243,6 +247,7 @@ internal sealed partial class ReaderWindow : Window
             nav.IsPaneOpen = true;
         restoreOnline = null;
         onlinePane = null;
+        queueChanged = null;
         if (destination is { Book: null, Online: null, Origin: false, Query.Length: 0, Browse: null } &&
             destination.Section is Section.Explore or Section.Categories or Section.Search)
             destination = destination with { Browse = new() };
@@ -283,7 +288,12 @@ internal sealed partial class ReaderWindow : Window
         switch (here.Section)
         {
             case Section.Home: Home(); break;
-            case Section.Favorites: Books(library.Favorites, "在详情中加入收藏，或右键点按漫画。"); break;
+            case Section.Favorites:
+            case Section.Updates:
+            case Section.Pictures:
+            case Section.Downloads:
+                ShowSources(discover: true);
+                break;
             case Section.History: History(); break;
             case Section.Categories when !here.Origin:
                 page.Children.Add(Card("本地漫画", Destinations[Section.Local].Icon, () => Navigate(here with { Origin = true }), "category"));
@@ -301,8 +311,6 @@ internal sealed partial class ReaderWindow : Window
                 page.Children.Add(Heading("本地书架", true));
                 goto case Section.Categories;
             case Section.Categories: Books(library.Books, "还没有漫画。导入 PDF 或漫画压缩包即可离线阅读。"); break;
-            case Section.Updates: Empty("本地漫画没有连载更新。", Section.Sources); break;
-            case Section.Pictures: Empty("暂未支持从阅读器收藏单页。", Section.Local); break;
             case Section.Sources: ShowSources(discover: false); break;
             case Section.Settings: Settings(); break;
         }
@@ -315,6 +323,7 @@ internal sealed partial class ReaderWindow : Window
 
     private void Warn(string message)
     {
+        notice.Severity = InfoBarSeverity.Warning;
         notice.Message = message;
         notice.IsOpen = true;
     }

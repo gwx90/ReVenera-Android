@@ -98,6 +98,33 @@ internal sealed partial class ReaderWindow
         private async void Details(StackPanel body, ShelfState state, Work work, CancellationToken active)
         {
             string key = work.Book.Key;
+            if (work.Offline)
+            {
+                try
+                {
+                    var offline = await shelf.Browse<OnlineDetails>(new { op = "offlineDetail", key, id = work.Book.Id }, active);
+                    if (!offline.Book.Same(work.Book)) throw new SourceFailure("wrong_source");
+                    work.Detail = offline;
+                    if (owner.here.Reading) OpenReader(body, work, null);
+                    else
+                    {
+                        body.Children.Add(Heading(offline.Book.Title));
+                        body.Children.Add(Text("已下载到本机"));
+                        Chapters(body, work, offline);
+                        owner.RestoreOnline();
+                    }
+                }
+                catch (Exception e)
+                {
+                    if (!active.IsCancellationRequested)
+                    {
+                        body.Children.Add(Text(e is SourceFailure f ? f.Message : "无法读取本机下载的章节。"));
+                        body.Children.Add(owner.ActionButton("查看下载", Destinations[Section.Downloads].Icon,
+                            () => owner.Select(Section.Downloads), "online.downloads"));
+                    }
+                }
+                return;
+            }
             var item = state.Items.FirstOrDefault(i => i.Key == key);
             if (item == null)
             {
@@ -124,16 +151,9 @@ internal sealed partial class ReaderWindow
                     body.Children.Clear();
                 }
                 var detail = work.Detail;
-                if (owner.here.Reading && owner.here.Chapter is { } chapter)
+                if (owner.here.Reading)
                 {
-                    int index = Array.FindIndex(detail.Chapters, c => c.Id == chapter.Id && c.Group == chapter.Group);
-                    if (index < 0) { body.Children.Add(Text("此章节已移除，请返回详情重新选择。")); return; }
-                    owner.Reader(detail.Book.Title, new OnlineReader(shelf, detail, index, owner.here.FromEnd, error =>
-                    {
-                        body.Children.Clear();
-                        if (error is SourceFailure { Code: "login_required" or "login_expired" } failure)
-                            Failure(body, item, failure, null);
-                    }));
+                    OpenReader(body, work, item);
                     return;
                 }
                 body.Children.Add(Heading(detail.Book.Title));
@@ -156,6 +176,7 @@ internal sealed partial class ReaderWindow
                 Grid.SetColumn(summary, 1);
                 metadata.Children.Add(summary);
                 body.Children.Add(metadata);
+                AddBookActions(body, detail);
                 if (item.Search) Tags(body, key, detail.Book.Tags, "online.tag");
                 if (detail.Chapters.Length != 0) Chapters(body, work, detail);
                 if (detail.Thumbnails.Length != 0)
@@ -189,6 +210,26 @@ internal sealed partial class ReaderWindow
                 body.Children.Clear();
                 Failure(body, item, error, () => owner.Show(owner.here));
             }
+        }
+
+        private void OpenReader(StackPanel body, Work work, SourceItem? item)
+        {
+            var detail = work.Detail!;
+            int index = owner.here.Chapter is { } chapter
+                ? Array.FindIndex(detail.Chapters, c => c.Same(chapter))
+                : Math.Max(0, owner.library.LastChapter(detail));
+            if (index < 0 || index >= detail.Chapters.Length)
+            {
+                body.Children.Add(Text("此章节不可用，请返回详情重新选择。"));
+                return;
+            }
+            owner.here = owner.here with { Chapter = detail.Chapters[index] };
+            owner.Reader(detail.Book.Title, new OnlineReader(shelf, detail, index, owner.here.FromEnd, work.Offline, error =>
+            {
+                body.Children.Clear();
+                if (item != null && error is SourceFailure { Code: "login_required" or "login_expired" } failure)
+                    Failure(body, item, failure, null);
+            }));
         }
 
         private Button CommandImage(string label, string reference, string key, string id, CancellationToken active)

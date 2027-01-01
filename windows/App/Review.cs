@@ -98,7 +98,7 @@ internal sealed partial class ReaderWindow
                 if (data[i] is > 90 and < 125 && data[i + 1] is > 115 and < 150 && data[i + 2] < 40) green++;
             Require(green > 10000, "Visible green page from volume two");
         }
-        if (name == "Scrolled")
+        if (name is "Scrolled" or "OfflineReader")
         {
             var data = pixels.ToArray();
             int blue = 0;
@@ -317,6 +317,82 @@ internal sealed partial class ReaderWindow
         await Ready("online.history.clear");
         await Invoke(controls["online.history.clear"]);
         Require(library.State.Searches.Length == 0, "Clear online search history");
+
+        async Task ConfirmDialog(string command, Action<DependencyObject[]> prepare)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                var tree = VisualTreeHelper.GetOpenPopupsForXamlRoot(nav.XamlRoot)
+                    .SelectMany(p => Descendants(p.Child)).ToArray();
+                var confirm = tree.OfType<Button>().FirstOrDefault(b => b.Content as string == command && b.IsLoaded);
+                if (confirm == null) { await Task.Delay(50); continue; }
+                prepare(tree);
+                await Task.Delay(100);
+                Require(confirm.IsEnabled, "Enabled dialog action " + command);
+                await Invoke(confirm);
+                return;
+            }
+            throw new InvalidOperationException("Missing dialog action " + command);
+        }
+
+        Select(Section.Categories);
+        await Invoke(await Ready(first));
+        await Invoke(await Ready("online.favorite"));
+        await ConfirmDialog("保存", tree =>
+            tree.OfType<TextBox>().Single(b => b.Header as string == "或新建文件夹").Text = "航海");
+        var collection = await shelf.Collection(new { op = "library" });
+        Require(collection.Favorites.Any(f => f.Folder == "航海" && f.Book.Key == "f5_a" && f.Book.Id == "007"),
+            "Save to a new folder without losing legacy local favorites");
+        await Invoke(await Ready("online.remote"));
+        await ConfirmDialog("加入网络收藏", tree =>
+            tree.OfType<ComboBox>().Single(b => b.Header as string == "网络收藏文件夹").SelectedIndex = 1);
+        await Invoke(await Ready("online.download"));
+        await ConfirmDialog("开始下载", tree =>
+            tree.OfType<ListView>().Single(b => b.SelectionMode == ListViewSelectionMode.Multiple).SelectedIndex = 1);
+        Select(Section.Downloads);
+        await Ready("saved.job.0.read");
+        await Capture("Downloads");
+        Require((await shelf.Collection(new { op = "library" })).Downloads.Single() is
+            { Status: "complete", Total: 2, Done: 2, Chapter.Id: "e/2" }, "Download one complete chapter");
+        Select(Section.Favorites);
+        var filter = (TextBox)await Ready("saved.find");
+        filter.Text = "海洋";
+        await Ready("saved.item.0");
+        Require(!controls.ContainsKey("saved.item.1"), "Filter favorites by tag");
+        await Capture("Favorites");
+        await Invoke(await Ready("saved.remote"));
+        ((ComboBox)await Ready("saved.remote.folder")).SelectedIndex = 1;
+        await Invoke(await Ready("saved.remote.item.0"));
+        await Ready("online.read");
+        Require(here.Online?.Book is { Key: "f5_a", Id: "007" }, "Remote collection routes to selected work");
+        Select(Section.Updates);
+        await Invoke(await Ready("saved.check"));
+        ((ComboBox)await Ready("saved.update.show")).SelectedIndex = 1;
+        await Invoke(await Ready("saved.update.0"));
+        await Ready("online.read");
+        Require(!library.State.UpdateAlerts && here.Online?.Book is { Key: "f5_a", Id: "007" },
+            "Manual checks and update navigation without notification permission");
+
+        // Reopen the actual source store with no source capable of serving this book.
+        Select(Section.Home);
+        await shelf.Collection(new { op = "clearCache" });
+        await shelf.Browse<ShelfState>(new { op = "remove", key = "f5_a" }, change.Token);
+        shelf.Dispose();
+        sourceSession = null;
+        Select(Section.Downloads);
+        await Invoke(await Ready("saved.job.0.read"));
+        await Ready("jump");
+        Require(here.Online?.Offline == true && ((NumberBox)controls["jump"]).Value == 2,
+            "Reopened downloaded page with source removed");
+        await Capture("OfflineReader");
+        await Invoke(await Ready("reader.picture"));
+        await Invoke(await Ready("previous"));
+        Require(((NumberBox)await Ready("jump")).Value == 1, "Leave the saved page");
+        Select(Section.Pictures);
+        await Invoke(await Ready("saved.picture.0"));
+        Require(((NumberBox)await Ready("jump")).Value == 2 && here.Online?.Offline == true,
+            "Saved picture returns to the exact offline page");
+        Review.Log("PASS Favorites, remote folders, manual update checks, offline reading without a source and picture bookmarks");
     }
 
     private async Task ReviewLocalReading()

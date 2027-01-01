@@ -157,7 +157,7 @@ internal sealed partial class ReaderWindow
                 body.Children.Add(choice);
             }
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || token.IsCancellationRequested) return;
-            if (remove && book != null) library.Remove(book);
+            if (remove && book != null) { library.Remove(book); SyncStars(); }
             else if (choice != null) library.ClearProgress(choice.SelectedItems.Cast<string>().ToArray());
             else library.ClearProgress(book != null ? [book] : library.State.History);
             if (remove && here.Book == book && trail.Count > 0) Back();

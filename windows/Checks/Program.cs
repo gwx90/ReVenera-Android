@@ -34,6 +34,7 @@ try
 {
     await SourceChecks.Run(root.FullName);
     await BrowseChecks.Run(root.FullName);
+    await CollectionChecks.Run(root.FullName);
     var dir = Path.Combine(root.FullName, "Shelf");
     var source = Path.Combine(root.FullName, "远行.pdf");
     File.WriteAllText(source, "original");
