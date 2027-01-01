@@ -16,6 +16,7 @@ fn main() -> glib::ExitCode {
             window.present();
             return;
         }
+        gtk::Window::set_default_icon_name(ID);
         let display = gtk::gdk::Display::default().expect("graphical display");
         let css = gtk::CssProvider::new();
         css.load_from_string(include_str!("style.css"));

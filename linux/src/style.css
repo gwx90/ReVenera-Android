@@ -2,12 +2,11 @@
 .navigation-sidebar row { min-height: 36px; }
 .navigation-sidebar .section { margin: 18px 10px 6px; }
 .book-grid > flowboxchild { padding: 0; }
-button.book { padding: 8px; border-radius: 12px; }
-button.action-tile { padding: 16px 6px; }
+button.book { padding: 6px; border-radius: 12px; }
+button.action-tile { padding: 12px 6px; border-radius: 12px; }
 button.resume { padding: 16px; }
 button.resume progressbar trough { min-width: 48px; }
 button.resume progressbar trough, button.resume progressbar progress { min-height: 5px; }
 .cover { border-radius: 8px; background: alpha(currentColor, 0.065); }
 .book-status { font-variant-numeric: tabular-nums; }
 .reader { background: #18181b; }
-.controls { padding: 10px; }

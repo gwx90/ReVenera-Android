@@ -2,17 +2,27 @@ use super::*;
 use library::{Layout, SHORTCUTS};
 
 impl Ui {
-    pub(super) fn settings(self: &Rc<Self>, body: &gtk::Box) {
+    pub(super) fn settings(self: &Rc<Self>) {
+        let page = adw::PreferencesPage::builder().vexpand(true).build();
+        self.view.append(&page);
+        let reading = adw::PreferencesGroup::builder().title("阅读器").build();
+        let auto_hide = adw::SwitchRow::builder()
+            .title("自动隐藏工具栏")
+            .subtitle("静置后隐藏。移动指针、轻点页面或按 Tab 显示。")
+            .active(self.library.borrow().state.auto_hide)
+            .build();
+        reading.add(&auto_hide);
+        page.add(&reading);
         let draft = Rc::new(RefCell::new(self.library.borrow().state.layout.clone()));
         let group = adw::PreferencesGroup::builder()
             .title("首页模块")
-            .description("调整显示顺序与可见性。关闭全部模块后，仍可从侧栏进入书库。")
+            .description("关闭全部模块后，仍可从侧栏进入书库。")
             .build();
         let rows = gtk::ListBox::new();
         rows.set_selection_mode(gtk::SelectionMode::None);
         rows.add_css_class("boxed-list");
         group.add(&rows);
-        body.append(&group);
+        page.add(&group);
         edit_rows(&rows, &draft);
         let buttons = gtk::Box::new(Horizontal, 6);
         let reset = gtk::Button::with_label("恢复默认");
@@ -28,7 +38,10 @@ impl Ui {
             draft,
             #[weak]
             rows,
+            #[weak]
+            auto_hide,
             move |_| {
+                auto_hide.set_active(true);
                 draft.replace(Layout::default());
                 edit_rows(&rows, &draft);
             }
@@ -36,15 +49,17 @@ impl Ui {
         save.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
+            #[weak]
+            auto_hide,
             move |_| {
-                let result = ui
-                    .library
-                    .borrow_mut()
-                    .save(|s| s.layout = draft.borrow().clone());
+                let result = ui.library.borrow_mut().save(|s| {
+                    s.layout = draft.borrow().clone();
+                    s.auto_hide = auto_hide.is_active();
+                });
                 match result {
                     Ok(()) => {
                         ui.back();
-                        ui.toast("已保存首页布局");
+                        ui.toast("已保存偏好设置");
                     }
                     Err(msg) => ui.warn(msg, false),
                 }
@@ -54,23 +69,31 @@ impl Ui {
         buttons.append(&gtk::Box::builder().hexpand(true).build());
         buttons.append(&cancel);
         buttons.append(&save);
-        body.append(&buttons);
-        let help = adw::PreferencesGroup::builder().title("键盘快捷键").build();
+        buttons.set_margin_top(12);
+        group.add(&buttons);
+        let help = adw::PreferencesGroup::new();
+        let shortcuts = adw::ExpanderRow::builder().title("键盘快捷键").build();
+        shortcuts.add_prefix(&gtk::Image::from_icon_name("input-keyboard-symbolic"));
         for (action, binding) in [
-            ("导入漫画", "Ctrl + O"),
-            ("搜索", "Ctrl + F"),
+            ("导入漫画", "<Control>o"),
+            ("搜索", "<Control>f"),
             ("切换侧栏", "F9"),
-            ("设置", "Ctrl + ,"),
-            ("收藏或取消收藏", "Ctrl + D"),
-            ("返回", "Esc  /  Alt + ←"),
-            ("翻页", "←  /  →"),
-            ("放大或适应窗口", "+  /  0"),
+            ("设置", "<Control>comma"),
+            ("收藏或取消收藏", "<Control>d"),
+            ("返回", "<Alt>Left"),
+            ("全屏阅读", "F11"),
+            ("显示或隐藏工具栏", "space"),
+            ("上一页", "Left"),
+            ("下一页", "Right"),
+            ("放大", "plus"),
+            ("适应窗口", "0"),
         ] {
             let row = adw::ActionRow::builder().title(action).build();
-            row.add_suffix(&label(binding, "dim-label"));
-            help.add(&row);
+            row.add_suffix(&gtk::ShortcutLabel::new(binding));
+            shortcuts.add_row(&row);
         }
-        body.append(&help);
+        help.add(&shortcuts);
+        page.add(&help);
     }
 }
 
@@ -85,13 +108,11 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Rc<RefCell<Layout>>) {
         } else {
             "最近阅读"
         };
-        let row = adw::ActionRow::builder().title(title).build();
-        let check = gtk::Switch::builder()
+        let row = adw::SwitchRow::builder()
+            .title(title)
             .active(!layout.hidden.contains(&key))
-            .valign(gtk::Align::Center)
             .build();
-        name(&check, title);
-        check.connect_active_notify(glib::clone!(
+        row.connect_active_notify(glib::clone!(
             #[strong]
             draft,
             move |toggle| {
@@ -123,9 +144,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Rc<RefCell<Layout>>) {
                 }
             }
         ));
-        row.add_suffix(&movement);
-        row.add_suffix(&check);
-        row.set_activatable_widget(Some(&check));
+        row.add_prefix(&movement);
         rows.append(&row);
     }
 }

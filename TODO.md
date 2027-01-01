@@ -143,6 +143,7 @@ C1 提供共用样例，C2–C5 分别验证各平台的首页原型。各端的
 - [x] **C5 Linux 首页与本地阅读。** 在 Debian 13 x86_64 使用 [gtk4-rs][gtk]、GTK 4 和 Libadwaita，[首页布局](./linux/src/library.rs)直接调用 Rust crate。
   - [x] [离线重放](./linux/examples/replay.rs)通过 13 个 C1 场景。[Wayland 测试](./linux/README.md#验收)使用独立 Sway 会话和真实 GTK 窗口，覆盖 1 倍与 2 倍输出、[深色高对比度](./docs/images/linux-contrast.png)、翻页和缩放。移走外部 PDF 并重启后，从首页、收藏和历史分别核对[第二页的灯塔](./docs/images/linux-reader.png)。
   - [x] 修复同时渲染多张封面引发的间歇启动崩溃。[后台 PDF 处理](./linux/src/pdf.rs)依次打开、绘制和释放文档。有六本书和续读卡的书库已连续通过 50 次冷启动与正常退出。
+  - [x] 按 GNOME HIG 调整[封面书架](./docs/images/linux-library.png)和原生偏好设置。[沉浸阅读](./docs/images/linux-immersive.png)支持 F11、自动隐藏与常显工具栏。在 [KWin Wayland、X11](./linux/README.md#kde-窗口管理器复查)和 Sway 上复查。完整 Plasma 文件门户与主题切换留到 C6。
   - [x] [打包脚本](./linux/package.sh)生成 Debian amd64 测试包与 tar.gz。当前限本地验证，Flatpak 待复查沙盒文件门户、离线依赖与签名后再发布。
 - [x] **C5.1 Linux 主导航。** 按 [Android 入口清单](./docs/client-coverage.md#linux-开工检查)核对[宽窗](./docs/images/linux-home.png)、[窄窗](./docs/images/linux-narrow.png)、[侧栏](./docs/images/linux-sidebar.png)与[模块设置](./docs/images/linux-settings.png)。
   - [x] [窗口回归](./linux/tests/wayland.py)覆盖 F9、方向键、搜索、Esc 和 Alt+←，切换窗口宽度后高亮仍跟随当前页。26 本书分批展示，返回保留原书焦点。验证调序、取消、隐藏全部模块后重启和恢复默认。

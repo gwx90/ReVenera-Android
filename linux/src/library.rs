@@ -66,6 +66,12 @@ pub struct State {
     pub pages: BTreeMap<String, Position>,
     pub section: Section,
     pub size: (i32, i32),
+    #[serde(default = "auto_hide_default")]
+    pub auto_hide: bool,
+}
+
+fn auto_hide_default() -> bool {
+    true
 }
 
 impl State {
@@ -94,6 +100,7 @@ impl Default for State {
             pages: BTreeMap::new(),
             section: Section::Home,
             size: (1080, 780),
+            auto_hide: auto_hide_default(),
         }
     }
 }
@@ -296,6 +303,21 @@ mod tests {
             assert!(lib.record("新书.pdf", 1, 2).is_err());
             assert_eq!(fs::read(&path).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn legacy_libraries_keep_layout_and_acquire_a_reader_preference() {
+        let dir = tempdir().unwrap();
+        let mut original = State::default();
+        original.layout.order.reverse();
+        let mut json = serde_json::to_value(&original).unwrap();
+        json.as_object_mut().unwrap().remove("auto_hide");
+        fs::write(dir.path().join("Library.json"), json.to_string()).unwrap();
+        let mut lib = Library::open(dir.path().into()).unwrap();
+        assert!(!lib.read_only && lib.state.auto_hide);
+        assert_eq!(lib.state.layout, original.layout);
+        lib.save(|s| s.auto_hide = false).unwrap();
+        assert!(!Library::open(dir.path().into()).unwrap().state.auto_hide);
     }
 
     #[test]

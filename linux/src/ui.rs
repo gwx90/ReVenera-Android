@@ -1,4 +1,5 @@
 mod books;
+mod cover;
 mod reader;
 mod settings;
 
@@ -20,6 +21,8 @@ use std::{
 pub struct Ui {
     window: adw::ApplicationWindow,
     split: adw::OverlaySplitView,
+    stage: gtk::Stack,
+    reader: RefCell<Option<Rc<reader::Reader>>>,
     sidebar: gtk::ListBox,
     title: adw::WindowTitle,
     back: gtk::Button,
@@ -109,7 +112,16 @@ impl Ui {
         });
         let left = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&adw::WindowTitle::new("ReVenera", "")));
+        let brand = gtk::Box::new(Horizontal, 8);
+        let icon = gdk::Texture::from_bytes(&glib::Bytes::from_static(include_bytes!(
+            "../../docs/images/logo.png"
+        )))
+        .expect("bundled ReVenera icon");
+        let avatar = adw::Avatar::new(26, Some("ReVenera"), false);
+        avatar.set_custom_image(Some(&icon));
+        brand.append(&avatar);
+        brand.append(&adw::WindowTitle::new("ReVenera", ""));
+        header.set_title_widget(Some(&brand));
         left.add_top_bar(&header);
         left.set_content(Some(
             &gtk::ScrolledWindow::builder()
@@ -157,14 +169,23 @@ impl Ui {
         content.add_top_bar(&notice);
         let overlay = adw::ToastOverlay::new();
         let view = gtk::Box::new(Vertical, 0);
-        overlay.set_child(Some(&view));
-        content.set_content(Some(&overlay));
+        content.set_content(Some(&view));
         split.set_content(Some(&content));
-        window.set_content(Some(&split));
+        let stage = gtk::Stack::builder()
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(180)
+            .build();
+        stage.add_child(&split);
+        overlay.set_child(Some(&stage));
+        window.set_content(Some(&overlay));
         let nav = Navigation::new(library.state.section);
         let ui = Rc::new(Self {
             window,
             split,
+            stage,
+            reader: RefCell::default(),
             sidebar,
             title,
             back,
@@ -230,8 +251,28 @@ impl Ui {
         bind("find", &["<Control>f"], Self::find);
         bind("back", &["<Alt>Left"], Self::back);
         bind("sidebar", &["F9"], |ui| {
-            ui.split.set_show_sidebar(!ui.split.shows_sidebar())
+            if ui.reader.borrow().is_none() {
+                ui.split.set_show_sidebar(!ui.split.shows_sidebar())
+            }
         });
+        bind("fullscreen", &["F11"], |ui| {
+            if ui.reader.borrow().is_some() {
+                if ui.window.is_fullscreen() {
+                    ui.window.unfullscreen();
+                } else {
+                    ui.window.fullscreen();
+                }
+            }
+        });
+        self.window.connect_fullscreened_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |window| {
+                if let Some(reader) = ui.reader.borrow().as_ref() {
+                    reader.fullscreen_changed(window.is_fullscreen());
+                };
+            }
+        ));
         bind("settings", &["<Control>comma"], |ui| {
             ui.select(Section::Settings)
         });
@@ -340,6 +381,10 @@ impl Ui {
             return false;
         }
         if key == Key::Escape {
+            if self.reader.borrow().is_some() && self.window.is_fullscreen() {
+                self.window.unfullscreen();
+                return true;
+            }
             self.back();
             return true;
         }
@@ -355,23 +400,11 @@ impl Ui {
             self.select(tab);
             return true;
         }
-        if !matches!(self.nav.borrow().page, Page::Reading(..))
-            || mods.contains(gdk::ModifierType::ALT_MASK)
-        {
+        if mods.contains(gdk::ModifierType::ALT_MASK) {
             return false;
         }
-        let id = match key {
-            Key::Left | Key::Page_Up => "previous",
-            Key::Right | Key::Page_Down => "next",
-            Key::plus | Key::equal => "zoom",
-            Key::minus | Key::_0 => "fit",
-            _ => return false,
-        };
-        let button = self.buttons.borrow().get(id).cloned();
-        if let Some(button) = button.filter(|b| b.is_sensitive()) {
-            button.emit_clicked();
-        }
-        true
+        let reader = self.reader.borrow().clone();
+        reader.is_some_and(|reader| reader.key(key))
     }
 
     fn sync_sidebar(&self, section: Section) {
@@ -446,6 +479,10 @@ impl Ui {
         });
     }
     fn warn(&self, text: &str, retry: bool) {
+        if let Some(reader) = self.reader.borrow().as_ref() {
+            reader.warn(text, retry);
+            return;
+        }
         self.notice.set_title(text);
         self.notice.set_button_label(retry.then_some("重新选择"));
         self.notice.set_revealed(true);
@@ -456,6 +493,13 @@ impl Ui {
     fn refresh(self: &Rc<Self>) {
         if let Some(menu) = self.menu.upgrade() {
             menu.popdown();
+        }
+        if let Some(reader) = self.reader.take() {
+            self.stage.set_visible_child(&self.split);
+            self.stage.remove(&reader.toolbar);
+            if self.window.is_fullscreen() {
+                self.window.unfullscreen();
+            }
         }
         self.generation.set(self.generation.get() + 1);
         self.buttons.borrow_mut().clear();
@@ -487,7 +531,15 @@ impl Ui {
             Page::Details(book) | Page::Reading(book, _) => library::title(book),
         });
         if let Page::Reading(book, page) = &nav.page {
-            self.reader(book, *page);
+            let reader = reader::Reader::new(self, book);
+            self.stage.add_child(&reader.toolbar);
+            self.stage.set_visible_child(&reader.toolbar);
+            self.reader.replace(Some(reader.clone()));
+            reader.load(*page);
+            return;
+        }
+        if nav.page == Page::List(Section::Settings) {
+            self.settings();
             return;
         }
         let body = gtk::Box::new(Vertical, 18);
@@ -554,7 +606,7 @@ impl Ui {
                 self.empty(body, section, "当前支持本地 PDF，网络漫画源尚未接入。");
                 self.link(body, Section::Local);
             }
-            Section::Settings => self.settings(body),
+            Section::Settings => unreachable!("preferences own their scroll view"),
         }
     }
 }

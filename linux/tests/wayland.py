@@ -69,6 +69,9 @@ def control(role, text, state=None):
 
 def press(text, role="button"):
     item = control(role, text)
+    # AdwSwitchRow exposes both the labelled row and its operable switch.
+    if role == "check box" and not item.get_n_actions():
+        item = next(node for node in nodes(item) if node.get_role_name() == role and node.get_n_actions())
     if not item.do_action(0):
         raise AssertionError(f"Unable to activate {text}")
     time.sleep(0.4)
@@ -143,6 +146,22 @@ def choose(path, *, retry=False):
     wait(lambda: not find("dialog", "导入漫画"), "file picker dismissed")
 
 
+def fullscreen():
+    def active(node):
+        return (node.get("app_id") == "io.github.gwx90.ReVenera" and node.get("fullscreen_mode", 0)) or any(
+            active(kid) for kid in node["nodes"] + node["floating_nodes"])
+    return active(command("-t", "get_tree"))
+
+
+def bars_match(surface, visible=True):
+    # Full-width header and footer contrast with the dark gutters of the page.
+    pixels = bytes(surface.get_data())
+    def bright(y):
+        i = y * surface.get_stride() + 100 * 4
+        return min(pixels[i:i + 3]) > 175
+    return bright(8) == visible and bright(surface.get_height() - 8) == visible
+
+
 def second():
     control("label", "2 / 2")
     wait(lambda: library()["pages"]["远行.pdf"]["page"] == 1, "page persisted")
@@ -177,8 +196,21 @@ def review():
     check(not list((DATA / "Books").iterdir()), "denied file left no copy")
     choose(first, retry=True)
     control("label", "1 / 2")
+    check(not find("list", "主导航"), "reader takes over the entire window")
     key("Right")
     fitted = second()
+    key("F11")
+    wait(lambda: fullscreen(), "fullscreen reader")
+    time.sleep(3.1)
+    hidden = shot("Immersive")
+    check(bars_match(hidden, False), "idle reader hides toolbar pixels")
+    key("Tab")
+    shown = shot("Tools")
+    check(bars_match(shown), "Tab reveals controls")
+    control("button", "退出全屏")
+    key("Escape")
+    wait(lambda: not fullscreen(), "Esc exits fullscreen first")
+    control("label", "2 / 2")
     key("equal")
     moon = bytes.fromhex("93eaffff")
     check(bytes(shot("Zoom").get_data()).count(moon) > 2 * fitted, "zoom enlarged the moon")
@@ -203,6 +235,11 @@ def review():
     start()
     control("button", "继续阅读，远行，第 2 页")
     shot("Home")
+    wide = control("button", "打开 夏末车站").get_extents(Atspi.CoordType.WINDOW)
+    ctrl("3")
+    control("button", "打开 远行")
+    shot("Library")
+    ctrl("1")
     stop()
     start(contrast=True)
     control("button", "继续阅读，远行，第 2 页")
@@ -256,6 +293,10 @@ def review():
     resize(320, 630)
     control("button", "自定义首页")
     shot("Compact")
+    covers = [control("button", "打开 " + n).get_extents(Atspi.CoordType.WINDOW)
+              for n in ("夏末车站", "昼夜航线", "花房日记")]
+    check(covers[0].y == covers[1].y < covers[2].y and covers[1].x > covers[0].x
+          and wide.width > covers[0].width, "two responsive book columns at 320 px")
     resize(400, 760, 2)
     snap = shot("Narrow")
     check(snap.get_width() == 800 and snap.get_height() == 1520, "2x Wayland output")
@@ -277,23 +318,38 @@ def review():
     control("button", "下移快捷入口")
     shot("Settings")
     press("下移快捷入口")
+    press("自动隐藏工具栏", "check box")
     press("取消")
+    check(library()["auto_hide"], "cancel reader preference")
     check(library()["layout"]["order"][0] == "local.shortcuts", "cancel layout draft")
     ctrl("comma")
     press("下移快捷入口")
     press("快捷入口", "check box")
     press("最近阅读", "check box")
+    press("自动隐藏工具栏", "check box")
     press("保存")
     control("label", "已隐藏所有首页模块")
     stop()
+    long_book = "Book 01 · 去往夏末车站的最后一班夜车与开往次日清晨的海边列车"
     for n in range(20):
-        shutil.copyfile(copy, DATA / "Books" / f"Book {n:02}.pdf")
+        title = long_book if n == 1 else f"Book {n:02}"
+        shutil.copyfile(copy, DATA / "Books" / f"{title}.pdf")
     start()
     control("label", "已隐藏所有首页模块")
     check(library()["layout"]["order"][0] == "local.recent" and not find("button", "继续阅读，"),
           "order and all-hidden layout survived restart")
+    check(not library()["auto_hide"], "pinned toolbar setting survived restart")
+    ctrl("2")
+    press("打开 远行")
+    press("继续阅读 · 第 2 页")
+    control("label", "2 / 2")
+    time.sleep(3.1)
+    check(bars_match(shot("Pinned")), "pinned controls stay visible")
+    ctrl("1")
     # Exercise actual routes, including the ones without an online service.
     resize(400, 760)
+    cell = control("button", "打开 " + long_book).get_extents(Atspi.CoordType.WINDOW)
+    check(0 < cell.width <= 200 and cell.x + cell.width <= 400, "long title keeps full accessible name within grid")
     for index, (section, role, expected) in enumerate([
         ("收藏", "button", "打开 远行"),
         ("发现", "button", "打开 Book 00"),
@@ -335,6 +391,7 @@ def review():
     press("恢复默认")
     press("保存")
     control("button", "继续阅读，远行")
+    check(library()["auto_hide"], "restore default reader preference")
     stop()
     check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
           "clean GTK exit and no layout warnings")

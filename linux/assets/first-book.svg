@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 160" width="192" height="160">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#5334a6"/>
+      <stop offset=".52" stop-color="#b768c5"/>
+      <stop offset="1" stop-color="#ffb073"/>
+    </linearGradient>
+    <linearGradient id="water" x2=".2" y2="1">
+      <stop stop-color="#48d5c2"/>
+      <stop offset="1" stop-color="#116894"/>
+    </linearGradient>
+    <clipPath id="jacket"><rect width="84" height="112" rx="8"/></clipPath>
+  </defs>
+  <ellipse cx="96" cy="142" rx="78" ry="7" fill="#352268" opacity=".15"/>
+  <g transform="translate(68 12) rotate(15 12 112)">
+    <rect x="2" y="2" width="84" height="115" rx="8" fill="#154967"/>
+    <rect width="84" height="112" rx="8" fill="url(#water)"/>
+    <path d="M44 89 84 32v18L40 96M36 114l48-46v44Z" fill="#90f5d7" opacity=".42"/>
+    <path d="M63 0v32l7-5 7 5V0" fill="#ffc467"/>
+  </g>
+  <g transform="translate(48 29) rotate(-11 40 105)">
+    <rect y="7" width="86" height="111" rx="8" fill="#392472"/>
+    <rect x="4" y="90" width="80" height="25" rx="5" fill="#fdf0d2"/>
+    <g clip-path="url(#jacket)">
+      <rect width="84" height="112" fill="url(#sky)"/>
+      <circle cx="52" cy="46" r="20" fill="#ffe89f"/>
+      <path d="M0 63 19 46l20 15 20-13 25 13v55H0" fill="#af517b"/>
+      <path d="M0 55 37 71 84 51v63H0" fill="#733e8d"/>
+      <path d="M0 65 38 80 84 63v55H0" fill="#3e2879"/>
+      <path d="M0 95 34 81 84 94v20H0" fill="#291e55"/>
+      <path d="M0 81h84" stroke="#ffd19b" stroke-width="2"/>
+      <path d="M19 81v9m50-9v9" stroke="#342467" stroke-width="4"/>
+      <rect x="27" y="72" width="42" height="8" rx="2" fill="#ff8059"/>
+      <path d="M30 75h36" stroke="#fff2b7" stroke-width="3" stroke-dasharray="4 2"/>
+      <path d="M0 0h8v112H0" fill="#231850" opacity=".3"/>
+      <path d="M10 0v112" stroke="white" opacity=".28"/>
+      <path d="m22 17 3 5 5-1-5 4Z" fill="#fff2dc"/>
+    </g>
+  </g>
+  <path d="m23 26 3 9 9 3-9 3-3 9-3-9-9-3 9-3zm101-23 2 6 6 2-6 2-2 6-2-6-6-2 6-2Z" fill="#f6af3e"/>
+  <path d="m169 69 3 9 9 3-9 3-3 9-3-9-9-3 9-3Z" fill="#9575ed"/>
+</svg>

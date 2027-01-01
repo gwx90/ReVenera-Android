@@ -114,8 +114,8 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 - [x] **C3.1**　[Mac 个人书库](./docs/images/apple-mac-library.png)支持工具栏搜索、系统设置和[按页续读](./docs/images/apple-mac-pdf.png)。⌘O 打开漫画，⌘I 导入布局。[双窗口检查](./apple/macOS/README.md#复查)覆盖命令、取消和草稿冲突。实际 VoiceOver 朗读待复查。
 - [ ] **C4**　[Windows 客户端](./windows/README.md)在 x64 和 ARM64 运行 WinUI 3 与 Rust DLL。两个架构都已通过[安装、升级、卸载与书库保留检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53026592028)。还需在未装开发工具的系统和高分屏上复查。
 - [ ] **C4.1**　[Windows 首页](./docs/images/windows-library.png)使用可折叠导航窗格，支持搜索、[自定义首页](./docs/images/windows-settings.png)和 [PDF 阅读](./docs/images/windows-pdf.png)。已验证窄窗、Esc 返回、焦点恢复与[系统高对比度](./docs/images/windows-contrast.png)，跨屏缩放待验。
-- [x] **C5**　[Linux 客户端](./linux/README.md)使用 GTK 4、Libadwaita 和 Rust。在 Debian 13 x86_64 的独立 Wayland 会话中验证了原生文件选择、[PDF 离线续读](./docs/images/linux-reader.png)、缩放与[深色高对比度](./docs/images/linux-contrast.png)。提供测试包构建脚本，暂缓 Flatpak 发布。
-- [x] **C5.1**　[Linux 首页](./docs/images/linux-home.png)支持[窄窗](./docs/images/linux-narrow.png)和[折叠侧栏](./docs/images/linux-sidebar.png)，可搜索、收藏和[管理首页模块](./docs/images/linux-settings.png)。[主导航验收](./linux/README.md#验收)覆盖键盘返回、焦点恢复、取消选取与失去权限后重试。
+- [x] **C5**　[Linux 客户端](./linux/README.md)使用 GTK 4、Libadwaita 和 Rust。在 Debian 13 x86_64 的独立 Wayland 会话中验证了原生文件选择、[PDF 离线续读](./docs/images/linux-reader.png)、[沉浸阅读](./docs/images/linux-immersive.png)、缩放与[深色高对比度](./docs/images/linux-contrast.png)。已复查 [KWin Wayland 和 X11](./linux/README.md#kde-窗口管理器复查)，暂缓 Flatpak 发布。
+- [x] **C5.1**　[Linux 首页](./docs/images/linux-home.png)提供[自适应书架](./docs/images/linux-library.png)、[窄窗](./docs/images/linux-narrow.png)与[折叠侧栏](./docs/images/linux-sidebar.png)，可搜索、收藏和[管理首页模块](./docs/images/linux-settings.png)。[主导航验收](./linux/README.md#验收)覆盖键盘返回、焦点恢复、取消选取与失去权限后重试。
 - [ ] **F1–F3**　[首页、书库与阅读器](./TODO.md#客户端功能与验收)。五端已接通本地 PDF 与按页续读，见 [iPhone 重开第二页](./docs/images/apple-iphone-pdf-resume.png)和 [iPad 重开第二页](./docs/images/apple-ipad-pdf-resume.png)。继续补齐模块配置、书库管理、压缩包与多章节恢复。
 - [ ] **F4–F7**　接入漫画源和登录、搜索与详情、收藏与追更、下载与离线阅读。
 - [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
