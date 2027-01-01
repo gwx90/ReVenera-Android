@@ -64,6 +64,9 @@ pub(super) fn message(code: &str) -> &'static str {
         "no_ranking" => tr("此漫画源未提供该榜单。"),
         "image" => tr("无法读取图片，请重新加载。"),
         "missing_page" => tr("原阅读页已不存在，请重新选择章节。"),
+        "unresolved_chapter" => {
+            tr("无法确认上次阅读的章节。进度已保留，请从详情或下载中选择章节。")
+        }
         "offline" => tr("无法连接漫画源，请检查网络后重试。"),
         "timeout" => tr("连接超时，请稍后重试。"),
         "busy" => tr("漫画源正忙，请稍后重试。"),

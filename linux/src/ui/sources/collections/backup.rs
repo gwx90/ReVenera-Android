@@ -28,6 +28,93 @@ struct Reply {
     etag: String,
 }
 
+pub(super) struct Revision {
+    target: String,
+    etag: String,
+}
+
+impl Revision {
+    fn target(request: &Value, exclude: &[String]) -> Result<String, String> {
+        // Changing the account, file or selection requires a new review.
+        let data = serde_json::to_vec(&(&request["url"], &request["username"], exclude))
+            .map_err(|_| "invalid_arguments")?;
+        Ok(
+            glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &data)
+                .ok_or("invalid_arguments")?
+                .to_string(),
+        )
+    }
+}
+
+// Inspect the original server response before the selected sections are
+// filtered out. A smaller selection can still update its own smaller file.
+fn omitted_sections(content: &str, exclude: &[String]) -> bool {
+    if exclude.is_empty() {
+        return false;
+    }
+    let Ok(data) = serde_json::from_str::<Value>(content) else {
+        return true;
+    };
+    let host = &data["host"];
+    let any = |v: &Value| v.as_array().is_some_and(|rows| !rows.is_empty());
+    exclude.iter().any(|key| match key.as_str() {
+        "history" => any(&host["local"]) || any(&host["online"]),
+        "pictures" => any(&host["pictures"]) || any(&data["pictures"]),
+        "favorites" => any(&data["favorites"]) || any(&data["folders"]),
+        "downloads" => any(&data["downloads"]),
+        "preferences" => {
+            data.get("order").is_some()
+                || data.get("insert").is_some()
+                || host["preferences"]
+                    .as_object()
+                    .is_some_and(|p| !p.is_empty())
+                || ["local", "pictures"].iter().any(|key| {
+                    host[*key].as_array().is_some_and(|rows| {
+                        rows.iter()
+                            .any(|row| row["mode"].as_str().is_some_and(|mode| !mode.is_empty()))
+                    })
+                })
+        }
+        _ => true,
+    })
+}
+
+pub(super) struct Pending {
+    content: String,
+    exclude: Vec<String>,
+    remote: Option<Revision>,
+}
+
+impl Desk {
+    fn upload_tag(&self, target: &str) -> String {
+        self.server_revision
+            .borrow()
+            .as_ref()
+            .filter(|r| r.target == target)
+            .map(|r| r.etag.clone())
+            .unwrap_or_default()
+    }
+
+    fn begin_pull(&self) {
+        // A cancelled, failed or partially matched pull must not authorize
+        // replacing the remote file with the incomplete local library.
+        self.server_revision.take();
+    }
+
+    fn finish_merge<T>(
+        &self,
+        remote: Option<Revision>,
+        partial: bool,
+        result: Result<T, String>,
+    ) -> Result<T, String> {
+        let data = result?;
+        if let Some(remote) = remote {
+            self.server_revision.replace((!partial).then_some(remote));
+        }
+        Ok(data)
+    }
+}
+
 fn valid_address(address: &str) -> bool {
     !address.contains(['\\', '\n', '\r', '\t'])
         && url::Url::parse(address).is_ok_and(|u| {
@@ -103,7 +190,7 @@ impl Ui {
         }));
         let remote = adw::PreferencesGroup::builder()
             .title("WebDAV")
-            .description(tr("填写完整的 HTTPS 文件地址。账号和密码只用于本次操作。要覆盖已有备份，请先读取服务器版本。")).build();
+            .description(tr("填写完整的 HTTPS 文件地址。账号和密码只用于本次操作。覆盖已有备份前，请使用相同的传输选项读取并合并，补齐缺失的漫画。")).build();
         let url = adw::EntryRow::builder()
             .title(tr("HTTPS 文件地址"))
             .input_purpose(gtk::InputPurpose::Url)
@@ -141,7 +228,7 @@ impl Ui {
             (
                 &remote,
                 tr("上传到 WebDAV"),
-                tr("新建或更新已读取的版本。"),
+                tr("新建或更新已合并的版本。"),
                 "go-up-symbolic",
                 Operation::Push,
             ),
@@ -224,11 +311,7 @@ impl Ui {
     ) -> Result<(), String> {
         let shelf = self.sources.shelf.borrow().clone().ok_or("storage")?;
         let current = || !self.closed.get() && !self.privacy.hidden();
-        let target = serde_json::to_vec(&(&request["url"], &request["username"]))
-            .map_err(|_| "invalid_arguments")?;
-        let target = glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &target)
-            .ok_or("invalid_arguments")?
-            .to_string();
+        let target = Revision::target(&request, &exclude)?;
         if matches!(op, Operation::Export | Operation::Push) {
             let lib = self.library.borrow().clone();
             let export = shelf.clone();
@@ -253,14 +336,7 @@ impl Ui {
                 );
                 return Ok(());
             }
-            let etag = self
-                .desk()
-                .server_revision
-                .borrow()
-                .as_ref()
-                .filter(|(key, _)| *key == target)
-                .map(|(_, value)| value.clone())
-                .unwrap_or_default();
+            let etag = self.desk().upload_tag(&target);
             let confirm = adw::AlertDialog::builder()
                 .heading(if etag.is_empty() {
                     tr("新建服务器备份？")
@@ -286,13 +362,14 @@ impl Ui {
             let result = gio::spawn_blocking(move || perform::<Reply>(&shelf, request))
                 .await
                 .map_err(|_| "storage")??;
-            self.desk()
-                .server_revision
-                .replace(Some((target, result.etag)));
+            self.desk().server_revision.replace(Some(Revision {
+                target,
+                etag: result.etag,
+            }));
             self.toast(tr("书库备份已上传"));
             return Ok(());
         }
-        let content = if op == Operation::Import {
+        let pending = if op == Operation::Import {
             let picker = gtk::FileDialog::builder()
                 .title(tr("导入书库备份"))
                 .accept_label(tr("预览"))
@@ -302,20 +379,30 @@ impl Ui {
                 return Ok(());
             };
             let path = file.path().ok_or("invalid_arguments")?;
-            gio::spawn_blocking(move || exchange::read_folder(&path))
+            let content = gio::spawn_blocking(move || exchange::read_folder(&path))
                 .await
-                .map_err(|_| "storage")??
+                .map_err(|_| "storage")??;
+            Pending {
+                content,
+                exclude,
+                remote: None,
+            }
         } else {
+            self.desk().begin_pull();
             request["op"] = json!("syncPull");
             let reader = shelf.clone();
             self.toast(tr("正在读取服务器备份…"));
             let result = gio::spawn_blocking(move || perform::<Reply>(&reader, request))
                 .await
                 .map_err(|_| "storage")??;
-            self.desk()
-                .server_revision
-                .replace(Some((target, result.etag)));
-            result.content
+            Pending {
+                content: result.content,
+                exclude,
+                remote: Some(Revision {
+                    target,
+                    etag: result.etag,
+                }),
+            }
         };
         if self.closed.get() {
             return Ok(());
@@ -323,26 +410,27 @@ impl Ui {
         // A native chooser can take keyboard focus and activate the lock.
         // Keep the selected file in memory until the user unlocks the app.
         if self.privacy.hidden() {
-            self.desk().pending_backup.replace(Some((content, exclude)));
+            self.desk().pending_backup.replace(Some(pending));
             return Ok(());
         }
-        self.inspect_backup(content, exclude).await
+        self.inspect_backup(pending).await
     }
     pub(in crate::ui) fn pending_backup(self: &Rc<Self>) {
-        if let Some((content, exclude)) = self.desk().pending_backup.take() {
+        if let Some(pending) = self.desk().pending_backup.take() {
             let ui = self.clone();
             glib::spawn_future_local(async move {
-                if let Err(code) = ui.inspect_backup(content, exclude).await {
+                if let Err(code) = ui.inspect_backup(pending).await {
                     ui.toast(problem(&code));
                 }
             });
         }
     }
-    async fn inspect_backup(
-        self: &Rc<Self>,
-        content: String,
-        exclude: Vec<String>,
-    ) -> Result<(), String> {
+    async fn inspect_backup(self: &Rc<Self>, pending: Pending) -> Result<(), String> {
+        let Pending {
+            content,
+            exclude,
+            remote,
+        } = pending;
         let current = || !self.closed.get() && !self.privacy.hidden();
         if !current() {
             return Ok(());
@@ -351,7 +439,9 @@ impl Ui {
         self.toast(tr("正在核对书目与进度…"));
         let lib = self.library.borrow().clone();
         let inspect = shelf.clone();
-        let (plan, request) = gio::spawn_blocking(move || {
+        let from_server = remote.is_some();
+        let (plan, request, partial) = gio::spawn_blocking(move || {
+            let omitted = from_server && omitted_sections(&content, &exclude);
             let mut req = json!({"op":"backupInspect","exclude":exclude});
             req["content"] = Value::String(content);
             let inspection = perform::<Inspection>(&inspect, req.clone())?;
@@ -359,11 +449,12 @@ impl Ui {
             req["op"] = json!("backupApply");
             req["revision"] = json!(plan.revision);
             req["localMap"] = json!(plan.map);
-            Ok::<_, String>((plan, req))
+            let partial = from_server && (omitted || plan.missing > 0);
+            Ok::<_, String>((plan, req, partial))
         })
         .await
         .map_err(|_| "storage")??;
-        if !current() || !self.confirm_backup(&plan).await || !current() {
+        if !current() || !self.confirm_backup(&plan, partial).await || !current() {
             return Ok(());
         }
         if self.importing.get() || self.desk().saving.get() || self.committing.replace(true) {
@@ -380,7 +471,7 @@ impl Ui {
         self.overlay.set_sensitive(true);
         let (lib, outcome) = result.map_err(|_| "storage")?;
         self.library.replace(lib);
-        let data = outcome?;
+        let data = self.desk().finish_merge(remote, partial, outcome)?;
         self.publish(Rc::new(data));
         self.apply_appearance();
         self.refresh();
@@ -388,7 +479,7 @@ impl Ui {
         Ok(())
     }
 
-    async fn confirm_backup(&self, plan: &Plan) -> bool {
+    async fn confirm_backup(&self, plan: &Plan, partial: bool) -> bool {
         let s = &plan.summary;
         let mut text = tr_format!(
             "本地进度 {} 条，在线进度 {} 条\n收藏夹 {} 个，收藏 {} 部\n图片收藏 {} 张，下载计划 {} 项\n\n同一作品的进度和所选偏好将以备份为准。保留其他书目、现有文件和设备权限。",
@@ -401,6 +492,10 @@ impl Ui {
                 plan.missing
             ));
         }
+        if partial {
+            text.push_str("\n\n");
+            text.push_str(tr("部分数据将被跳过。要更新服务器上的备份，请补齐副本并选中服务器文件已有的内容后重新合并。"));
+        }
         let dialog = adw::AlertDialog::builder()
             .heading(tr("确认恢复书库？"))
             .body(text)
@@ -412,6 +507,52 @@ impl Ui {
         dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
         dialog.choose_future(Some(&self.window)).await == "apply"
     }
+}
+
+#[test]
+fn remote_updates_require_a_complete_confirmed_merge_on_the_same_target() {
+    let desk = Desk::default();
+    let request = json!({"url":"https://example.org/books/file","username":"user","password":"pw"});
+    let target = Revision::target(&request, &[]).unwrap();
+    let received = || {
+        Some(Revision {
+            target: target.clone(),
+            etag: "version".into(),
+        })
+    };
+    desk.finish_merge(received(), false, Ok(())).unwrap();
+    assert_eq!(desk.upload_tag(&target), "version");
+    assert_eq!(
+        desk.upload_tag(&Revision::target(&request, &["history".into()]).unwrap()),
+        ""
+    );
+    for field in ["username", "url"] {
+        let mut other = request.clone();
+        other[field] = json!("different");
+        assert_eq!(desk.upload_tag(&Revision::target(&other, &[]).unwrap()), "");
+    }
+    desk.begin_pull();
+    assert_eq!(desk.upload_tag(&target), "");
+    let result: Result<(), String> = Err("conflict".into());
+    assert!(desk.finish_merge(received(), false, result).is_err());
+    assert_eq!(desk.upload_tag(&target), "");
+    desk.finish_merge(received(), true, Ok(())).unwrap();
+    assert_eq!(desk.upload_tag(&target), "");
+    desk.finish_merge(None, false, Ok(())).unwrap();
+    assert_eq!(desk.upload_tag(&target), "");
+}
+
+#[test]
+fn omitting_server_data_does_not_authorize_a_smaller_replacement() {
+    let content = include_str!("../../../../../protocol/library/v1/reading.json");
+    for section in ["history", "downloads", "favorites", "preferences"] {
+        assert!(omitted_sections(content, &[section.into()]));
+    }
+    assert!(!omitted_sections(content, &["pictures".into()]));
+    let marks = r#"{"host":{"pictures":[{"id":"a.cbz","page":1}]}}"#;
+    assert!(omitted_sections(marks, &["pictures".into()]));
+    let mode = r#"{"host":{"local":[{"id":"a.cbz","page":1,"mode":"rtl"}]}}"#;
+    assert!(omitted_sections(mode, &["preferences".into()]));
 }
 
 #[test]

@@ -192,6 +192,11 @@ impl Reading {
         if detail.chapters.is_empty() || (target.is_some() && found.is_none()) {
             return Err("missing_page".into());
         }
+        // A direct read saves the first rendered page. Never let a missing
+        // or ambiguous position turn into a silent jump to the first page.
+        if target.is_none() && progress.is_some() && resume.is_none() {
+            return Err("unresolved_chapter".into());
+        }
         let chapter = found.unwrap_or(0);
         let page = target.and_then(|(_, p)| p).unwrap_or_else(|| {
             progress
@@ -240,6 +245,45 @@ mod tests {
         );
         ch.group = "三".into();
         assert!(Reading::resolve(detail(), None, Some((&ch, None)), true).is_err());
+    }
+
+    #[test]
+    fn direct_read_does_not_replace_unresolved_position_with_first_page() {
+        let detail = || {
+            serde_json::from_value::<Detail>(json!({
+                "book":local("id","title"), "author":"","description":"","rating":"",
+                "chapters":[{"group":"上","id":"1","title":"一"},{"group":"下","id":"1","title":"二"}],
+                "related":[],"thumbnails":[],"comments":[]
+            })).unwrap()
+        };
+        let mut chapter = detail().chapters.remove(1);
+        chapter.group.clear();
+        let saved = Progress {
+            chapter: chapter.identity(),
+            page: 3,
+            total: 8,
+        };
+        let check = |catalog, offline| Reading::resolve(catalog, Some(&saved), None, offline);
+        assert_eq!(
+            check(detail(), false).err().as_deref(),
+            Some("unresolved_chapter")
+        );
+        let mut one = detail();
+        one.chapters.remove(0);
+        assert_eq!(
+            check(one, true).err().as_deref(),
+            Some("unresolved_chapter")
+        );
+        let mut unique = detail();
+        unique.chapters[0].id = "2".into();
+        let resolved = check(unique, false).unwrap();
+        assert_eq!((resolved.chapter, resolved.page), (1, 3));
+        assert_eq!(
+            Reading::resolve(detail(), None, None, false)
+                .unwrap()
+                .chapter,
+            0
+        );
     }
 
     #[test]

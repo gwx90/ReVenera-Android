@@ -32,8 +32,8 @@ pub(super) struct Desk {
     halted: Cell<bool>,
     checking: Cell<bool>,
     notification: RefCell<Option<String>>,
-    pending_backup: RefCell<Option<(String, Vec<String>)>>,
-    server_revision: RefCell<Option<(String, String)>>,
+    pending_backup: RefCell<Option<backup::Pending>>,
+    server_revision: RefCell<Option<backup::Revision>>,
     progress: RefCell<HashMap<String, glib::WeakRef<adw::ActionRow>>>,
 }
 

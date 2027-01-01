@@ -1808,6 +1808,58 @@ def backup_review():
           "backup and recovery exit without GTK warnings")
 
 
+def position_review():
+    """A direct read must not replace an Android bookmark when a chapter disappears."""
+    protocol = Path(__file__).resolve().parents[2] / "protocol"
+    sample = json.loads((protocol / "library/v1/reading.json").read_text())
+    point = sample["host"]["online"][0]
+    grouped = point["chapter"]
+    file = WORK / "position.json"
+
+    def merge(eid):
+        point["chapter"] = hashlib.sha256(("0:" + eid).encode()).hexdigest()
+        point["android"] = {
+            "key": "f5_a", "id": "007", "title": "风眼", "eid": eid, "ep": 1, "group": 2, "read": "2-1",
+        }
+        file.write_text(json.dumps({
+            "format": sample["format"], "version": 1, "host": {"online": [point]},
+            "folders": sample["folders"], "favorites": [sample["favorites"][0]],
+        }))
+        backup_menu()
+        import_backup(file)
+        respond("合并备份")
+        wait(lambda: library()["online"]["progress"].get(point["book"], {}).get("chapter") == point["chapter"],
+             "restored Android bookmark")
+        ctrl("2")
+        control("button", "直接阅读 风眼")
+
+    resize(1024, 835)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    source_file(protocol / "source/v1/browse.js")
+    respond("确认安装")
+    ctrl("1")
+    merge("retired")
+    before = library()["online"]["progress"]
+    press("直接阅读 风眼")
+    control("label", "无法确认上次阅读的章节")
+    check(find("button", "直接阅读 风眼") and before == library()["online"]["progress"],
+          "direct read refuses a missing chapter and keeps the original bookmark")
+    stop()
+    start()
+    check(before == library()["online"]["progress"], "the unresolved position survives a restart")
+    merge("e/2")
+    press("直接阅读 风眼")
+    control("label", "下卷 · 归途")
+    control("label", "2 / 2")
+    check(library()["online"]["progress"][point["book"]]["chapter"] == grouped,
+          "direct read resumes a unique Android episode at the saved page and records its volume")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "reading imported Android positions produced no GTK warnings")
+
+
 def settings_review():
     resize(1010, 830)
     protocol = Path(__file__).resolve().parents[2] / "protocol"
@@ -2042,6 +2094,8 @@ def main():
             upgrade_review()
         elif os.environ.get("REVENERA_PUBLIC_XKCD"):
             xkcd_review()
+        elif os.environ.get("REVENERA_POSITION_ONLY"):
+            position_review()
         elif os.environ.get("REVENERA_F8_ONLY"):
             backup_review()
         elif os.environ.get("REVENERA_SETTINGS_ONLY"):
@@ -2090,6 +2144,8 @@ def main():
                 DATA.rename(WORK / "notification-library")
                 backup_review()
                 DATA.rename(WORK / "backup-library")
+                position_review()
+                DATA.rename(WORK / "position-library")
                 privacy_review()
                 DATA.rename(WORK / "lock-library")
                 settings_review()
