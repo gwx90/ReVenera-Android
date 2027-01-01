@@ -932,3 +932,130 @@ fn follow_date_uses_android_tag_aliases_and_rejects_invalid_days() {
     assert_eq!(result["favorites"][0]["updated"], true);
     assert_eq!(result["favorites"][1]["updated"], false);
 }
+
+#[test]
+fn portable_backup_restores_progress_and_paused_plans_without_permission() {
+    let (_dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    ok(
+        &s,
+        json!({"op":"favorite","folder":"默认收藏","book":detail["book"]}),
+    );
+    ok(
+        &s,
+        json!({"op":"favorite","folder":"默认收藏","book":{"key":"@local","id":"old.pdf","title":"原书"}}),
+    );
+    let job = ok(
+        &s,
+        json!({"op":"enqueue","book":detail["book"],"chapters":[detail["chapters"][1]],"positions":[1]}),
+    );
+    ok(&s, json!({"op":"step","job":job["downloads"][0]["job"]}));
+    let host = json!({"local":[{"id":"old.pdf","page":2,"total":7}],"preferences":{"start":"home","theme":"dark"}});
+    let content = ok(&s, json!({"op":"backupExport","host":host}))["content"].clone();
+    for forbidden in [
+        "page_",
+        "session",
+        "cookie",
+        "source.js",
+        "data:image",
+        "active",
+        "offline:",
+    ] {
+        assert!(!content.as_str().unwrap().contains(forbidden));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let t = open(&dir, false, vec![]);
+    let inspect = || ok(&t, json!({"op":"backupInspect","content":content}));
+    let preview = inspect();
+    assert_eq!(preview["localFavorites"], json!(["old.pdf"]));
+    assert_eq!(preview["host"]["local"][0]["page"], 2);
+    assert_eq!(preview["summary"]["downloads"], 1);
+    let apply = |rev: &Value| json!({"op":"backupApply","content":content,"revision":rev,"localMap":{"old.pdf":"new.pdf"}});
+    ok(&t, json!({"op":"folder","folder":"本地"}));
+    assert_eq!(call(&t, apply(&preview["revision"]))["error"], "conflict");
+    for _ in 0..2 {
+        let changed = ok(&t, apply(&inspect()["revision"]));
+        assert_eq!(changed["favorites"][0]["following"], false);
+        assert_eq!(changed["favorites"][1]["book"]["id"], "new.pdf");
+        assert_eq!(changed["downloads"][0]["status"], "paused");
+        assert_eq!(changed["downloads"][0]["done"], 0);
+        assert_eq!(changed["downloads"].as_array().unwrap().len(), 1);
+    }
+    drop(t);
+    let reopened = open(&dir, false, vec![]);
+    assert_eq!(ok(&reopened, json!({"op":"state"}))["items"], json!([]));
+    assert_eq!(
+        ok(&reopened, json!({"op":"library"}))["downloads"][0]["chapter"]["id"],
+        "e/2"
+    );
+    let filtered = ok(
+        &s,
+        json!({"op":"backupExport","host":host,"exclude":["history","preferences","downloads","favorites"]}),
+    );
+    let private = ok(
+        &reopened,
+        json!({"op":"backupInspect","content":filtered["content"]}),
+    );
+    for field in ["local", "online", "downloads", "favorites", "folders"] {
+        assert_eq!(private["summary"][field], 0);
+    }
+    assert!(private["host"]["preferences"]["theme"].is_null());
+}
+
+#[test]
+fn malformed_restore_does_not_change_the_library_or_activate_a_device_setting() {
+    let (_dir, s) = browse_fixture();
+    let original = ok(&s, json!({"op":"library"}));
+    let saved = ok(&s, json!({"op":"backupExport","host":{}}));
+    let mut v: Value = serde_json::from_str(saved["content"].as_str().unwrap()).unwrap();
+    for data in [
+        json!({"preferences":{"lock":false}}),
+        json!({"local":[{"id":"../comic","page":1}]}),
+        json!({"online":[{"book":"a","chapter":"x","page":1}]}),
+        json!({"local":[{"id":"a","page":0}]}),
+        json!({"local":[{"id":"a","page":8,"total":7}]}),
+    ] {
+        v["host"] = data;
+        assert_eq!(
+            call(
+                &s,
+                json!({"op":"backupApply","content":v.to_string(),"revision":0})
+            )["ok"],
+            false
+        );
+    }
+    v["version"] = json!(91);
+    assert_eq!(
+        call(&s, json!({"op":"backupInspect","content":v.to_string()}))["error"],
+        "unsupported"
+    );
+    assert_eq!(ok(&s, json!({"op":"library"})), original);
+}
+
+#[test]
+fn offline_policy_is_device_only_and_prevents_webdav_requests() {
+    let (dir, s) = browse_fixture();
+    let options = ok(
+        &s,
+        json!({"op":"networkOptions","offline":true,"timeout":5}),
+    );
+    assert_eq!(options, json!({"offline":true,"timeout":5}));
+    assert_eq!(
+        call(&s, json!({"op":"networkOptions","timeout":2}))["ok"],
+        false
+    );
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"syncPull","url":"https://example.invalid/book.json"})
+        )["error"],
+        "offline"
+    );
+    ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    drop(s);
+    let reopened = open(&dir, true, vec![7; 32]);
+    assert_eq!(
+        ok(&reopened, json!({"op":"networkOptions"})),
+        json!({"offline":false,"timeout":10})
+    );
+}

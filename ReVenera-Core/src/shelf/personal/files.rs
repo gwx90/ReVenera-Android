@@ -55,7 +55,7 @@ impl Blob {
                 .and_then(|path| fs::symlink_metadata(path).map_err(|_| "storage"))
                 .is_ok_and(|m| m.is_file() && m.len() == self.size as u64)
     }
-    fn read(&self, store: &Store) -> Result<Vec<u8>> {
+    pub(super) fn read(&self, store: &Store) -> Result<Vec<u8>> {
         if !self.exists(store) {
             return Err("missing_page");
         }

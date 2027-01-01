@@ -1,6 +1,7 @@
 //! B3/F6/F7. One store per source profile. The profile holds only the
 //! information the user saved, never a script, HTTP header or image URL.
 //! No network request runs while the file or source registry lock is held.
+mod backup;
 mod exchange;
 mod files;
 mod transfers;

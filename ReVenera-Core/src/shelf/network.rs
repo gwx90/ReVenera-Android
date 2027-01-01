@@ -27,6 +27,9 @@ pub(super) fn https(input: &str) -> Result<Url> {
 }
 
 pub(super) trait Backend: Send + Sync {
+    fn configure(&self, _req: &Value) -> Result<Value> {
+        Err("unsupported")
+    }
     fn send(&self, req: Request<Vec<u8>>, cancel: &SourceCancellation)
         -> Result<Response<Vec<u8>>>;
 }
@@ -57,24 +60,34 @@ fn roots() -> ureq::tls::RootCerts {
 
 #[derive(Clone)]
 struct ImageRequest;
-pub(super) struct Http(ureq::Agent);
+struct Configuration {
+    agent: ureq::Agent,
+    offline: bool,
+    timeout: u64,
+}
+pub(super) struct Http(Mutex<Configuration>);
 impl Http {
     pub fn new() -> Self {
+        Self(Mutex::new(Configuration {
+            agent: Self::agent(10),
+            offline: false,
+            timeout: 10,
+        }))
+    }
+    fn agent(seconds: u64) -> ureq::Agent {
         // Use the same ring provider on all slices, including iOS simulators.
         #[allow(deprecated)]
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(roots())
             .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .build();
-        Self(
-            ureq::Agent::config_builder()
-                .tls_config(tls)
-                .http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(10)))
-                .max_redirects(0)
-                .build()
-                .into(),
-        )
+        ureq::Agent::config_builder()
+            .tls_config(tls)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(seconds)))
+            .max_redirects(0)
+            .build()
+            .into()
     }
 }
 
@@ -86,6 +99,28 @@ fn failure(e: ureq::Error) -> &'static str {
     }
 }
 impl Backend for Http {
+    fn configure(&self, req: &Value) -> Result<Value> {
+        let mut state = self.0.lock().map_err(|_| "storage")?;
+        let offline = if req["offline"].is_null() {
+            state.offline
+        } else {
+            req["offline"].as_bool().ok_or("invalid_arguments")?
+        };
+        let timeout = if req["timeout"].is_null() {
+            state.timeout
+        } else {
+            req["timeout"]
+                .as_u64()
+                .filter(|v| matches!(*v, 5 | 10 | 20 | 30))
+                .ok_or("invalid_arguments")?
+        };
+        if state.timeout != timeout {
+            state.agent = Self::agent(timeout);
+        }
+        state.offline = offline;
+        state.timeout = timeout;
+        Ok(json!({"offline":offline,"timeout":timeout}))
+    }
     fn send(
         &self,
         req: Request<Vec<u8>>,
@@ -99,7 +134,14 @@ impl Backend for Http {
         } else {
             MAX_SCRIPT
         };
-        let (parts, mut body) = self.0.run(req).map_err(failure)?.into_parts();
+        let agent = {
+            let state = self.0.lock().map_err(|_| "storage")?;
+            if state.offline {
+                return Err("offline");
+            }
+            state.agent.clone()
+        };
+        let (parts, mut body) = agent.run(req).map_err(failure)?.into_parts();
         if parts.status.is_redirection() {
             return Err("invalid_origin");
         }
@@ -373,4 +415,87 @@ impl SourceTransport for Transport {
             }
         }
     }
+}
+
+// WebDAV credentials belong to one user-specified file. This path never
+// enters the source runtime, cookie jars, request logs or redirect handling.
+pub(super) fn dav(
+    backend: &dyn Backend,
+    req: &Value,
+    content: String,
+    push: bool,
+    token: &SourceCancellation,
+) -> Result<(String, String)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ureq::http::header;
+    let url = https(text(req, "url"))?;
+    if url.query().is_some() || url.fragment().is_some() || url.path().ends_with('/') {
+        return Err("invalid_origin");
+    }
+    fn strong(tag: &str) -> bool {
+        (2..=512).contains(&tag.len())
+            && tag.starts_with('"')
+            && tag.ends_with('"')
+            && tag.as_bytes()[1..tag.len() - 1]
+                .iter()
+                .all(|b| *b == 33 || (35..=126).contains(b))
+    }
+    let mut request = if push {
+        let tag = text(req, "etag");
+        let put = Request::put(url.as_str())
+            .header(header::CONTENT_TYPE, "application/json; charset=utf-8");
+        if tag.is_empty() {
+            put.header(header::IF_NONE_MATCH, "*")
+        } else if strong(tag) {
+            put.header(header::IF_MATCH, tag)
+        } else {
+            return Err("conflict");
+        }
+    } else {
+        Request::get(url.as_str())
+    };
+    let user = text(req, "username");
+    let pass = text(req, "password");
+    if !(user.is_empty() && pass.is_empty()) {
+        if user.is_empty()
+            || user.contains(':')
+            || user.len() + pass.len() > 8192
+            || user.chars().chain(pass.chars()).any(char::is_control)
+        {
+            return Err("invalid_arguments");
+        }
+        let mut auth = HeaderValue::from_str(&format!(
+            "Basic {}",
+            STANDARD.encode(format!("{user}:{pass}"))
+        ))
+        .map_err(|_| "invalid_arguments")?;
+        auth.set_sensitive(true);
+        request = request.header(header::AUTHORIZATION, auth);
+    }
+    let request = request
+        .extension(ImageRequest)
+        .body(content.into_bytes())
+        .map_err(|_| "invalid_origin")?;
+    let response = backend.send(request, token)?;
+    match response.status().as_u16() {
+        200 | 201 | 204 => {}
+        401 | 403 => return Err("login_failed"),
+        409 | 412 => return Err("conflict"),
+        404 => return Err("not_found"),
+        300..=399 => return Err("invalid_origin"),
+        _ => return Err("offline"),
+    }
+    let tag = response
+        .headers()
+        .get(header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| strong(s))
+        .unwrap_or_default()
+        .to_owned();
+    let data = if push {
+        String::new()
+    } else {
+        String::from_utf8(response.into_body()).map_err(|_| "invalid_arguments")?
+    };
+    Ok((tag, data))
 }

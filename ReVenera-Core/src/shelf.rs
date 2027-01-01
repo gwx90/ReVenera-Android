@@ -196,7 +196,16 @@ impl SourceShelf {
             serde_json::from_str(&request_json)
                 .map_err(|_| "invalid_arguments")
                 .and_then(|req| {
-                    if request_json.len() > 2 * MAX_SCRIPT && text(&req, "op") != "importFolder" {
+                    if request_json.len() > 2 * MAX_SCRIPT
+                        && !matches!(
+                            text(&req, "op"),
+                            "importFolder"
+                                | "backupApply"
+                                | "backupExport"
+                                | "backupInspect"
+                                | "syncPush"
+                        )
+                    {
                         return Err("limit");
                     }
                     self.execute(&req)
@@ -237,6 +246,22 @@ impl SourceShelf {
     fn execute(&self, req: &Value) -> Result<Value> {
         let op = text(req, "op");
         let key = text(req, "key");
+        if matches!(
+            op,
+            "backupExport" | "backupInspect" | "backupApply" | "syncPush" | "syncPull"
+        ) {
+            return self.backup_request(req);
+        }
+        if op == "networkOptions" {
+            let policy = self.backend.configure(req)?;
+            if policy["offline"] == true {
+                let mut inner = self.inner.lock().map_err(|_| "storage")?;
+                for (_, token) in inner.active.drain() {
+                    token.cancel();
+                }
+            }
+            return Ok(policy);
+        }
         if personal::handles(op) || (op == "image" && text(req, "url").starts_with("offline:")) {
             return self.personal_request(req);
         }

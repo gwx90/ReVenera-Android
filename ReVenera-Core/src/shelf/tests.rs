@@ -556,3 +556,50 @@ fn large_pages_are_decoded_individually_and_cache_is_bounded() {
     refs.revoke("key");
     assert_eq!(refs.cache_bytes, 0);
 }
+
+#[test]
+fn webdav_never_overwrites_a_newer_copy_or_reuses_credentials_in_a_source() {
+    let remote = Mutex::new(Vec::new());
+    let (_dir, s) = setup(move |req, _| {
+        assert_eq!(req.uri().host(), Some("dav.invalid"));
+        assert!(!req.headers().contains_key("cookie"));
+        let mut body = remote.lock().unwrap();
+        if req.method() == "GET" {
+            assert!(!req.headers().contains_key("authorization"));
+        } else {
+            assert_eq!(req.method(), "PUT");
+            assert_eq!(req.headers()["authorization"], "Basic cmVhZGVyOnBhc3M=");
+            if body.is_empty() {
+                assert_eq!(req.headers()["if-none-match"], "*");
+            } else if req.headers().get("if-match").and_then(|v| v.to_str().ok()) != Some("\"v1\"")
+            {
+                return Ok(Response::builder().status(412).body(vec![]).unwrap());
+            }
+            *body = req.body().clone();
+        }
+        Ok(Response::builder()
+            .header("etag", "\"v1\"")
+            .body(body.clone())
+            .unwrap())
+    });
+    let url = "https://dav.invalid/files/library.json";
+    let exported = s.execute(&json!({"op":"backupExport","host":{}})).unwrap();
+    let mut push = json!({"op":"syncPush","url":url,"content":exported["content"],"username":"reader","password":"pass"});
+    let created = s.execute(&push).unwrap();
+    assert_eq!(s.execute(&push), Err("conflict"));
+    let read = s.execute(&json!({"op":"syncPull","url":url})).unwrap();
+    assert_eq!(read["content"], exported["content"]);
+    assert_eq!(read["etag"], created["etag"]);
+    push["etag"] = json!("*");
+    assert_eq!(s.execute(&push), Err("conflict"));
+    push["etag"] = read["etag"].clone();
+    s.execute(&push).unwrap();
+    for bad in [
+        "http://dav.invalid/file",
+        "https://a:b@dav.invalid/file",
+        "https://dav.invalid/file?token=1",
+    ] {
+        push["url"] = json!(bad);
+        assert_eq!(s.execute(&push), Err("invalid_origin"));
+    }
+}

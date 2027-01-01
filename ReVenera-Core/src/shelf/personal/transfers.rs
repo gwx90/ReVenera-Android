@@ -16,6 +16,19 @@ pub(super) struct Job {
     pub pages: Vec<Blob>,
 }
 impl Job {
+    pub(super) fn new(book: Book, chapter: Chapter, position: usize, paused: bool) -> Result<Self> {
+        Ok(Self {
+            job: storage::ticket()?,
+            book,
+            chapter,
+            position,
+            status: if paused { "paused" } else { "queued" }.into(),
+            total: 0,
+            error: String::new(),
+            signature: String::new(),
+            pages: vec![],
+        })
+    }
     pub fn id(&self) -> &str {
         &self.job
     }
@@ -71,17 +84,8 @@ impl Library {
                 .collect();
             for (chapter, position) in list.into_iter().zip(positions) {
                 if exists.insert((chapter.id.clone(), chapter.group.clone())) {
-                    self.downloads.push(Job {
-                        job: storage::ticket()?,
-                        book: book.clone(),
-                        chapter,
-                        position,
-                        status: "queued".into(),
-                        total: 0,
-                        error: String::new(),
-                        pages: vec![],
-                        signature: String::new(),
-                    });
+                    self.downloads
+                        .push(Job::new(book.clone(), chapter, position, false)?);
                 }
             }
             return Ok(());
