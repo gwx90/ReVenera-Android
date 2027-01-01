@@ -179,7 +179,10 @@ final class ReaderUITests: XCTestCase {
     }
 
     private func toggleModule(_ name: String, in app: XCUIApplication) {
-        let control = app.switches["edit." + name].firstMatch
+        tapSwitch(app.switches["edit." + name].firstMatch, in: app)
+    }
+
+    private func tapSwitch(_ control: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(control.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(control.isHittable)
         // SwiftUI exposes the whole row. Resolve the switch frame once so
@@ -369,12 +372,12 @@ final class ReaderUITests: XCTestCase {
                 if target.waitForExistence(timeout: timeout) && target.isHittable { break }
                 app.swipeUp()
             }
-            XCTAssertTrue(target.exists, id)
+            XCTAssertTrue(target.exists, id + "\n" + app.debugDescription)
             target.tap()
         }
         func first(_ prefix: String) -> XCUIElement {
             let button = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 24), prefix)
+            XCTAssertTrue(button.waitForExistence(timeout: 24), prefix + "\n" + app.debugDescription)
             return button
         }
         func relaunch() {
@@ -395,7 +398,7 @@ final class ReaderUITests: XCTestCase {
             let toggle = app.switches["preferences.offline"].firstMatch
             XCTAssertTrue(toggle.waitForExistence(timeout: 12))
             XCTAssertEqual(toggle.value as? String, value ? "0" : "1")
-            toggle.tap()
+            tapSwitch(toggle, in: app)
             let expected = NSPredicate(format: "value == %@ AND enabled == true", value ? "1" : "0")
             let done = XCTNSPredicateExpectation(predicate: expected, object: toggle)
             XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 10), .completed)
@@ -418,9 +421,18 @@ final class ReaderUITests: XCTestCase {
         tap("browse.read", timeout: 22)
         page("PublicOnline")
         tap("saved.favorite")
-        first("saved.add.").tap()
+        // UIKit can present SwiftUI Menu actions as menu items without the
+        // Button identifier. Select the actual default folder in either tree.
+        let folder = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "saved.add.默认收藏", "加入默认收藏")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 10), app.debugDescription)
+        folder.tap()
         tap("saved.download")
-        tap("download.all")
+        // This issue has only one chapter. DownloadSelection checks it on
+        // appearance, so tapping Select All would deselect it.
+        let confirm = item("download.confirm")
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: confirm)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 12), .completed, app.debugDescription)
         tap("download.confirm")
         XCTAssertTrue(item("download.confirm").waitForNonExistence(timeout: 12))
         relaunch()
