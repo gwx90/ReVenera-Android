@@ -1089,3 +1089,27 @@ fn shared_reading_sample_survives_a_failed_commit_and_retry() {
         .unwrap()
         .contains(&json!("保留")));
 }
+
+#[test]
+fn android_ordinals_are_bound_to_the_anonymous_position() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, false, vec![]);
+    let mut content: Value =
+        serde_json::from_str(include_str!("../../protocol/library/v1/reading.json")).unwrap();
+    let row = &mut content["host"]["online"][0];
+    row["chapter"] = json!("f77b1e29deb073eea42ed35a3095c88ccf242141dd9caae24431248785f3ecf0");
+    row["android"] =
+        json!({"key":"f5_a","id":"007","title":"风眼","eid":"e/2","group":2,"ep":1,"read":"2-1"});
+    let inspect = |v: &Value| call(&s, json!({"op":"backupInspect","content":v.to_string()}));
+    assert_eq!(inspect(&content)["ok"], true);
+    for (field, bad) in [
+        ("key", json!("other")),
+        ("ep", json!(0)),
+        ("token", json!("no")),
+        ("eid", json!("other")),
+    ] {
+        let mut copy = content.clone();
+        copy["host"]["online"][0]["android"][field] = bad;
+        assert_eq!(inspect(&copy)["error"], "invalid_arguments");
+    }
+}

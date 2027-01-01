@@ -88,6 +88,39 @@ const MODES: &[&str] = &[
     "scroll-ltr",
     "scroll-rtl",
 ];
+// Android keeps 1-based group and chapter ordinals in Room. Optional
+// metadata allows an Android restore before the source is installed.
+fn android_metadata(row: &Value) -> Result<()> {
+    let a = &row["android"];
+    only(a, &["key", "id", "title", "eid", "ep", "group", "read"])?;
+    for field in ["key", "id", "title", "eid", "read"] {
+        let s = a[field].as_str().ok_or(INVALID)?;
+        if s.len() > if field == "read" { 262144 } else { 8192 } || s.contains('\0') {
+            return Err(INVALID);
+        }
+    }
+    let positive = |n: &Value| n.as_u64().is_some_and(|v| v > 0 && v <= i32::MAX as u64);
+    let pair = |a: &str, b: &str| {
+        use ring::digest::{digest, SHA256};
+        use std::fmt::Write;
+        let hash = digest(&SHA256, format!("{}:{a}{b}", a.len()).as_bytes());
+        let mut hex = String::with_capacity(64);
+        for byte in hash.as_ref() {
+            write!(hex, "{byte:02x}").unwrap();
+        }
+        hex
+    };
+    if !positive(&a["ep"])
+        || (!a["group"].is_null() && !positive(&a["group"]))
+        || text(a, "id").trim().is_empty()
+        || matches!(text(a, "key").trim(), "" | "@local" | "local")
+        || pair(text(a, "key"), text(a, "id")) != text(row, "book")
+        || pair("", text(a, "eid")) != text(row, "chapter")
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
 fn host(v: &Value) -> Result<()> {
     only(v, &["local", "online", "pictures", "preferences"])?;
     if !v["preferences"].is_null() {
@@ -134,7 +167,10 @@ fn host(v: &Value) -> Result<()> {
                 return Err(INVALID);
             }
             if online {
-                only(row, &["book", "chapter", "page", "total"])?;
+                only(row, &["book", "chapter", "page", "total", "android"])?;
+                if !row["android"].is_null() {
+                    android_metadata(row)?;
+                }
                 if !digest(text(row, "book")) || !digest(text(row, "chapter")) {
                     return Err(INVALID);
                 }
