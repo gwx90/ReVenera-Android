@@ -522,6 +522,7 @@ impl SourceShelf {
             return Ok(json!({"etag":etag,"content":content}));
         }
         let archive = Archive::parse(text(req, "content"), &excluded)?;
+        let cache = self.cache_size()?;
         let mut work = self.personal.lock()?;
         if op == "backupInspect" {
             return Ok(archive.preview(work.library().revision));
@@ -543,6 +544,6 @@ impl SourceShelf {
             }
             return Err(error);
         }
-        Ok(work.library().view(self.cache_size()?))
+        Ok(work.library().view(cache))
     }
 }

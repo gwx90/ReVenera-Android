@@ -20,6 +20,10 @@ on:
         type: choice
         default: all
         options: [all, macOS, iOS]
+      acceptance:
+        description: Also check xkcd over HTTPS and upgrade a disposable library from B3 and back
+        type: boolean
+        default: false
       runner:
         description: macOS simulator host
         type: choice
@@ -42,11 +46,12 @@ jobs:
       fail-fast: false
       matrix:
         model: [iPhone, iPad]
-    timeout-minutes: 70
+    timeout-minutes: 105
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.acceptance && '0' || '1' }}
       - name: Prepare the tools
         run: |
           xcodebuild -version
@@ -58,6 +63,7 @@ jobs:
       - name: Replay C1 with the Swift host
         run: apple/verify.sh
       - name: Build the iOS XCFramework and prepare the bundled samples
+        id: prepared
         run: apple/prepare.sh
       - name: Build for iOS
         if: matrix.model == 'iPhone'
@@ -66,6 +72,14 @@ jobs:
       - name: Test on ${{ matrix.model }}
         timeout-minutes: 35
         run: apple/test-ios.sh "${{ matrix.model }}"
+      - name: Inspect public-source reading across restarts
+        if: ${{ !cancelled() && inputs.acceptance && steps.prepared.outcome == 'success' }}
+        timeout-minutes: 16
+        run: apple/test-ios.sh live-${{ matrix.model }}
+      - name: Upgrade and roll back the installed simulator app
+        if: ${{ !cancelled() && inputs.acceptance && steps.prepared.outcome == 'success' }}
+        timeout-minutes: 28
+        run: apple/test-upgrade.sh ${{ matrix.model }}
       - name: Export screenshots for review outside Xcode
         if: always()
         timeout-minutes: 5
@@ -89,11 +103,12 @@ jobs:
   mac:
     if: inputs.client != 'iOS'
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.acceptance && '0' || '1' }}
       - name: Prepare the host tests
         run: |
           xcodebuild -version
@@ -104,11 +119,20 @@ jobs:
       - name: Check Swift bindings, local library and module layout
         run: apple/verify.sh
       - name: Build and verify both macOS configurations
+        id: desktop
         run: |
           apple/macOS/build.sh Debug
           apple/macOS/build.sh Release
       - name: Review native app windows and restoration
         run: python3 -B apple/macOS/review.py
+      - name: Inspect online, offline and reconnect in native macOS windows
+        if: ${{ !cancelled() && inputs.acceptance && steps.desktop.outcome == 'success' }}
+        timeout-minutes: 8
+        run: python3 -B apple/macOS/review.py live
+      - name: Upgrade and roll back a disposable macOS library
+        if: ${{ !cancelled() && inputs.acceptance && steps.desktop.outcome == 'success' }}
+        timeout-minutes: 25
+        run: apple/test-upgrade.sh Mac
       - name: Save app window screenshots
         if: always()
         uses: actions/upload-artifact@v4
