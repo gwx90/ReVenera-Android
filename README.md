@@ -75,7 +75,7 @@
 
 ## 开发路线图
 
-Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md) 默认打开本机书库，可导入 PDF、搜索、收藏并按页续读。网络漫画源与多章节续读仍在计划中，移动端[真机验收](./apple/README.md#设备验收)暂缓。[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 已接入本地 PDF 书库和按页续读。跨端用同一套[测试包](./protocol/home/v1/samples/README.md)检查 13 个首页场景。
+Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 现在可以从本机书库推荐漫画，导入单本图片文件夹、ZIP、CBZ、7z、CB7 或 PDF，按章节和页码继续阅读。[下载四页测试漫画](./protocol/reading/chapters.cbz)即可离线试用。
 
 勾选表示代码已合入 `main`。安装包包含哪些功能，请以 [Releases](https://github.com/gwx90/ReVenera-Android/releases) 为准。各项的依赖、测试方法和验收条件见 [完整 TODO](./TODO.md)。
 
@@ -99,11 +99,11 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 
 Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TODO.md#验证首页协议与布局)检查协议，或按[调试对照和回退说明](./ReVenera-Core/README.md#调试对照和回退)试用 Rust。
 
-[Android 体验优化](./TODO.md#android-体验优化)还包括改进插件图标、首页动画和漫画源登录提示，以及让关闭「快捷入口」的用户也能直接进入书库。
+Android 关闭「快捷入口」后仍可从首页的「书库」打开本地漫画、历史、追更和图片收藏。下载队列在本地漫画的工具栏中。[体验优化](./TODO.md#android-体验优化)还包括插件图标、首页动画和登录提示。
 
 ### 多平台阅读
 
-各端共用模块协议，界面和交互按平台设计。iPhone 和 iPad 的日常入口与原型测试分开，只有在调试时使用 `-homeSamples` 才会出现「切换场景」。Mac 目前仍使用样例。三个平台的网络漫画源、章节续读与外部模块安装进度见[跨端功能对照表](./docs/client-coverage.md)。其他平台暂无发布日期。
+Apple 客户端采用 SwiftUI，支持的系统使用原生 Liquid Glass。Windows 使用 WinUI 3，Linux 使用 GTK 4 和 Libadwaita。各端保留各自的导航、窗口和阅读手势，共享[本地归档与续读规则](./ReVenera-Core/README.md#本地漫画)。个人书库与 [13 个调试样例](./protocol/home/v1/samples/README.md)分开。联网数据和外部模块分发的进度见[跨端功能对照表](./docs/client-coverage.md)。
 
 查看 C2 的样例模式截图（iOS 和 iPadOS 26.5），包括 [iPhone 单栏首页](./docs/images/apple-iphone-home.png)、[深色场景选择](./docs/images/apple-iphone-scenes-dark.png)和 [iPad 双栏首页](./docs/images/apple-ipad-home-dark.png)。[界面检查记录](./docs/apple-design.md#从模拟器截图发现的问题)说明了标题遮挡和深色文字对比度的修正。
 
@@ -116,7 +116,9 @@ Android 默认使用 Kotlin 计算布局。开发者可以按[验证说明](./TO
 - [x] **C4.1**　[Windows 首页](./docs/images/windows-library.png)支持折叠导航窗格、搜索、[自定义首页](./docs/images/windows-settings.png)和 [PDF 阅读](./docs/images/windows-pdf.png)。已验证系统文件选择器的导入与取消、升级后续读第二页、键盘导航和 Esc 返回时的焦点恢复。已复查宽窄窗口和[系统高对比度](./docs/images/windows-contrast.png)。模拟窗口位置超出屏幕时，重开可恢复到可见区域。跨屏缩放与断开副屏后的恢复暂缓。
 - [x] **C5**　[Linux 客户端](./linux/README.md)使用 GTK 4、Libadwaita 和 Rust。在 Debian 13 x86_64 的独立 Wayland 会话中验证了原生文件选择、[PDF 离线续读](./docs/images/linux-reader.png)、[沉浸阅读](./docs/images/linux-immersive.png)、缩放与[深色高对比度](./docs/images/linux-contrast.png)。已复查 [KWin Wayland 和 X11](./linux/README.md#kde-窗口管理器复查)，暂缓 Flatpak 发布。
 - [x] **C5.1**　[Linux 首页](./docs/images/linux-home.png)提供[自适应书架](./docs/images/linux-library.png)、[窄窗](./docs/images/linux-narrow.png)与[折叠侧栏](./docs/images/linux-sidebar.png)，可搜索、收藏和[管理首页模块](./docs/images/linux-settings.png)。[主导航验收](./linux/README.md#验收)覆盖键盘返回、焦点恢复、取消选取与失去权限后重试。
-- [ ] **F1–F3**　[首页、书库与阅读器](./TODO.md#客户端功能与验收)。五端已接通本地 PDF 与按页续读，见 [iPhone 重开第二页](./docs/images/apple-iphone-pdf-resume.png)和 [iPad 重开第二页](./docs/images/apple-ipad-pdf-resume.png)。继续补齐模块配置、书库管理、压缩包与多章节恢复。
+- [x] **F1**　[本地首页与模块](./TODO.md#客户端功能与验收)。从书库、收藏或历史选取每日推荐和阅读榜。可以添加多份榜单，分别选择来源、切换视图或撤销授权。关闭全部模块后仍能进入书库、设置和编辑器。
+- [x] **F2**　管理书库和历史。用系统文件面板导入副本，修改显示书名、批量清除历史或移除副本，保留所选原件。
+- [x] **F3**　多章节漫画可从目录跳转，支持单页、双页和连续阅读、方向切换、缩放与重试。续读优先按原图在压缩包中的路径定位，前面插入新章节也能回到同一页。PDF 继续按页码恢复。
 - [ ] **F4–F7**　接入漫画源和登录、搜索与详情、收藏与追更、下载与离线阅读。
 - [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
 - [ ] **C6**　各平台分别用实际安装包验收本地阅读和联网阅读，公布通过范围和已知差异。仅跑通示例的版本标为原型。
