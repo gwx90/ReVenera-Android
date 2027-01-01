@@ -86,6 +86,8 @@ class FavoritesViewModel @Inject constructor(
     val state: StateFlow<FavoritesUiState> = _state.asStateFlow()
 
     private val selected = MutableStateFlow<String?>(null)
+    // Room may publish the new list before the suspend call to rename returns.
+    private val pendingRename = MutableStateFlow<Pair<String, String>?>(null)
 
     init {
         viewModelScope.launch {
@@ -94,7 +96,15 @@ class FavoritesViewModel @Inject constructor(
                 folders to appSettings
             }.collect { (folders, preferences) ->
                 val current = selected.value
-                val stillValid = current?.takeIf { name -> folders.any { it.folderName == name } }
+                val rename = pendingRename.value
+                val stillValid = when {
+                    current == null || folders.any { it.folderName == current } -> current
+                    rename?.first == current && folders.any { it.folderName == rename.second } -> rename.second
+                    else -> null
+                }
+                if (rename != null && folders.none { it.folderName == rename.first }) {
+                    pendingRename.compareAndSet(rename, null)
+                }
                 if (stillValid != current) selected.value = stillValid
                 _state.update {
                     it.copy(
@@ -266,9 +276,15 @@ class FavoritesViewModel @Inject constructor(
                 }
                 FolderEditorMode.RENAME -> {
                     val old = editor.originalName ?: return@perform
-                    val renamed = favorites.renameFolder(old, value)
+                    val change = old to value
+                    pendingRename.value = change
+                    var renamed = false
+                    try {
+                        renamed = favorites.renameFolder(old, value)
+                    } finally {
+                        if (!renamed) pendingRename.compareAndSet(change, null)
+                    }
                     if (renamed) {
-                        if (selected.value == old) selectFolder(value)
                         notify("已重命名为「$value」")
                     } else {
                         notify("重命名失败：名称为空、重复或收藏夹不存在")

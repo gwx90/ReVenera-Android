@@ -100,7 +100,13 @@ jobs:
             :feature:sources:testDebugUnitTest \
             :feature:explore:testDebugUnitTest \
             :feature:search:testDebugUnitTest \
+            :core:database:testDebugUnitTest --tests '*Favorite*' --tests '*DownloadTask*' \
+            :feature:favorites:testDebugUnitTest \
+            :feature:follow:testDebugUnitTest --tests '*FollowUpdatesTest*' \
+            :feature:library:testDebugUnitTest --tests '*Download*' \
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
+            --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
+            --tests '*offlineFavoriteUsesPhysicalOrder*' \
             :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
             --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*'
       - name: Compare Kotlin with the Rust binding and compile both ABIs

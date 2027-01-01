@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.feature.details.data.PageResult
+import com.github.gwx90.revenera.feature.details.data.call
 import com.github.gwx90.revenera.feature.favorites.ui.FolderSyncConflict
 import com.github.gwx90.revenera.feature.favorites.ui.appendFavorites
 import com.github.gwx90.revenera.feature.favorites.ui.favoriteMessage
@@ -95,6 +96,17 @@ class FolderSyncTransactionTest {
         val runtime = QuickJsRuntime(context, dispatcher)
         try {
             val manager = ComicSourceManager(context, ComicSourceParser(context, runtime), runtime)
+            val fixture = java.io.File(checkNotNull(System.getProperty("favorite.fixture")))
+            manager.install(fixture.readText(), "browse.js")
+            val shared = checkNotNull(manager.find("f5_a"))
+            val online = RemoteFavorites(shared)
+            assertTrue(online.supported && online.canRemove)
+            assertEquals("稍后读", online.folders()["later"])
+            shared.call("favorites.addOrDelFavorite", listOf("007", "later", true, null)) { Unit }
+            val saved = online.page("later", 1, null).comics.single()
+            assertEquals("风眼", saved.title)
+            online.remove("later", saved)
+            assertTrue(online.page("later", 1, null).comics.isEmpty())
             manager.install("""
                 class Remote extends ComicSource {
                     name = "Remote"

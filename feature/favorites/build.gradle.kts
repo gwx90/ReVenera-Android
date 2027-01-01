@@ -36,6 +36,9 @@ kotlin {
 tasks.withType<Test>().configureEach {
     dependsOn(":core:jsengine:compileHostQuickJsJni")
     val nativeDir = project(":core:jsengine").layout.buildDirectory.dir("host/quickjs").get().asFile
+    val browse = rootProject.file("protocol/source/v1/browse.js")
+    inputs.file(browse)
+    systemProperty("favorite.fixture", browse.absolutePath)
     inputs.file(nativeDir.resolve(System.mapLibraryName("revenera_qjs")))
     systemProperty("java.library.path", nativeDir.absolutePath)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
