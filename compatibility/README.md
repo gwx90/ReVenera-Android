@@ -26,7 +26,7 @@ python3 -B -m unittest discover -s compatibility -v
 
 Android 脚本需要 Bash、完整 Git 历史和[安卓构建环境](../README.md#从源码构建)。CI 检出设置 `fetch-depth: 0`。缺少历史基线时脚本会报错退出。Gradle 依赖已缓存时可追加 `--offline`。
 
-[持续集成](../.github/workflows/shared-core.yml)按 Gradle 版本目录缓存 Robolectric 运行时和依赖，减少重复下载。遇到 Maven Central 限流、临时网关错误或 Robolectric 运行时下载中断时，[测试命令](./gradle_ci.py)等待 60 秒后重试一次。报告中同时出现其他断言失败时直接报错。
+[持续集成](../.github/workflows/shared-core.yml)缓存 Robolectric 运行时和依赖，并按 Gradle Wrapper 与版本目录分别缓存解析索引。只恢复 JAR 时，Gradle 仍可能向 Maven Central 发送 HEAD 请求。遇到 Maven Central 限流、临时网关错误或 Robolectric 运行时下载中断时，[测试命令](./gradle_ci.py)等待 60 秒后重试一次。报告中同时出现其他断言失败时直接报错。
 
 ```sh
 compatibility/android.sh --max-workers=2
