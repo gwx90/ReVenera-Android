@@ -87,6 +87,11 @@ run_simulator_tests() (
     fi
     echo "Testing on $model $device"
     xcrun simctl bootstatus "$device" -b || return 1
+    # A fresh CI runtime can report booted and expose the app to AX while
+    # the system logo still covers the screen and intercepts every tap.
+    if [[ ${REVENERA_WAIT_FOR_DISPLAY:-0} == 1 ]]; then
+        python3 -B simulator.py --wait-for-display "$device" || return 1
+    fi
     local -a test_command=(xcodebuild "${options[@]}" -destination "platform=iOS Simulator,id=$device" \
         -parallel-testing-enabled NO -test-timeouts-enabled YES \
         -maximum-test-execution-time-allowance 180)

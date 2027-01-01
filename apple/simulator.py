@@ -3,6 +3,9 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 
 def choose(inventory, sdk, model):
@@ -24,7 +27,39 @@ def choose(inventory, sdk, model):
     raise ValueError(f"Install an iOS Simulator runtime compatible with SDK {sdk} and create an {model}.")
 
 
+def visible_content(gray):
+    """Check the outer quarters of a 32x32 preview, outside the boot logo and progress bar."""
+    edges = gray[:256] + gray[-256:]
+    return max(edges) - min(edges) >= 32
+
+
+def wait_for_display(device, timeout=480):
+    # Only the hosted UI job needs Pillow. Don't retain any simulator images.
+    from PIL import Image
+
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryDirectory() as directory:
+        screen = Path(directory) / "display.png"
+        while time.monotonic() < deadline:
+            screen.unlink(missing_ok=True)
+            try:
+                result = subprocess.run(["xcrun", "simctl", "io", device, "screenshot", str(screen)],
+                                        capture_output=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                continue
+            if result.returncode == 0:
+                with Image.open(screen) as frame:
+                    if visible_content(frame.convert("L").resize((32, 32)).tobytes()):
+                        print("Simulator display ready for UI tests", flush=True)
+                        return
+            time.sleep(3)
+    sys.exit("Simulator display still unavailable after boot. UI tests have not started.")
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--wait-for-display":
+        wait_for_display(sys.argv[2])
+        sys.exit(0)
     model = sys.argv[1]
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip()
     inventory = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "--json"]))

@@ -1,6 +1,6 @@
 import unittest
 
-from simulator import choose
+from simulator import choose, visible_content
 
 
 class SimulatorTest(unittest.TestCase):
@@ -34,3 +34,13 @@ class SimulatorTest(unittest.TestCase):
     def test_no_compatible_runtime(self):
         with self.assertRaisesRegex(ValueError, "iOS"):
             choose(self.inventory, "17.0", "iPhone")
+
+    def test_display_must_leave_the_boot_frame_before_taps(self):
+        for background in (0, 255):
+            screen = bytearray([background] * 1024)
+            self.assertFalse(visible_content(screen))
+            screen[15 * 32 + 12:15 * 32 + 20] = bytes([255 - background] * 8)
+            screen[19 * 32 + 8:19 * 32 + 24] = bytes([255 - background] * 16)
+            self.assertFalse(visible_content(screen))
+            screen[3 * 32:3 * 32 + 12] = bytes([128] * 12)
+            self.assertTrue(visible_content(screen))
