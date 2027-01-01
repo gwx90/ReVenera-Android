@@ -77,6 +77,8 @@
 
 Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 现在可以从本机书库推荐漫画，导入单本图片文件夹、ZIP、CBZ、7z、CB7 或 PDF，按章节和页码继续阅读。[下载四页测试漫画](./protocol/reading/chapters.cbz)即可离线试用。
 
+主分支已加入[跨平台书库与手动同步](./docs/library-transfer.md)。可用[测试书库](./protocol/library/v1/reading.json)核对改名后的分卷漫画能否恢复到最后一页。Android 已发布的 0.2.0 安装包早于这项改动。
+
 勾选表示代码已合入 `main`。安装包包含哪些功能，请以 [Releases](https://github.com/gwx90/ReVenera-Android/releases) 为准。各项的依赖、测试方法和验收条件见 [完整 TODO](./TODO.md)。
 
 ### 首页与模块
@@ -126,8 +128,8 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 - [x] **F5**　[在线找书与阅读](./docs/browse.md)。从发现、分类、排行、搜索结果或标签打开作品。支持多源搜索、各源独立筛选和翻页、按卷选章、返回原列表和重开续读。添加 xkcd 后可搜索期号 `614` 试读。查看[各端界面](./docs/browse.md#界面截图)和[实测记录](./docs/client-coverage.md#f5-验证记录)。
 - [x] **F6**　[收藏与追更](./docs/collections.md#收藏夹和追更)。按文件夹检索、批量整理和直接阅读，选择阅读后移到开头、末尾或保持原位。可以从图片收藏回到原页，按来源能力管理网络收藏、同步书目和手动检查更新。
 - [x] **F7**　[按章下载与离线阅读](./docs/collections.md#试读与离线重开)。可暂停、继续、优先下载、重试或取消。只有完整章节才可离线打开，清缓存会保留下载和图片收藏。查看[各端截图](./docs/collections.md#界面截图)和[实测范围与差异](./docs/client-coverage.md#b3f6f7-验证记录)。
-- [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
-- [ ] **C6**　各平台分别用实际安装包验收本地阅读和联网阅读，公布通过范围和已知差异。仅跑通示例的版本标为原型。
+- [x] **F8**　[设置、隐私与书库迁移](./docs/library-transfer.md)。阅读偏好分全局、设备和单本三层。支持界面锁定、合并前预览和手动 WebDAV 同步。[查看跨平台差异](./docs/client-coverage.md#b4f8b5c6-验证记录)。
+- [ ] **C6**　[逐端验收记录](./docs/client-coverage.md#b4f8b5c6-验证记录)。Windows x64、ARM64 和 Linux amd64 安装版已通过本地续读、公开源下载、断网重启与重新联网。个人账号、系统授权及真机另行复查。
 
 ### 社区开发与共享功能
 
@@ -136,8 +138,8 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 - [x] **B1**　[共享每日推荐、搜索和章节定位规则](./protocol/rules/v1/README.md)。Android 默认使用 Kotlin，可在构建时切换到 Rust。固定样例和 1,000 轮随机对照结果一致。
 - [x] **B2**　[漫画源接口 v1](./protocol/source/v1/README.md)用两个离线模拟源验证搜索、分页、排行、章节和登录。Android、Rust 和 Swift 通过同一批 38 个用例。F4 在此基础上增加有站点限制的网络请求和账号存储。
 - [x] **B3**　[阅读、下载与存储](./ReVenera-Core/README.md#收藏与离线存储)。Apple、Windows 和 Linux 共享逐页保存、断点恢复、网络重试和图片缓存。各端保留自己的文件选择、阅读手势、任务调度和通知。
-- [ ] **B4**　验证历史、收藏、下载和同步数据的迁移与回退。Android 继续由 Room 独占数据库写入。
-- [ ] **B5**　稳定版本验收。还需验证完整应用升级、设备断网和跨端回退。
+- [x] **B4**　[书库交换 v1](./protocol/library/v1/README.md)迁移阅读进度、收藏、下载计划和可移植偏好。Android 的数据库仍由 Room 独占写入。发生冲突时重新预览，写入失败时回退。
+- [ ] **B5**　[稳定版本兼容性](./compatibility/README.md)。已增加跨端书库样本、数据库版本和历史安装包复查。仍保留旧版读取路径和回退开关。
   - [x] [基础测试](./compatibility/README.md)覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](https://github.com/gwx90/ReVenera-Android/actions/runs/53120862871)同时检查规则和漫画源。
   - [x] [Android 离线切换测试](./compatibility/README.md#android-模拟器切换测试)验证了同版本从 Rust 切回 Kotlin 后，两个模拟源与各自的登录状态仍能恢复。
 - [ ] **S1–S2**　如果现有组件无法满足实际需求，再评估带权限隔离的自定义脚本。

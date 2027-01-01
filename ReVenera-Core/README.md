@@ -66,6 +66,12 @@ B3、F6 和 F7 复用同一个 `SourceShelf`。每个应用数据目录只打开
 
 空请求体的 GET 遇到断网、超时或 HTTP 502–504 时最多重试一次。不会自动重放失败的 POST。图片传输上限 16 MiB，解码尺寸单边最多 32,768 像素，面积最多 33,554,432 像素，解码器分配限额 128 MiB。引用缓存和图片缓存分别计量。图片缓存按 Base64 字节数限制为 32 MiB，最多 128 项。此限制不包括原生界面的纹理、解码缓冲和用户主动下载的文件。见[复查记录](../docs/client-coverage.md#b3f6f7-验证记录)。
 
+## 书库迁移与手动同步
+
+[书库交换 v1](../protocol/library/v1/README.md)分开可迁移记录和设备权限。宿主通过 `backupExport`、`backupInspect`、`backupApply` 交换进度和存储清单，预览修订号过期时拒绝写入。重试合并不会重复添加同一作品或下载。已完成的下载在另一设备恢复为暂停计划，需自行恢复来源与授权。
+
+`syncPull`、`syncPush` 使用单个 HTTPS 文件和条件请求，不使用来源 Cookie，不跟随跳转。离线开关和网络超时在网络层检查。应用锁、系统凭据与文件选择由客户端负责。Android 的 Room 数据库只由 Android 写入。样本和故障注入用例见 [shelf.rs](./tests/shelf.rs)。
+
 ## 本地漫画
 
 Apple、Windows 和 Linux 用[同一个读取器](./src/comics.rs)打开宿主选定的 ZIP、CBZ、7z、CB7 副本。Android 已使用 [ComicPages](../core/storage/src/main/kotlin/com/github/gwx90/revenera/core/storage/ComicPages.kt)，布局工具和 Android 绑定关闭默认的 `comics` 特性。文件选择、导入、删除和持久化由宿主处理。
