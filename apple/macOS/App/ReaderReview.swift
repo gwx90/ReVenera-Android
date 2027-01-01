@@ -28,10 +28,11 @@ enum ReaderReview {
     static let enabled = CommandLine.arguments.contains("-reviewReader")
     private static let live: (phase: String, profile: UUID)? = {
         let arguments = CommandLine.arguments
-        guard let position = arguments.firstIndex(of: "-publicReader"),
-              arguments.indices.contains(position + 2),
+        guard let position = arguments.firstIndex(of: "-reviewReader"),
+              let value = arguments.firstIndex(of: "-publicReader"),
+              arguments.indices.contains(position + 1), arguments.indices.contains(value + 1),
               ["online", "offline", "reconnect"].contains(arguments[position + 1]),
-              let profile = UUID(uuidString: arguments[position + 2]) else { return nil }
+              let profile = UUID(uuidString: arguments[value + 1]) else { return nil }
         return (arguments[position + 1], profile)
     }()
     private static let suite = "ReVeneraReview-" + (live?.profile ?? UUID()).uuidString
@@ -67,7 +68,7 @@ enum ReaderReview {
             do {
                 if let live { try await checkPublic(window, reader, phase: live.phase) }
                 else { try await check(window, reader, open) }
-                MacReview.emit("PASS macOS")
+                MacReview.reportSuccess()
             } catch {
                 let issue = error as NSError
                 let message = (error as? Failure)?.step ?? (error as? SourceFailure)?.code ?? "\(issue.domain) \(issue.code)"
@@ -348,8 +349,15 @@ enum ReaderReview {
         reader.go(to: 1)
         try await MacReview.capture("LibraryPage", window)
         try require(reader.page == 1 && reader.document?.pageCount == 2, "Read page two")
-        try await MacReview.shortcut("[", code: 33, in: window)
-        try require(reader.document == nil && reader.current == a, "Back to details")
+        let foreground = MacReview.checkForeground(window)
+        if foreground {
+            try await MacReview.shortcut("[", code: 33, in: window)
+            try require(reader.document == nil && reader.current == a, "Back to details")
+        } else {
+            // End the PDF session before testing restoration independently.
+            reader.select(.home)
+            try await MacReview.settle()
+        }
         // Commit a conflicting library change after preview. Neither the PDF
         // position nor the unrelated folder may be lost on failed apply.
         let transfer = LibraryTransfer.shared
@@ -377,8 +385,10 @@ enum ReaderReview {
         reader.select(.favorites)
         reader.reviewDark = true
         try await MacReview.capture("LibraryStars", window)
-        try await MacReview.shortcut("\r", code: 36, in: window)
-        try require(reader.current == a && reader.page == 1 && reader.document != nil, "Resume exact page")
+        if foreground {
+            try await MacReview.shortcut("\r", code: 36, in: window)
+            try require(reader.current == a && reader.page == 1 && reader.document != nil, "Resume exact page")
+        }
         open()
         for _ in 0..<20 where windows.count < 2 { try await MacReview.settle() }
         try require(windows.count == 2, "Second window")
@@ -388,22 +398,24 @@ enum ReaderReview {
         other.columns = .detailOnly
         other.show(b)
         try await MacReview.capture("LibraryNarrow", second)
-        try await MacReview.shortcut("o", code: 31, in: second)
-        try await cancel(.pdf, in: other, other: reader)
-        try require(!other.editor.busy && other.current == b, "Cancel preserves selection")
-        try await MacReview.settle()
-        second.makeKeyAndOrderFront(nil)
-        other.importFolder()
-        try await cancel(.folder, in: other, other: reader)
-        try require(other.current == b, "Cancel folder preserves selection")
-        try await MacReview.settle()
-        window.makeKeyAndOrderFront(nil)
-        try await MacReview.settle()
-        try await MacReview.shortcut("i", code: 34, in: window)
-        try await cancel(.json, in: reader, other: other)
-        try await MacReview.settle()
-        try await MacReview.shortcut("[", code: 33, in: window)
-        try require(reader.document == nil && reader.current == a && other.current == b, "Independent shortcut")
+        if foreground {
+            try await MacReview.shortcut("o", code: 31, in: second)
+            try await cancel(.pdf, in: other, other: reader)
+            try require(!other.editor.busy && other.current == b, "Cancel preserves selection")
+            try await MacReview.settle()
+            second.makeKeyAndOrderFront(nil)
+            other.importFolder()
+            try await cancel(.folder, in: other, other: reader)
+            try require(other.current == b, "Cancel folder preserves selection")
+            try await MacReview.settle()
+            window.makeKeyAndOrderFront(nil)
+            try await MacReview.settle()
+            try await MacReview.shortcut("i", code: 34, in: window)
+            try await cancel(.json, in: reader, other: other)
+            try await MacReview.settle()
+            try await MacReview.shortcut("[", code: 33, in: window)
+            try require(reader.document == nil && reader.current == a && other.current == b, "Independent shortcut")
+        }
         reader.editor.edit()
         other.editor.edit()
         reader.editor.draft?.setHidden(true, for: "local.recent")
