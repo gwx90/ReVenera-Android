@@ -28,7 +28,15 @@ class SharedCoreDeviceTest {
 
         val intent = Intent(instrument.targetContext, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        val activity = instrument.startActivitySync(intent) as MainActivity
+        // Match HomeAcceptanceTest on software emulators. The activity can
+        // be ready before the whole Compose window becomes idle.
+        val launch = instrument.addMonitor(MainActivity::class.java.name, null, false)
+        val activity = try {
+            instrument.targetContext.startActivity(intent)
+            checkNotNull(launch.waitForActivityWithTimeout(240_000)) as MainActivity
+        } finally {
+            instrument.removeMonitor(launch)
+        }
         try {
             runBlocking { verifySources(activity, restoring = backend == "KotlinContentRules") }
         } finally {

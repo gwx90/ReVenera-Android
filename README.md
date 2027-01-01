@@ -133,7 +133,8 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 - [x] **B2**　[漫画源接口 v1](./protocol/source/v1/README.md)用两个离线模拟源验证搜索、分页、排行、章节和登录。Android、Rust 和 Swift 通过同一批 38 个用例。其他平台的真实源管理和账号界面留在 F4。
 - [ ] **B3–B4**　共享阅读、下载与缓存逻辑，验证历史、收藏和同步数据的迁移与回退。
 - [ ] **B5**　稳定版本验收。还需验证完整应用升级、设备断网和跨端回退。
-  - [x] [基础测试](./compatibility/README.md)已覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](./.github/workflows/shared-core.yml)会同时检查规则和漫画源。
+  - [x] [基础测试](./compatibility/README.md)覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](https://github.com/gwx90/ReVenera-Android/actions/runs/53120862871)同时检查规则和漫画源。
+  - [x] [Android 离线切换测试](./compatibility/README.md#android-模拟器切换测试)验证了同版本从 Rust 切回 Kotlin 后，两个模拟源与各自的登录状态仍能恢复。
 - [ ] **S1–S2**　如果现有组件无法满足实际需求，再评估带权限隔离的自定义脚本。
 
 欢迎在 [Issues](https://github.com/gwx90/ReVenera-Android/issues) 分享你想放在首页的内容、使用的平台和具体阅读场景。
