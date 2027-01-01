@@ -103,7 +103,7 @@ Android 关闭「快捷入口」后仍可从首页的「书库」打开本地漫
 
 ### 多平台阅读
 
-Apple 客户端采用 SwiftUI，支持的系统使用原生 Liquid Glass。Windows 使用 WinUI 3，Linux 使用 GTK 4 和 Libadwaita。各端保留各自的导航、窗口和阅读手势，共享[本地归档与续读规则](./ReVenera-Core/README.md#本地漫画)。个人书库与 [13 个调试样例](./protocol/home/v1/samples/README.md)分开。联网数据和外部模块分发的进度见[跨端功能对照表](./docs/client-coverage.md)。
+Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass。Mac 还使用 AppKit 提供快捷入口和续读按钮。Windows 使用 WinUI 3，Linux 使用 GTK 4 和 Libadwaita。各端保留各自的导航、窗口和阅读手势，共享[本地归档与续读规则](./ReVenera-Core/README.md#本地漫画)。个人书库与 [13 个调试样例](./protocol/home/v1/samples/README.md)分开。联网数据和外部模块分发的进度见[跨端功能对照表](./docs/client-coverage.md)。
 
 查看 C2 的样例模式截图（iOS 和 iPadOS 26.5），包括 [iPhone 单栏首页](./docs/images/apple-iphone-home.png)、[深色场景选择](./docs/images/apple-iphone-scenes-dark.png)和 [iPad 双栏首页](./docs/images/apple-ipad-home-dark.png)。[界面检查记录](./docs/apple-design.md#从模拟器截图发现的问题)说明了标题遮挡和深色文字对比度的修正。
 

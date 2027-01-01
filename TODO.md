@@ -176,7 +176,7 @@ F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置�
 
 **阅读方向。** 向左、向右、向下均可分页或连续滚动。横向分页可开启双页，同一组画面不会跨章节。书库内副本暂时不可读时保留进度，恢复权限后可重试。
 
-**[漫画回归](./docs/client-coverage.md#复查记录)。** [iPhone](./docs/images/apple-iphone-comic-resume.png) 与 [iPad](./docs/images/apple-ipad-comic-resume.png) 模拟器结束进程后，从首页打开同一页，重启前后的正文像素一致。[Windows x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211495) 验证了读取失败后重试、从首页恢复[第 3 页](./docs/images/windows-comic-resume.png)、连续滚动至[第 4 页](./docs/images/windows-comic-scroll.png)和两份独立轮播。[Linux](./linux/README.md#验收) 实窗检查包括混合多选导入、章节重排、[双页顺序](./docs/images/linux-comic-spread.png)和权限恢复。
+**[漫画回归](./docs/client-coverage.md#复查记录)**　[iPhone](./docs/images/apple-iphone-comic-resume.png) 与 [iPad](./docs/images/apple-ipad-comic-resume.png) 模拟器[各通过 11 项测试](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578)。结束进程后，从首页打开同一页，重启前后的正文像素一致。[Windows x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211495) 验证了读取失败后重试、从首页恢复[第 3 页](./docs/images/windows-comic-resume.png)、连续滚动至[第 4 页](./docs/images/windows-comic-scroll.png)和两份独立轮播。[Linux](./linux/README.md#验收) 实窗检查包括混合多选导入、章节重排、[双页顺序](./docs/images/linux-comic-spread.png)和权限恢复。
 
 **PDF 回归。** [iPhone](./docs/images/apple-iphone-pdf-resume.png) 和 [iPad](./docs/images/apple-ipad-pdf-resume.png) 模拟器重开第二页时，前后截图逐像素一致。Mac 和 Windows 重新创建书库对象后核对页码与收藏。Windows ARM64 另验证安装包升级后从第二页续读。
 
@@ -186,7 +186,7 @@ F1–F3 使用本机真实书目，F4–F7 再接在线数据。F8 里的设置�
 |---|---|---|---|---|
 | iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | 待做 | 真机暂缓 |
 | iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | 待做 | 真机暂缓 |
-| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53114529907)覆盖快捷入口、续读按钮和双窗口 | 待做 | 本机临时签名，未公证 |
+| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | 待做 | 本机临时签名，未公证 |
 | Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | 待做 | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
 | Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | 待做 | Debian amd64 包已解包复测，安装、升级与卸载待验 |
 
@@ -284,7 +284,7 @@ ReVenera-Core/verify-swift.sh
 
 ### 复跑 A5 首版验收
 
-准备一台空白的 Android 13 或更高版本模拟器，关闭移动数据和 Wi-Fi，解锁屏幕。将下方序列号换成 `adb devices` 列出的模拟器。建议使用硬件加速。
+准备一台空白的 Android 13 或更高版本模拟器。等系统启动完成再开启飞行模式，确认移动数据和 Wi-Fi 均关闭并解锁屏幕。系统服务尚未就绪时，默认网络即使暂时为空，稍后也可能自动连上 LTE。将下方序列号换成 `adb devices` 列出的模拟器。建议使用硬件加速。
 
 ```sh
 scripts/verify-home-android.sh emulator-5554
@@ -292,7 +292,7 @@ scripts/verify-home-android.sh emulator-5554
 
 [脚本](./scripts/verify-home-android.sh)遇到已有的 FOSS 调试版或测试包会停止。它构建并安装应用与测试包，首尾比对应用 APK 的 SHA-256，在各阶段检查默认网络，强制停止应用后分别运行 `install`、`restart` 和 `offline`。三次都应输出对应的 `homePassed` 和 `OK (1 test)`。测试数据留在模拟器上。
 
-只检查 F1–F3 的冷启动路径时，在另一台空白离线模拟器运行 `scripts/verify-home-android.sh emulator-5554 --reading`。第一阶段关闭所有模块，第二阶段重开后直接从「书库 → 本地漫画」导入 CBZ 并检查第 1 页。
+只检查 F1–F3 的冷启动路径时，在另一台空白离线模拟器运行 `scripts/verify-home-android.sh emulator-5554 --reading`。Android 13 x86_64 已通过两阶段复测。第一阶段 `hideAll` 关闭所有模块，第二阶段 `readHidden` 重开后直接从「书库 → 本地漫画」导入 CBZ 并检查第 1 页。两阶段的进程号应不同。
 
 [设备用例](./app/src/androidTest/kotlin/com/github/gwx90/revenera/HomeAcceptanceTest.kt)用两个本地 QuickJS 测试源，不访问线上站点。系统文件选择器由测试返回文件 URI，应用负责实际读包、验签、导入和图片解码。冷启动若提示读取设置超时，测试会点一次「重新读取」。
 
