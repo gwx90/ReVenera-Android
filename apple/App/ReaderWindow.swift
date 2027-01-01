@@ -97,21 +97,20 @@ struct ReaderWindow: View {
     }
 
     private var split: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            sidebar
-        } detail: {
-            // The sidebar is the only visible tab selector. Keep one native
-            // stack per destination so scrolling and search survive a switch
-            // even if a short list moved less than the height of one row.
-            TabView(selection: $navigation.active) {
-                ForEach(ReaderTab.allCases) { tab in
+        // Keep each tab's scroll view and search controller alive. The split
+        // view needs its stack as the direct detail to host the toolbar.
+        TabView(selection: $navigation.active) {
+            ForEach(ReaderTab.allCases) { tab in
+                NavigationSplitView(columnVisibility: $columns) {
+                    sidebar
+                } detail: {
                     stack(tab, wide: true)
-                        .toolbar(.hidden, for: .tabBar)
-                        .tag(tab)
                 }
+                .navigationSplitViewStyle(.balanced)
+                .toolbar(.hidden, for: .tabBar)
+                .tag(tab)
             }
         }
-        .navigationSplitViewStyle(.balanced)
     }
 
     @ViewBuilder private var tabs: some View {
