@@ -160,6 +160,7 @@ impl Ui {
         if let Err(message) = self.library.borrow_mut().add_imports(&imported) {
             self.toast(message);
         }
+        self.attach_imports(&imported);
         let current = self.generation.get() == generation
             && self.nav.borrow().page == page
             && self.window.visible_dialog().is_none();
@@ -179,7 +180,8 @@ impl Ui {
             && !imported.is_empty()
             && matches!(
                 page,
-                Page::List(Section::Home | Section::Local | Section::Explore) | Page::Search(_)
+                Page::List(Section::Home | Section::Local | Section::Explore | Section::Favorites)
+                    | Page::Search(_)
             )
         {
             let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
@@ -486,6 +488,9 @@ impl Ui {
             &button,
             &count.map_or_else(|| title.to_string(), |n| format!("{title}，{n} 本")),
         );
+        if matches!(section, Section::Updates | Section::Pictures) {
+            self.collection_shortcut(section, &button, &content);
+        }
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,

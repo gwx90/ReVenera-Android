@@ -16,7 +16,11 @@ impl Ui {
         reading.add(&auto_hide);
         page.add(&reading);
         let collection = adw::PreferencesGroup::builder().title("收藏与追更").build();
-        let order = self.order_picker();
+        let pickers = self.collection_pickers();
+        let direct = adw::SwitchRow::builder()
+            .title("点按收藏封面直接阅读")
+            .active(self.library.borrow().state.direct_read)
+            .build();
         let automatic = adw::SwitchRow::builder()
             .title("自动检查追更")
             .subtitle("应用启动时和运行期间每小时检查一次。")
@@ -27,7 +31,10 @@ impl Ui {
             .subtitle("不影响手动检查。通知会显示漫画标题。")
             .active(self.library.borrow().state.notify_updates)
             .build();
-        collection.add(&order);
+        for row in &pickers {
+            collection.add(row);
+        }
+        collection.add(&direct);
         collection.add(&automatic);
         collection.add(&notify);
         page.add(&collection);
@@ -58,8 +65,10 @@ impl Ui {
             rows,
             #[weak]
             mode,
+            #[strong]
+            pickers,
             #[weak]
-            order,
+            direct,
             #[weak]
             automatic,
             #[weak]
@@ -68,7 +77,10 @@ impl Ui {
             auto_hide,
             move |_| {
                 auto_hide.set_active(true);
-                order.set_selected(0);
+                for row in &pickers {
+                    row.set_selected(0);
+                }
+                direct.set_active(false);
                 automatic.set_active(false);
                 notify.set_active(false);
                 mode.set_selected(0);
@@ -81,8 +93,10 @@ impl Ui {
             self,
             #[weak]
             mode,
+            #[strong]
+            pickers,
             #[weak]
-            order,
+            direct,
             #[weak]
             automatic,
             #[weak]
@@ -90,7 +104,23 @@ impl Ui {
             #[weak]
             auto_hide,
             move |_| {
+                let [order, insert, favorite, follow] = &pickers;
+                let selected = |row: &adw::ComboRow| {
+                    row.selected_item()
+                        .and_downcast::<gtk::StringObject>()
+                        .map(|o| o.string().to_string())
+                        .unwrap_or_default()
+                };
                 let result = ui.library.borrow_mut().save(|s| {
+                    if order.is_sensitive() {
+                        s.favorite_folder = selected(favorite);
+                        s.follow_folder = if follow.selected() == 0 {
+                            String::new()
+                        } else {
+                            selected(follow)
+                        };
+                    }
+                    s.direct_read = direct.is_active();
                     s.layout = draft.borrow().clone();
                     s.auto_hide = auto_hide.is_active();
                     s.automatic_updates = automatic.is_active();
@@ -100,7 +130,7 @@ impl Ui {
                 match result {
                     Ok(()) => {
                         if order.is_sensitive() {
-                            ui.save_order(order.selected());
+                            ui.save_order(order.selected(), insert.selected());
                         }
                         ui.back();
                         ui.toast("已保存偏好设置");

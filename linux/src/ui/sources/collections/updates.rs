@@ -2,21 +2,16 @@ use super::*;
 use std::time::Duration;
 
 impl Ui {
-    pub(super) fn install_update_actions(self: &Rc<Self>) {
-        if let Some(app) = self.window.application() {
-            let action = gio::SimpleAction::new("open-update", Some(glib::VariantTy::STRING));
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, value| {
-                let Some(ui) = weak.upgrade() else { return };
-                let Some(id) = value.and_then(|v| v.str()) else {
-                    return;
-                };
-                ui.window.present();
-                ui.desk().notification.replace(Some(id.to_owned()));
-                ui.open_notification();
-            });
-            app.add_action(&action);
+    pub fn receive_update(self: &Rc<Self>, id: &str, cold: bool) {
+        if cold {
+            self.select(Section::Updates);
         }
+        self.window.present();
+        self.desk().notification.replace(Some(id.to_owned()));
+        self.open_notification();
+    }
+
+    pub(super) fn install_update_timer(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         glib::timeout_add_local(Duration::from_secs(3600), move || {
             if let Some(ui) = weak.upgrade().filter(|ui| !ui.closed.get()) {
@@ -52,7 +47,7 @@ impl Ui {
         if let Some(entry) = state
             .favorites
             .iter()
-            .find(|e| e.book.key != LOCAL && e.book.work().identity() == id)
+            .find(|e| e.book.key != LOCAL && e.following && e.book.work().identity() == id)
         {
             self.navigate(Page::Online(entry.book.work()), None);
         } else {
@@ -71,9 +66,11 @@ impl Ui {
             self.refresh_collection();
         }
         let ui = self.clone();
+        let folder = ui.library.borrow().state.follow_folder.clone();
         glib::spawn_future_local(async move {
+            let target = folder.clone();
             let result = gio::spawn_blocking(move || {
-                perform::<Collection>(&shelf, json!({"op":"checkUpdates"}))
+                perform::<Collection>(&shelf, json!({"op":"checkUpdates","folder":target}))
             })
             .await
             .unwrap_or_else(|_| Err("storage".into()));
@@ -85,11 +82,13 @@ impl Ui {
                 Ok(data) => {
                     let old = ui.snapshot();
                     let failures = data.failures;
-                    ui.publish(data);
+                    ui.publish(Rc::new(data));
                     if let Some(state) = ui.snapshot() {
                         let notify = ui.library.borrow().state.notify_updates;
                         let mut seen = std::collections::HashSet::new();
-                        for entry in state.favorites.iter().filter(|e| e.updated && e.following) {
+                        for entry in state.favorites.iter().filter(|e| {
+                            e.updated && e.following && (folder.is_empty() || e.folder == folder)
+                        }) {
                             let work = entry.book.work();
                             let id = work.identity();
                             if !seen.insert(id.clone())
@@ -156,22 +155,50 @@ impl Ui {
             }
         });
         updated.set_header_suffix(Some(&refresh));
+        let folder = self.library.borrow().state.follow_folder.clone();
         let all = group(body, "收藏中的漫画");
+        let mut options = choices(&[("", "全部收藏夹")]);
+        options.extend(state.folders.iter().map(|f| Choice {
+            id: f.clone(),
+            title: f.clone(),
+        }));
+        all.add(&self.picker("追更收藏夹", &folder, options, |ui, value| {
+            let result = ui
+                .library
+                .borrow_mut()
+                .save(|s| s.follow_folder = value.into());
+            if let Err(msg) = result {
+                ui.toast(msg);
+            }
+            ui.refresh_collection();
+        }));
         let mut seen = std::collections::HashSet::new();
         let mut hits = 0;
         for entry in &state.favorites {
-            if entry.book.key == LOCAL || !seen.insert(entry.book.work()) {
+            if entry.book.key == LOCAL
+                || (!folder.is_empty() && folder != entry.folder)
+                || !seen.insert(entry.book.work())
+            {
                 continue;
             }
             if entry.updated && entry.following {
                 hits += 1;
                 let book = entry.book.clone();
-                updated.add(&self.action(
+                let line = self.action(
                     &entry.book.title,
                     &entry.latest,
                     "mail-unread-symbolic",
                     move |ui| ui.navigate(Page::Online(book.work()), None),
+                );
+                let work = entry.book.work();
+                line.add_suffix(&self.tool(
+                    "object-select-symbolic",
+                    &format!("标为已读 {}", entry.book.title),
+                    move |ui| {
+                        ui.edit(json!({"op":"markRead","key":work.key,"id":work.id}));
+                    },
                 ));
+                updated.add(&line);
             }
             let key = entry.book.key.clone();
             let id = entry.book.id.clone();
@@ -192,6 +219,15 @@ impl Ui {
         }
         if hits == 0 {
             updated.add(&row("暂无新章节", "关闭桌面通知后仍可手动检查更新。"));
+        } else {
+            updated.set_title(&format!("最近更新 · {hits} 部未读"));
+            let action = self.action(
+                "全部标为已读",
+                "仅清除更新标记，保留阅读进度和收藏顺序。",
+                "object-select-symbolic",
+                move |ui| ui.edit(json!({"op":"markRead","folder":folder})),
+            );
+            updated.add(&action);
         }
         if seen.is_empty() {
             all.add(&self.action(
@@ -203,42 +239,80 @@ impl Ui {
         }
     }
 
-    pub(in crate::ui) fn order_picker(self: &Rc<Self>) -> adw::ComboRow {
-        let selected = self.snapshot().map_or(0, |s| match s.order.as_str() {
-            "first" => 1,
-            "last" => 2,
-            _ => 0,
-        });
-        let row = adw::ComboRow::builder()
+    pub(in crate::ui) fn collection_pickers(self: &Rc<Self>) -> [adw::ComboRow; 4] {
+        let order = adw::ComboRow::builder()
             .title("阅读后调整收藏位置")
             .model(&gtk::StringList::new(&["保持不动", "移至开头", "移至末尾"]))
-            .selected(selected)
             .build();
-        if self.snapshot().is_none() {
-            row.set_sensitive(false);
-            let weak = row.downgrade();
-            self.change_library(json!({"op":"library"}), move |_, data| {
-                if let Some(row) = weak.upgrade() {
-                    row.set_selected(match data.order.as_str() {
-                        "first" => 1,
-                        "last" => 2,
-                        _ => 0,
-                    });
-                    row.set_sensitive(true);
-                }
+        let insert = adw::ComboRow::builder()
+            .title("新增收藏的位置")
+            .model(&gtk::StringList::new(&["末尾", "开头"]))
+            .build();
+        let favorite = adw::ComboRow::builder()
+            .title("默认收藏夹")
+            .use_markup(false)
+            .build();
+        let follow = adw::ComboRow::builder()
+            .title("追更收藏夹")
+            .use_markup(false)
+            .build();
+        let rows = [order, insert, favorite, follow];
+        let init = rows.clone();
+        let fill = move |ui: &Rc<Ui>, data: &Collection| {
+            let lib = ui.library.borrow();
+            let [order, insert, favorite, follow] = &init;
+            order.set_selected(match data.order.as_str() {
+                "first" => 1,
+                "last" => 2,
+                _ => 0,
             });
+            insert.set_selected(u32::from(data.insert == "first"));
+            let mut names: Vec<_> = data.folders.iter().map(String::as_str).collect();
+            favorite.set_model(Some(&gtk::StringList::new(&names)));
+            favorite.set_selected(
+                names
+                    .iter()
+                    .position(|f| *f == lib.state.favorite_folder)
+                    .unwrap_or(0) as u32,
+            );
+            names.insert(0, "全部收藏夹");
+            follow.set_model(Some(&gtk::StringList::new(&names)));
+            follow.set_selected(
+                names
+                    .iter()
+                    .skip(1)
+                    .position(|f| *f == lib.state.follow_folder)
+                    .map_or(0, |i| i + 1) as u32,
+            );
+            for row in &init {
+                row.set_sensitive(true);
+            }
+        };
+        if let Some(data) = self.snapshot() {
+            fill(self, &data);
+        } else {
+            for row in &rows {
+                row.set_sensitive(false);
+            }
+            self.change_library(json!({"op":"library"}), fill);
         }
-        row
+        rows
     }
 
-    pub(in crate::ui) fn save_order(self: &Rc<Self>, index: u32) {
+    pub(in crate::ui) fn save_order(self: &Rc<Self>, index: u32, place: u32) {
         let order = match index {
             1 => "first",
             2 => "last",
             _ => "keep",
         };
-        if self.snapshot().is_some_and(|s| s.order != order) {
-            self.edit(json!({"op":"order","order":order}));
+        let insert = if place == 1 { "first" } else { "last" };
+        if let Some(data) = self.snapshot() {
+            if data.order != order {
+                self.edit(json!({"op":"order","order":order}));
+            }
+            if data.insert != insert {
+                self.edit(json!({"op":"insert","value":insert}));
+            }
         }
     }
 }

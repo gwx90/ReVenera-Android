@@ -25,6 +25,12 @@ pub struct Collection {
     pub revision: u64,
     pub folders: Vec<String>,
     pub order: String,
+    #[serde(default)]
+    pub insert: String,
+    #[serde(default)]
+    pub imported: String,
+    #[serde(default)]
+    pub added: usize,
     pub favorites: Vec<Favorite>,
     pub pictures: Vec<Picture>,
     pub downloads: Vec<Job>,
@@ -129,23 +135,31 @@ impl Collection {
 
 /// Import pre-F6 stars only where missing. Keep the user's folder assignments
 /// and manual order on subsequent launches. Library.json remains authoritative
-/// for which *local files* are starred, even if the source store is unavailable.
+/// for known local files. A missing file may be an imported reading-list entry:
+/// preserve that metadata without making it an accessible file path.
 pub fn reconcile(
     shelf: &SourceShelf,
-    stars: Option<BTreeMap<String, String>>,
+    stars: Option<BTreeMap<String, Option<String>>>,
+    default_folder: &str,
 ) -> Result<Collection, String> {
     let mut state: Collection = perform(shelf, json!({"op":"library"}))?;
     if let Some(stars) = stars {
         let stale: Vec<_> = state
             .favorites
             .iter()
-            .filter(|e| e.book.key == LOCAL && !stars.contains_key(&e.book.id))
+            .filter(|e| e.book.key == LOCAL && stars.get(&e.book.id) == Some(&None))
             .map(|e| json!({"op":"unfavorite","key":LOCAL,"id":e.book.id,"folder":e.folder}))
             .collect();
         for request in stale {
             state = perform(shelf, request)?;
         }
+        let target = if state.folders.iter().any(|name| name == default_folder) {
+            default_folder
+        } else {
+            DEFAULT
+        };
         for (id, title) in stars {
+            let Some(title) = title else { continue };
             if !state
                 .favorites
                 .iter()
@@ -153,7 +167,7 @@ pub fn reconcile(
             {
                 state = perform(
                     shelf,
-                    json!({"op":"favorite","book":local(&id,&title),"folder":DEFAULT,"chapters":[]}),
+                    json!({"op":"favorite","book":local(&id,&title),"folder":target,"chapters":[]}),
                 )?;
             }
         }
@@ -188,7 +202,7 @@ impl Reading {
         });
         Ok(Self {
             work: detail.book.work(),
-            title: detail.book.title,
+            book: Arc::new(detail.book),
             chapters: Arc::from(detail.chapters),
             chapter,
             page,
@@ -234,8 +248,11 @@ mod tests {
     fn importing_old_stars_keeps_user_folders_and_ignores_removed_files() {
         let dir = tempfile::tempdir().unwrap();
         let shelf = SourceShelf::new(dir.path().to_str().unwrap().into(), true, vec![]).unwrap();
-        let stars = BTreeMap::from([("A.pdf".into(), "A".into()), ("B.cbz".into(), "B".into())]);
-        let imported = reconcile(&shelf, Some(stars.clone())).unwrap();
+        let stars = BTreeMap::from([
+            ("A.pdf".into(), Some("A".into())),
+            ("B.cbz".into(), Some("B".into())),
+        ]);
+        let imported = reconcile(&shelf, Some(stars.clone()), DEFAULT).unwrap();
         assert_eq!(imported.favorites.len(), 2);
         perform::<Collection>(&shelf, json!({"op":"folder","folder":"书架"})).unwrap();
         perform::<Collection>(
@@ -244,9 +261,17 @@ mod tests {
         )
         .unwrap();
         let mut stars = stars;
-        stars.remove("A.pdf");
-        let after = reconcile(&shelf, Some(stars)).unwrap();
+        stars.insert("A.pdf".into(), None);
+        let after = reconcile(&shelf, Some(stars), DEFAULT).unwrap();
         assert_eq!(after.favorites.len(), 1);
         assert_eq!(after.favorites[0].folder, "书架");
+        let content = json!({"name":"旅行","comics":[{"sourceKey":"local","name":"无副本","id":"not-installed"}]}).to_string();
+        let data =
+            perform::<Collection>(&shelf, json!({"op":"importFolder","content":content})).unwrap();
+        assert_eq!(data.imported, "旅行");
+        let after = reconcile(&shelf, Some(BTreeMap::new()), DEFAULT).unwrap();
+        assert_eq!(after.favorites.len(), 2);
+        assert!(!after.favorites[1].following);
+        assert_eq!(after.favorites[1].book.title, "无副本");
     }
 }

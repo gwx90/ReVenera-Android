@@ -271,7 +271,7 @@ mod online_tests {
         let reading = Reading {
             offline: false,
             work,
-            title: detail.book.title,
+            book: Arc::new(detail.book),
             chapters: Arc::from(detail.chapters),
             chapter: 1,
             page: 0,

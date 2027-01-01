@@ -37,35 +37,78 @@ impl Ui {
                 }
             }
         }
-        self.source_call(json!({"op":"remoteFolders","key":book.key,"id":book.id}),move |ui,mut remote:Remote|{
-            remote.folders.retain(|f| remote.all_id.as_ref()!=Some(&f.id));
-            if !remote.can_modify{ui.toast("此漫画源只允许查看网络收藏");return;}
-            if remote.folders.is_empty(){ui.toast("请先在网络收藏中新建文件夹");return;}
-            let rows=list();
-            let folders=remote.folders;
-            let titles=folders.iter().map(|f|{
-                if f.selected {format!("{} · 已收藏",f.title)}else{f.title.clone()}
-            }).collect::<Vec<_>>();
-            let picker=adw::ComboRow::builder().title("网络收藏夹").use_markup(false)
-                .model(&gtk::StringList::new(&titles.iter().map(String::as_str).collect::<Vec<_>>()))
-                .build();
-            rows.append(&picker);
-            let prompt=|i:usize|if folders[i].selected{"移出网络收藏"}else{"加入网络收藏"};
-            let d=dialog("网络收藏",&rows,prompt(0));
-            let folders=Rc::new(folders);
-            picker.connect_selected_notify(glib::clone!(#[weak]d,#[strong] folders,move |p|{
-                if let Some(folder)=folders.get(p.selected() as usize){
-                    d.set_response_label("apply",if folder.selected{"移出网络收藏"}else{"加入网络收藏"});
+        self.source_call(
+            json!({"op":"remoteFolders","key":book.key,"id":book.id}),
+            move |ui, remote| ui.show_remote_dialog(book, remote),
+        );
+    }
+
+    fn show_remote_dialog(self: &Rc<Self>, book: Book, mut remote: Remote) {
+        let ui = self;
+        remote
+            .folders
+            .retain(|f| remote.all_id.as_ref() != Some(&f.id));
+        if !remote.can_modify {
+            ui.toast("此漫画源只允许查看网络收藏");
+            return;
+        }
+        if remote.folders.is_empty() {
+            ui.toast("请先在网络收藏中新建文件夹");
+            return;
+        }
+        let rows = list();
+        let folders = remote.folders;
+        let titles = folders
+            .iter()
+            .map(|f| {
+                if f.selected {
+                    format!("{} · 已收藏", f.title)
+                } else {
+                    f.title.clone()
                 }
-            }));
-            let ui=ui.clone();
-            glib::spawn_future_local(async move{
-                if d.choose_future(Some(&ui.window)).await!="apply"||ui.closed.get(){return;}
-                let Some(folder)=folders.get(picker.selected() as usize)else{return};
-                let mut request=json!({"op":"remoteFavorite","key":book.key,"id":book.id,"folder":folder.id,"enabled":!folder.selected});
-                if folder.selected && !book.favorite_id.is_empty(){request["favoriteId"]=json!(book.favorite_id);}
-                ui.remote_write(request);
-            });
+            })
+            .collect::<Vec<_>>();
+        let picker = adw::ComboRow::builder()
+            .title("网络收藏夹")
+            .use_markup(false)
+            .model(&gtk::StringList::new(
+                &titles.iter().map(String::as_str).collect::<Vec<_>>(),
+            ))
+            .build();
+        rows.append(&picker);
+        let prompt = |selected: bool| {
+            if selected {
+                "移出网络收藏"
+            } else {
+                "加入网络收藏"
+            }
+        };
+        let d = dialog("网络收藏", &rows, prompt(folders[0].selected));
+        let folders = Rc::new(folders);
+        picker.connect_selected_notify(glib::clone!(
+            #[weak]
+            d,
+            #[strong]
+            folders,
+            move |p| {
+                if let Some(folder) = folders.get(p.selected() as usize) {
+                    d.set_response_label("apply", prompt(folder.selected));
+                }
+            }
+        ));
+        let ui = ui.clone();
+        glib::spawn_future_local(async move {
+            if d.choose_future(Some(&ui.window)).await != "apply" || ui.closed.get() {
+                return;
+            }
+            let Some(folder) = folders.get(picker.selected() as usize) else {
+                return;
+            };
+            let mut request = json!({"op":"remoteFavorite","key":book.key,"id":book.id,"folder":folder.id,"enabled":!folder.selected});
+            if folder.selected && !book.favorite_id.is_empty() {
+                request["favoriteId"] = json!(book.favorite_id);
+            }
+            ui.remote_write(request);
         });
     }
 
@@ -163,6 +206,19 @@ impl Ui {
             }
             feed.channel.clone()
         };
+        let sync_id = current.clone();
+        let sync_key = source.key.clone();
+        let initial = remote
+            .folders
+            .iter()
+            .find(|f| f.id == current)
+            .map(|f| format!("{} · {}", source.name, f.title))
+            .unwrap_or_default();
+        tools.append(&self.tool(
+            "folder-download-symbolic",
+            "同步到本地收藏",
+            move |ui| ui.sync_folder(&sync_key, &sync_id, &initial),
+        ));
         if remote.can_delete && remote.all_id.as_ref() != Some(&current) {
             let key = source.key.clone();
             let folder = current.clone();

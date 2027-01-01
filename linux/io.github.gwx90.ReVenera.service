@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=io.github.gwx90.ReVenera
+Exec=/usr/bin/revenera --gapplication-service

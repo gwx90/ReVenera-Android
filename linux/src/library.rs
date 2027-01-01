@@ -67,6 +67,12 @@ pub struct State {
     pub automatic_updates: bool,
     #[serde(default)]
     pub notify_updates: bool,
+    #[serde(default)]
+    pub favorite_folder: String,
+    #[serde(default)]
+    pub follow_folder: String,
+    #[serde(default)]
+    pub direct_read: bool,
     version: u32,
     pub layout: Layout,
     #[serde(default)]
@@ -122,6 +128,9 @@ impl Default for State {
             pictures: vec![],
             automatic_updates: false,
             notify_updates: false,
+            favorite_folder: String::new(),
+            follow_folder: String::new(),
+            direct_read: false,
             layout: Layout::default(),
             online: crate::browse::Preferences::default(),
             favorites: BTreeSet::new(),

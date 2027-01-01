@@ -187,7 +187,7 @@ impl Ui {
                 ui.warn(msg, false);
                 return;
             }
-            ui.sync_stars();
+            ui.forget_local(&id);
             // Going Back must not reopen a deleted copy.
             let mut nav = ui.nav.borrow_mut();
             nav.history.retain(|place| {

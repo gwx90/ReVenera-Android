@@ -3,13 +3,7 @@ use crate::library::LocalPicture;
 
 impl Ui {
     pub(in crate::ui) fn save_online_picture(self: &Rc<Self>, reading: &Reading, url: &str) {
-        let book = Book {
-            key: reading.work.key.clone(),
-            id: reading.work.id.clone(),
-            title: reading.title.clone(),
-            details: true,
-            ..Book::default()
-        };
+        let book = reading.book.as_ref();
         let chapter = &reading.chapters[reading.chapter];
         self.change_library(
             json!({"op":"picture","book":book,"chapter":chapter,"page":reading.page,"url":url}),
@@ -18,8 +12,7 @@ impl Ui {
     }
 
     pub(super) fn pictures(self: &Rc<Self>, body: &gtk::Box, state: &Collection) {
-        let local = self.library.borrow().state.pictures.clone();
-        if state.pictures.is_empty() && local.is_empty() {
+        if state.pictures.is_empty() && self.library.borrow().state.pictures.is_empty() {
             self.empty(
                 body,
                 Section::Pictures,
@@ -27,24 +20,79 @@ impl Ui {
             );
             return;
         }
+        let field = gtk::SearchEntry::builder()
+            .placeholder_text("搜索图片的书名、章节或标签")
+            .build();
+        name(&field, "搜索图片");
+        field.set_text(&self.view_state().borrow().collection.query);
+        body.append(&field);
+        let results = gtk::Box::new(Vertical, 12);
+        body.append(&results);
+        self.filtered_pictures(&results, state);
+        let weak = Rc::downgrade(self);
+        field.connect_changed(move |field| {
+            if let Some(ui) = weak.upgrade() {
+                ui.view_state().borrow_mut().collection.query = field.text().into();
+                if let Some(state) = ui.snapshot() {
+                    ui.filtered_pictures(&results, &state);
+                }
+            }
+        });
+    }
+
+    fn filtered_pictures(self: &Rc<Self>, body: &gtk::Box, state: &Collection) {
+        while let Some(child) = body.first_child() {
+            body.remove(&child);
+        }
+        let query = self
+            .view_state()
+            .borrow()
+            .collection
+            .query
+            .trim()
+            .to_lowercase();
+        let matches = |v: &str| v.to_lowercase().contains(&query);
+        let online = state
+            .pictures
+            .iter()
+            .filter(|item| {
+                matches(&item.book.title)
+                    || matches(&item.book.subtitle)
+                    || matches(&item.chapter.label())
+                    || item.book.tags.iter().any(|tag| matches(tag))
+            })
+            .collect::<Vec<_>>();
+        let local = self
+            .library
+            .borrow()
+            .state
+            .pictures
+            .iter()
+            .filter(|item| {
+                matches(self.library.borrow().display_name(&item.id))
+                    || matches(&item.position.location())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if online.is_empty() && local.is_empty() {
+            body.append(&label("没有符合条件的图片", "dim-label"));
+            return;
+        }
         let shelf = books::flow(6, 12);
         shelf.set_min_children_per_line(2);
         let count = books::BATCH * (1 + self.nav.borrow().batch);
-        for item in state.pictures.iter().take(count) {
+        for item in online.iter().take(count) {
             self.picture_card(
                 &shelf,
                 item,
                 state.available(&item.book.work(), &item.chapter),
             );
         }
-        for item in local
-            .iter()
-            .take(count.saturating_sub(state.pictures.len()))
-        {
+        for item in local.iter().take(count.saturating_sub(online.len())) {
             self.bookmark_card(&shelf, item);
         }
         body.append(&shelf);
-        if state.pictures.len() + local.len() > count {
+        if online.len() + local.len() > count {
             let button = gtk::Button::builder()
                 .label("显示更多图片")
                 .halign(gtk::Align::Center)
@@ -88,52 +136,19 @@ impl Ui {
         let line = label(&title, "caption");
         line.set_max_width_chars(15);
         card.append(&line);
-        let actions = gtk::Box::new(Horizontal, 6);
-        actions.set_halign(gtk::Align::Center);
-        let key = item.book.key.clone();
-        let url = item.cover.clone();
-        actions.append(&self.tool("zoom-in-symbolic", "查看收藏原图", move |ui| {
-            let (key, url) = (key.clone(), url.clone());
-            ui.browse_job(
-                false,
-                move |shelf| browse::raster(&shelf, &key, &url, 2048, 0, 1),
-                |ui, result| {
-                    let raster = match result {
-                        Ok(data) => data,
-                        Err(code) => {
-                            ui.toast(message(&code));
-                            return;
-                        }
-                    };
-                    let picture = gtk::Picture::for_paintable(&raster.texture());
-                    picture.set_content_fit(gtk::ContentFit::Contain);
-                    let view = adw::ToolbarView::new();
-                    view.add_top_bar(&adw::HeaderBar::new());
-                    view.set_content(Some(&picture));
-                    let d = adw::Dialog::builder()
-                        .title("收藏原图")
-                        .content_width(680)
-                        .content_height(820)
-                        .child(&view)
-                        .build();
-                    d.present(Some(&ui.window));
+        let source = ImageSource::Saved(item.book.key.clone(), item.cover.clone());
+        let req = json!({"op":"removePicture","key":item.book.key,"id":item.book.id,"chapter":item.chapter,"page":item.page});
+        let actions = self.picture_actions(&title, source, move |ui| {
+            let req = req.clone();
+            ui.confirm(
+                "移除收藏图片？",
+                "将删除这张图片的收藏副本，下载的漫画和阅读进度会保留。",
+                "移除图片",
+                move |ui| {
+                    ui.change_library(req, |ui, _| ui.sources.images.borrow_mut().clear());
                 },
             );
-        }));
-        let req = json!({"op":"removePicture","key":item.book.key,"id":item.book.id,"chapter":item.chapter,"page":item.page});
-        actions.append(
-            &self.tool("user-trash-symbolic", "移除收藏图片", move |ui| {
-                let req = req.clone();
-                ui.confirm(
-                    "移除收藏图片？",
-                    "将删除这张图片的收藏副本，下载的漫画和阅读进度会保留。",
-                    "移除图片",
-                    move |ui| {
-                        ui.change_library(req, |ui, _| ui.sources.images.borrow_mut().clear());
-                    },
-                );
-            }),
-        );
+        });
         card.append(&actions);
         shelf.append(&card);
     }
@@ -194,7 +209,8 @@ impl Ui {
         line.set_max_width_chars(15);
         card.append(&line);
         let mark = item.clone();
-        let remove = self.tool("user-trash-symbolic", "移除图片书签", move |ui| {
+        let source = ImageSource::Page(self.library.borrow().path(&mark.id), mark.position.clone());
+        let actions = self.picture_actions(&title, source, move |ui| {
             let mark = mark.clone();
             ui.confirm(
                 "移除图片书签？",
@@ -213,8 +229,130 @@ impl Ui {
                 },
             );
         });
-        remove.set_halign(gtk::Align::Center);
-        card.append(&remove);
+        card.append(&actions);
         shelf.append(&card);
+    }
+    fn picture_actions(
+        self: &Rc<Self>,
+        title: &str,
+        image: ImageSource,
+        remove: impl Fn(&Rc<Ui>) + 'static,
+    ) -> gtk::Box {
+        let actions = gtk::Box::new(Horizontal, 4);
+        actions.set_halign(gtk::Align::Center);
+        let preview = image.clone();
+        actions.append(&self.tool("zoom-in-symbolic", "查看收藏原图", move |ui| {
+            ui.use_picture(preview.clone(), "preview")
+        }));
+        actions.append(&self.tools_menu(
+            &format!("图片操作 {title}"),
+            &[
+                ("save", "图片另存为"),
+                ("copy", "复制图片"),
+                ("remove", "移除收藏图片"),
+            ],
+            move |ui, action| {
+                if action == "remove" {
+                    remove(ui);
+                } else {
+                    ui.use_picture(image.clone(), action);
+                }
+            },
+        ));
+        actions
+    }
+
+    fn use_picture(self: &Rc<Self>, image: ImageSource, action: &str) {
+        let action = action.to_owned();
+        let save = action == "save";
+        self.browse_job(
+            false,
+            move |shelf| image.load(&shelf, save),
+            move |ui, result| {
+                let texture = match result {
+                    Ok(Pixels::Page(raster)) => raster.texture(),
+                    Ok(Pixels::Original(bytes)) => {
+                        let filename = if bytes.starts_with(b"\x89PNG") {
+                            "page.png"
+                        } else if bytes.starts_with(b"GIF8") {
+                            "page.gif"
+                        } else if bytes.get(8..12) == Some(b"WEBP") {
+                            "page.webp"
+                        } else if bytes.starts_with(b"BM") {
+                            "page.bmp"
+                        } else if bytes.starts_with(&[0xff, 0xd8]) {
+                            "page.jpg"
+                        } else {
+                            "page"
+                        };
+                        ui.save_as("图片另存为", filename, bytes);
+                        return;
+                    }
+                    Err(code) => {
+                        ui.toast(message(&code));
+                        return;
+                    }
+                };
+                match action.as_str() {
+                    "save" => ui.save_as(
+                        "图片另存为",
+                        "page.png",
+                        texture.save_to_png_bytes().to_vec(),
+                    ),
+                    "copy" => {
+                        ui.window.clipboard().set_texture(&texture);
+                        ui.toast("图片已复制，可粘贴到其他应用。");
+                    }
+                    _ => {
+                        let picture = gtk::Picture::for_paintable(&texture);
+                        picture.set_content_fit(gtk::ContentFit::Contain);
+                        let view = adw::ToolbarView::new();
+                        view.add_top_bar(&adw::HeaderBar::new());
+                        view.set_content(Some(&picture));
+                        adw::Dialog::builder()
+                            .title("收藏原图")
+                            .content_width(680)
+                            .content_height(820)
+                            .child(&view)
+                            .build()
+                            .present(Some(&ui.window));
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[derive(Clone)]
+enum ImageSource {
+    Page(std::path::PathBuf, library::Position),
+    Saved(String, String),
+}
+enum Pixels {
+    Page(crate::pdf::Raster),
+    Original(Vec<u8>),
+}
+impl ImageSource {
+    fn load(self, shelf: &SourceShelf, save: bool) -> Result<Pixels, String> {
+        match self {
+            Self::Page(path, pos) => {
+                let index = crate::comic::Index::open(&path, false, pos.key, pos.page)
+                    .map_err(|_| "image")?;
+                if index.missing {
+                    return Err("missing_page".into());
+                }
+                Ok(Pixels::Page(
+                    index
+                        .render(&path, index.resume, 2048)
+                        .map_err(|_| "image")?,
+                ))
+            }
+            Self::Saved(key, url) if save => {
+                Ok(Pixels::Original(browse::image_bytes(shelf, &key, &url)?))
+            }
+            Self::Saved(key, url) => {
+                Ok(Pixels::Page(browse::raster(shelf, &key, &url, 2048, 0, 1)?))
+            }
+        }
     }
 }

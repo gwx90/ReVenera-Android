@@ -677,7 +677,14 @@ impl Reader {
                 .find(|s| s.key == target.work.key && s.enabled)
         });
         let actions = adw::PreferencesGroup::new();
-        if let Some(s) = source {
+        if target.offline {
+            ui.refresh_downloads();
+            let downloads = gtk::Button::builder()
+                .label("查看下载")
+                .action_name("win.downloads")
+                .build();
+            actions.add(&downloads);
+        } else if let Some(s) = source {
             ui.browse_error(&actions, s, code);
         }
         ui.nav.borrow_mut().page = Page::OnlineRead(target);

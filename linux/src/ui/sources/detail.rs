@@ -220,7 +220,7 @@ impl Ui {
         let reading = Reading {
             offline: false,
             work,
-            title: d.book.title.clone(),
+            book: Arc::new(d.book.clone()),
             chapters: Arc::from(d.chapters.clone()),
             chapter: last.unwrap_or(0),
             page: progress

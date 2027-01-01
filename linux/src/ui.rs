@@ -572,14 +572,14 @@ impl Ui {
             Page::SourceSettings(_) => "源设置",
             Page::Search(_) => "搜索",
             Page::Online(_) => "漫画详情",
-            Page::OnlineRead(reading) => &reading.title,
+            Page::OnlineRead(reading) => &reading.book.title,
             Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
         drop(lib);
         let opening = match &nav.page {
             Page::Reading(book, page) => Some((book, *page, None)),
             Page::OnlineRead(reading) => {
-                Some((&reading.title, reading.page, Some(reading.clone())))
+                Some((&reading.book.title, reading.page, Some(reading.clone())))
             }
             _ => None,
         };

@@ -31,7 +31,7 @@ fn fingerprint(first: &str, second: &str) -> String {
         .into()
 }
 
-#[derive(Deserialize, Serialize, Clone, Default)]
+#[derive(Deserialize, Serialize, Clone, Default, Debug, PartialEq)]
 pub struct Book {
     pub key: String,
     pub id: String,
@@ -95,7 +95,7 @@ impl Chapter {
 pub struct Reading {
     pub offline: bool,
     pub work: Work,
-    pub title: String,
+    pub book: Arc<Book>,
     pub chapters: Arc<[Chapter]>,
     pub chapter: usize,
     pub page: u32,
@@ -294,14 +294,7 @@ pub struct Pages {
     pub images: Vec<String>,
 }
 
-pub fn raster(
-    shelf: &SourceShelf,
-    key: &str,
-    url: &str,
-    width: i32,
-    page: u32,
-    total: u32,
-) -> Result<Raster, String> {
+pub fn image_bytes(shelf: &SourceShelf, key: &str, url: &str) -> Result<Vec<u8>, String> {
     #[derive(Deserialize)]
     struct Image {
         bytes: String,
@@ -311,6 +304,18 @@ pub fn raster(
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") && !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
         return Err("image".into());
     }
+    Ok(bytes)
+}
+
+pub fn raster(
+    shelf: &SourceShelf,
+    key: &str,
+    url: &str,
+    width: i32,
+    page: u32,
+    total: u32,
+) -> Result<Raster, String> {
+    let bytes = image_bytes(shelf, key, url)?;
     comic::decode(&bytes, width, page, total).map_err(|_| "image".into())
 }
 
@@ -356,7 +361,7 @@ mod tests {
             &Reading {
                 offline: false,
                 work: work.clone(),
-                title: String::new(),
+                book: Arc::default(),
                 chapters: Arc::from([chapter]),
                 chapter: 0,
                 page: 1,

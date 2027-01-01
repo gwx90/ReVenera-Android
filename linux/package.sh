@@ -9,12 +9,13 @@ if [[ $(dpkg --print-architecture) != amd64 ]]; then
 fi
 app=io.github.gwx90.ReVenera
 desktop-file-validate "$app.desktop"
-cargo build --locked --release --target-dir target
-mkdir -p out
+target_dir="${CARGO_TARGET_DIR:-target}"
+cargo build --locked --release --target-dir "$target_dir"
+mkdir -p out target
 stage=$(mktemp -d "$PWD/target/package.XXXXXXXX")
 trap 'rm -r -- "$stage"' EXIT
 chmod 755 "$stage"
-install -Dm755 target/release/revenera "$stage/usr/bin/revenera"
+install -Dm755 "$target_dir/release/revenera" "$stage/usr/bin/revenera"
 install -Dm644 "$app.desktop" "$stage/usr/share/applications/$app.desktop"
 install -Dm644 ../docs/images/logo.png "$stage/usr/share/icons/hicolor/256x256/apps/$app.png"
 install -Dm644 ../LICENSE "$stage/usr/share/doc/revenera/copyright"
@@ -24,6 +25,9 @@ sed -E "s@src=\"\.\./@src=\"$repo/raw/main/@g; s@\]\(\.\./@]($repo/blob/main/@g;
     README.md > "$stage/usr/share/doc/revenera/README.md"
 archive=ReVenera-linux-x86_64.tar.gz
 tar --owner=0 --group=0 -czf "out/$archive" -C "$stage/usr" bin share
+# The installed Debian program can receive a GNOME notification action
+# after exit. A portable archive has no fixed executable path.
+install -Dm644 "$app.service" "$stage/usr/share/dbus-1/services/$app.service"
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
 package="revenera_${version}~preview2_amd64.deb"
 mkdir "$stage/DEBIAN"

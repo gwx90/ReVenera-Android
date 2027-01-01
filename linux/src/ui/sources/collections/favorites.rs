@@ -61,37 +61,7 @@ impl Ui {
                 });
             });
         }));
-        if !folder.is_empty() && folder != DEFAULT {
-            let rename = folder.clone();
-            tools.append(
-                &self.tool("document-edit-symbolic", "重命名收藏夹", move |ui| {
-                    let old = rename.clone();
-                    ui.edit_name("重命名收藏夹", &rename, move |ui, name| {
-                        let view = ui.view_state();
-                        ui.change_library(
-                            json!({"op":"folder","folder":old,"name":name}),
-                            move |_, _| view.borrow_mut().collection.folder = name,
-                        );
-                    });
-                }),
-            );
-            let remove = folder.clone();
-            tools.append(&self.tool("user-trash-symbolic", "删除收藏夹", move |ui| {
-                let folder = remove.clone();
-                ui.confirm(
-                    "删除收藏夹？",
-                    &format!("「{folder}」中的漫画将移到默认收藏。"),
-                    "删除收藏夹",
-                    move |ui| {
-                        let view = ui.view_state();
-                        ui.change_library(
-                            json!({"op":"removeFolder","folder":folder}),
-                            move |_, _| view.borrow_mut().collection.folder.clear(),
-                        );
-                    },
-                );
-            }));
-        }
+        tools.append(&self.folder_menu(&folder, state));
         filters.set_header_suffix(Some(&tools));
         let sort = stored.borrow().collection.sort.clone();
         filters.add(&self.picker(
@@ -150,10 +120,7 @@ impl Ui {
             {
                 continue;
             }
-            let title = if book.key == LOCAL {
-                if !lib.state.favorites.contains(&book.id) {
-                    continue;
-                }
+            let title = if book.key == LOCAL && lib.books.contains(&book.id) {
                 lib.display_name(&book.id)
             } else {
                 book.title.as_str()
@@ -164,7 +131,11 @@ impl Ui {
                 .map_or_else(
                     || {
                         if book.key == LOCAL {
-                            "本地漫画"
+                            if lib.books.contains(&book.id) {
+                                "本地漫画"
+                            } else {
+                                "缺少本地副本"
+                            }
                         } else {
                             &book.key
                         }
@@ -207,9 +178,9 @@ impl Ui {
             let card = gtk::Box::new(Vertical, 6);
             card.set_valign(gtk::Align::Start);
             let open = gtk::Box::new(Vertical, 6);
-            if book.key == LOCAL {
+            if book.key == LOCAL && lib.books.contains(&book.id) {
                 open.append(&cover::Cover::new(&self.cover(&book.id, 0)));
-            } else if !book.cover.is_empty() {
+            } else if book.key != LOCAL && !book.cover.is_empty() {
                 open.append(&self.online_cover(&book.key, &book.cover));
             } else {
                 // A source may not expose a cover that can be kept offline.
@@ -240,41 +211,46 @@ impl Ui {
                 .borrow_mut()
                 .insert(identity.clone(), b.clone());
             let weak = Rc::downgrade(self);
-            let work = book.work();
+            let direct = lib.state.direct_read;
+            let resume = book.clone();
+            let available = state
+                .downloads
+                .iter()
+                .filter(|j| j.readable() && j.book.work() == book.work());
+            let offline = lib.state.online.progress.get(&identity).map_or_else(
+                || available.clone().next().is_some(),
+                |p| available.clone().any(|j| j.chapter.identity() == p.chapter),
+            );
+            let open = move |ui: &Rc<Self>, read| {
+                if read {
+                    ui.open_saved(&resume, None, None, offline);
+                } else if resume.key == LOCAL {
+                    if ui.library.borrow().books.contains(&resume.id) {
+                        ui.details(&resume.id);
+                    } else {
+                        ui.warn("书库副本不存在。", false);
+                    }
+                } else {
+                    ui.navigate(Page::Online(resume.work()), Some(identity.clone()));
+                }
+            };
+            let activate = open.clone();
             b.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
-                    if work.key == LOCAL {
-                        if ui.library.borrow().books.contains(&work.id) {
-                            ui.details(&work.id);
-                        } else {
-                            ui.warn("书库副本不存在。", false);
-                        }
-                    } else {
-                        ui.navigate(Page::Online(work.clone()), Some(identity.clone()));
-                    }
+                    activate(&ui, direct)
                 }
             });
             card.append(&b);
             let actions = gtk::Box::new(Horizontal, 6);
             actions.set_halign(gtk::Align::Center);
-            let resume = book.clone();
-            let offline = lib
-                .state
-                .online
-                .progress
-                .get(&book.work().identity())
-                .is_some_and(|p| {
-                    state.downloads.iter().any(|j| {
-                        j.book.work() == book.work()
-                            && j.readable()
-                            && j.chapter.identity() == p.chapter
-                    })
-                });
-            actions.append(&self.tool(
-                "media-playback-start-symbolic",
-                &format!("直接阅读 {title}"),
-                move |ui| ui.open_saved(&resume, None, None, offline),
-            ));
+            let (icon, hint) = if direct {
+                ("dialog-information-symbolic", "查看详情")
+            } else {
+                ("media-playback-start-symbolic", "直接阅读")
+            };
+            actions.append(&self.tool(icon, &format!("{hint} {title}"), move |ui| {
+                open(ui, !direct)
+            }));
             let data = book.clone();
             let from = entry.folder.clone();
             actions.append(&self.tool(
@@ -335,7 +311,17 @@ impl Ui {
             .favorites
             .iter()
             .find(|e| e.book.work() == book.work() && folder.is_none_or(|f| e.folder == f));
-        let from = entry.map_or(DEFAULT, |e| &e.folder).to_owned();
+        let default = self.library.borrow().state.favorite_folder.clone();
+        let from = entry.map_or_else(
+            || {
+                if state.folders.contains(&default) {
+                    default
+                } else {
+                    DEFAULT.into()
+                }
+            },
+            |e| e.folder.clone(),
+        );
         let picker = adw::ComboRow::builder()
             .title("收藏到")
             .use_markup(false)
@@ -369,7 +355,7 @@ impl Ui {
                 rows.append(&position);
             }
         }
-        let title = if book.key == LOCAL {
+        let title = if book.key == LOCAL && self.library.borrow().books.contains(&book.id) {
             self.library.borrow().display_name(&book.id).to_owned()
         } else {
             book.title.clone()
@@ -425,7 +411,7 @@ impl Ui {
             };
             let done = move |ui: &Rc<Ui>, state: &Collection| {
                 let saved = state.find(&book.work()).is_some();
-                if book.key == LOCAL {
+                if book.key == LOCAL && ui.library.borrow().books.contains(&book.id) {
                     if let Err(msg) = ui.library.borrow_mut().save(|s| {
                         if saved {
                             s.favorites.insert(book.id.clone());

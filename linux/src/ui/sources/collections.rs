@@ -1,6 +1,7 @@
 //! The shared shelf serializes durable changes. The GTK thread only owns UI
 //! snapshots. Long transfers and update checks never block navigation or edits.
 mod downloads;
+mod exchange;
 mod favorites;
 mod pictures;
 mod remote;
@@ -13,11 +14,18 @@ use std::collections::VecDeque;
 
 type Change = (Value, Box<dyn FnOnce(&Rc<Ui>, &Collection)>);
 
+struct Badge {
+    section: Section,
+    button: glib::WeakRef<gtk::Button>,
+    count: glib::WeakRef<gtk::Label>,
+}
+
 #[derive(Default)]
 pub(super) struct Desk {
     data: RefCell<Option<Rc<Collection>>>,
     error: Cell<bool>,
     saving: Cell<bool>,
+    badges: RefCell<Vec<Badge>>,
     edits: RefCell<VecDeque<Change>>,
     downloading: Cell<bool>,
     halted: Cell<bool>,
@@ -62,7 +70,7 @@ impl Ui {
         self.desk().data.borrow().clone()
     }
     pub(in crate::ui) fn start_collection(self: &Rc<Self>) {
-        self.install_update_actions();
+        self.install_update_timer();
         if glib::user_data_dir()
             .join(crate::ID)
             .join("Sources")
@@ -85,6 +93,10 @@ impl Ui {
 
     pub(in crate::ui) fn sync_stars(self: &Rc<Self>) {
         self.change_library(Value::Null, |_, _| {});
+    }
+
+    pub(in crate::ui) fn forget_local(self: &Rc<Self>, id: &str) {
+        self.edit(json!({"op":"unfavorite","key":LOCAL,"id":id}));
     }
 
     fn change_library(
@@ -118,21 +130,29 @@ impl Ui {
         let stars = if request.is_null() && !self.library.borrow().read_only {
             let lib = self.library.borrow();
             Some(
-                lib.state
-                    .favorites
+                lib.books
                     .iter()
-                    .map(|id| (id.clone(), lib.display_name(id).to_owned()))
+                    .map(|id| {
+                        (
+                            id.clone(),
+                            lib.state
+                                .favorites
+                                .contains(id)
+                                .then(|| lib.display_name(id).to_owned()),
+                        )
+                    })
                     .collect(),
             )
         } else {
             None
         };
+        let default_folder = self.library.borrow().state.favorite_folder.clone();
         self.desk().saving.set(true);
         let ui = self.clone();
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || {
                 if request.is_null() {
-                    collection::reconcile(&shelf, stars)
+                    collection::reconcile(&shelf, stars, &default_folder)
                 } else {
                     perform(&shelf, request)
                 }
@@ -144,10 +164,9 @@ impl Ui {
             }
             match result {
                 Ok(data) => {
-                    ui.publish(data);
-                    if let Some(state) = ui.snapshot() {
-                        done(&ui, &state);
-                    }
+                    let data = Rc::new(data);
+                    ui.publish(data.clone());
+                    done(&ui, &data);
                     ui.refresh_collection();
                     ui.run_download();
                 }
@@ -164,14 +183,80 @@ impl Ui {
         });
     }
 
-    fn publish(&self, data: Collection) {
+    fn publish(&self, data: Rc<Collection>) {
         if self
             .snapshot()
             .is_none_or(|old| old.revision <= data.revision)
         {
-            self.desk().data.replace(Some(Rc::new(data)));
+            self.desk().data.replace(Some(data));
             self.desk().error.set(false);
+            self.update_badges();
         }
+    }
+
+    pub(in crate::ui) fn collection_shortcut(
+        &self,
+        section: Section,
+        button: &gtk::Button,
+        content: &gtk::Box,
+    ) {
+        let count = label("", "dim-label");
+        count.set_max_width_chars(3);
+        content.append(&count);
+        self.desk().badges.borrow_mut().push(Badge {
+            section,
+            button: button.downgrade(),
+            count: count.downgrade(),
+        });
+        self.update_badges();
+    }
+
+    // A background check should update the count without rebuilding the
+    // home page or interrupting keyboard navigation.
+    fn update_badges(&self) {
+        let lib = self.library.borrow();
+        let data = self.snapshot();
+        let folder = &lib.state.follow_folder;
+        self.desk().badges.borrow_mut().retain(|badge| {
+            let (Some(button), Some(count)) = (badge.button.upgrade(), badge.count.upgrade())
+            else {
+                return false;
+            };
+            let (n, unit) = if badge.section == Section::Pictures {
+                (
+                    lib.state.pictures.len() + data.as_ref().map_or(0, |s| s.pictures.len()),
+                    "张",
+                )
+            } else {
+                let n = data.as_ref().map_or(0, |s| {
+                    s.favorites
+                        .iter()
+                        .filter(|e| {
+                            e.updated && e.following && (folder.is_empty() || *folder == e.folder)
+                        })
+                        .map(|e| e.book.work())
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                });
+                (n, "部未读")
+            };
+            count.set_visible(n > 0);
+            count.set_label(
+                if n > 99 {
+                    "99+".to_owned()
+                } else {
+                    n.to_string()
+                }
+                .as_str(),
+            );
+            let title = badge.section.item().1;
+            if n > 0 {
+                name(&button, &format!("{title}，{n} {unit}"));
+            } else {
+                name(&button, title);
+            }
+            true
+        });
     }
 
     fn refresh_collection(self: &Rc<Self>) {
@@ -360,6 +445,10 @@ impl Ui {
         self.edit(json!({"op":"read","key":key,"id":id}));
     }
 
+    pub(in crate::ui) fn refresh_downloads(self: &Rc<Self>) {
+        self.edit(json!({"op":"library"}));
+    }
+
     fn open_saved(
         self: &Rc<Self>,
         book: &Book,
@@ -404,9 +493,87 @@ impl Ui {
                 });
                 match result {
                     Ok(reading) => ui.navigate(Page::OnlineRead(reading), Some(work.identity())),
-                    Err(code) => ui.warn(message(&code), false),
+                    Err(code) => {
+                        if offline {
+                            ui.change_library(json!({"op":"library"}), move |ui, _| {
+                                ui.toast(message(&code))
+                            });
+                        } else {
+                            ui.warn(message(&code), false);
+                        }
+                    }
                 }
             },
         );
     }
+}
+
+fn checklist(labels: &[String], title: &str) -> (gtk::Box, Rc<RefCell<Vec<bool>>>) {
+    // A ListView recycles off-screen checkboxes even for long series.
+    let titles = gtk::StringList::new(&[]);
+    for label in labels {
+        titles.append(label);
+    }
+    let selected = Rc::new(RefCell::new(vec![false; labels.len()]));
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(glib::clone!(
+        #[strong]
+        selected,
+        move |_, obj| {
+            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+            let check = gtk::CheckButton::new();
+            pad(&check, 8);
+            item.set_child(Some(&check));
+            item.set_selectable(false);
+            item.set_activatable(false);
+            check.connect_toggled(glib::clone!(
+                #[weak]
+                item,
+                #[strong]
+                selected,
+                move |check| {
+                    if let Some(value) = selected.borrow_mut().get_mut(item.position() as usize) {
+                        *value = check.is_active();
+                    }
+                }
+            ));
+        }
+    ));
+    factory.connect_bind(glib::clone!(
+        #[strong]
+        selected,
+        move |_, obj| {
+            let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+            let check = item.child().and_downcast::<gtk::CheckButton>().unwrap();
+            let title = item.item().and_downcast::<gtk::StringObject>().unwrap();
+            let active = selected.borrow()[item.position() as usize];
+            check.set_label(Some(&title.string()));
+            check.set_active(active);
+        }
+    ));
+    let view = gtk::ListView::new(
+        Some(gtk::NoSelection::new(Some(titles.clone()))),
+        Some(factory),
+    );
+    view.add_css_class("boxed-list");
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&view)
+        .min_content_height(80)
+        .max_content_height(320)
+        .propagate_natural_height(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
+    let all = gtk::CheckButton::with_label(title);
+    all.connect_toggled(glib::clone!(
+        #[strong]
+        selected,
+        move |check| {
+            selected.borrow_mut().fill(check.is_active());
+            titles.items_changed(0, titles.n_items(), titles.n_items());
+        }
+    ));
+    let box_ = gtk::Box::new(Vertical, 12);
+    box_.append(&all);
+    box_.append(&scroll);
+    (box_, selected)
 }

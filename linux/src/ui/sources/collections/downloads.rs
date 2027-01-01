@@ -10,6 +10,7 @@ fn progress(job: &Job) -> String {
         Status::Queued => "正在下载",
         Status::Complete => "下载完成",
         Status::Paused => "已暂停",
+        Status::Failed if job.error == "storage" => "保存失败，请检查磁盘空间和目录权限后重试",
         Status::Failed => message(&job.error),
     };
     if job.total == 0 {
@@ -26,73 +27,8 @@ fn progress(job: &Job) -> String {
 
 impl Ui {
     pub(super) fn choose_download(self: &Rc<Self>, book: &Book, chapters: &[Chapter]) {
-        // A ListView recycles off-screen checkboxes even for long series.
-        let titles = gtk::StringList::new(&[]);
-        for ch in chapters {
-            titles.append(&ch.label());
-        }
-        let selected = Rc::new(RefCell::new(vec![false; chapters.len()]));
-        let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(glib::clone!(
-            #[strong]
-            selected,
-            move |_, obj| {
-                let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
-                let check = gtk::CheckButton::new();
-                pad(&check, 8);
-                item.set_child(Some(&check));
-                item.set_selectable(false);
-                item.set_activatable(false);
-                check.connect_toggled(glib::clone!(
-                    #[weak]
-                    item,
-                    #[strong]
-                    selected,
-                    move |check| {
-                        if let Some(value) = selected.borrow_mut().get_mut(item.position() as usize)
-                        {
-                            *value = check.is_active();
-                        }
-                    }
-                ));
-            }
-        ));
-        factory.connect_bind(glib::clone!(
-            #[strong]
-            selected,
-            move |_, obj| {
-                let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
-                let check = item.child().and_downcast::<gtk::CheckButton>().unwrap();
-                let title = item.item().and_downcast::<gtk::StringObject>().unwrap();
-                let active = selected.borrow()[item.position() as usize];
-                check.set_label(Some(&title.string()));
-                check.set_active(active);
-            }
-        ));
-        let view = gtk::ListView::new(
-            Some(gtk::NoSelection::new(Some(titles.clone()))),
-            Some(factory),
-        );
-        view.add_css_class("boxed-list");
-        let scroll = gtk::ScrolledWindow::builder()
-            .child(&view)
-            .min_content_height(80)
-            .max_content_height(320)
-            .propagate_natural_height(true)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .build();
-        let all = gtk::CheckButton::with_label("选择全部章节");
-        all.connect_toggled(glib::clone!(
-            #[strong]
-            selected,
-            move |check| {
-                selected.borrow_mut().fill(check.is_active());
-                titles.items_changed(0, titles.n_items(), titles.n_items());
-            }
-        ));
-        let box_ = gtk::Box::new(Vertical, 12);
-        box_.append(&all);
-        box_.append(&scroll);
+        let labels = chapters.iter().map(Chapter::label).collect::<Vec<_>>();
+        let (box_, selected) = checklist(&labels, "选择全部章节");
         let d = dialog("下载章节", &box_, "加入队列");
         d.set_body(&book.title);
         let chapters = chapters.to_vec();
@@ -102,17 +38,20 @@ impl Ui {
             if d.choose_future(Some(&ui.window)).await != "apply" || ui.closed.get() {
                 return;
             }
-            let subset: Vec<_> = chapters
+            // Offline reading follows source order, regardless of which
+            // subset was selected or which transfer was prioritized.
+            let (positions, subset): (Vec<_>, Vec<_>) = chapters
                 .into_iter()
+                .enumerate()
                 .zip(selected.borrow().iter())
-                .filter_map(|(ch, active)| active.then_some(ch))
-                .collect();
+                .filter_map(|(pair, active)| active.then_some(pair))
+                .unzip();
             if subset.is_empty() {
                 ui.toast("请至少选择一个章节。");
                 return;
             }
             ui.change_library(
-                json!({"op":"enqueue","book":book,"chapters":subset}),
+                json!({"op":"enqueue","book":book,"chapters":subset,"positions":positions}),
                 |ui, _| {
                     let toast = adw::Toast::builder()
                         .title("已加入下载队列")
@@ -268,7 +207,7 @@ impl Ui {
             }
             match result {
                 Ok(state) => {
-                    ui.publish(state);
+                    ui.publish(Rc::new(state));
                     if let Some(state) = ui.snapshot() {
                         if let Some(job) = state.downloads.iter().find(|j| j.job == id) {
                             if job.status == Status::Queued {
