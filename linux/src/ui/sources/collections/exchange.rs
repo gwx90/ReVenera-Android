@@ -72,31 +72,35 @@ impl Ui {
         folder: &str,
         state: &Collection,
     ) -> gtk::MenuButton {
-        let mut items = vec![("import", "导入收藏夹")];
+        let mut items = vec![("import", tr("导入收藏夹"))];
         if !folder.is_empty() {
-            items.push(("export", "导出收藏夹"));
+            items.push(("export", tr("导出收藏夹")));
             if state.folders.len() > 1 && state.favorites.iter().any(|e| e.folder == folder) {
-                items.push(("transfer", "批量移动或复制"));
+                items.push(("transfer", tr("批量移动或复制")));
             }
             if folder != DEFAULT {
-                items.push(("rename", "重命名收藏夹"));
-                items.push(("delete", "删除收藏夹"));
+                items.push(("rename", tr("重命名收藏夹")));
+                items.push(("delete", tr("删除收藏夹")));
             }
         }
         let folder = folder.to_owned();
-        self.tools_menu("收藏夹操作", &items, move |ui, cmd| {
+        self.tools_menu(tr("收藏夹操作"), &items, move |ui, cmd| {
             let name = folder.clone();
             match cmd {
                 "import" => ui.import_folder(),
                 "export" => ui.export_folder(&folder),
                 "transfer" => ui.transfer(&folder),
-                "rename" => ui.edit_name("重命名收藏夹", &folder, move |ui, target| {
+                "rename" => ui.edit_name(tr("重命名收藏夹"), &folder, move |ui, target| {
                     ui.edit_folder(&name, Some(target))
                 }),
                 "delete" => ui.confirm(
-                    "删除收藏夹？",
-                    &format!("「{folder}」中的漫画将移到默认收藏。"),
-                    "删除收藏夹",
+                    tr("删除收藏夹？"),
+                    &tr_format!(
+                        "「{folder}」中的漫画将移到默认收藏。",
+                        "「{folder}」中的漫畫將移到默認收藏。",
+                        "Comics from “{folder}” will move to the default folder."
+                    ),
+                    tr("删除收藏夹"),
                     move |ui| ui.edit_folder(&name, None),
                 ),
                 _ => {}
@@ -154,9 +158,9 @@ impl Ui {
                 )
                 .await;
             ui.toast(if result.is_ok() {
-                "文件已保存"
+                tr("文件已保存")
             } else {
-                "保存失败，请检查磁盘空间和文件权限。"
+                tr("保存失败，请检查磁盘空间和文件权限。")
             });
         });
     }
@@ -195,12 +199,12 @@ impl Ui {
 
     fn import_folder(self: &Rc<Self>) {
         let dialog = gtk::FileDialog::builder()
-            .title("导入收藏夹")
-            .accept_label("导入")
+            .title(tr("导入收藏夹"))
+            .accept_label(tr("导入"))
             .modal(true)
             .build();
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("收藏夹 JSON"));
+        filter.set_name(Some(tr("收藏夹 JSON")));
         filter.add_suffix("json");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
@@ -213,7 +217,7 @@ impl Ui {
                 return;
             };
             let Some(path) = file.path() else {
-                ui.toast("请选择可从本机读取的 JSON 文件。");
+                ui.toast(tr("请选择可从本机读取的 JSON 文件。"));
                 return;
             };
             let result = gio::spawn_blocking(move || read_folder(&path)).await;
@@ -226,7 +230,7 @@ impl Ui {
                     move |ui, data| {
                         view.borrow_mut().collection.folder = data.imported.clone();
                         ui.attach_local_favorites(data, |e| e.folder == data.imported);
-                        ui.toast("已导入新的收藏夹");
+                        ui.toast(tr("已导入新的收藏夹"));
                     },
                 ),
                 Ok(Err(code)) => ui.toast(message(&code)),
@@ -240,9 +244,9 @@ impl Ui {
             json!({"op":"exportFolder","folder":folder}),
             |ui, result: Value| {
                 if let Some(text) = result["content"].as_str() {
-                    ui.save_as("导出收藏夹", "favorites.json", text.as_bytes().to_vec());
+                    ui.save_as(tr("导出收藏夹"), "favorites.json", text.as_bytes().to_vec());
                 } else {
-                    ui.toast("无法导出此收藏夹。");
+                    ui.toast(tr("无法导出此收藏夹。"));
                 }
             },
         );
@@ -269,20 +273,22 @@ impl Ui {
             );
             books.push(json!({"key":book.key,"id":book.id}));
         }
-        let (content, selected) = checklist(&titles, "选择全部漫画");
+        let (content, selected) = checklist(&titles, tr("选择全部漫画"));
         let rows = list();
         let picker = adw::ComboRow::builder()
-            .title("目标收藏夹")
+            .title(tr("目标收藏夹"))
             .use_markup(false)
             .model(&gtk::StringList::new(
                 &folders.iter().map(String::as_str).collect::<Vec<_>>(),
             ))
             .build();
-        let copy = adw::SwitchRow::builder().title("复制并保留原收藏").build();
+        let copy = adw::SwitchRow::builder()
+            .title(tr("复制并保留原收藏"))
+            .build();
         rows.append(&picker);
         rows.append(&copy);
         content.prepend(&rows);
-        let d = dialog("批量移动或复制", &content, "确定");
+        let d = dialog(tr("批量移动或复制"), &content, tr("确定"));
         let from = from.to_owned();
         let ui = self.clone();
         glib::spawn_future_local(async move {
@@ -298,7 +304,7 @@ impl Ui {
                 .filter_map(|(b, yes)| yes.then_some(b))
                 .collect::<Vec<_>>();
             if books.is_empty() {
-                ui.toast("请选择至少一本漫画。");
+                ui.toast(tr("请选择至少一本漫画。"));
                 return;
             }
             let req = json!({"op":"transfer","from":from,"folder":folder,"books":books,"copy":copy.is_active()});
@@ -306,7 +312,7 @@ impl Ui {
             let view = ui.view_state();
             ui.change_library(req, move |ui, _| {
                 view.borrow_mut().collection.folder = target;
-                ui.toast("已更新收藏夹");
+                ui.toast(tr("已更新收藏夹"));
             });
         });
     }
@@ -314,15 +320,17 @@ impl Ui {
     pub(super) fn sync_folder(self: &Rc<Self>, key: &str, folder: &str, initial: &str) {
         let rows = list();
         let input = adw::EntryRow::builder()
-            .title("本地收藏夹名称")
+            .title(tr("本地收藏夹名称"))
             .text(initial)
             .build();
         let count = adw::SpinRow::with_range(0., 200., 1.);
-        count.set_title("同步数量（0 表示全部）");
+        count.set_title(tr("同步数量（0 表示全部）"));
         rows.append(&input);
         rows.append(&count);
-        let d = dialog("同步到本地收藏", &rows, "确认同步");
-        d.set_body("仅添加缺少的漫画，保留已有收藏。选择新名称，或输入上次同步到的收藏夹名称。");
+        let d = dialog(tr("同步到本地收藏"), &rows, tr("确认同步"));
+        d.set_body(tr(
+            "仅添加缺少的漫画，保留已有收藏。选择新名称，或输入上次同步到的收藏夹名称。",
+        ));
         let (key, folder) = (key.to_owned(), folder.to_owned());
         let ui = self.clone();
         glib::spawn_future_local(async move {
@@ -343,7 +351,11 @@ impl Ui {
                         Ok(data) => {
                             let count = data.added;
                             ui.publish(Rc::new(data));
-                            ui.toast(&format!("已加入 {count} 部漫画"));
+                            ui.toast(&tr_format!(
+                                "已加入 {count} 部漫画",
+                                "已加入 {count} 部漫畫",
+                                "Added {count} comics"
+                            ));
                         }
                         Err(code) => {
                             // Earlier pages may have already been saved.

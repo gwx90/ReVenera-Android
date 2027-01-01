@@ -38,8 +38,9 @@ pub const MENU: &[(Section, &str, &str)] = &[
 ];
 
 impl Section {
-    pub fn item(self) -> &'static (Self, &'static str, &'static str) {
-        MENU.iter().find(|item| item.0 == self).unwrap()
+    pub fn item(self) -> (Self, &'static str, &'static str) {
+        let &(section, name, icon) = MENU.iter().find(|item| item.0 == self).unwrap();
+        (section, crate::i18n::tr(name), icon)
     }
 }
 

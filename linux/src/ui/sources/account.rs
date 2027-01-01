@@ -12,24 +12,27 @@ fn https(raw: &str) -> Option<Url> {
 
 impl Ui {
     pub(super) fn account_group(self: &Rc<Self>, body: &gtk::Box, s: &Source, persistent: bool) {
-        let account = group(body, "账号");
+        let account = group(body, tr("账号"));
         if s.logged {
             let key = s.key.clone();
             let state = if persistent {
-                "已登录"
+                tr("已登录")
             } else {
-                "已登录 · 仅本次运行有效"
+                tr("已登录 · 仅本次运行有效")
             };
-            account.add(
-                &self.action("退出登录", state, "system-log-out-symbolic", move |ui| {
+            account.add(&self.action(
+                tr("退出登录"),
+                state,
+                "system-log-out-symbolic",
+                move |ui| {
                     ui.confirm_source(
-                        "退出登录？",
-                        "将清除此漫画源的登录信息。",
-                        "确认退出",
+                        tr("退出登录？"),
+                        tr("将清除此漫画源的登录信息。"),
+                        tr("确认退出"),
                         json!({"op":"logout","key":key}),
                     );
-                }),
-            );
+                },
+            ));
         } else {
             self.login_actions(&account, s, persistent);
         }
@@ -42,23 +45,23 @@ impl Ui {
         persistent: bool,
     ) {
         let storage = if persistent {
-            "登录信息由系统密钥环保护。"
+            tr("登录信息由系统密钥环保护。")
         } else {
-            "系统密钥环不可用，登录仅在本次运行有效。"
+            tr("系统密钥环不可用，登录仅在本次运行有效。")
         };
         if s.login {
             let source = s.clone();
             account.add(&self.action(
-                "账号登录",
+                tr("账号登录"),
                 storage,
                 "avatar-default-symbolic",
                 move |ui| {
                     let key = source.key.clone();
                     ui.source_form(
-                        "账号登录",
+                        tr("账号登录"),
                         &format!("{} · {}\n{storage}", source.name, key),
-                        "登录",
-                        &[("账号", false), ("密码", true)],
+                        tr("登录"),
+                        &[(tr("账号"), false), (tr("密码"), true)],
                         move |ui, values| {
                             ui.change(json!({
                                 "op": "login",
@@ -74,7 +77,7 @@ impl Ui {
         if !s.cookies.is_empty() {
             let source = s.clone();
             account.add(&self.action(
-                "用 Cookie 登录",
+                tr("用 Cookie 登录"),
                 storage,
                 "dialog-password-symbolic",
                 move |ui| {
@@ -85,9 +88,9 @@ impl Ui {
                         .map(|name| (name.as_str(), true))
                         .collect();
                     ui.source_form(
-                        "用 Cookie 登录",
+                        tr("用 Cookie 登录"),
                         &format!("{} · {}\n{storage}", source.name, key),
-                        "登录",
+                        tr("登录"),
                         &fields,
                         move |ui, values| {
                             ui.change(json!({"op":"cookies","key":key,"values":values}));
@@ -102,7 +105,7 @@ impl Ui {
         if let Some(url) = https(&s.website) {
             let key = s.key.clone();
             account.add(&self.action(
-                "网页登录",
+                tr("网页登录"),
                 &format!("{}\n{storage}", url.origin().ascii_serialization()),
                 "web-browser-symbolic",
                 move |ui| {
@@ -110,19 +113,24 @@ impl Ui {
                 },
             ));
         } else if !s.login && s.cookies.is_empty() {
-            account.add(&row("此漫画源没有提供登录方式", ""));
+            account.add(&row(tr("此漫画源没有提供登录方式"), ""));
         }
         if let Some(url) = https(&s.register) {
             account.add(&self.action(
-                "注册账号",
-                &format!("在浏览器中打开 {}", url.origin().ascii_serialization()),
+                tr("注册账号"),
+                &tr_format!(
+                    "在浏览器中打开 {}",
+                    "在瀏覽器中打開 {}",
+                    "Open {} in your browser",
+                    url.origin().ascii_serialization()
+                ),
                 "web-browser-symbolic",
                 move |ui| {
                     let launcher = gtk::UriLauncher::new(url.as_str());
                     let weak = Rc::downgrade(ui);
                     launcher.launch(Some(&ui.window), gio::Cancellable::NONE, move |result| {
                         if let (Some(ui), Err(_)) = (weak.upgrade(), result) {
-                            ui.warn("无法打开浏览器。", false);
+                            ui.warn(tr("无法打开浏览器。"), false);
                         }
                     });
                 },
@@ -150,7 +158,7 @@ impl Ui {
             .close_response("cancel")
             .default_response("accept")
             .build();
-        dialog.add_response("cancel", "取消");
+        dialog.add_response("cancel", tr("取消"));
         dialog.add_response("accept", submit);
         dialog.set_response_appearance("accept", adw::ResponseAppearance::Suggested);
         let mut entries = vec![];
@@ -211,7 +219,7 @@ impl Ui {
         let request = self.sources.request.get();
         self.sources.web.replace(Some(child.clone()));
         self.view.set_sensitive(false);
-        self.warn("请在独立窗口完成网页登录。", false);
+        self.warn(tr("请在独立窗口完成网页登录。"), false);
         let ui = self.clone();
         glib::spawn_future_local(async move {
             let result = child.communicate_utf8_future(Some(url.to_string())).await;

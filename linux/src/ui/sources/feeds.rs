@@ -78,7 +78,7 @@ impl Ui {
             if code == "login_expired" {
                 self.invalidate_source(&s.key);
             }
-            group.add(&row(message(code), "登录后将在此处重试。"));
+            group.add(&row(message(code), tr("登录后将在此处重试。")));
             self.login_actions(
                 group,
                 s,
@@ -86,8 +86,11 @@ impl Ui {
             );
         } else {
             let key = s.key.clone();
-            group.add(
-                &self.action("重试", message(code), "view-refresh-symbolic", move |ui| {
+            group.add(&self.action(
+                tr("重试"),
+                message(code),
+                "view-refresh-symbolic",
+                move |ui| {
                     let view = ui.view_state();
                     for ((source, _), feed) in &mut view.borrow_mut().feeds {
                         if source == &key && feed.error.take().is_some() {
@@ -95,8 +98,8 @@ impl Ui {
                         }
                     }
                     ui.refresh();
-                }),
-            );
+                },
+            ));
         }
     }
 
@@ -115,7 +118,7 @@ impl Ui {
             done(self, &slot, s, &info);
             return;
         }
-        let loading = label("正在读取漫画源…", "dim-label");
+        let loading = label(tr("正在读取漫画源…"), "dim-label");
         slot.append(&loading);
         let source = s.clone();
         let kind = match self.nav.borrow().page {
@@ -153,14 +156,17 @@ impl Ui {
         keyword: &str,
     ) {
         let title = match kind {
-            Kind::Discover => "发现",
-            Kind::Category => "分类",
-            Kind::Rank => "排行榜",
+            Kind::Discover => tr("发现"),
+            Kind::Category => tr("分类"),
+            Kind::Rank => tr("排行榜"),
             Kind::Search => &s.name,
-            Kind::Remote => "网络收藏",
+            Kind::Remote => tr("网络收藏"),
         };
         let header = group(body, &glib::markup_escape_text(title));
-        let refresh = icon_button("view-refresh-symbolic", &format!("刷新{title}"));
+        let refresh = icon_button(
+            "view-refresh-symbolic",
+            &tr_format!("刷新{title}", "刷新{title}", "Refresh {title}"),
+        );
         let key = s.key.clone();
         let weak = Rc::downgrade(self);
         refresh.connect_clicked(move |_| {
@@ -190,7 +196,13 @@ impl Ui {
         let channel = {
             let view = self.view_state();
             let mut view = view.borrow_mut();
-            let feed = view.feeds.entry((s.key.clone(), kind)).or_default();
+            let feed = view.feeds.entry((s.key.clone(), kind)).or_insert_with(|| {
+                let mut feed = Feed::default();
+                if kind == Kind::Search && matches!(s.key.as_str(), "nhentai" | "ehentai") {
+                    feed.language = self.library.borrow().state.profile.search_language.clone();
+                }
+                feed
+            });
             if let Some(first) = choices
                 .first()
                 .filter(|_| !choices.iter().any(|choice| choice.id == feed.channel))
@@ -203,9 +215,9 @@ impl Ui {
         };
         if !choices.is_empty() {
             let caption = match kind {
-                Kind::Rank => "榜单",
-                Kind::Category => "分类",
-                _ => "栏目",
+                Kind::Rank => tr("榜单"),
+                Kind::Category => tr("分类"),
+                _ => tr("栏目"),
             };
             let key = s.key.clone();
             header.add(&self.picker(caption, &channel, choices, move |ui, id| {
@@ -216,7 +228,13 @@ impl Ui {
             }));
         }
         if kind == Kind::Rank && !s.granted {
-            header.add(&self.toggle("允许读取排行榜", message("denied"), "grant", &s.key, false));
+            header.add(&self.toggle(
+                tr("允许读取排行榜"),
+                message("denied"),
+                "grant",
+                &s.key,
+                false,
+            ));
             return;
         }
         if kind == Kind::Category && !channel.is_empty() {
@@ -293,10 +311,10 @@ impl Ui {
         }
         if kind == Kind::Search && matches!(s.key.as_str(), "nhentai" | "ehentai") {
             let languages = [
-                ("", "全部语言"),
-                ("zh", "中文"),
-                ("en", "英语"),
-                ("ja", "日语"),
+                ("", tr("全部语言")),
+                ("zh", tr("中文")),
+                ("en", tr("英语")),
+                ("ja", tr("日语")),
             ]
             .into_iter()
             .map(|(id, title)| Choice {
@@ -306,7 +324,7 @@ impl Ui {
             .collect();
             let key = s.key.clone();
             group.add(
-                &self.picker("语言", &feed.language, languages, move |ui, id| {
+                &self.picker(tr("语言"), &feed.language, languages, move |ui, id| {
                     ui.feed_change(&key, kind, |feed| feed.language = id.to_owned());
                 }),
             );
@@ -383,7 +401,7 @@ impl Ui {
             }
         }
         if loading {
-            slot.append(&label("正在加载…", "dim-label"));
+            slot.append(&label(tr("正在加载…"), "dim-label"));
             return;
         }
         if let Some(code) = error {
@@ -393,30 +411,32 @@ impl Ui {
         if books.is_empty() {
             slot.append(&label(
                 if kind == Kind::Rank {
-                    "榜单暂无内容"
+                    tr("榜单暂无内容")
                 } else {
-                    "没有符合条件的漫画"
+                    tr("没有符合条件的漫画")
                 },
                 "dim-label",
             ));
         }
         if more {
             let next = gtk::Button::builder()
-                .child(&label("加载更多", ""))
+                .child(&label(tr("加载更多"), ""))
                 .halign(gtk::Align::Center)
                 .css_classes(["pill"])
                 .build();
             name(
                 &next,
-                &format!(
+                &tr_format!(
                     "加载更多 · {} · {}",
+                    "加載更多 · {} · {}",
+                    "Load More · {} · {}",
                     s.name,
                     match kind {
-                        Kind::Search => "搜索",
-                        Kind::Discover => "发现",
-                        Kind::Category => "分类",
-                        Kind::Rank => "排行榜",
-                        Kind::Remote => "网络收藏",
+                        Kind::Search => tr("搜索"),
+                        Kind::Discover => tr("发现"),
+                        Kind::Category => tr("分类"),
+                        Kind::Rank => tr("排行榜"),
+                        Kind::Remote => tr("网络收藏"),
                     }
                 ),
             );

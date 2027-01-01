@@ -6,30 +6,32 @@ impl Ui {
     pub(super) fn settings(self: &Rc<Self>) {
         let page = adw::PreferencesPage::builder().vexpand(true).build();
         self.view.append(&page);
-        let reading = adw::PreferencesGroup::builder().title("阅读器").build();
+        let reading = adw::PreferencesGroup::builder().title(tr("阅读器")).build();
         let auto_hide = adw::SwitchRow::builder()
-            .title("自动隐藏工具栏")
-            .subtitle("静置后隐藏。移动指针、轻点页面或按 Tab 显示。")
+            .title(tr("自动隐藏工具栏"))
+            .subtitle(tr("静置后隐藏。移动指针、轻点页面或按 Tab 显示。"))
             .active(self.library.borrow().state.auto_hide)
             .build();
         let mode = self.library.borrow().state.mode.picker();
         reading.add(&mode);
         reading.add(&auto_hide);
         page.add(&reading);
-        let collection = adw::PreferencesGroup::builder().title("收藏与追更").build();
+        let collection = adw::PreferencesGroup::builder()
+            .title(tr("收藏与追更"))
+            .build();
         let pickers = self.collection_pickers();
         let direct = adw::SwitchRow::builder()
-            .title("点按收藏封面直接阅读")
+            .title(tr("点按收藏封面直接阅读"))
             .active(self.library.borrow().state.direct_read)
             .build();
         let automatic = adw::SwitchRow::builder()
-            .title("自动检查追更")
-            .subtitle("应用启动时和运行期间每小时检查一次。")
+            .title(tr("自动检查追更"))
+            .subtitle(tr("应用启动时和运行期间每小时检查一次。"))
             .active(self.library.borrow().state.automatic_updates)
             .build();
         let notify = adw::SwitchRow::builder()
-            .title("新章节桌面通知")
-            .subtitle("不影响手动检查。通知会显示漫画标题。")
+            .title(tr("新章节桌面通知"))
+            .subtitle(tr("不影响手动检查。通知会显示漫画标题。"))
             .active(self.library.borrow().state.notify_updates)
             .build();
         for row in &pickers {
@@ -42,8 +44,10 @@ impl Ui {
         let profile = profile::Editor::add(self, &page);
         let draft = Rc::new(RefCell::new(self.library.borrow().state.layout.clone()));
         let group = adw::PreferencesGroup::builder()
-            .title("首页模块")
-            .description("仅访问本地书库。换来源后需要重新授权。关闭全部后仍可从侧栏进入书库。")
+            .title(tr("首页模块"))
+            .description(tr(
+                "仅访问本地书库。换来源后需要重新授权。关闭全部后仍可从侧栏进入书库。",
+            ))
             .build();
         let rows = gtk::ListBox::new();
         rows.set_selection_mode(gtk::SelectionMode::None);
@@ -52,12 +56,12 @@ impl Ui {
         page.add(&group);
         edit_rows(&rows, &draft, None);
         let buttons = gtk::Box::new(Horizontal, 6);
-        let reset = gtk::Button::with_label("恢复默认");
+        let reset = gtk::Button::with_label(tr("恢复默认"));
         let cancel = gtk::Button::builder()
-            .label("取消")
+            .label(tr("取消"))
             .action_name("win.back")
             .build();
-        let save = gtk::Button::with_label("保存");
+        let save = gtk::Button::with_label(tr("保存"));
         save.add_css_class("suggested-action");
         save.set_sensitive(!self.library.borrow().read_only);
         reset.connect_clicked(glib::clone!(
@@ -143,7 +147,7 @@ impl Ui {
                         ui.apply_appearance();
                         ui.configure_network();
                         ui.back();
-                        ui.toast("已保存偏好设置");
+                        ui.toast(tr("已保存偏好设置"));
                     }
                     Err(msg) => ui.warn(msg, false),
                 }
@@ -159,28 +163,28 @@ impl Ui {
         buttons.set_margin_end(12);
         self.view.append(&buttons);
         let help = adw::PreferencesGroup::new();
-        let shortcuts = adw::ExpanderRow::builder().title("键盘快捷键").build();
+        let shortcuts = adw::ExpanderRow::builder().title(tr("键盘快捷键")).build();
         shortcuts.add_prefix(&gtk::Image::from_icon_name("input-keyboard-symbolic"));
         for (action, binding) in [
-            ("导入漫画", "<Control>o"),
-            ("导入图片文件夹", "<Control><Shift>o"),
-            ("搜索", "<Control>f"),
-            ("下载", "<Control>j"),
-            ("收藏当前页", "<Control><Shift>d"),
-            ("切换侧栏", "F9"),
-            ("设置", "<Control>comma"),
-            ("立即锁定", "<Control>l"),
-            ("收藏或取消收藏", "<Control>d"),
-            ("返回", "<Alt>Left"),
-            ("全屏阅读", "F11"),
-            ("显示或隐藏工具栏", "space"),
-            ("上一页", "Page_Up"),
-            ("下一页", "Page_Down"),
-            ("章节与阅读方式", "g"),
-            ("上一章", "bracketleft"),
-            ("下一章", "bracketright"),
-            ("放大", "plus"),
-            ("适应窗口", "0"),
+            (tr("导入漫画"), "<Control>o"),
+            (tr("导入图片文件夹"), "<Control><Shift>o"),
+            (tr("搜索"), "<Control>f"),
+            (tr("下载"), "<Control>j"),
+            (tr("收藏当前页"), "<Control><Shift>d"),
+            (tr("切换侧栏"), "F9"),
+            (tr("设置"), "<Control>comma"),
+            (tr("立即锁定"), "<Control>l"),
+            (tr("收藏或取消收藏"), "<Control>d"),
+            (tr("返回"), "<Alt>Left"),
+            (tr("全屏阅读"), "F11"),
+            (tr("显示或隐藏工具栏"), "space"),
+            (tr("上一页"), "Page_Up"),
+            (tr("下一页"), "Page_Down"),
+            (tr("章节与阅读方式"), "g"),
+            (tr("上一章"), "bracketleft"),
+            (tr("下一章"), "bracketright"),
+            (tr("放大"), "plus"),
+            (tr("适应窗口"), "0"),
         ] {
             let row = adw::ActionRow::builder().title(action).build();
             row.add_suffix(&gtk::ShortcutLabel::new(binding));
@@ -188,15 +192,16 @@ impl Ui {
         }
         help.add(&shortcuts);
         help.add(&self.action(
-            "关于 ReVenera",
-            "版本 0.1.0 preview 3",
+            tr("关于 ReVenera"),
+            tr("版本 0.1.0 preview 3"),
             "help-about-symbolic",
             |ui| {
                 adw::AboutDialog::builder()
                     .application_name("ReVenera")
                     .application_icon(crate::ID)
                     .version("0.1.0 preview 3")
-                    .website("https://github.com/gwx90/ReVenera-Android")
+                    .license_type(gtk::License::Gpl30Only)
+                    .website("https://github.com/gwx90/ReVenera-Android/releases")
                     .build()
                     .present(Some(&ui.window));
             },
@@ -232,11 +237,11 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
         ));
         let moves = gtk::Box::new(Horizontal, 0);
         for (target, icon, action) in [
-            (index.checked_sub(1), "go-up-symbolic", "上移"),
+            (index.checked_sub(1), "go-up-symbolic", tr("上移")),
             (
                 (index + 1 < layout.order.len()).then_some(index + 1),
                 "go-down-symbolic",
-                "下移",
+                tr("下移"),
             ),
         ] {
             let Some(target) = target else { continue };
@@ -262,7 +267,10 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
         }
         if let Some(config) = layout.modules.get(key) {
             let editor = module_editor(draft, key, config);
-            let remove = icon_button("user-trash-symbolic", &format!("移除{title}"));
+            let remove = icon_button(
+                "user-trash-symbolic",
+                &tr_format!("移除{title}", "移除{title}", "Remove {title}"),
+            );
             remove.add_css_class("flat");
             remove.set_valign(gtk::Align::Center);
             let id = key.clone();
@@ -285,13 +293,13 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
     if layout.order.len() >= modules::MAX_INSTANCES {
         rows.append(
             &adw::ActionRow::builder()
-                .title("模块数量已达上限")
-                .subtitle("请先移除一个实例，再添加其他模块。")
+                .title(tr("模块数量已达上限"))
+                .subtitle(tr("请先移除一个实例，再添加其他模块。"))
                 .build(),
         );
         return;
     }
-    for (daily, title) in [(true, "添加每日推荐"), (false, "添加本地阅读榜")] {
+    for (daily, title) in [(true, tr("添加每日推荐")), (false, tr("添加本地阅读榜"))] {
         if daily && layout.modules.contains_key(DAILY) {
             continue;
         }
@@ -317,21 +325,25 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
 fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::ExpanderRow {
     let title = modules::title(key);
     let editor = adw::ExpanderRow::builder()
-        .title(format!("配置{title}"))
+        .title(tr_format!(
+            "配置{title}",
+            "配置{title}",
+            "Configure {title}"
+        ))
         .build();
     let source = adw::ComboRow::builder()
-        .title("来源")
+        .title(tr("来源"))
         .model(&gtk::StringList::new(&Source::ALL.map(Source::title)))
         .selected(config.source as u32)
         .build();
     let view = adw::ComboRow::builder()
-        .title("视图")
-        .model(&gtk::StringList::new(&["列表", "网格", "轮播"]))
+        .title(tr("视图"))
+        .model(&gtk::StringList::new(&[tr("列表"), tr("网格"), tr("轮播")]))
         .selected(config.view as u32)
         .build();
     let grant = adw::SwitchRow::builder()
-        .title(format!("授权{title}"))
-        .subtitle("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。")
+        .title(tr_format!("授权{title}", "授權{title}", "Allow {title}"))
+        .subtitle(tr("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。"))
         .active(config.authorized)
         .build();
     editor.add_row(&source);
@@ -381,7 +393,7 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
     ));
     if key == DAILY {
         let unread = adw::SwitchRow::builder()
-            .title("只推荐未读漫画")
+            .title(tr("只推荐未读漫画"))
             .active(config.unread_only)
             .build();
         unread.connect_active_notify(glib::clone!(

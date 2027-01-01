@@ -28,13 +28,13 @@ impl Privacy {
             .icon_name("system-lock-screen-symbolic")
             .build();
         let input = gtk::PasswordEntry::builder()
-            .placeholder_text("应用密码")
+            .placeholder_text(tr("应用密码"))
             .show_peek_icon(true)
             .build();
-        name(&input, "应用密码");
+        name(&input, tr("应用密码"));
         let unlock = gtk::Button::builder()
             .css_classes(["suggested-action", "pill"])
-            .label("解锁")
+            .label(tr("解锁"))
             .halign(gtk::Align::Center)
             .build();
         let form = gtk::Box::new(Vertical, 12);
@@ -121,11 +121,11 @@ impl Ui {
         p.input.set_visible(enabled && !invalid);
         p.unlock.set_visible(enabled && !invalid);
         p.status.set_description(Some(if invalid {
-            "无法读取本机应用锁。请恢复原来的应用锁文件。"
+            tr("无法读取本机应用锁。请恢复原来的应用锁文件。")
         } else if enabled {
-            "输入应用密码以继续。"
+            tr("输入应用密码以继续。")
         } else {
-            "窗口内容已隐藏"
+            tr("窗口内容已隐藏")
         }));
         if let Some(menu) = self.menu.upgrade() {
             menu.popdown();
@@ -149,6 +149,7 @@ impl Ui {
             self.start_collection();
         }
         self.pending_update();
+        self.pending_backup();
     }
 
     fn verify(self: &Rc<Self>) {
@@ -171,7 +172,8 @@ impl Ui {
             if ok && ui.window.is_active() {
                 ui.uncover()
             } else {
-                p.status.set_description(Some("未解锁，请检查密码后重试。"));
+                p.status
+                    .set_description(Some(tr("未解锁，请检查密码后重试。")));
                 p.input.grab_focus();
             }
         });
@@ -182,15 +184,17 @@ impl Ui {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
-        let current = adw::PasswordEntryRow::builder().title("当前密码").build();
+        let current = adw::PasswordEntryRow::builder()
+            .title(tr("当前密码"))
+            .build();
         if self.privacy.enabled() {
             rows.append(&current);
         }
         let new = adw::PasswordEntryRow::builder()
-            .title("新密码（至少 8 个字符）")
+            .title(tr("新密码（至少 8 个字符）"))
             .build();
         let confirm = adw::PasswordEntryRow::builder()
-            .title("再次输入新密码")
+            .title(tr("再次输入新密码"))
             .activates_default(true)
             .build();
         if !disable {
@@ -199,24 +203,24 @@ impl Ui {
         }
         let d = adw::AlertDialog::builder()
             .heading(if disable {
-                "关闭应用锁？"
+                tr("关闭应用锁？")
             } else {
-                "设置应用密码"
+                tr("设置应用密码")
             })
-            .body(
+            .body(tr(
                 "启动或切回应用时验证本机密码。应用锁只遮盖界面，书库文件未加密。请妥善保管密码。",
-            )
+            ))
             .extra_child(&rows)
             .close_response("cancel")
             .default_response("apply")
             .build();
-        d.add_response("cancel", "取消");
+        d.add_response("cancel", tr("取消"));
         d.add_response(
             "apply",
             if disable {
-                "关闭应用锁"
+                tr("关闭应用锁")
             } else {
-                "设置密码"
+                tr("设置密码")
             },
         );
         d.set_response_appearance(
@@ -241,7 +245,7 @@ impl Ui {
                 return;
             }
             if !disable && (new.text().is_empty() || new.text() != confirm.text()) {
-                ui.toast("请两次输入相同的密码。");
+                ui.toast(tr("请两次输入相同的密码。"));
                 return;
             }
             if ui.privacy.busy.replace(true) {
@@ -261,13 +265,13 @@ impl Ui {
                         ui.cover_window();
                     }
                     ui.toast(if disable {
-                        "已关闭应用锁"
+                        tr("已关闭应用锁")
                     } else {
-                        "已设置应用锁。按 Ctrl+L 立即锁定。"
+                        tr("已设置应用锁。按 Ctrl+L 立即锁定。")
                     });
                 }
                 Ok(Err(msg)) => ui.toast(msg),
-                Err(_) => ui.toast("无法更改应用密码。"),
+                Err(_) => ui.toast(tr("无法更改应用密码。")),
             }
         });
     }

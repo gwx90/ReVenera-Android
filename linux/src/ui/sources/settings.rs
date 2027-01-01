@@ -31,12 +31,12 @@ impl Ui {
                 .iter()
                 .any(|s| s.key == key && s.enabled && s.builtin.is_empty())
         {
-            self.empty(body, Section::Sources, "请先启用对应的脚本漫画源。");
+            self.empty(body, Section::Sources, tr("请先启用对应的脚本漫画源。"));
             return;
         }
-        let group = group(body, "脚本选项");
+        let group = group(body, tr("脚本选项"));
         if !state.persistent {
-            group.set_description(Some("系统密钥环不可用，设置仅在本次运行有效。"));
+            group.set_description(Some(tr("系统密钥环不可用，设置仅在本次运行有效。")));
         }
         // A mutation already returns the updated settings, including any
         // changes made by a callback. Never run a callback while rendering.
@@ -44,7 +44,7 @@ impl Ui {
             self.setting_rows(&group, key, settings);
             return;
         }
-        let loading = row("正在读取设置…", "");
+        let loading = row(tr("正在读取设置…"), "");
         group.add(&loading);
         let key = key.to_owned();
         let request = json!({"op":"settings","key":key});
@@ -56,7 +56,7 @@ impl Ui {
                 match result {
                     Ok(settings) => ui.setting_rows(&group, &key, settings),
                     Err(code) => group.add(&ui.action(
-                        "重试",
+                        tr("重试"),
                         message(&code),
                         "view-refresh-symbolic",
                         |ui| ui.refresh(),
@@ -73,7 +73,7 @@ impl Ui {
         settings: Vec<Setting>,
     ) {
         if settings.is_empty() {
-            group.add(&row("此漫画源没有可用设置", ""));
+            group.add(&row(tr("此漫画源没有可用设置"), ""));
         }
         for field in settings {
             let weak = Rc::downgrade(self);
@@ -140,7 +140,7 @@ impl Ui {
                 "callback" => {
                     let row = row(&field.title, "");
                     let button = gtk::Button::with_label(if field.button.is_empty() {
-                        "执行"
+                        tr("执行")
                     } else {
                         &field.button
                     });
@@ -164,7 +164,7 @@ impl Ui {
             json!({"op":"script","key":key}),
             move |ui, reply: Script| {
                 let dialog = adw::Dialog::builder()
-                    .title("编辑脚本")
+                    .title(tr("编辑脚本"))
                     .content_width(760)
                     .content_height(640)
                     .build();
@@ -173,14 +173,14 @@ impl Ui {
                     .show_end_title_buttons(false)
                     .show_start_title_buttons(false)
                     .build();
-                let cancel = gtk::Button::with_label("取消");
-                let save = gtk::Button::with_label("保存");
+                let cancel = gtk::Button::with_label(tr("取消"));
+                let save = gtk::Button::with_label(tr("保存"));
                 save.add_css_class("suggested-action");
                 header.pack_start(&cancel);
                 header.pack_end(&save);
                 toolbar.add_top_bar(&header);
                 let warning = adw::Banner::builder()
-                    .title("保存前需确认允许访问的站点。更新后请重新登录和授权。")
+                    .title(tr("保存前需确认允许访问的站点。更新后请重新登录和授权。"))
                     .revealed(true)
                     .build();
                 toolbar.add_top_bar(&warning);
@@ -193,7 +193,7 @@ impl Ui {
                     .top_margin(12)
                     .bottom_margin(12)
                     .build();
-                name(&editor, "漫画源脚本");
+                name(&editor, tr("漫画源脚本"));
                 editor.buffer().set_text(&reply.script);
                 toolbar.set_content(Some(
                     &gtk::ScrolledWindow::builder()

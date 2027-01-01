@@ -11,8 +11,8 @@ impl Ui {
         let tabs = gtk::Box::new(Horizontal, 0);
         tabs.add_css_class("linked");
         tabs.set_halign(gtk::Align::Center);
-        let local = gtk::ToggleButton::with_label("本地收藏");
-        let network = gtk::ToggleButton::with_label("网络收藏");
+        let local = gtk::ToggleButton::with_label(tr("本地收藏"));
+        let network = gtk::ToggleButton::with_label(tr("网络收藏"));
         network.set_group(Some(&local));
         for (button, is_remote) in [(local, false), (network, true)] {
             button.set_active(remote.is_some() == is_remote);
@@ -33,7 +33,7 @@ impl Ui {
             self.remote_favorites(body, sources, &key);
             return;
         }
-        let filters = group(body, "收藏夹");
+        let filters = group(body, tr("收藏夹"));
         let stored = self.view_state();
         let folder = stored.borrow().collection.folder.clone();
         let folder = state
@@ -42,19 +42,19 @@ impl Ui {
             .find(|v| **v == folder)
             .cloned()
             .unwrap_or_default();
-        let mut folders = choices(&[("", "全部收藏")]);
+        let mut folders = choices(&[("", tr("全部收藏"))]);
         folders.extend(state.folders.iter().map(|f| Choice {
             id: f.clone(),
             title: f.clone(),
         }));
-        let folder_row = self.picker("文件夹", &folder, folders, |ui, name| {
+        let folder_row = self.picker(tr("文件夹"), &folder, folders, |ui, name| {
             ui.view_state().borrow_mut().collection.folder = name.into();
             ui.refresh();
         });
         filters.add(&folder_row);
         let tools = gtk::Box::new(Horizontal, 6);
-        tools.append(&self.tool("folder-new-symbolic", "新建收藏夹", |ui| {
-            ui.edit_name("新建收藏夹", "", |ui, name| {
+        tools.append(&self.tool("folder-new-symbolic", tr("新建收藏夹"), |ui| {
+            ui.edit_name(tr("新建收藏夹"), "", |ui, name| {
                 let view = ui.view_state();
                 ui.change_library(json!({"op":"folder","folder":name}), move |_, _| {
                     view.borrow_mut().collection.folder = name
@@ -65,13 +65,13 @@ impl Ui {
         filters.set_header_suffix(Some(&tools));
         let sort = stored.borrow().collection.sort.clone();
         filters.add(&self.picker(
-            "显示顺序",
+            tr("显示顺序"),
             &sort,
             choices(&[
-                ("", "收藏夹顺序"),
-                ("title", "书名升序"),
-                ("reverse", "书名降序"),
-                ("source", "漫画源"),
+                ("", tr("收藏夹顺序")),
+                ("title", tr("书名升序")),
+                ("reverse", tr("书名降序")),
+                ("source", tr("漫画源")),
             ]),
             |ui, sort| {
                 ui.view_state().borrow_mut().collection.sort = sort.into();
@@ -79,9 +79,9 @@ impl Ui {
             },
         ));
         let field = gtk::SearchEntry::builder()
-            .placeholder_text("搜索收藏中的漫画、作者或标签")
+            .placeholder_text(tr("搜索收藏中的漫画、作者或标签"))
             .build();
-        name(&field, "搜索收藏");
+        name(&field, tr("搜索收藏"));
         field.set_text(&stored.borrow().collection.query);
         body.append(&field);
         let slot = gtk::Box::new(Vertical, 12);
@@ -132,9 +132,9 @@ impl Ui {
                     || {
                         if book.key == LOCAL {
                             if lib.books.contains(&book.id) {
-                                "本地漫画"
+                                tr("本地漫画")
                             } else {
-                                "缺少本地副本"
+                                tr("缺少本地副本")
                             }
                         } else {
                             &book.key
@@ -159,9 +159,9 @@ impl Ui {
         if entries.is_empty() {
             slot.append(&label(
                 if query.is_empty() {
-                    "还没有收藏，打开漫画详情即可收藏。"
+                    tr("还没有收藏，打开漫画详情即可收藏。")
                 } else {
-                    "没有符合条件的收藏"
+                    tr("没有符合条件的收藏")
                 },
                 "dim-label",
             ));
@@ -205,7 +205,14 @@ impl Ui {
                 .tooltip_text(title)
                 .css_classes(["flat", "book"])
                 .build();
-            name(&b, &format!("打开 {title}，{source}"));
+            name(
+                &b,
+                &tr_format!(
+                    "打开 {title}，{source}",
+                    "打開 {title}，{source}",
+                    "Open {title}, {source}"
+                ),
+            );
             let identity = book.work().identity();
             self.buttons
                 .borrow_mut()
@@ -228,7 +235,7 @@ impl Ui {
                     if ui.library.borrow().books.contains(&resume.id) {
                         ui.details(&resume.id);
                     } else {
-                        ui.warn("书库副本不存在。", false);
+                        ui.warn(tr("书库副本不存在。"), false);
                     }
                 } else {
                     ui.navigate(Page::Online(resume.work()), Some(identity.clone()));
@@ -244,9 +251,9 @@ impl Ui {
             let actions = gtk::Box::new(Horizontal, 6);
             actions.set_halign(gtk::Align::Center);
             let (icon, hint) = if direct {
-                ("dialog-information-symbolic", "查看详情")
+                ("dialog-information-symbolic", tr("查看详情"))
             } else {
-                ("media-playback-start-symbolic", "直接阅读")
+                ("media-playback-start-symbolic", tr("直接阅读"))
             };
             actions.append(&self.tool(icon, &format!("{hint} {title}"), move |ui| {
                 open(ui, !direct)
@@ -255,7 +262,11 @@ impl Ui {
             let from = entry.folder.clone();
             actions.append(&self.tool(
                 "view-more-symbolic",
-                &format!("管理收藏 {title}"),
+                &tr_format!(
+                    "管理收藏 {title}",
+                    "管理收藏 {title}",
+                    "Manage Favorite {title}"
+                ),
                 move |ui| ui.favorite_dialog(&data, &[], Some(&from)),
             ));
             if entry.updated {
@@ -267,7 +278,7 @@ impl Ui {
         slot.append(&shelf);
         if count > books::BATCH * (1 + self.nav.borrow().batch) {
             let button = gtk::Button::builder()
-                .label("显示更多收藏")
+                .label(tr("显示更多收藏"))
                 .halign(gtk::Align::Center)
                 .build();
             let weak = Rc::downgrade(self);
@@ -304,7 +315,7 @@ impl Ui {
 
     fn favorite_dialog(self: &Rc<Self>, book: &Book, chapters: &[Chapter], folder: Option<&str>) {
         let Some(state) = self.snapshot() else {
-            self.toast("正在读取收藏，请稍后重试。");
+            self.toast(tr("正在读取收藏，请稍后重试。"));
             return;
         };
         let entry = state
@@ -323,7 +334,7 @@ impl Ui {
             |e| e.folder.clone(),
         );
         let picker = adw::ComboRow::builder()
-            .title("收藏到")
+            .title(tr("收藏到"))
             .use_markup(false)
             .model(&gtk::StringList::new(
                 &state.folders.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -331,14 +342,14 @@ impl Ui {
             .selected(state.folders.iter().position(|f| *f == from).unwrap_or(0) as u32)
             .build();
         let create = adw::EntryRow::builder()
-            .title("或新建收藏夹")
+            .title(tr("或新建收藏夹"))
             .activates_default(true)
             .build();
         let rows = list();
         rows.append(&picker);
         rows.append(&create);
         let copy = adw::SwitchRow::builder()
-            .title("保留原收藏夹中的漫画")
+            .title(tr("保留原收藏夹中的漫画"))
             .build();
         let items = state
             .favorites
@@ -347,7 +358,7 @@ impl Ui {
             .collect::<Vec<_>>();
         let original = items.iter().position(|e| e.book.work() == book.work());
         let position = adw::SpinRow::with_range(1., items.len().max(1) as f64, 1.);
-        position.set_title("在原收藏夹中的位置");
+        position.set_title(tr("在原收藏夹中的位置"));
         if let Some(index) = original {
             rows.append(&copy);
             if items.len() > 1 {
@@ -360,9 +371,9 @@ impl Ui {
         } else {
             book.title.clone()
         };
-        let d = dialog(&title, &rows, "保存收藏");
+        let d = dialog(&title, &rows, tr("保存收藏"));
         if entry.is_some() {
-            d.add_response("remove", "移出收藏夹");
+            d.add_response("remove", tr("移出收藏夹"));
             d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
         }
         let ui = self.clone();
@@ -427,9 +438,9 @@ impl Ui {
                     }
                 }
                 ui.toast(if saved {
-                    "收藏已保存"
+                    tr("收藏已保存")
                 } else {
-                    "已移出收藏夹"
+                    tr("已移出收藏夹")
                 });
             };
             if answer != "remove" && !state.folders.contains(&folder) {

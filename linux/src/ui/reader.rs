@@ -41,6 +41,8 @@ pub(super) struct Reader {
     ready: Cell<bool>,
     opened: Cell<bool>,
     auto_hide: bool,
+    limit_width: bool,
+    long_zoom: bool,
     hovering: Cell<bool>,
     timer: RefCell<Option<glib::SourceId>>,
 }
@@ -69,15 +71,15 @@ impl Reader {
         );
         drop(lib);
         header.set_title_widget(Some(&title));
-        let back = icon_button("go-previous-symbolic", "返回");
+        let back = icon_button("go-previous-symbolic", tr("返回"));
         back.set_action_name(Some("win.back"));
-        let fullscreen = icon_button("view-fullscreen-symbolic", "全屏");
+        let fullscreen = icon_button("view-fullscreen-symbolic", tr("全屏"));
         fullscreen.set_action_name(Some("win.fullscreen"));
-        fullscreen.set_tooltip_text(Some("全屏 (F11)"));
+        fullscreen.set_tooltip_text(Some(tr("全屏 (F11)")));
         header.pack_start(&back);
         header.pack_end(&fullscreen);
-        let bookmark = icon_button("bookmark-new-symbolic", "收藏当前页");
-        bookmark.set_tooltip_text(Some("收藏当前页 (Ctrl+Shift+D)"));
+        let bookmark = icon_button("bookmark-new-symbolic", tr("收藏当前页"));
+        bookmark.set_tooltip_text(Some(tr("收藏当前页 (Ctrl+Shift+D)")));
         header.pack_end(&bookmark);
         // A native toolbar gives the compositor its usual window controls.
         let top = gtk::Box::new(Vertical, 0);
@@ -106,11 +108,11 @@ impl Reader {
         toolbar.set_content(Some(&scroll));
         let bar = gtk::Box::new(Horizontal, 6);
         bar.set_halign(gtk::Align::Center);
-        let previous = icon_button("go-previous-symbolic", "上一页");
-        let next = icon_button("go-next-symbolic", "下一页");
-        let zoom = icon_button("zoom-in-symbolic", "放大");
-        let fit = icon_button("zoom-fit-best-symbolic", "适应窗口");
-        let indicator = label("正在打开…", "book-status");
+        let previous = icon_button("go-previous-symbolic", tr("上一页"));
+        let next = icon_button("go-next-symbolic", tr("下一页"));
+        let zoom = icon_button("zoom-in-symbolic", tr("放大"));
+        let fit = icon_button("zoom-fit-best-symbolic", tr("适应窗口"));
+        let indicator = label(tr("正在打开…"), "book-status");
         indicator.set_xalign(0.5);
         indicator.set_width_chars(9);
         let navigation = gtk::Box::new(Horizontal, 0);
@@ -120,10 +122,10 @@ impl Reader {
         jump.append(&gtk::Image::from_icon_name("pan-down-symbolic"));
         let controls = gtk::Button::builder()
             .child(&jump)
-            .tooltip_text("章节与阅读方式 (G)")
+            .tooltip_text(tr("章节与阅读方式 (G)"))
             .css_classes(["flat"])
             .build();
-        name(&controls, "章节与阅读方式");
+        name(&controls, tr("章节与阅读方式"));
         navigation.append(&controls);
         navigation.append(&next);
         bar.append(&navigation);
@@ -156,6 +158,8 @@ impl Reader {
             bookmark,
             notice,
             auto_hide,
+            limit_width: prefs.profile.limit_width,
+            long_zoom: prefs.profile.long_zoom,
             timer: RefCell::default(),
             title,
             controls,
@@ -241,7 +245,7 @@ impl Reader {
                 s.pictures.retain(|p| !p.matches(&mark));
                 s.pictures.insert(0, mark);
             });
-            ui.toast(result.err().unwrap_or("已加入图片收藏"));
+            ui.toast(result.err().unwrap_or(tr("已加入图片收藏")));
         }
     }
 
@@ -334,10 +338,15 @@ impl Reader {
                 let Some(ui) = reader.ui.upgrade() else {
                     return;
                 };
-                let (tap, reverse, zoom) = {
+                let (tap, reverse, zoom, bookmark) = {
                     let library = ui.library.borrow();
                     let prefs = &library.state.profile;
-                    (prefs.tap, prefs.reverse_tap, prefs.double_zoom)
+                    (
+                        prefs.tap,
+                        prefs.reverse_tap,
+                        prefs.double_zoom,
+                        prefs.bookmark_double,
+                    )
                 };
                 let side = x / f64::from(reader.canvas.width().max(1));
                 if tap && !(0.3..=0.7).contains(&side) {
@@ -349,6 +358,8 @@ impl Reader {
                     if count == 1 && reader.ready.get() && button.is_sensitive() {
                         button.emit_clicked();
                     }
+                } else if count == 2 && bookmark {
+                    reader.save_picture();
                 } else if count == 2 && zoom && reader.ready.get() {
                     reader.set_zoom(reader.zoom_level.get() == 1.);
                 } else if count == 1 {
@@ -357,6 +368,33 @@ impl Reader {
             }
         ));
         self.canvas.add_controller(tap);
+        if self.long_zoom {
+            let hold = gtk::GestureLongPress::new();
+            let active = Rc::new(Cell::new(false));
+            hold.connect_pressed(glib::clone!(
+                #[weak(rename_to=reader)]
+                self,
+                #[strong]
+                active,
+                move |gesture, _, _| {
+                    if reader.ready.get() && reader.zoom_level.get() == 1. {
+                        gesture.set_state(gtk::EventSequenceState::Claimed);
+                        active.set(true);
+                        reader.set_zoom(true);
+                    }
+                }
+            ));
+            hold.connect_end(glib::clone!(
+                #[weak(rename_to=reader)]
+                self,
+                move |_, _| {
+                    if active.replace(false) {
+                        reader.set_zoom(false);
+                    }
+                }
+            ));
+            self.canvas.add_controller(hold);
+        }
         self.canvas.connect_has_focus_notify(glib::clone!(
             #[weak(rename_to=reader)]
             self,
@@ -420,9 +458,9 @@ impl Reader {
 
     pub fn fullscreen_changed(self: &Rc<Self>, active: bool) {
         let (icon, title) = if active {
-            ("view-restore-symbolic", "退出全屏")
+            ("view-restore-symbolic", tr("退出全屏"))
         } else {
-            ("view-fullscreen-symbolic", "全屏")
+            ("view-fullscreen-symbolic", tr("全屏"))
         };
         self.fullscreen.set_icon_name(icon);
         self.fullscreen
@@ -496,7 +534,8 @@ impl Reader {
         self.cancel_timer();
         self.reveal(true);
         self.notice.set_title(message);
-        self.notice.set_button_label(retry.then_some("重新选择"));
+        self.notice
+            .set_button_label(retry.then_some(tr("重新选择")));
         self.notice.set_revealed(true);
     }
 
@@ -522,7 +561,7 @@ impl Reader {
             let reading = remote.borrow().clone();
             let urls = self.refs.borrow().clone();
             let mode = self.mode.get();
-            self.indicator.set_text("正在打开…");
+            self.indicator.set_text(tr("正在打开…"));
             let weak = Rc::downgrade(self);
             ui.browse_job(
                 false,
@@ -611,8 +650,10 @@ impl Reader {
         let id = &reader.book;
         name(
             &reader.canvas,
-            &format!(
+            &tr_format!(
                 "{}，{}，第 {} 页，共 {total} 页",
+                "{}，{}，第 {} 頁，共 {total} 頁",
+                "{}, {}, page {} of {total}",
                 if reader.remote.is_some() {
                     id.clone()
                 } else {
@@ -658,18 +699,18 @@ impl Reader {
             (
                 &reader.previous,
                 if current == 0 && prev_ch {
-                    "上一章"
+                    tr("上一章")
                 } else {
-                    "上一页"
+                    tr("上一页")
                 },
                 current > 0 || prev_ch,
             ),
             (
                 &reader.next,
                 if end >= total && next_ch {
-                    "下一章"
+                    tr("下一章")
                 } else {
-                    "下一页"
+                    tr("下一页")
                 },
                 end < total || next_ch,
             ),
@@ -706,11 +747,11 @@ impl Reader {
         if missing || reader.missing.get() == Some(current) {
             reader.missing.set(Some(current));
             reader.warn(
-                "原阅读页已缺失，暂时显示附近页面。翻页后保存新进度。",
+                tr("原阅读页已缺失，暂时显示附近页面。翻页后保存新进度。"),
                 false,
             );
         } else if lib.read_only {
-            reader.warn("书库记录暂时只读，无法保存进度。", false);
+            reader.warn(tr("书库记录暂时只读，无法保存进度。"), false);
         } else if let Err(msg) = lib.record(id, position, !reader.opened.get()) {
             reader.warn(msg, false);
         } else {
@@ -737,7 +778,7 @@ impl Reader {
         if target.offline {
             ui.refresh_downloads();
             let downloads = gtk::Button::builder()
-                .label("查看下载")
+                .label(tr("查看下载"))
                 .action_name("win.downloads")
                 .build();
             actions.add(&downloads);
@@ -745,9 +786,9 @@ impl Reader {
             ui.browse_error(&actions, s, code);
         }
         ui.nav.borrow_mut().page = Page::OnlineRead(target);
-        self.indicator.set_text("无法读取");
+        self.indicator.set_text(tr("无法读取"));
         let status = adw::StatusPage::builder()
-            .title("无法读取此页")
+            .title(tr("无法读取此页"))
             .description(sources::message(code))
             .icon_name("dialog-warning-symbolic")
             .child(&actions)
@@ -771,6 +812,7 @@ impl Reader {
             self.zoom_level.get(),
             x.page_size(),
             y.page_size(),
+            self.limit_width,
         );
         let start = tiles
             .iter()
@@ -881,12 +923,12 @@ impl Reader {
             titles.append(&ch.label);
         }
         let picker = adw::ComboRow::builder()
-            .title("章节")
+            .title(tr("章节"))
             .model(&titles)
             .selected(current as u32)
             .build();
         let number = adw::SpinRow::with_range(1., f64::from(chapter.end - chapter.start), 1.);
-        number.set_title("章内页码");
+        number.set_title(tr("章内页码"));
         number.set_value(f64::from(self.page.get() - chapter.start + 1));
         picker.connect_selected_notify(glib::clone!(
             #[strong]
@@ -913,12 +955,12 @@ impl Reader {
             }
         };
         let scope = adw::ComboRow::builder()
-            .title("阅读方式适用范围")
+            .title(tr("阅读方式适用范围"))
             .model(&gtk::StringList::new(&[
-                "全局",
-                "仅此设备",
-                "仅此漫画",
-                "此漫画恢复继承",
+                tr("全局"),
+                tr("仅此设备"),
+                tr("仅此漫画"),
+                tr("此漫画恢复继承"),
             ]))
             .selected(previous)
             .build();
@@ -935,13 +977,13 @@ impl Reader {
         list.append(&mode);
         list.append(&scope);
         let dialog = adw::AlertDialog::builder()
-            .heading("章节与阅读方式")
+            .heading(tr("章节与阅读方式"))
             .extra_child(&list)
             .close_response("cancel")
             .default_response("apply")
             .build();
-        dialog.add_response("cancel", "取消");
-        dialog.add_response("apply", "应用");
+        dialog.add_response("cancel", tr("取消"));
+        dialog.add_response("apply", tr("应用"));
         dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
@@ -996,9 +1038,9 @@ impl Reader {
             self.retry_key
                 .replace(Some(index.position(page, self.total.get()).key));
         }
-        self.indicator.set_text("无法读取");
+        self.indicator.set_text(tr("无法读取"));
         let retry = gtk::Button::builder()
-            .label("重试")
+            .label(tr("重试"))
             .halign(gtk::Align::Center)
             .build();
         retry.connect_clicked(glib::clone!(
@@ -1010,15 +1052,17 @@ impl Reader {
             }
         ));
         let status = adw::StatusPage::builder()
-            .title("无法读取此页")
-            .description("请检查副本是否存在、可读且未损坏。可返回书库或重新选择文件。")
+            .title(tr("无法读取此页"))
+            .description(tr(
+                "请检查副本是否存在、可读且未损坏。可返回书库或重新选择文件。",
+            ))
             .icon_name("dialog-warning-symbolic")
             .child(&retry)
             .build();
         self.toolbar.set_extend_content_to_top_edge(false);
         self.toolbar.set_extend_content_to_bottom_edge(false);
         self.toolbar.set_content(Some(&status));
-        self.warn("无法打开漫画", true);
+        self.warn(tr("无法打开漫画"), true);
         retry.grab_focus();
     }
 }

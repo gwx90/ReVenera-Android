@@ -7,7 +7,7 @@ impl Ui {
         let chapter = &reading.chapters[reading.chapter];
         self.change_library(
             json!({"op":"picture","book":book,"chapter":chapter,"page":reading.page,"url":url}),
-            |ui, _| ui.toast("已加入图片收藏"),
+            |ui, _| ui.toast(tr("已加入图片收藏")),
         );
     }
 
@@ -16,14 +16,14 @@ impl Ui {
             self.empty(
                 body,
                 Section::Pictures,
-                "还没有收藏图片。在阅读器中点按书签按钮，或按 Ctrl+Shift+D 收藏当前页。",
+                tr("还没有收藏图片。在阅读器中点按书签按钮，或按 Ctrl+Shift+D 收藏当前页。"),
             );
             return;
         }
         let field = gtk::SearchEntry::builder()
-            .placeholder_text("搜索图片的书名、章节或标签")
+            .placeholder_text(tr("搜索图片的书名、章节或标签"))
             .build();
-        name(&field, "搜索图片");
+        name(&field, tr("搜索图片"));
         field.set_text(&self.view_state().borrow().collection.query);
         body.append(&field);
         let results = gtk::Box::new(Vertical, 12);
@@ -75,7 +75,7 @@ impl Ui {
             .cloned()
             .collect::<Vec<_>>();
         if online.is_empty() && local.is_empty() {
-            body.append(&label("没有符合条件的图片", "dim-label"));
+            body.append(&label(tr("没有符合条件的图片"), "dim-label"));
             return;
         }
         let shelf = books::flow(6, 12);
@@ -94,7 +94,7 @@ impl Ui {
         body.append(&shelf);
         if online.len() + local.len() > count {
             let button = gtk::Button::builder()
-                .label("显示更多图片")
+                .label(tr("显示更多图片"))
                 .halign(gtk::Align::Center)
                 .build();
             let weak = Rc::downgrade(self);
@@ -111,8 +111,10 @@ impl Ui {
     fn picture_card(self: &Rc<Self>, shelf: &gtk::FlowBox, item: &Picture, offline: bool) {
         let card = gtk::Box::new(Vertical, 6);
         let cover = self.online_cover(&item.book.key, &item.cover);
-        let title = format!(
+        let title = tr_format!(
             "{} · {} · 第 {} 页",
+            "{} · {} · 第 {} 頁",
+            "{} · {} · Page {}",
             item.book.title,
             item.chapter.label(),
             item.page + 1
@@ -122,7 +124,10 @@ impl Ui {
             .child(&cover)
             .tooltip_text(&title)
             .build();
-        name(&image, &format!("返回原页 {title}"));
+        name(
+            &image,
+            &tr_format!("返回原页 {title}", "返回原頁 {title}", "Go to Page {title}"),
+        );
         let weak = Rc::downgrade(self);
         let book = item.book.clone();
         let chapter = item.chapter.clone();
@@ -141,9 +146,9 @@ impl Ui {
         let actions = self.picture_actions(&title, source, move |ui| {
             let req = req.clone();
             ui.confirm(
-                "移除收藏图片？",
-                "将删除这张图片的收藏副本，下载的漫画和阅读进度会保留。",
-                "移除图片",
+                tr("移除收藏图片？"),
+                tr("将删除这张图片的收藏副本，下载的漫画和阅读进度会保留。"),
+                tr("移除图片"),
                 move |ui| {
                     ui.change_library(req, |ui, _| ui.sources.images.borrow_mut().clear());
                 },
@@ -159,8 +164,10 @@ impl Ui {
         let image = gtk::Picture::new();
         image.set_content_fit(gtk::ContentFit::Contain);
         let cover = cover::Cover::new(image.upcast_ref());
-        let title = format!(
+        let title = tr_format!(
             "{} · 第 {} 页",
+            "{} · 第 {} 頁",
+            "{} · Page {}",
             self.library.borrow().display_name(&item.id),
             item.position.page + 1
         );
@@ -169,7 +176,10 @@ impl Ui {
             .css_classes(["flat", "book"])
             .tooltip_text(&title)
             .build();
-        name(&b, &format!("返回原页 {title}"));
+        name(
+            &b,
+            &tr_format!("返回原页 {title}", "返回原頁 {title}", "Go to Page {title}"),
+        );
         let mark = item.clone();
         let path = self.library.borrow().path(&item.id);
         let weak = image.downgrade();
@@ -191,7 +201,7 @@ impl Ui {
         b.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
                 if !ui.library.borrow().books.contains(&mark.id) {
-                    ui.warn("找不到书库副本。", false);
+                    ui.warn(tr("找不到书库副本。"), false);
                     return;
                 }
                 let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
@@ -213,9 +223,9 @@ impl Ui {
         let actions = self.picture_actions(&title, source, move |ui| {
             let mark = mark.clone();
             ui.confirm(
-                "移除图片书签？",
-                "这不会删除漫画文件。",
-                "移除书签",
+                tr("移除图片书签？"),
+                tr("这不会删除漫画文件。"),
+                tr("移除书签"),
                 move |ui| {
                     let result = ui
                         .library
@@ -241,15 +251,21 @@ impl Ui {
         let actions = gtk::Box::new(Horizontal, 4);
         actions.set_halign(gtk::Align::Center);
         let preview = image.clone();
-        actions.append(&self.tool("zoom-in-symbolic", "查看收藏原图", move |ui| {
-            ui.use_picture(preview.clone(), "preview")
-        }));
+        actions.append(
+            &self.tool("zoom-in-symbolic", tr("查看收藏原图"), move |ui| {
+                ui.use_picture(preview.clone(), "preview")
+            }),
+        );
         actions.append(&self.tools_menu(
-            &format!("图片操作 {title}"),
+            &tr_format!(
+                "图片操作 {title}",
+                "圖片操作 {title}",
+                "Image Actions {title}"
+            ),
             &[
-                ("save", "图片另存为"),
-                ("copy", "复制图片"),
-                ("remove", "移除收藏图片"),
+                ("save", tr("图片另存为")),
+                ("copy", tr("复制图片")),
+                ("remove", tr("移除收藏图片")),
             ],
             move |ui, action| {
                 if action == "remove" {
@@ -285,7 +301,7 @@ impl Ui {
                         } else {
                             "page"
                         };
-                        ui.save_as("图片另存为", filename, bytes);
+                        ui.save_as(tr("图片另存为"), filename, bytes);
                         return;
                     }
                     Err(code) => {
@@ -295,13 +311,13 @@ impl Ui {
                 };
                 match action.as_str() {
                     "save" => ui.save_as(
-                        "图片另存为",
+                        tr("图片另存为"),
                         "page.png",
                         texture.save_to_png_bytes().to_vec(),
                     ),
                     "copy" => {
                         ui.window.clipboard().set_texture(&texture);
-                        ui.toast("图片已复制，可粘贴到其他应用。");
+                        ui.toast(tr("图片已复制，可粘贴到其他应用。"));
                     }
                     _ => {
                         let picture = gtk::Picture::for_paintable(&texture);
@@ -310,7 +326,7 @@ impl Ui {
                         view.add_top_bar(&adw::HeaderBar::new());
                         view.set_content(Some(&picture));
                         adw::Dialog::builder()
-                            .title("收藏原图")
+                            .title(tr("收藏原图"))
                             .content_width(680)
                             .content_height(820)
                             .child(&view)

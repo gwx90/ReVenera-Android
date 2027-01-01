@@ -55,37 +55,37 @@ impl Sources {
 
 pub(super) fn message(code: &str) -> &'static str {
     match code {
-        "no_source" => "还没有漫画源，请先添加。",
-        "disabled" => "漫画源已停用，请先启用。",
-        "denied" => "排行榜尚未获得此源的授权。",
-        "login_required" => "请登录此漫画源后继续。",
-        "login_expired" => "登录已过期，请重新登录。",
-        "login_failed" => "登录失败，请检查账号或凭据。",
-        "no_ranking" => "此漫画源未提供该榜单。",
-        "image" => "无法读取图片，请重新加载。",
-        "missing_page" => "原阅读页已不存在，请重新选择章节。",
-        "offline" => "无法连接漫画源，请检查网络后重试。",
-        "timeout" => "连接超时，请稍后重试。",
-        "busy" => "漫画源正忙，请稍后重试。",
-        "unsupported" => "此漫画源不支持该操作。",
-        "invalid_source" => "无法识别漫画源，请检查格式与版本。",
-        "invalid_origin" => "请检查 HTTPS 地址。",
-        "invalid_arguments" => "输入格式不正确，请检查后重试。",
-        "wrong_source" => "漫画源标识不一致，已取消更新。",
-        "older_version" => "此版本过旧，请选择更新版本。",
-        "stale" => "漫画源已改变，请重新确认。",
-        "limit" => "内容超出大小限制。",
-        "no_space" | "disk_full" => "磁盘空间不足。释放空间后可重试。",
-        "missing_download" | "incomplete" => "下载不完整，无法离线阅读。",
-        "conflict" => "收藏夹已经关联到其他来源，或是已有的本地收藏夹。请选择其他名称。",
-        "missing_folder" => "收藏夹不存在，请重新选择。",
-        "not_downloaded" => "本章未下载或文件已损坏，请检查下载队列。",
-        "duplicate" => "名称已存在。",
-        "storage" => "无法读写漫画源，请检查数据目录与系统密钥环。",
-        "file" => "无法读取文件，请选择 UTF-8 编码的 JS 文件。",
-        "webkit" => "未能打开网页登录。请安装 WebKitGTK 6 与 Python 绑定，或使用其他登录方式。",
-        "cancelled" => "操作已取消。",
-        _ => "漫画源请求失败，请稍后重试或检查更新。",
+        "no_source" => tr("还没有漫画源，请先添加。"),
+        "disabled" => tr("漫画源已停用，请先启用。"),
+        "denied" => tr("排行榜尚未获得此源的授权。"),
+        "login_required" => tr("请登录此漫画源后继续。"),
+        "login_expired" => tr("登录已过期，请重新登录。"),
+        "login_failed" => tr("登录失败，请检查账号或凭据。"),
+        "no_ranking" => tr("此漫画源未提供该榜单。"),
+        "image" => tr("无法读取图片，请重新加载。"),
+        "missing_page" => tr("原阅读页已不存在，请重新选择章节。"),
+        "offline" => tr("无法连接漫画源，请检查网络后重试。"),
+        "timeout" => tr("连接超时，请稍后重试。"),
+        "busy" => tr("漫画源正忙，请稍后重试。"),
+        "unsupported" => tr("此漫画源不支持该操作。"),
+        "invalid_source" => tr("无法识别漫画源，请检查格式与版本。"),
+        "invalid_origin" => tr("请检查 HTTPS 地址。"),
+        "invalid_arguments" => tr("输入格式不正确，请检查后重试。"),
+        "wrong_source" => tr("漫画源标识不一致，已取消更新。"),
+        "older_version" => tr("此版本过旧，请选择更新版本。"),
+        "stale" => tr("漫画源已改变，请重新确认。"),
+        "limit" => tr("内容超出大小限制。"),
+        "no_space" | "disk_full" => tr("磁盘空间不足。释放空间后可重试。"),
+        "missing_download" | "incomplete" => tr("下载不完整，无法离线阅读。"),
+        "conflict" => tr("收藏夹已经关联到其他来源，或是已有的本地收藏夹。请选择其他名称。"),
+        "missing_folder" => tr("收藏夹不存在，请重新选择。"),
+        "not_downloaded" => tr("本章未下载或文件已损坏，请检查下载队列。"),
+        "duplicate" => tr("名称已存在。"),
+        "storage" => tr("无法读写漫画源，请检查数据目录与系统密钥环。"),
+        "file" => tr("无法读取文件，请选择 UTF-8 编码的 JS 文件。"),
+        "webkit" => tr("未能打开网页登录。请安装 WebKitGTK 6 与 Python 绑定，或使用其他登录方式。"),
+        "cancelled" => tr("操作已取消。"),
+        _ => tr("漫画源请求失败，请稍后重试或检查更新。"),
     }
 }
 
@@ -110,13 +110,18 @@ impl Ui {
         if let Some(shelf) = self.sources.shelf.borrow().as_deref() {
             let library = self.library.borrow();
             let p = &library.state.profile;
+            let timeout = if matches!(p.timeout, 5 | 10 | 20 | 30) {
+                p.timeout
+            } else {
+                10
+            };
             if perform::<Value>(
                 shelf,
-                json!({"op":"networkOptions","timeout":p.timeout,"offline":p.offline}),
+                json!({"op":"networkOptions","timeout":timeout,"offline":p.offline}),
             )
             .is_err()
             {
-                self.toast("未能应用网络偏好设置。");
+                self.toast(tr("未能应用网络偏好设置。"));
             }
         }
     }
@@ -145,10 +150,10 @@ impl Ui {
         if let Some(state) = self.sources.state() {
             return Some(state);
         }
-        let group = group(body, "漫画源");
+        let group = group(body, tr("漫画源"));
         if self.sources.failed.get() || self.sources.shelf.borrow().is_some() {
             group.add(&self.action(
-                "重新打开漫画源",
+                tr("重新打开漫画源"),
                 message("storage"),
                 "view-refresh-symbolic",
                 |ui| {
@@ -159,7 +164,7 @@ impl Ui {
             ));
             return None;
         }
-        group.add(&row("正在打开漫画源…", ""));
+        group.add(&row(tr("正在打开漫画源…"), ""));
         self.open_shelf();
         None
     }
@@ -221,7 +226,7 @@ impl Ui {
         self.sources.active.set(true);
         if blocking {
             self.view.set_sensitive(false);
-            self.warn("正在处理漫画源…", false);
+            self.warn(tr("正在处理漫画源…"), false);
         }
         let ui = self.clone();
         glib::spawn_future_local(async move {
@@ -295,15 +300,15 @@ impl Ui {
             if let Some(source) = state.items.iter().find(|s| s.key == key) {
                 self.source_details(body, &state, source);
             } else {
-                self.empty(body, Section::Sources, "此漫画源已移除。");
+                self.empty(body, Section::Sources, tr("此漫画源已移除。"));
                 self.link(body, Section::Sources);
             }
             return;
         }
-        let installed = group(body, "已安装");
+        let installed = group(body, tr("已安装"));
         if state.external && state.items.iter().any(|s| s.builtin.is_empty()) {
             let update = gtk::Button::builder()
-                .label("检查更新")
+                .label(tr("检查更新"))
                 .css_classes(["flat"])
                 .build();
             let weak = Rc::downgrade(self);
@@ -316,20 +321,20 @@ impl Ui {
         }
         if state.items.is_empty() {
             installed.add(&row(
-                "还没有漫画源",
-                "从下方添加漫画源，浏览和搜索在线漫画。",
+                tr("还没有漫画源"),
+                tr("从下方添加漫画源，浏览和搜索在线漫画。"),
             ));
         }
         for s in &state.items {
             let key = s.key.clone();
             let status = if !s.enabled {
-                "已停用"
+                tr("已停用")
             } else if state.selected == key {
-                "当前漫画源"
+                tr("当前漫画源")
             } else {
-                "已启用"
+                tr("已启用")
             };
-            let login = if s.logged { " · 已登录" } else { "" };
+            let login = if s.logged { tr(" · 已登录") } else { "" };
             installed.add(&self.action(
                 &s.name,
                 &format!("{status}{login} · {} · {}", s.key, s.version),
@@ -345,35 +350,35 @@ impl Ui {
     }
 
     fn source_details(self: &Rc<Self>, body: &gtk::Box, state: &State, s: &Source) {
-        let source = group(body, "漫画源");
+        let source = group(body, tr("漫画源"));
         let desc = if s.builtin.is_empty() {
-            "脚本"
+            tr("脚本")
         } else {
-            "内置"
+            tr("内置")
         };
         source.add(&row(
             &s.name,
             &format!("{desc} · {} · {}", s.key, s.version),
         ));
         if !s.origins.is_empty() {
-            let origins = row("允许访问的网站", &s.origins.join("\n"));
+            let origins = row(tr("允许访问的网站"), &s.origins.join("\n"));
             origins.set_subtitle_lines(0);
             source.add(&origins);
         }
-        source.add(&self.toggle("启用漫画源", "", "enable", &s.key, s.enabled));
+        source.add(&self.toggle(tr("启用漫画源"), "", "enable", &s.key, s.enabled));
         if s.enabled {
             if state.selected == s.key {
                 source.add(&self.action(
-                    "前往发现",
-                    "正在使用此漫画源",
+                    tr("前往发现"),
+                    tr("正在使用此漫画源"),
                     "find-location-symbolic",
                     |ui| ui.select(Section::Explore),
                 ));
             } else {
                 let key = s.key.clone();
                 source.add(&self.action(
-                    "设为当前漫画源",
-                    "在“发现”中使用",
+                    tr("设为当前漫画源"),
+                    tr("在“发现”中使用"),
                     "object-select-symbolic",
                     move |ui| ui.change(json!({"op":"select","key":key})),
                 ));
@@ -381,21 +386,29 @@ impl Ui {
             if s.search || !s.ranking.is_empty() {
                 let key = s.key.clone();
                 source.add(&self.action(
-                    "测试连接",
-                    "向此源请求一条公开书目或排行",
+                    tr("测试连接"),
+                    tr("向此源请求一条公开书目或排行"),
                     "network-transmit-receive-symbolic",
                     move |ui| {
                         ui.source_call(json!({"op":"probe","key":key}), |ui, book: Comic| {
-                            ui.warn(&format!("连接成功 · {}", book.title), false);
+                            ui.warn(
+                                &tr_format!(
+                                    "连接成功 · {}",
+                                    "連接成功 · {}",
+                                    "Connected · {}",
+                                    book.title
+                                ),
+                                false,
+                            );
                         });
                     },
                 ));
             }
             if !s.ranking.is_empty() {
-                let permissions = group(body, "模块权限");
+                let permissions = group(body, tr("模块权限"));
                 permissions.add(&self.toggle(
-                    "允许读取排行榜",
-                    "仅限此漫画源，可随时撤销。",
+                    tr("允许读取排行榜"),
+                    tr("仅限此漫画源，可随时撤销。"),
                     "grant",
                     &s.key,
                     s.granted,
@@ -405,21 +418,21 @@ impl Ui {
         if s.enabled || s.logged {
             self.account_group(body, s, state.persistent);
         }
-        let manage = group(body, "管理");
+        let manage = group(body, tr("管理"));
         if state.external && s.builtin.is_empty() {
             if s.enabled {
                 let key = s.key.clone();
                 manage.add(&self.action(
-                    "源设置",
-                    "配置此脚本提供的选项",
+                    tr("源设置"),
+                    tr("配置此脚本提供的选项"),
                     "preferences-system-symbolic",
                     move |ui| ui.navigate(Page::SourceSettings(key.clone()), None),
                 ));
             }
             let key = s.key.clone();
             manage.add(&self.action(
-                "编辑脚本",
-                "修改后需重新登录和授权",
+                tr("编辑脚本"),
+                tr("修改后需重新登录和授权"),
                 "document-edit-symbolic",
                 move |ui| ui.edit_script(key.clone()),
             ));
@@ -427,16 +440,16 @@ impl Ui {
                 let url = s.url.clone();
                 let key = s.key.clone();
                 manage.add(&self.action(
-                    "检查更新",
-                    "下载后确认，再替换此源",
+                    tr("检查更新"),
+                    tr("下载后确认，再替换此源"),
                     "view-refresh-symbolic",
                     move |ui| ui.prepare(json!({"op":"prepare","url":url,"key":key})),
                 ));
             } else {
                 let key = s.key.clone();
                 manage.add(&self.action(
-                    "从文件更新",
-                    "选择相同标识的 JS 文件",
+                    tr("从文件更新"),
+                    tr("选择相同标识的 JS 文件"),
                     "document-open-symbolic",
                     move |ui| ui.source_file(Some(key.clone())),
                 ));
@@ -444,14 +457,14 @@ impl Ui {
         }
         let key = s.key.clone();
         let remove = self.action(
-            "移除漫画源",
-            "同时清除此源的登录信息和授权",
+            tr("移除漫画源"),
+            tr("同时清除此源的登录信息和授权"),
             "user-trash-symbolic",
             move |ui| {
                 ui.confirm_source(
-                    "移除漫画源？",
-                    "同时清除此源的登录信息和授权。本地漫画会保留。",
-                    "确认移除",
+                    tr("移除漫画源？"),
+                    tr("同时清除此源的登录信息和授权。本地漫画会保留。"),
+                    tr("确认移除"),
                     json!({"op":"remove","key":key}),
                 );
             },
@@ -489,7 +502,7 @@ impl Ui {
             .body(body)
             .close_response("cancel")
             .build();
-        dialog.add_response("cancel", "取消");
+        dialog.add_response("cancel", tr("取消"));
         dialog.add_response("confirm", accept);
         dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
         let ui = self.clone();

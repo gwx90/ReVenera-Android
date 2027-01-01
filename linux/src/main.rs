@@ -1,6 +1,8 @@
 mod browse;
 mod collection;
 mod comic;
+#[macro_use]
+mod i18n;
 mod library;
 mod modules;
 mod navigation;

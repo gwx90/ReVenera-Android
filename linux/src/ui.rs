@@ -7,6 +7,7 @@ mod reader;
 mod settings;
 mod sources;
 
+use crate::i18n::tr;
 use crate::{
     library::{self, Library},
     navigation::{Navigation, Page, Section, MENU},
@@ -77,6 +78,7 @@ fn pad(w: &impl IsA<gtk::Widget>, n: i32) {
 
 impl Ui {
     pub fn new(app: &adw::Application, library: Library) -> Rc<Self> {
+        crate::i18n::select(library.state.profile.language);
         let (w, h) = library.state.size;
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -100,8 +102,9 @@ impl Ui {
         window.add_breakpoint(breakpoint);
         let sidebar = gtk::ListBox::new();
         sidebar.add_css_class("navigation-sidebar");
-        name(&sidebar, "主导航");
+        name(&sidebar, tr("主导航"));
         for &(_, title, icon) in MENU {
+            let title = tr(title);
             let content = gtk::Box::new(Horizontal, 12);
             content.append(&gtk::Image::from_icon_name(icon));
             content.append(&gtk::Label::new(Some(title)));
@@ -113,7 +116,7 @@ impl Ui {
         sidebar.set_header_func(|row, _| {
             let i = row.index();
             if i == 4 || i == 9 {
-                let heading = label(if i == 4 { "书库" } else { "管理" }, "heading");
+                let heading = label(if i == 4 { tr("书库") } else { tr("管理") }, "heading");
                 heading.add_css_class("dim-label");
                 heading.add_css_class("section");
                 row.set_header(Some(&heading));
@@ -144,35 +147,35 @@ impl Ui {
         let bar = adw::HeaderBar::new();
         let toggle = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
-            .tooltip_text("切换侧栏 (F9)")
+            .tooltip_text(tr("切换侧栏 (F9)"))
             .build();
-        name(&toggle, "切换侧栏");
+        name(&toggle, tr("切换侧栏"));
         split
             .bind_property("show-sidebar", &toggle, "active")
             .bidirectional()
             .sync_create()
             .build();
-        let back = icon_button("go-previous-symbolic", "返回");
+        let back = icon_button("go-previous-symbolic", tr("返回"));
         back.set_action_name(Some("win.back"));
-        let title = adw::WindowTitle::new("首页", "");
+        let title = adw::WindowTitle::new(tr("首页"), "");
         bar.set_title_widget(Some(&title));
         bar.pack_start(&toggle);
         bar.pack_start(&back);
-        let open = icon_button("document-open-symbolic", "导入漫画");
+        let open = icon_button("document-open-symbolic", tr("导入漫画"));
         open.set_action_name(Some("win.open"));
-        let find = icon_button("system-search-symbolic", "搜索");
+        let find = icon_button("system-search-symbolic", tr("搜索"));
         find.set_action_name(Some("win.find"));
-        let folder = icon_button("folder-new-symbolic", "导入图片文件夹");
+        let folder = icon_button("folder-new-symbolic", tr("导入图片文件夹"));
         folder.set_action_name(Some("win.open-folder"));
         bar.pack_end(&open);
         bar.pack_end(&folder);
         bar.pack_end(&find);
         content.add_top_bar(&bar);
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("搜索漫画或来源")
+            .placeholder_text(tr("搜索漫画或来源"))
             .visible(false)
             .build();
-        name(&search, "搜索漫画或来源");
+        name(&search, tr("搜索漫画或来源"));
         pad(&search, 12);
         search.set_margin_top(0);
         content.add_top_bar(&search);
@@ -273,7 +276,7 @@ impl Ui {
             if ui.privacy.enabled() {
                 ui.cover_window();
             } else {
-                ui.toast("请先在设置中启用应用锁。");
+                ui.toast(tr("请先在设置中启用应用锁。"));
             }
         });
         bind("open", &["<Control>o"], Self::pick);
@@ -543,7 +546,8 @@ impl Ui {
             return;
         }
         self.notice.set_title(text);
-        self.notice.set_button_label(retry.then_some("重新选择"));
+        self.notice
+            .set_button_label(retry.then_some(tr("重新选择")));
         self.notice.set_revealed(true);
     }
     fn toast(&self, msg: &str) {
@@ -571,7 +575,7 @@ impl Ui {
         self.notice.set_revealed(false);
         if self.library.borrow().read_only {
             self.warn(
-                "记录无法读取，已保留原文件。收藏、布局和进度暂不能保存。",
+                tr("记录无法读取，已保留原文件。收藏、布局和进度暂不能保存。"),
                 false,
             );
         }
@@ -589,10 +593,10 @@ impl Ui {
         let lib = self.library.borrow();
         self.title.set_title(match &nav.page {
             Page::List(section) => section.item().1,
-            Page::Source(_) => "漫画源详情",
-            Page::SourceSettings(_) => "源设置",
-            Page::Search(_) => "搜索",
-            Page::Online(_) => "漫画详情",
+            Page::Source(_) => tr("漫画源详情"),
+            Page::SourceSettings(_) => tr("源设置"),
+            Page::Search(_) => tr("搜索"),
+            Page::Online(_) => tr("漫画详情"),
             Page::OnlineRead(reading) => &reading.book.title,
             Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
@@ -652,18 +656,26 @@ impl Ui {
                 if !lib.state.pages.is_empty() {
                     self.history_button(body);
                 }
-                self.books(body, lib.history(), "开始阅读后会在这里留下记录。", false)
+                self.books(
+                    body,
+                    lib.history(),
+                    tr("开始阅读后会在这里留下记录。"),
+                    false,
+                )
             }
             Section::Explore | Section::Local => {
                 if section == Section::Explore {
                     self.discover_sources(body, false);
-                    body.append(&label("本地漫画", "title-2"));
+                    body.append(&label(tr("本地漫画"), "title-2"));
                 }
-                self.books(body, lib.books.clone(), "书库还是空的", true)
+                let downloaded = section == Section::Local && self.downloaded_books(body);
+                if !downloaded || !lib.books.is_empty() {
+                    self.books(body, lib.books.clone(), tr("书库还是空的"), true);
+                }
             }
             Section::Categories => {
                 self.discover_sources(body, true);
-                body.append(&label("按来源浏览", "title-2"));
+                body.append(&label(tr("按来源浏览"), "title-2"));
                 self.link(body, Section::Local);
             }
             Section::Sources => self.source_page(body, None),

@@ -4,7 +4,8 @@ impl Ui {
     pub(super) fn management_buttons(self: &Rc<Self>, center: &gtk::Box, book: &str) {
         let actions = gtk::Box::new(Horizontal, 6);
         actions.set_halign(gtk::Align::Center);
-        for (delete, title) in [(false, "清除阅读记录"), (true, "删除书库副本")] {
+        for (delete, title) in [(false, tr("清除阅读记录")), (true, tr("删除书库副本"))]
+        {
             let lib = self.library.borrow();
             if !delete && !lib.state.pages.contains_key(book) {
                 continue;
@@ -27,7 +28,7 @@ impl Ui {
         let actions = gtk::Box::new(Horizontal, 6);
         actions.set_halign(gtk::Align::End);
         actions.set_sensitive(!self.library.borrow().read_only);
-        let select = gtk::Button::with_label("选择记录");
+        let select = gtk::Button::with_label(tr("选择记录"));
         select.set_sensitive(!self.library.borrow().history().is_empty());
         select.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -35,7 +36,7 @@ impl Ui {
             move |_| ui.select_history()
         ));
         actions.append(&select);
-        let button = gtk::Button::with_label("清空阅读历史");
+        let button = gtk::Button::with_label(tr("清空阅读历史"));
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -51,7 +52,7 @@ impl Ui {
         let list = gtk::ListBox::new();
         list.add_css_class("boxed-list");
         list.set_selection_mode(gtk::SelectionMode::Multiple);
-        name(&list, "选择要清除的阅读记录");
+        name(&list, tr("选择要清除的阅读记录"));
         let mut checks = Vec::new();
         for id in &ids {
             let title = lib.display_name(id);
@@ -60,7 +61,14 @@ impl Ui {
             info.append(&label(id, "dim-label"));
             let check = gtk::CheckButton::new();
             check.set_child(Some(&info));
-            name(&check, &format!("选择 {title}，{id}"));
+            name(
+                &check,
+                &tr_format!(
+                    "选择 {title}，{id}",
+                    "選擇 {title}，{id}",
+                    "Select {title}, {id}"
+                ),
+            );
             pad(&check, 8);
             // Focus the checkbox directly. Focusing a selectable GtkListBoxRow
             // also selects it, which must not happen while tabbing through titles.
@@ -92,14 +100,16 @@ impl Ui {
             .child(&list)
             .build();
         let dialog = adw::AlertDialog::builder()
-            .heading("选择阅读记录")
-            .body("将清除所选漫画的历史、进度和打开次数。收藏、书库副本和外部原件会保留。")
+            .heading(tr("选择阅读记录"))
+            .body(tr(
+                "将清除所选漫画的历史、进度和打开次数。收藏、书库副本和外部原件会保留。",
+            ))
             .extra_child(&scrolling)
             .close_response("cancel")
             .default_response("cancel")
             .build();
-        dialog.add_response("cancel", "取消");
-        dialog.add_response("confirm", "清除所选记录");
+        dialog.add_response("cancel", tr("取消"));
+        dialog.add_response("confirm", tr("清除所选记录"));
         dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
         dialog.set_response_enabled("confirm", false);
         list.connect_selected_rows_changed(glib::clone!(
@@ -140,27 +150,26 @@ impl Ui {
             .history
             .retain(|place| !matches!(&place.page, Page::Reading(book, _) if selected(book)));
         self.refresh();
-        self.toast("已清除阅读记录");
+        self.toast(tr("已清除阅读记录"));
     }
 
     pub(super) fn confirm_removal(self: &Rc<Self>, book: Option<&str>, delete: bool) {
         let (heading, body, confirm) = match (book, delete) {
             (Some(name), true) => (
-                "删除书库副本？",
-                format!(
-                    "将删除「{name}」的书库副本、收藏、图片书签和阅读记录。外部原件会保留。此操作无法撤销。"
+                tr("删除书库副本？"),
+                tr_format!("将删除「{name}」的书库副本、收藏、图片书签和阅读记录。外部原件会保留。此操作无法撤销。","將刪除「{name}」的書庫副本、收藏、圖片書簽和閱讀記錄。外部原件會保留。此操作無法撤銷。","Delete the library copy of “{name}”, favorites, bookmarks and reading history. External originals will be kept. This cannot be undone."
                 ),
-                "删除副本",
+                tr("删除副本"),
             ),
             (Some(name), false) => (
-                "清除阅读记录？",
-                format!("将清除「{name}」的历史和阅读进度。收藏、书库副本和外部原件会保留。"),
-                "清除记录",
+                tr("清除阅读记录？"),
+                tr_format!("将清除「{name}」的历史和阅读进度。收藏、书库副本和外部原件会保留。","將清除「{name}」的歷史和閱讀進度。收藏、書庫副本和外部原件會保留。","Clear history and progress for “{name}”. Favorites, local copies and external originals will be kept."),
+                tr("清除记录"),
             ),
             (None, _) => (
-                "清空阅读历史？",
-                "将清除全部历史和阅读进度。收藏、书库副本和外部原件会保留。".into(),
-                "清空历史",
+                tr("清空阅读历史？"),
+                tr("将清除全部历史和阅读进度。收藏、书库副本和外部原件会保留。").into(),
+                tr("清空历史"),
             ),
         };
         let dialog = adw::AlertDialog::builder()
@@ -169,7 +178,7 @@ impl Ui {
             .close_response("cancel")
             .default_response("cancel")
             .build();
-        dialog.add_response("cancel", "取消");
+        dialog.add_response("cancel", tr("取消"));
         dialog.add_response("confirm", confirm);
         dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
         let id = book.map(String::from);
@@ -198,7 +207,7 @@ impl Ui {
             }
             drop(nav);
             ui.refresh();
-            ui.toast("已删除书库副本");
+            ui.toast(tr("已删除书库副本"));
         });
     }
 }
@@ -206,7 +215,7 @@ impl Ui {
 impl Ui {
     pub(super) fn edit_title(self: &Rc<Self>, book: &str) {
         let input = adw::EntryRow::builder()
-            .title("书名")
+            .title(tr("书名"))
             .text(self.library.borrow().display_name(book))
             .activates_default(true)
             .build();
@@ -215,16 +224,15 @@ impl Ui {
         list.set_selection_mode(gtk::SelectionMode::None);
         list.append(&input);
         let dialog = adw::AlertDialog::builder()
-            .heading("编辑书名")
-            .body(format!(
-                "仅更改书库中的显示名称。文件「{book}」和阅读进度会保留。"
+            .heading(tr("编辑书名"))
+            .body(tr_format!("仅更改书库中的显示名称。文件「{book}」和阅读进度会保留。","僅更改書庫中的顯示名稱。檔案「{book}」和閱讀進度會保留。","Only the display name changes. The file “{book}” and reading progress will be kept."
             ))
             .extra_child(&list)
             .close_response("cancel")
             .default_response("save")
             .build();
-        dialog.add_response("cancel", "取消");
-        dialog.add_response("save", "保存书名");
+        dialog.add_response("cancel", tr("取消"));
+        dialog.add_response("save", tr("保存书名"));
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
         dialog.set_focus(Some(&input));
         input.select_region(0, -1);
@@ -243,7 +251,7 @@ impl Ui {
             match result {
                 Ok(()) => {
                     ui.refresh();
-                    ui.toast("已更新书名");
+                    ui.toast(tr("已更新书名"));
                 }
                 Err(msg) => ui.warn(msg, false),
             }

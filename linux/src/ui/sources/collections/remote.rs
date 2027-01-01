@@ -18,7 +18,7 @@ impl Ui {
             }
             drop(nav);
             ui.refresh();
-            ui.toast("网络收藏已更新");
+            ui.toast(tr("网络收藏已更新"));
         });
     }
 
@@ -49,11 +49,11 @@ impl Ui {
             .folders
             .retain(|f| remote.all_id.as_ref() != Some(&f.id));
         if !remote.can_modify {
-            ui.toast("此漫画源只允许查看网络收藏");
+            ui.toast(tr("此漫画源只允许查看网络收藏"));
             return;
         }
         if remote.folders.is_empty() {
-            ui.toast("请先在网络收藏中新建文件夹");
+            ui.toast(tr("请先在网络收藏中新建文件夹"));
             return;
         }
         let rows = list();
@@ -62,14 +62,14 @@ impl Ui {
             .iter()
             .map(|f| {
                 if f.selected {
-                    format!("{} · 已收藏", f.title)
+                    tr_format!("{} · 已收藏", "{} · 已收藏", "{} · Saved", f.title)
                 } else {
                     f.title.clone()
                 }
             })
             .collect::<Vec<_>>();
         let picker = adw::ComboRow::builder()
-            .title("网络收藏夹")
+            .title(tr("网络收藏夹"))
             .use_markup(false)
             .model(&gtk::StringList::new(
                 &titles.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -78,12 +78,12 @@ impl Ui {
         rows.append(&picker);
         let prompt = |selected: bool| {
             if selected {
-                "移出网络收藏"
+                tr("移出网络收藏")
             } else {
-                "加入网络收藏"
+                tr("加入网络收藏")
             }
         };
-        let d = dialog("网络收藏", &rows, prompt(folders[0].selected));
+        let d = dialog(tr("网络收藏"), &rows, prompt(folders[0].selected));
         let folders = Rc::new(folders);
         picker.connect_selected_notify(glib::clone!(
             #[weak]
@@ -123,12 +123,12 @@ impl Ui {
             self.empty(
                 body,
                 Section::Favorites,
-                "请先添加或启用支持网络收藏的漫画源。",
+                tr("请先添加或启用支持网络收藏的漫画源。"),
             );
             self.link(body, Section::Sources);
             return;
         };
-        let picker = group(body, "网络收藏");
+        let picker = group(body, tr("网络收藏"));
         let options = enabled
             .iter()
             .map(|s| Choice {
@@ -136,14 +136,14 @@ impl Ui {
                 title: s.name.clone(),
             })
             .collect();
-        picker.add(&self.picker("漫画源", &source.key, options, |ui, key| {
+        picker.add(&self.picker(tr("漫画源"), &source.key, options, |ui, key| {
             ui.view_state().borrow_mut().collection.remote = Some(key.to_owned());
             ui.refresh();
         }));
         let key = source.key.clone();
         picker.set_header_suffix(Some(&self.tool(
             "view-refresh-symbolic",
-            "刷新网络收藏",
+            tr("刷新网络收藏"),
             move |ui| {
                 ui.view_state()
                     .borrow_mut()
@@ -154,12 +154,12 @@ impl Ui {
         )));
         self.with_info(body, source, "", |ui, slot, s, info| {
             if !info.remote {
-                slot.append(&label("此漫画源不提供网络收藏。", "dim-label"));
+                slot.append(&label(tr("此漫画源不提供网络收藏。"), "dim-label"));
                 return;
             }
             let s = s.clone();
             let slot = slot.clone();
-            let loading = label("正在读取网络收藏…", "dim-label");
+            let loading = label(tr("正在读取网络收藏…"), "dim-label");
             slot.append(&loading);
             ui.request(
                 json!({"op":"remoteFolders","key":s.key}),
@@ -175,22 +175,24 @@ impl Ui {
     }
 
     fn show_remote(self: &Rc<Self>, body: &gtk::Box, source: &Source, remote: Remote) {
-        let folders = group(body, "网络收藏夹");
+        let folders = group(body, tr("网络收藏夹"));
         let tools = gtk::Box::new(Horizontal, 6);
         folders.set_header_suffix(Some(&tools));
         if remote.can_create {
             let key = source.key.clone();
-            tools.append(
-                &self.tool("folder-new-symbolic", "新建网络收藏夹", move |ui| {
+            tools.append(&self.tool(
+                "folder-new-symbolic",
+                tr("新建网络收藏夹"),
+                move |ui| {
                     let key = key.clone();
-                    ui.edit_name("新建网络收藏夹", "", move |ui, name| {
+                    ui.edit_name(tr("新建网络收藏夹"), "", move |ui, name| {
                         ui.remote_write(json!({"op":"remoteCreate","key":key,"name":name}))
                     });
-                }),
-            );
+                },
+            ));
         }
         let Some(first) = remote.folders.first() else {
-            folders.add(&row("还没有网络收藏夹", ""));
+            folders.add(&row(tr("还没有网络收藏夹"), ""));
             return;
         };
         let current = {
@@ -216,23 +218,25 @@ impl Ui {
             .unwrap_or_default();
         tools.append(&self.tool(
             "folder-download-symbolic",
-            "同步到本地收藏",
+            tr("同步到本地收藏"),
             move |ui| ui.sync_folder(&sync_key, &sync_id, &initial),
         ));
         if remote.can_delete && remote.all_id.as_ref() != Some(&current) {
             let key = source.key.clone();
             let folder = current.clone();
-            tools.append(
-                &self.tool("user-trash-symbolic", "删除网络收藏夹", move |ui| {
+            tools.append(&self.tool(
+                "user-trash-symbolic",
+                tr("删除网络收藏夹"),
+                move |ui| {
                     let req = json!({"op":"remoteDelete","key":key,"folder":folder});
                     ui.confirm(
-                        "删除网络收藏夹？",
-                        "此操作会更改漫画源中的收藏，其他设备也会受到影响。",
-                        "确认删除",
+                        tr("删除网络收藏夹？"),
+                        tr("此操作会更改漫画源中的收藏，其他设备也会受到影响。"),
+                        tr("确认删除"),
                         move |ui| ui.remote_write(req),
                     );
-                }),
-            );
+                },
+            ));
         }
         let key = source.key.clone();
         let options = remote
@@ -244,7 +248,7 @@ impl Ui {
             })
             .collect();
         folders.add(
-            &self.picker("网络文件夹", &current, options, move |ui, id| {
+            &self.picker(tr("网络文件夹"), &current, options, move |ui, id| {
                 if let Some(feed) = ui
                     .view_state()
                     .borrow_mut()

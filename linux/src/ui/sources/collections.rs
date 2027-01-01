@@ -32,6 +32,7 @@ pub(super) struct Desk {
     halted: Cell<bool>,
     checking: Cell<bool>,
     notification: RefCell<Option<String>>,
+    pending_backup: RefCell<Option<(String, Vec<String>)>>,
     server_revision: RefCell<Option<(String, String)>>,
     progress: RefCell<HashMap<String, glib::WeakRef<adw::ActionRow>>>,
 }
@@ -58,7 +59,7 @@ fn dialog(title: &str, contents: &impl IsA<gtk::Widget>, accept: &str) -> adw::A
         .close_response("cancel")
         .default_response("apply")
         .build();
-    d.add_response("cancel", "取消");
+    d.add_response("cancel", tr("取消"));
     d.add_response("apply", accept);
     d.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
     d
@@ -68,7 +69,7 @@ impl Ui {
     fn desk(&self) -> &Desk {
         &self.sources.collection
     }
-    fn snapshot(&self) -> Option<Rc<Collection>> {
+    pub(super) fn snapshot(&self) -> Option<Rc<Collection>> {
         self.desk().data.borrow().clone()
     }
     pub(in crate::ui) fn start_collection(self: &Rc<Self>) {
@@ -227,7 +228,7 @@ impl Ui {
             let (n, unit) = if badge.section == Section::Pictures {
                 (
                     lib.state.pictures.len() + data.as_ref().map_or(0, |s| s.pictures.len()),
-                    "张",
+                    tr("张"),
                 )
             } else {
                 let n = data.as_ref().map_or(0, |s| {
@@ -240,7 +241,7 @@ impl Ui {
                         .collect::<std::collections::HashSet<_>>()
                         .len()
                 });
-                (n, "部未读")
+                (n, tr("部未读"))
             };
             count.set_visible(n > 0);
             count.set_label(
@@ -265,7 +266,11 @@ impl Ui {
         if matches!(
             self.nav.borrow().page,
             Page::List(
-                Section::Favorites | Section::Pictures | Section::Updates | Section::Downloads
+                Section::Local
+                    | Section::Favorites
+                    | Section::Pictures
+                    | Section::Updates
+                    | Section::Downloads
             )
         ) {
             let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
@@ -291,7 +296,7 @@ impl Ui {
             .default_response("cancel")
             .close_response("cancel")
             .build();
-        d.add_response("cancel", "取消");
+        d.add_response("cancel", tr("取消"));
         d.add_response("confirm", accept);
         d.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
         let ui = self.clone();
@@ -310,12 +315,12 @@ impl Ui {
     ) {
         let rows = list();
         let input = adw::EntryRow::builder()
-            .title("文件夹名称")
+            .title(tr("文件夹名称"))
             .text(current)
             .activates_default(true)
             .build();
         rows.append(&input);
-        let d = dialog(heading, &rows, "保存");
+        let d = dialog(heading, &rows, tr("保存"));
         d.set_focus(Some(&input));
         input.select_region(0, -1);
         d.set_response_enabled("apply", false);
@@ -359,7 +364,7 @@ impl Ui {
         let Some(state) = self.snapshot() else {
             if self.desk().error.get() {
                 group(body, "").add(&self.action(
-                    "重新读取书库",
+                    tr("重新读取书库"),
                     message("storage"),
                     "view-refresh-symbolic",
                     |ui| ui.sync_stars(),
@@ -373,12 +378,12 @@ impl Ui {
                             .filter(|id| lib.state.favorites.contains(*id))
                             .cloned()
                             .collect(),
-                        "还没有本地收藏",
+                        tr("还没有本地收藏"),
                         false,
                     );
                 }
             } else {
-                body.append(&label("正在读取书库…", "dim-label"));
+                body.append(&label(tr("正在读取书库…"), "dim-label"));
             }
             return;
         };
@@ -401,7 +406,7 @@ impl Ui {
         let bar = gtk::Box::new(Horizontal, 12);
         bar.set_halign(gtk::Align::Center);
         let work = d.book.work();
-        let star = gtk::Button::with_label("本地收藏");
+        let star = gtk::Button::with_label(tr("本地收藏"));
         let weak = Rc::downgrade(self);
         star.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
@@ -411,7 +416,7 @@ impl Ui {
         bar.append(&star);
         if remote {
             let book = d.book.clone();
-            let remote = gtk::Button::with_label("网络收藏");
+            let remote = gtk::Button::with_label(tr("网络收藏"));
             let weak = Rc::downgrade(self);
             remote.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
@@ -424,7 +429,7 @@ impl Ui {
             let book = d.book.clone();
             let chapters = d.chapters.clone();
             bar.append(
-                &self.tool("folder-download-symbolic", "下载章节", move |ui| {
+                &self.tool("folder-download-symbolic", tr("下载章节"), move |ui| {
                     ui.choose_download(&book, &chapters)
                 }),
             );
@@ -462,7 +467,7 @@ impl Ui {
             if self.library.borrow().books.contains(&book.id) {
                 self.read(&book.id, &book.id);
             } else {
-                self.warn("找不到书库副本。", false);
+                self.warn(tr("找不到书库副本。"), false);
             }
             return;
         }
@@ -471,7 +476,7 @@ impl Ui {
         let op = if offline { "offlineDetail" } else { "detail" };
         let lane = "collection-open";
         let progress = self.library.borrow().state.online.resume(&work).cloned();
-        self.warn("正在打开漫画…", false);
+        self.warn(tr("正在打开漫画…"), false);
         self.request(
             json!({"op":op,"key":work.key,"id":work.id,"lane":lane}),
             move |ui, result: Result<Detail, String>| {

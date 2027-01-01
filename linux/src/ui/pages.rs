@@ -1,5 +1,6 @@
 //! Keep at most the current page and its immediate neighbours decoded. The
 //! scroll position is relative to the selected page, never to the whole book.
+use crate::i18n::tr;
 use crate::{
     browse::{self, Pages, Reading},
     comic::Index,
@@ -26,20 +27,20 @@ impl Mode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Paged => "单页 · 从左到右",
-            Self::RightToLeft => "单页 · 从右到左",
-            Self::Vertical => "连续 · 从上到下",
-            Self::Spread => "双页 · 从左到右",
-            Self::SpreadRightToLeft => "双页 · 从右到左",
-            Self::PagedVertical => "单页 · 从上到下",
-            Self::Horizontal => "连续 · 从左到右",
-            Self::HorizontalRightToLeft => "连续 · 从右到左",
+            Self::Paged => tr("单页 · 从左到右"),
+            Self::RightToLeft => tr("单页 · 从右到左"),
+            Self::Vertical => tr("连续 · 从上到下"),
+            Self::Spread => tr("双页 · 从左到右"),
+            Self::SpreadRightToLeft => tr("双页 · 从右到左"),
+            Self::PagedVertical => tr("单页 · 从上到下"),
+            Self::Horizontal => tr("连续 · 从左到右"),
+            Self::HorizontalRightToLeft => tr("连续 · 从右到左"),
         }
     }
 
     pub fn picker(self) -> adw::ComboRow {
         adw::ComboRow::builder()
-            .title("阅读方式")
+            .title(tr("阅读方式"))
             .model(&gtk::StringList::new(&Self::ALL.map(Self::label)))
             .selected(self as u32)
             .build()
@@ -203,6 +204,7 @@ pub fn arrange(
     zoom: f64,
     width: f64,
     height: f64,
+    limit_width: bool,
 ) -> (f64, f64, Vec<Tile>) {
     let mut cursor = 0.;
     let mut tiles = Vec::new();
@@ -223,6 +225,11 @@ pub fn arrange(
             Mode::Vertical => w / iw,
             Mode::Horizontal | Mode::HorizontalRightToLeft => h / ih,
             _ => (slot / iw).min(height / ih) * zoom,
+        };
+        let scale = if limit_width {
+            scale.min(1024. * zoom / iw)
+        } else {
+            scale
         };
         let (tw, th) = (iw * scale, ih * scale);
         // One full viewport per page minimum lets the first and last pages of

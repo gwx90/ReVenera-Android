@@ -54,9 +54,16 @@ impl Ui {
         rank: bool,
     ) {
         let shelf = books::flow(6, 12);
-        shelf.set_min_children_per_line(2);
+        let layout = self.library.borrow().state.profile.cards;
+        if layout == 2 {
+            shelf.set_min_children_per_line(1);
+            shelf.set_max_children_per_line(1);
+        } else {
+            shelf.set_min_children_per_line(2);
+        }
+        let collection = self.snapshot();
         for (i, book) in books.filter(|b| b.key == s.key).enumerate() {
-            let seen = {
+            let (seen, starred) = {
                 let library = self.library.borrow();
                 let state = &library.state;
                 if state.profile.blocked(&book.title, false)
@@ -64,29 +71,50 @@ impl Ui {
                 {
                     continue;
                 }
-                state.profile.marks && state.online.resume(&book.work()).is_some()
+                (
+                    state.profile.marks && state.online.resume(&book.work()).is_some(),
+                    state.profile.favorite_marks
+                        && collection
+                            .as_ref()
+                            .is_some_and(|c| c.find(&book.work()).is_some()),
+                )
             };
-            let card = gtk::Box::new(Vertical, 6);
+            let card = gtk::Box::new(if layout == 2 { Horizontal } else { Vertical }, 6);
             card.set_valign(gtk::Align::Start);
             card.append(&self.online_cover(&book.key, &book.cover));
+            let metadata = gtk::Box::new(Vertical, 6);
+            metadata.set_valign(gtk::Align::Center);
+            metadata.set_hexpand(true);
+            card.append(&metadata);
             let line = gtk::Box::new(Horizontal, 6);
             if rank {
                 line.append(&label(&format!("{:02}", i + 1), "accent"));
             }
             let text = label(&book.title, "heading");
-            text.set_max_width_chars(8);
+            text.set_max_width_chars(if layout == 2 {
+                24
+            } else if seen && starred {
+                5
+            } else {
+                8
+            });
             line.append(&text);
             if seen {
                 let mark = gtk::Image::from_icon_name("object-select-symbolic");
-                name(&mark, "已阅读");
+                name(&mark, tr("已阅读"));
                 line.append(&mark);
             }
-            card.append(&line);
-            if !book.subtitle.is_empty() {
+            if starred {
+                let mark = gtk::Image::from_icon_name("starred-symbolic");
+                name(&mark, tr("已加入收藏"));
+                line.append(&mark);
+            }
+            metadata.append(&line);
+            if layout != 1 && !book.subtitle.is_empty() {
                 let caption = label(&book.subtitle, "caption");
                 caption.set_max_width_chars(12);
                 caption.add_css_class("dim-label");
-                card.append(&caption);
+                metadata.append(&caption);
             }
             if !book.details {
                 pad(&card, 6);
@@ -98,7 +126,16 @@ impl Ui {
                 .child(&card)
                 .tooltip_text(&book.title)
                 .build();
-            name(&button, &format!("打开 {}，{}", book.title, s.name));
+            name(
+                &button,
+                &tr_format!(
+                    "打开 {}，{}",
+                    "打開 {}，{}",
+                    "Open {}, {}",
+                    book.title,
+                    s.name
+                ),
+            );
             let work = book.work();
             let focus = format!("online:{}:{}", work.identity(), rank);
             self.buttons
@@ -112,6 +149,9 @@ impl Ui {
             });
             shelf.append(&button);
         }
+        if shelf.first_child().is_none() {
+            body.append(&label(tr("没有可显示的漫画，请检查屏蔽词。"), "dim-label"));
+        }
         body.append(&shelf);
     }
 
@@ -121,8 +161,8 @@ impl Ui {
         };
         let Some(source) = state.items.iter().find(|s| s.enabled && s.key == work.key) else {
             group(body, "").add(&self.action(
-                "管理漫画源",
-                "此漫画源已停用或移除。",
+                tr("管理漫画源"),
+                tr("此漫画源已停用或移除。"),
                 "preferences-system-symbolic",
                 |ui| ui.select(Section::Sources),
             ));
@@ -142,7 +182,7 @@ impl Ui {
             let source = s.clone();
             let info = info.clone();
             let slot = slot.clone();
-            let loading = label("正在打开漫画…", "dim-label");
+            let loading = label(tr("正在打开漫画…"), "dim-label");
             slot.append(&loading);
             ui.request(
                 json!({"op":"detail","key":work.key,"id":work.id}),
@@ -180,7 +220,10 @@ impl Ui {
             meta.append(&paragraph(&book.subtitle, "dim-label"));
         }
         if !d.rating.is_empty() {
-            meta.append(&label(&format!("评分 {}", d.rating), "caption"));
+            meta.append(&label(
+                &tr_format!("评分 {}", "評分 {}", "Rating {}", d.rating),
+                "caption",
+            ));
         }
         header.append(&meta);
         body.append(&header);
@@ -202,11 +245,11 @@ impl Ui {
             for url in &d.thumbnails {
                 previews.append(&self.online_cover(&book.key, url));
             }
-            body.append(&label("预览", "heading"));
+            body.append(&label(tr("预览"), "heading"));
             body.append(&previews);
         }
-        if !d.comments.is_empty() {
-            let comments = group(body, "评论");
+        if self.library.borrow().state.profile.comments && !d.comments.is_empty() {
+            let comments = group(body, tr("评论"));
             for comment in &d.comments {
                 if self.library.borrow().state.profile.blocked(comment, true) {
                     continue;
@@ -217,7 +260,7 @@ impl Ui {
             }
         }
         if !d.related.is_empty() {
-            body.append(&label("相关推荐", "heading"));
+            body.append(&label(tr("相关推荐"), "heading"));
             self.book_grid(body, s, d.related.iter(), false);
         }
     }
@@ -240,9 +283,9 @@ impl Ui {
                 .map_or(0, |p| p.page),
         };
         let text = if last.is_some() {
-            "继续阅读"
+            tr("继续阅读")
         } else {
-            "开始阅读"
+            tr("开始阅读")
         };
         let start = gtk::Button::builder()
             .label(text)
@@ -262,10 +305,12 @@ impl Ui {
         body.append(&start);
         if let Some(p) = progress {
             let text = last.map_or_else(
-                || "上次阅读的章节已不存在，请重新选择。".into(),
+                || tr("上次阅读的章节已不存在，请重新选择。").into(),
                 |i| {
-                    format!(
+                    tr_format!(
                         "{} · 第 {} 页 / {} 页",
+                        "{} · 第 {} 頁 / {} 頁",
+                        "{} · Page {} of {}",
                         d.chapters[i].label(),
                         p.page + 1,
                         p.total
@@ -280,7 +325,7 @@ impl Ui {
         if single && last.is_none() {
             return;
         }
-        let list = group(body, "章节");
+        let list = group(body, tr("章节"));
         let mut order: Vec<_> = d.chapters.iter().enumerate().collect();
         if order.len() > 1 {
             let flipped = self.view_state().borrow().reverse;
@@ -295,9 +340,9 @@ impl Ui {
                     "view-sort-descending-symbolic"
                 },
                 if reverse {
-                    "章节正序"
+                    tr("章节正序")
                 } else {
-                    "章节倒序"
+                    tr("章节倒序")
                 },
             );
             let weak = Rc::downgrade(self);
@@ -327,16 +372,19 @@ impl Ui {
                     title: format!("{}–{}", i * BATCH + 1, ((i + 1) * BATCH).min(order.len())),
                 })
                 .collect();
-            list.add(
-                &self.picker("章节范围", &batch.to_string(), sections, |ui, id| {
+            list.add(&self.picker(
+                tr("章节范围"),
+                &batch.to_string(),
+                sections,
+                |ui, id| {
                     if let Ok(i) = id.parse() {
                         ui.view_state().borrow_mut().chapter_batch = i;
                         let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
                         ui.refresh();
                         ui.restore_focus(None, offset);
                     }
-                }),
-            );
+                },
+            ));
         }
         for (i, chapter) in order.into_iter().skip(batch * BATCH).take(BATCH) {
             let mut target = reading.clone();
@@ -346,7 +394,7 @@ impl Ui {
             target.page = 0;
             let item = self.action(
                 if single {
-                    "从头阅读"
+                    tr("从头阅读")
                 } else {
                     &chapter.title
                 },

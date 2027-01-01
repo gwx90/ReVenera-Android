@@ -66,7 +66,10 @@ impl Ui {
                 .build();
             let term = tag.clone();
             let key = key.to_owned();
-            name(&chip, &format!("搜索标签 {term}"));
+            name(
+                &chip,
+                &tr_format!("搜索标签 {term}", "搜尋標籤 {term}", "Search Tag {term}"),
+            );
             let weak = Rc::downgrade(self);
             chip.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
@@ -82,8 +85,8 @@ impl Ui {
         if history.is_empty() {
             return;
         }
-        let recent = group(body, "最近搜索");
-        let clear = icon_button("edit-clear-all-symbolic", "清空搜索历史");
+        let recent = group(body, tr("最近搜索"));
+        let clear = icon_button("edit-clear-all-symbolic", tr("清空搜索历史"));
         let weak = Rc::downgrade(self);
         clear.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
@@ -105,10 +108,10 @@ impl Ui {
     }
     fn search_targets(self: &Rc<Self>, body: &gtk::Box, sources: &[Source], scope: &Scope) {
         let default = self.library.borrow().state.online.scope == *scope;
-        let group = group(body, if default { "" } else { "搜索选项" });
+        let group = group(body, if default { "" } else { tr("搜索选项") });
         let mut choices = vec![Choice {
             id: "local".into(),
-            title: "本地漫画".into(),
+            title: tr("本地漫画").into(),
         }];
         choices.extend(sources.iter().enumerate().map(|(i, s)| Choice {
             id: i.to_string(),
@@ -117,7 +120,7 @@ impl Ui {
         if sources.len() > 1 || matches!(scope, Scope::Multi(_)) {
             choices.push(Choice {
                 id: "multi".into(),
-                title: "多个漫画源".into(),
+                title: tr("多个漫画源").into(),
             });
         }
         let keys: Vec<_> = sources.iter().map(|s| s.key.clone()).collect();
@@ -129,7 +132,7 @@ impl Ui {
                 .unwrap_or_else(|| {
                     choices.push(Choice {
                         id: "disabled".into(),
-                        title: "原漫画源不可用".into(),
+                        title: tr("原漫画源不可用").into(),
                     });
                     "disabled".into()
                 }),
@@ -137,20 +140,22 @@ impl Ui {
             Scope::Multi(_) => "multi".into(),
         };
         let ids = keys.clone();
-        group.add(&self.picker("搜索范围", &selected, choices, move |ui, id| {
-            let scope = match id {
-                "multi" => Scope::Multi(Vec::new()),
-                "local" => Scope::Local,
-                _ => match id.parse().ok().and_then(|i: usize| ids.get(i)) {
-                    Some(key) => Scope::One(key.clone()),
-                    None => return,
-                },
-            };
-            ui.view_state().borrow_mut().scope = Some(scope);
-            ui.refresh();
-        }));
+        group.add(
+            &self.picker(tr("搜索范围"), &selected, choices, move |ui, id| {
+                let scope = match id {
+                    "multi" => Scope::Multi(Vec::new()),
+                    "local" => Scope::Local,
+                    _ => match id.parse().ok().and_then(|i: usize| ids.get(i)) {
+                        Some(key) => Scope::One(key.clone()),
+                        None => return,
+                    },
+                };
+                ui.view_state().borrow_mut().scope = Some(scope);
+                ui.refresh();
+            }),
+        );
         if !default {
-            let save = gtk::Button::with_label("设为默认");
+            let save = gtk::Button::with_label(tr("设为默认"));
             let weak = Rc::downgrade(self);
             save.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
@@ -165,7 +170,7 @@ impl Ui {
         }
         if let Scope::Multi(subset) = scope {
             let targets = adw::ExpanderRow::builder()
-                .title("选择漫画源")
+                .title(tr("选择漫画源"))
                 .expanded(self.view_state().borrow().selecting)
                 .build();
             let view = self.view_state();
@@ -195,7 +200,7 @@ impl Ui {
                             set.push(key.clone());
                         }
                         if set.is_empty() {
-                            ui.toast("请至少选择一个漫画源");
+                            ui.toast(tr("请至少选择一个漫画源"));
                         } else {
                             if set.len() == all.len() {
                                 set.clear();
@@ -236,7 +241,7 @@ impl Ui {
             self.books(
                 body,
                 self.library.borrow().search(term),
-                "没有符合条件的漫画",
+                tr("没有符合条件的漫画"),
                 false,
             );
             return;
@@ -248,8 +253,8 @@ impl Ui {
         });
         if sources.is_empty() {
             group(body, "").add(&self.action(
-                "管理漫画源",
-                "原搜索范围不可用，请选择已经启用的漫画源。",
+                tr("管理漫画源"),
+                tr("原搜索范围不可用，请选择已经启用的漫画源。"),
                 "preferences-system-symbolic",
                 |ui| ui.select(Section::Sources),
             ));
@@ -259,7 +264,7 @@ impl Ui {
         let submitted = self.view_state().borrow().submitted && !term.is_empty();
         if !term.is_empty() && !submitted {
             let button = gtk::Button::builder()
-                .label("搜索漫画源")
+                .label(tr("搜索漫画源"))
                 .css_classes(["pill", "suggested-action"])
                 .halign(gtk::Align::Center)
                 .build();
@@ -281,7 +286,7 @@ impl Ui {
                     ui.feed_section(slot, s, info, Kind::Search, &query);
                 } else {
                     if s.builtin == "xkcd" {
-                        slot.append(&label("输入 xkcd 期号，例如 614", "dim-label"));
+                        slot.append(&label(tr("输入 xkcd 期号，例如 614"), "dim-label"));
                     }
                     if !info.tags.is_empty() || info.suggest {
                         slot.append(&label(&s.name, "heading"));

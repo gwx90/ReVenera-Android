@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::library::Library;
 use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry};
 use serde::{Deserialize, Serialize};
@@ -22,9 +23,9 @@ impl Source {
     pub const ALL: [Self; 3] = [Self::Library, Self::Favorites, Self::History];
     pub fn title(self) -> &'static str {
         match self {
-            Self::Library => "本地书库",
-            Self::Favorites => "收藏",
-            Self::History => "阅读历史",
+            Self::Library => tr("本地书库"),
+            Self::Favorites => tr("收藏"),
+            Self::History => tr("阅读历史"),
         }
     }
 }
@@ -74,10 +75,15 @@ impl Default for Layout {
 
 pub fn title(key: &str) -> String {
     match key {
-        SHORTCUTS => "快捷入口".into(),
-        RECENT => "最近阅读".into(),
-        DAILY => "每日推荐".into(),
-        _ => format!("本地阅读榜 {}", key.trim_start_matches(RANK)),
+        SHORTCUTS => tr("快捷入口").into(),
+        RECENT => tr("最近阅读").into(),
+        DAILY => tr("每日推荐").into(),
+        _ => tr_format!(
+            "本地阅读榜 {}",
+            "本機閱讀榜 {}",
+            "Local Ranking {}",
+            key.trim_start_matches(RANK)
+        ),
     }
 }
 

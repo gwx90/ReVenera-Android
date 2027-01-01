@@ -3,10 +3,10 @@ use crate::sources::{Listing, Preview};
 
 impl Ui {
     pub(super) fn add_sources(self: &Rc<Self>, body: &gtk::Box, external: bool) {
-        let builtins = group(body, "内置漫画源");
+        let builtins = group(body, tr("内置漫画源"));
         builtins.add(&self.action(
             "xkcd",
-            "公开漫画，无需登录",
+            tr("公开漫画，无需登录"),
             "image-x-generic-symbolic",
             |ui| {
                 ui.prepare(json!({"op":"prepare","builtin":"xkcd"}));
@@ -14,50 +14,50 @@ impl Ui {
         ));
         builtins.add(&self.action(
             "Komga",
-            "连接自己的 HTTPS 服务器",
+            tr("连接自己的 HTTPS 服务器"),
             "network-server-symbolic",
             |ui| {
-                ui.address("连接 Komga", "服务器地址", |ui, server| {
+                ui.address(tr("连接 Komga"), tr("服务器地址"), |ui, server| {
                     ui.prepare(json!({"op":"prepare","builtin":"komga","server":server}));
                 });
             },
         ));
         if !external {
-            builtins.set_description(Some("此版本仅提供内置漫画源。"));
+            builtins.set_description(Some(tr("此版本仅提供内置漫画源。")));
             return;
         }
-        let catalogs = group(body, "漫画源目录");
+        let catalogs = group(body, tr("漫画源目录"));
         for (title, owner, url) in [
-            ("Venera 原版", "venera-app", "official"),
-            ("社区增强", "Souitou-iop", "community"),
+            (tr("Venera 原版"), "venera-app", "official"),
+            (tr("社区增强"), "Souitou-iop", "community"),
         ] {
             catalogs.add(&self.action(title, owner, "view-list-symbolic", move |ui| {
                 ui.catalog(title, url)
             }));
         }
         catalogs.add(&self.action(
-            "打开其他目录",
-            "输入 HTTPS 目录地址",
+            tr("打开其他目录"),
+            tr("输入 HTTPS 目录地址"),
             "network-workgroup-symbolic",
             |ui| {
-                ui.address("打开其他目录", "目录地址", |ui, url| {
-                    ui.catalog("其他目录", url)
+                ui.address(tr("打开其他目录"), tr("目录地址"), |ui, url| {
+                    ui.catalog(tr("其他目录"), url)
                 });
             },
         ));
-        let import = group(body, "导入漫画源");
+        let import = group(body, tr("导入漫画源"));
         import.add(&self.action(
-            "从文件导入",
-            "选择本地 JS 文件，最大 4 MiB",
+            tr("从文件导入"),
+            tr("选择本地 JS 文件，最大 4 MiB"),
             "document-open-symbolic",
             |ui| ui.source_file(None),
         ));
         import.add(&self.action(
-            "从网址导入",
-            "输入 HTTPS 脚本地址",
+            tr("从网址导入"),
+            tr("输入 HTTPS 脚本地址"),
             "insert-link-symbolic",
             |ui| {
-                ui.address("从网址导入", "脚本地址", |ui, url| {
+                ui.address(tr("从网址导入"), tr("脚本地址"), |ui, url| {
                     ui.prepare(json!({"op":"prepare","url":url}))
                 });
             },
@@ -72,8 +72,8 @@ impl Ui {
     ) {
         self.source_form(
             heading,
-            "请填写完整的 HTTPS 地址。",
-            "继续",
+            tr("请填写完整的 HTTPS 地址。"),
+            tr("继续"),
             &[(field, false)],
             move |ui, values| {
                 done(ui, values[0].trim());
@@ -100,19 +100,27 @@ impl Ui {
             let failed = result.failed.len();
             if result.items.is_empty() {
                 if failed == 0 {
-                    ui.warn("没有可用的漫画源更新。", false);
+                    ui.warn(tr("没有可用的漫画源更新。"), false);
                 } else {
                     ui.warn(
-                        &format!("没有发现更新，另有 {failed} 个漫画源检查失败。"),
+                        &tr_format!(
+                            "没有发现更新，另有 {failed} 个漫画源检查失败。",
+                            "沒有發現更新，另有 {failed} 個漫畫來源檢查失敗。",
+                            "No updates found. {failed} sources could not be checked."
+                        ),
                         false,
                     );
                 }
                 return;
             }
             let title = if failed == 0 {
-                "可用更新".to_string()
+                tr("可用更新").to_string()
             } else {
-                format!("可用更新 · {failed} 个检查失败")
+                tr_format!(
+                    "可用更新 · {failed} 个检查失败",
+                    "可用更新 · {failed} 個檢查失敗",
+                    "Available Updates · {failed} checks failed"
+                )
             };
             ui.show_catalog(&title, result.items);
         });
@@ -130,9 +138,9 @@ impl Ui {
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&adw::HeaderBar::new());
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("搜索名称或标识")
+            .placeholder_text(tr("搜索名称或标识"))
             .build();
-        name(&search, "搜索名称或标识");
+        name(&search, tr("搜索名称或标识"));
         let close = dialog.downgrade();
         search.connect_stop_search(move |search| {
             if search.text().is_empty() {
@@ -150,13 +158,18 @@ impl Ui {
             .css_classes(["boxed-list"])
             .build();
         pad(&list, 12);
-        let placeholder = label("没有符合条件的漫画源", "dim-label");
+        let placeholder = label(tr("没有符合条件的漫画源"), "dim-label");
         pad(&placeholder, 12);
         list.set_placeholder(Some(&placeholder));
         for entry in entries {
             let mut subtitle = format!("{} · {}", entry.key, entry.version);
             if let Some(s) = state.items.iter().find(|s| s.key == entry.key) {
-                subtitle.push_str(&format!(" · 已安装 {}", s.version));
+                subtitle.push_str(&tr_format!(
+                    " · 已安装 {}",
+                    " · 已安裝 {}",
+                    " · Installed {}",
+                    s.version
+                ));
             }
             let weak = dialog.downgrade();
             let row = self.action(
@@ -203,16 +216,16 @@ impl Ui {
 
     pub(super) fn source_file(self: &Rc<Self>, expected: Option<String>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("漫画源脚本（JS）"));
+        filter.set_name(Some(tr("漫画源脚本（JS）")));
         filter.add_suffix("js");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let dialog = gtk::FileDialog::builder()
             .modal(true)
-            .title("导入漫画源")
+            .title(tr("导入漫画源"))
             .filters(&filters)
             .default_filter(&filter)
-            .accept_label("检查")
+            .accept_label(tr("检查"))
             .build();
         let ui = self.clone();
         let generation = self.generation.get();
@@ -260,18 +273,23 @@ impl Ui {
     fn trust(self: &Rc<Self>, preview: Preview, external: bool) {
         let mut info = format!("{} · {}\n{}", preview.name, preview.version, preview.key);
         if external {
-            info.push_str("\n\n脚本可读取你交给此源的登录信息，并访问下方网站。请仅安装可信脚本。可编辑允许的 HTTPS 站点，每行一项。");
+            info.push_str(tr("\n\n脚本可读取你交给此源的登录信息，并访问下方网站。请仅安装可信脚本。可编辑允许的 HTTPS 站点，每行一项。"));
         } else if !preview.origins.is_empty() {
-            info.push_str(&format!("\n\n将连接 {}", preview.origins.join("、")));
+            info.push_str(&tr_format!(
+                "\n\n将连接 {}",
+                "\n\n將連接 {}",
+                "\n\nConnect to {}",
+                preview.origins.join("、")
+            ));
         }
         if preview.update {
-            info.push_str("\n\n更新后需要重新登录和授权。");
+            info.push_str(tr("\n\n更新后需要重新登录和授权。"));
         }
         let dialog = adw::AlertDialog::builder()
             .heading(if preview.update {
-                "更新漫画源？"
+                tr("更新漫画源？")
             } else {
-                "安装漫画源？"
+                tr("安装漫画源？")
             })
             .body(info)
             .body_use_markup(false)
@@ -288,7 +306,7 @@ impl Ui {
             .build();
         if external {
             origins.buffer().set_text(&preview.origins.join("\n"));
-            name(&origins, "允许的 HTTPS 站点，每行一项");
+            name(&origins, tr("允许的 HTTPS 站点，每行一项"));
             let scroll = gtk::ScrolledWindow::builder()
                 .child(&origins)
                 .height_request(96)
@@ -297,13 +315,13 @@ impl Ui {
                 .build();
             dialog.set_extra_child(Some(&scroll));
         }
-        dialog.add_response("cancel", "取消");
+        dialog.add_response("cancel", tr("取消"));
         dialog.add_response(
             "trust",
             if preview.update {
-                "确认更新"
+                tr("确认更新")
             } else {
-                "确认安装"
+                tr("确认安装")
             },
         );
         dialog.set_response_appearance("trust", adw::ResponseAppearance::Suggested);
@@ -330,9 +348,9 @@ impl Ui {
             ui.source_call(request, move |ui, _: State| {
                 ui.refresh();
                 ui.toast(if preview.update {
-                    "已更新漫画源"
+                    tr("已更新漫画源")
                 } else {
-                    "已安装漫画源"
+                    tr("已安装漫画源")
                 });
             });
         });

@@ -18,13 +18,15 @@ impl Ui {
 
     pub(super) fn pick_folder(self: &Rc<Self>) {
         let dialog = adw::AlertDialog::builder()
-            .heading("导入图片文件夹？")
-            .body("将所选文件夹和子目录中的图片合成一本 CBZ 漫画。子目录用作章节，原始图片会保留。")
+            .heading(tr("导入图片文件夹？"))
+            .body(tr(
+                "将所选文件夹和子目录中的图片合成一本 CBZ 漫画。子目录用作章节，原始图片会保留。",
+            ))
             .close_response("cancel")
             .default_response("choose")
             .build();
-        dialog.add_response("cancel", "取消");
-        dialog.add_response("choose", "选择文件夹");
+        dialog.add_response("cancel", tr("取消"));
+        dialog.add_response("choose", tr("选择文件夹"));
         dialog.set_response_appearance("choose", adw::ResponseAppearance::Suggested);
         let ui = self.clone();
         glib::spawn_future_local(async move {
@@ -43,20 +45,20 @@ impl Ui {
             self.split.set_show_sidebar(false);
         }
         let dialog = gtk::FileDialog::builder()
-            .accept_label("导入")
+            .accept_label(tr("导入"))
             .modal(true)
             .build();
         if directory {
-            dialog.set_title("导入图片文件夹");
+            dialog.set_title(tr("导入图片文件夹"));
         } else {
             let filter = gtk::FileFilter::new();
-            filter.set_name(Some("漫画（PDF、ZIP、CBZ、7Z、CB7）"));
+            filter.set_name(Some(tr("漫画（PDF、ZIP、CBZ、7Z、CB7）")));
             for ext in library::FORMATS {
                 filter.add_suffix(ext);
             }
             let filters = gio::ListStore::new::<gtk::FileFilter>();
             filters.append(&filter);
-            dialog.set_title("导入漫画");
+            dialog.set_title(tr("导入漫画"));
             dialog.set_filters(Some(&filters));
             dialog.set_default_filter(Some(&filter));
         }
@@ -87,7 +89,7 @@ impl Ui {
                         && !e.matches(gtk::DialogError::Cancelled)
                         && !ui.closed.get() =>
                 {
-                    ui.import_error("无法打开文件，请重新选择。", generation);
+                    ui.import_error(tr("无法打开文件，请重新选择。"), generation);
                 }
                 _ => (),
             }
@@ -112,7 +114,12 @@ impl Ui {
         let batch = files.len() > 1;
         let page = self.nav.borrow().page.clone();
         let progress = batch.then(|| {
-            let toast = adw::Toast::new(&format!("正在导入 {} 个文件…", files.len()));
+            let toast = adw::Toast::new(&tr_format!(
+                "正在导入 {} 个文件…",
+                "正在匯入 {} 個檔案…",
+                "Importing {} files…",
+                files.len()
+            ));
             toast.set_timeout(0);
             self.overlay.add_toast(toast.clone());
             toast
@@ -127,14 +134,14 @@ impl Ui {
                 let folder = folder.clone();
                 gio::spawn_blocking(move || {
                     if !directory && path.is_dir() {
-                        return Err("请使用“导入图片文件夹”选择单本漫画。");
+                        return Err(tr("请使用“导入图片文件夹”选择单本漫画。"));
                     }
                     library::import(&folder, &path)
                 })
                 .await
-                .unwrap_or(Err("无法读取文件，请重新选择。"))
+                .unwrap_or(Err(tr("无法读取文件，请重新选择。")))
             } else {
-                Err("请选择本机可访问的漫画文件。")
+                Err(tr("请选择本机可访问的漫画文件。"))
             };
             if self.closed.get() {
                 return;
@@ -145,7 +152,9 @@ impl Ui {
                     let name = file
                         .basename()
                         .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| format!("第 {} 个文件", i + 1));
+                        .unwrap_or_else(|| {
+                            tr_format!("第 {} 个文件", "第 {} 個檔案", "File {}", i + 1)
+                        });
                     failures.push((name, reason));
                 }
                 Err(reason) => {
@@ -170,7 +179,7 @@ impl Ui {
                 self.details(book);
                 self.read(book, "read");
             } else {
-                self.toast("已导入到本地漫画");
+                self.toast(tr("已导入到本地漫画"));
             }
             return;
         }
@@ -189,16 +198,27 @@ impl Ui {
             self.restore_focus(None, offset);
         }
         if failures.is_empty() {
-            self.toast(&format!("已导入 {} 本漫画", imported.len()));
+            self.toast(&tr_format!(
+                "已导入 {} 本漫画",
+                "已匯入 {} 本漫畫",
+                "Imported {} comics",
+                imported.len()
+            ));
             return;
         }
-        let summary = format!("已导入 {} 本，失败 {} 项", imported.len(), failures.len());
+        let summary = tr_format!(
+            "已导入 {} 本，失败 {} 项",
+            "已匯入 {} 本，失敗 {} 項",
+            "Imported {} comics, {} failed",
+            imported.len(),
+            failures.len()
+        );
         if current {
             self.import_report(&summary, &failures);
         } else {
             let toast = adw::Toast::new(&summary);
             toast.set_timeout(10);
-            toast.set_button_label(Some("查看详情"));
+            toast.set_button_label(Some(tr("查看详情")));
             toast.connect_button_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -230,12 +250,12 @@ impl Ui {
             .build();
         let report = adw::AlertDialog::builder()
             .heading(summary)
-            .body("以下文件未导入。原件和已有书库副本均保留。")
+            .body(tr("以下文件未导入。原件和已有书库副本均保留。"))
             .extra_child(&scroll)
             .close_response("close")
             .default_response("close")
             .build();
-        report.add_response("close", "完成");
+        report.add_response("close", tr("完成"));
         report.present(Some(&self.window));
     }
 
@@ -264,15 +284,15 @@ impl Ui {
         let saved = self.library.borrow().state.favorites.contains(book);
         if let Some(button) = self.buttons.borrow().get("star") {
             button.set_label(if saved {
-                "取消收藏"
+                tr("取消收藏")
             } else {
-                "加入收藏"
+                tr("加入收藏")
             });
         }
         self.toast(if saved {
-            "已加入收藏"
+            tr("已加入收藏")
         } else {
-            "已取消收藏"
+            tr("已取消收藏")
         });
         if matches!(self.nav.borrow().page, Page::List(_) | Page::Search(_)) {
             let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
@@ -285,7 +305,12 @@ impl Ui {
         let picture = gtk::Picture::builder()
             .can_shrink(true)
             .content_fit(gtk::ContentFit::Cover)
-            .alternative_text(format!("{} 封面", self.library.borrow().display_name(book)))
+            .alternative_text(tr_format!(
+                "{} 封面",
+                "{} 封面",
+                "Cover for {}",
+                self.library.borrow().display_name(book)
+            ))
             .build();
         // A full-size texture must not change the grid's measurements after
         // async decoding. Reserve the same slot before and after loading.
@@ -341,7 +366,7 @@ impl Ui {
         let heading_row = gtk::Box::new(Horizontal, 6);
         heading_row.set_halign(gtk::Align::Center);
         heading_row.append(&heading);
-        let edit = icon_button("document-edit-symbolic", "编辑书名");
+        let edit = icon_button("document-edit-symbolic", tr("编辑书名"));
         edit.add_css_class("flat");
         edit.set_sensitive(!self.library.borrow().read_only);
         let id = book.to_owned();
@@ -353,21 +378,35 @@ impl Ui {
         heading_row.append(&edit);
         center.append(&heading_row);
         let format = book.rsplit_once('.').unwrap().1.to_ascii_uppercase();
-        let subtitle = label(&format!("本地漫画 · {format}"), "dim-label");
+        let subtitle = label(
+            &tr_format!(
+                "本地漫画 · {format}",
+                "本機漫畫 · {format}",
+                "Local Comic · {format}"
+            ),
+            "dim-label",
+        );
         subtitle.set_xalign(0.5);
         center.append(&subtitle);
         let actions = gtk::Box::new(Horizontal, 12);
         actions.set_halign(gtk::Align::Center);
         let lib = self.library.borrow();
         let read = gtk::Button::with_label(&lib.state.pages.get(book).map_or_else(
-            || "开始阅读".into(),
-            |p| format!("继续阅读 · 第 {} 页", p.page + 1),
+            || tr("开始阅读").into(),
+            |p| {
+                tr_format!(
+                    "继续阅读 · 第 {} 页",
+                    "繼續閱讀 · 第 {} 頁",
+                    "Continue Reading · Page {}",
+                    p.page + 1
+                )
+            },
         ));
         read.add_css_class("suggested-action");
         let star = gtk::Button::with_label(if lib.state.favorites.contains(book) {
-            "取消收藏"
+            tr("取消收藏")
         } else {
-            "加入收藏"
+            tr("加入收藏")
         });
         let id = book.to_owned();
         read.connect_clicked(glib::clone!(
@@ -384,7 +423,7 @@ impl Ui {
         ));
         actions.append(&read);
         actions.append(&star);
-        let folder = icon_button("folder-symbolic", "收藏到文件夹");
+        let folder = icon_button("folder-symbolic", tr("收藏到文件夹"));
         let book_id = book.to_owned();
         let weak = Rc::downgrade(self);
         folder.connect_clicked(move |_| {
@@ -417,7 +456,7 @@ impl Ui {
         let reading = gtk::Box::new(Horizontal, 6);
         let glyph = gtk::Image::from_icon_name("media-playback-start-symbolic");
         reading.append(&glyph);
-        reading.append(&label("继续阅读", "heading"));
+        reading.append(&label(tr("继续阅读"), "heading"));
         reading.add_css_class("accent");
         info.append(&reading);
         info.append(&label(self.library.borrow().display_name(book), "title-2"));
@@ -427,7 +466,13 @@ impl Ui {
             if !p.location().is_empty() {
                 info.append(&label(&p.location(), "dim-label"));
             }
-            location = format!("第 {} 页  /  共 {} 页", p.page + 1, p.total);
+            location = tr_format!(
+                "第 {} 页  /  共 {} 页",
+                "第 {} 頁  /  共 {} 頁",
+                "Page {} of {}",
+                p.page + 1,
+                p.total
+            );
             info.append(&label(&location, "dim-label"));
             let progress = gtk::ProgressBar::new();
             progress.set_fraction((f64::from(p.page) + 1.) / f64::from(p.total.max(1)));
@@ -441,8 +486,10 @@ impl Ui {
             .build();
         name(
             &button,
-            &format!(
+            &tr_format!(
                 "继续阅读，{}，{}",
+                "繼續閱讀，{}，{}",
+                "Continue Reading, {}, {}",
                 self.library.borrow().display_name(book),
                 location
             ),
@@ -486,7 +533,10 @@ impl Ui {
             .build();
         name(
             &button,
-            &count.map_or_else(|| title.to_string(), |n| format!("{title}，{n} 本")),
+            &count.map_or_else(
+                || title.to_string(),
+                |n| tr_format!("{title}，{n} 本", "{title}，{n} 本", "{title}, {n} comics"),
+            ),
         );
         if matches!(section, Section::Updates | Section::Pictures) {
             self.collection_shortcut(section, &button, &content);
@@ -521,9 +571,9 @@ impl Ui {
     pub(super) fn empty(&self, body: &gtk::Box, section: Section, text: &str) {
         let (_, title, icon) = section.item();
         let status = adw::StatusPage::builder()
-            .title(*title)
+            .title(title)
             .description(text)
-            .icon_name(*icon)
+            .icon_name(icon)
             .build();
         body.append(&status);
     }
@@ -532,11 +582,11 @@ impl Ui {
         let lib = self.library.borrow();
         let modules = lib.state.layout.visible();
         let toolbar = gtk::Box::new(Horizontal, 12);
-        let heading = label("我的书库", "title-1");
+        let heading = label(tr("我的书库"), "title-1");
         heading.set_hexpand(true);
         toolbar.append(&heading);
         let edit = gtk::Button::builder()
-            .label("自定义首页")
+            .label(tr("自定义首页"))
             .action_name("win.settings")
             .build();
         toolbar.append(&edit);
@@ -569,16 +619,19 @@ impl Ui {
             }
         }
         if modules.is_empty() {
-            body.append(&label("已隐藏所有首页模块", "dim-label"));
+            body.append(&label(tr("已隐藏所有首页模块"), "dim-label"));
         }
         if !lib.books.is_empty() {
             let heading = gtk::Box::new(Horizontal, 12);
-            let shelf_title = label("本地书架", "title-2");
+            let shelf_title = label(tr("本地书架"), "title-2");
             shelf_title.set_hexpand(true);
             heading.append(&shelf_title);
-            heading.append(&label(&format!("{} 本", lib.books.len()), "dim-label"));
+            heading.append(&label(
+                &tr_format!("{} 本", "{} 本", "{} comics", lib.books.len()),
+                "dim-label",
+            ));
             if lib.books.len() > 8 {
-                let all = gtk::Button::with_label("查看全部");
+                let all = gtk::Button::with_label(tr("查看全部"));
                 all.add_css_class("flat");
                 all.connect_clicked(glib::clone!(
                     #[weak(rename_to=ui)]
@@ -592,7 +645,7 @@ impl Ui {
         self.books(
             body,
             lib.books.iter().take(8).cloned().collect(),
-            "从一本漫画开始",
+            tr("从一本漫画开始"),
             true,
         );
     }
@@ -610,21 +663,21 @@ impl Ui {
                 let actions = gio::SimpleActionGroup::new();
                 let state = &ui.library.borrow().state;
                 let star = if state.favorites.contains(&id) {
-                    "取消收藏"
+                    tr("取消收藏")
                 } else {
-                    "加入收藏"
+                    tr("加入收藏")
                 };
                 let read = if state.pages.contains_key(&id) {
-                    "继续阅读"
+                    tr("继续阅读")
                 } else {
-                    "开始阅读"
+                    tr("开始阅读")
                 };
-                let mut items = vec![("details", "查看详情"), ("read", read), ("star", star)];
+                let mut items = vec![("details", tr("查看详情")), ("read", read), ("star", star)];
                 if state.pages.contains_key(&id) {
-                    items.push(("forget", "清除阅读记录"));
+                    items.push(("forget", tr("清除阅读记录")));
                 }
-                items.push(("rename", "编辑书名"));
-                items.push(("delete", "删除书库副本"));
+                items.push(("rename", tr("编辑书名")));
+                items.push(("delete", tr("删除书库副本")));
                 for (key, title) in items {
                     let action = gio::SimpleAction::new(key, None);
                     action.connect_activate(glib::clone!(
@@ -706,15 +759,15 @@ impl Ui {
                     Err(_) => builder.icon_name("user-bookmarks-symbolic"),
                 };
                 let button = gtk::Button::builder()
-                    .label("导入漫画")
+                    .label(tr("导入漫画"))
                     .action_name("win.open")
                     .halign(gtk::Align::Center)
                     .css_classes(["suggested-action", "pill"])
                     .build();
                 builder = builder
-                    .description(
+                    .description(tr(
                         "可一次选择多本 PDF、ZIP、CBZ、7Z 或 CB7 漫画，离线阅读并保存进度。",
-                    )
+                    ))
                     .child(&button);
             } else {
                 builder = builder.icon_name("system-search-symbolic");
@@ -727,8 +780,8 @@ impl Ui {
         if pages > 1 {
             let bar = gtk::Box::new(Horizontal, 12);
             bar.set_halign(gtk::Align::Center);
-            let prev = icon_button("go-previous-symbolic", "上一批漫画");
-            let next = icon_button("go-next-symbolic", "下一批漫画");
+            let prev = icon_button("go-previous-symbolic", tr("上一批漫画"));
+            let next = icon_button("go-next-symbolic", tr("下一批漫画"));
             prev.set_sensitive(batch > 0);
             next.set_sensitive(batch + 1 < pages);
             for (button, target) in [(&prev, batch.saturating_sub(1)), (&next, batch + 1)] {
@@ -766,8 +819,16 @@ impl Ui {
             }
             card.append(&line);
             let caption = lib.state.pages.get(&book).map_or_else(
-                || "本地漫画".into(),
-                |p| format!("第 {} 页 / {} 页", p.page + 1, p.total),
+                || tr("本地漫画").into(),
+                |p| {
+                    tr_format!(
+                        "第 {} 页 / {} 页",
+                        "第 {} 頁 / {} 頁",
+                        "Page {} of {}",
+                        p.page + 1,
+                        p.total
+                    )
+                },
             );
             if lib.state.pages.contains_key(&book) {
                 let progress = label(&caption, "caption");
@@ -781,10 +842,12 @@ impl Ui {
                 .build();
             name(
                 &button,
-                &format!(
+                &tr_format!(
                     "打开 {}，{caption}{}",
+                    "打開 {}，{caption}{}",
+                    "Open {}, {caption}{}",
                     lib.display_name(&book),
-                    if saved { "，已收藏" } else { "" }
+                    if saved { tr("，已收藏") } else { "" }
                 ),
             );
             self.book_menu(&button, &book);
@@ -827,19 +890,22 @@ impl Ui {
         let day = glib::DateTime::now_local().map_or(0, |d| d.day_of_year() as usize);
         let Some(books) = lib.suggestions(key, day + self.recommendation_offset.get()) else {
             let grant = gtk::Button::builder()
-                .label("前往设置授权")
+                .label(tr("前往设置授权"))
                 .action_name("win.settings")
                 .build();
             heading.append(&grant);
-            body.append(&label(&format!("{name} 未授权"), "dim-label"));
+            body.append(&label(
+                &tr_format!("{name} 未授权", "{name} 未授權", "{name} needs permission"),
+                "dim-label",
+            ));
             return;
         };
         if books.is_empty() {
-            body.append(&label("所选来源暂无符合条件的漫画", "dim-label"));
+            body.append(&label(tr("所选来源暂无符合条件的漫画"), "dim-label"));
             return;
         }
         if key == DAILY {
-            let shuffle = icon_button("view-refresh-symbolic", "换一批推荐");
+            let shuffle = icon_button("view-refresh-symbolic", tr("换一批推荐"));
             shuffle.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -865,11 +931,24 @@ impl Ui {
         for (i, book) in books.iter().enumerate() {
             let progress = if key == DAILY {
                 lib.state.pages.get(book).map_or_else(
-                    || "未读".to_string(),
-                    |p| format!("第 {} 页 / {} 页", p.page + 1, p.total),
+                    || tr("未读").to_string(),
+                    |p| {
+                        tr_format!(
+                            "第 {} 页 / {} 页",
+                            "第 {} 頁 / {} 頁",
+                            "Page {} of {}",
+                            p.page + 1,
+                            p.total
+                        )
+                    },
                 )
             } else {
-                format!("已打开 {} 次", lib.opens(book))
+                tr_format!(
+                    "已打开 {} 次",
+                    "已打開 {} 次",
+                    "Opened {} times",
+                    lib.opens(book)
+                )
             };
             let text = if key == DAILY {
                 lib.display_name(book).into()
@@ -936,8 +1015,8 @@ impl Ui {
                     dots.set_carousel(Some(&carousel));
                     body.append(&dots);
                     for (title, icon, delta) in [
-                        ("上一项", "go-previous-symbolic", -1.),
-                        ("下一项", "go-next-symbolic", 1.),
+                        (tr("上一项"), "go-previous-symbolic", -1.),
+                        (tr("下一项"), "go-next-symbolic", 1.),
                     ] {
                         let button = icon_button(icon, &format!("{name}{title}"));
                         button.connect_clicked(glib::clone!(

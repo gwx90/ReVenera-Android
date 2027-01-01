@@ -468,4 +468,90 @@ mod tests {
         fs::write(lib.path("Travel.cbz"), b"different").unwrap();
         assert!(matches!(lib.plan(inspect(host)),Err(e) if e=="different_file"));
     }
+
+    #[test]
+    fn shelf_conflict_rolls_back_local_state_and_excluded_scopes_stay_local() {
+        use crate::{collection::Collection, sources::perform};
+        use revenera_core::SourceShelf;
+        use serde_json::{json, Value};
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path().into()).unwrap();
+        fs::write(
+            lib.path("chapters.cbz"),
+            include_bytes!("../../../protocol/reading/chapters.cbz"),
+        )
+        .unwrap();
+        lib.books.push("chapters.cbz".into());
+        lib.save(|s| {
+            s.profile.offline = true;
+            s.profile.conceal = true;
+            s.profile.language = Language::English;
+            s.mode = Mode::Vertical;
+        })
+        .unwrap();
+        let before = fs::read(dir.path().join("Library.json")).unwrap();
+        let shelf = SourceShelf::new(
+            dir.path().join("Sources").to_str().unwrap().into(),
+            false,
+            vec![],
+        )
+        .unwrap();
+        let content = include_str!("../../../protocol/library/v1/reading.json");
+        let mut request = json!({"op":"backupInspect","exclude":["downloads","favorites","preferences"],"content":content});
+        let plan = lib
+            .plan(perform::<Inspection>(&shelf, request.clone()).unwrap())
+            .unwrap();
+        assert_eq!(plan.summary.favorites, 0);
+        assert_eq!(plan.summary.downloads, 0);
+        assert_eq!(plan.next.mode, Mode::Vertical);
+        assert!(plan.next.profile.overrides.is_empty());
+        let _: Value = perform(&shelf, json!({"op":"folder","folder":"After preview"})).unwrap();
+        request["revision"] = json!(plan.revision);
+        request["op"] = json!("backupApply");
+        let failed = lib.commit_backup(plan, || perform::<Collection>(&shelf, request));
+        assert!(matches!(failed,Err(code) if code=="conflict"));
+        assert_eq!(fs::read(lib.root.join("Library.json")).unwrap(), before);
+        assert!(
+            lib.state.profile.conceal && lib.state.profile.offline && lib.state.pages.is_empty()
+        );
+    }
+    #[test]
+    fn android_metadata_resumes_the_right_episode_without_retaining_cleartext_ids() {
+        use crate::{
+            browse::{Chapter, Work},
+            sources::perform,
+        };
+        use revenera_core::SourceShelf;
+        use serde_json::json;
+        let (dir, lib) = setup();
+        let shelf = SourceShelf::new(
+            dir.path().join("Sources").to_str().unwrap().into(),
+            true,
+            vec![],
+        )
+        .unwrap();
+        let work = Work {
+            key: "f5_a".into(),
+            id: "007".into(),
+        };
+        let mut ch = Chapter {
+            group: String::new(),
+            title: "Return".into(),
+            id: "e/2".into(),
+        };
+        let content=json!({
+            "format":"revenera.portable","version":1,
+            "host":{"online":[{"book":work.identity(),"chapter":ch.identity(),"page":2,
+            "android":{"key":work.key,"id":work.id,"title":"Android fixture","eid":ch.id,"ep":2,"group":2,"read":"[]"}}]}
+        }).to_string();
+        let preview =
+            perform::<Inspection>(&shelf, json!({"op":"backupInspect","content":content})).unwrap();
+        let plan = lib.plan(preview).unwrap();
+        let position = plan.next.online.resume(&work).unwrap();
+        ch.group = "Vol 2".into();
+        assert_eq!(Chapter::locate(&[ch], &position.chapter, true), Some(0));
+        assert_eq!(position.page, 1);
+        let serialized = serde_json::to_string(&plan.next).unwrap();
+        assert!(!serialized.contains("Android fixture") && !serialized.contains("e/2"));
+    }
 }
