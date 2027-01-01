@@ -225,7 +225,7 @@ mod tests {
         );
         let mut picture = index.render(&copy, 2, 144).unwrap().surface().unwrap();
         assert_eq!(&picture.data().unwrap()[..4], &[107, 130, 24, 255]);
-        library.forget(Some(&name)).unwrap();
+        library.forget(|id| id == name).unwrap();
         assert!(library.history().is_empty());
         assert!(library.state.pages.is_empty());
         assert!(library.state.favorites.contains(&name));

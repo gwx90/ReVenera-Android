@@ -408,6 +408,34 @@ def respond(title):
     time.sleep(0.35)
 
 
+def multi_history():
+    # GtkCheckButton exposes its checked state through AT-SPI and toggles with Space.
+    def mark(title):
+        for _ in range(10):
+            if find("check box", "选择 " + title + "，", Atspi.StateType.FOCUSED):
+                key("space")
+                return
+            key("Tab")
+        raise AssertionError("Could not focus " + title)
+
+    before = library()
+    press("选择记录")
+    check(not find("button", "清除所选记录", Atspi.StateType.SENSITIVE), "no history preselected")
+    mark("校验")
+    respond("取消")
+    check(library()["history"] == before["history"], "cancelled multiple selection keeps history")
+    press("选择记录")
+    mark("校验")
+    mark("目录")
+    shot("HistorySelection")
+    respond("清除所选记录")
+    saved = library()
+    check(saved["history"] == ["分卷.cbz"] and saved["pages"] == {"分卷.cbz": before["pages"]["分卷.cbz"]}
+          and saved["opens"] == {"分卷.cbz": before["opens"]["分卷.cbz"]}, "only selected history is removed")
+    check(set(saved["favorites"]) == set(before["favorites"]) and
+          all((DATA / "Books" / name).is_file() for name in before["history"]), "selection retains favorites and files")
+
+
 def local_review():
     """Drive the real reader on a fixture shared with the other native clients."""
     from zipfile import ZipFile
@@ -538,7 +566,13 @@ def local_review():
     press("开始阅读")
     control("label", "1 / 4")
     ctrl("1")
+    additional = FILES / "校验.zip"
+    shutil.copyfile(fixture, additional)
+    choose(additional)
+    control("label", "1 / 4")
+    ctrl("1")
     press("阅读历史")
+    multi_history()
     press("清空阅读历史")
     respond("清空历史")
     check(not library()["history"] and not library()["pages"] and copy.exists(), "clear history keeps copies")

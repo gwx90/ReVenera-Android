@@ -271,11 +271,11 @@ impl Library {
             s.pages.insert(name.into(), position);
         })
     }
-    pub fn forget(&mut self, book: Option<&str>) -> Result<(), &'static str> {
+    pub fn forget(&mut self, selected: impl Fn(&str) -> bool) -> Result<(), &'static str> {
         self.save(|s| {
-            s.history.retain(|id| book.is_some_and(|b| id != b));
-            s.pages.retain(|id, _| book.is_some_and(|b| id != b));
-            s.opens.retain(|id, _| book.is_some_and(|b| id != b));
+            s.history.retain(|id| !selected(id));
+            s.pages.retain(|id, _| !selected(id));
+            s.opens.retain(|id, _| !selected(id));
         })
     }
 
@@ -457,6 +457,35 @@ mod tests {
         assert_eq!(lib.state.layout, original.layout);
         lib.save(|s| s.auto_hide = false).unwrap();
         assert!(!Library::open(dir.path().into()).unwrap().state.auto_hide);
+    }
+
+    #[test]
+    fn forgetting_a_selection_preserves_other_positions_counts_and_all_favorites() {
+        let dir = tempdir().unwrap();
+        let mut lib = Library::open(dir.path().into()).unwrap();
+        for name in ["A.pdf", "B.cbz", "C.cb7"] {
+            fs::write(lib.path(name), b"copy").unwrap();
+            lib.toggle(name).unwrap();
+            lib.record(
+                name,
+                Position {
+                    page: 1,
+                    total: 2,
+                    ..Position::default()
+                },
+                true,
+            )
+            .unwrap();
+        }
+        lib.forget(|id| matches!(id, "A.pdf" | "C.cb7")).unwrap();
+        let lib = Library::open(dir.path().into()).unwrap();
+        assert_eq!(lib.history(), ["B.cbz"]);
+        assert_eq!(lib.state.pages.len(), 1);
+        assert_eq!(lib.state.pages["B.cbz"].page, 1);
+        assert_eq!(lib.opens("B.cbz"), 1);
+        assert_eq!(lib.opens("A.pdf") + lib.opens("C.cb7"), 0);
+        assert_eq!(lib.books.len(), 3);
+        assert_eq!(lib.state.favorites.len(), 3);
     }
 
     #[test]

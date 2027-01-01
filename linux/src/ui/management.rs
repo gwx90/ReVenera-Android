@@ -24,15 +24,123 @@ impl Ui {
     }
 
     pub(super) fn history_button(self: &Rc<Self>, body: &gtk::Box) {
+        let actions = gtk::Box::new(Horizontal, 6);
+        actions.set_halign(gtk::Align::End);
+        actions.set_sensitive(!self.library.borrow().read_only);
+        let select = gtk::Button::with_label("选择记录");
+        select.set_sensitive(!self.library.borrow().history().is_empty());
+        select.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.select_history()
+        ));
+        actions.append(&select);
         let button = gtk::Button::with_label("清空阅读历史");
-        button.set_halign(gtk::Align::End);
-        button.set_sensitive(!self.library.borrow().read_only);
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.confirm_removal(None, false)
         ));
-        body.append(&button);
+        actions.append(&button);
+        body.append(&actions);
+    }
+
+    fn select_history(self: &Rc<Self>) {
+        let lib = self.library.borrow();
+        let ids = lib.history();
+        let list = gtk::ListBox::new();
+        list.add_css_class("boxed-list");
+        list.set_selection_mode(gtk::SelectionMode::Multiple);
+        name(&list, "选择要清除的阅读记录");
+        let mut checks = Vec::new();
+        for id in &ids {
+            let title = lib.display_name(id);
+            let info = gtk::Box::new(Vertical, 3);
+            info.append(&label(title, "heading"));
+            info.append(&label(id, "dim-label"));
+            let check = gtk::CheckButton::new();
+            check.set_child(Some(&info));
+            name(&check, &format!("选择 {title}，{id}"));
+            pad(&check, 8);
+            // Focus the checkbox directly. Focusing a selectable GtkListBoxRow
+            // also selects it, which must not happen while tabbing through titles.
+            let row = gtk::ListBoxRow::builder().focusable(false).build();
+            row.set_child(Some(&check));
+            list.append(&row);
+            check.connect_toggled(glib::clone!(
+                #[weak]
+                list,
+                #[weak]
+                row,
+                move |check| {
+                    if row.is_selected() != check.is_active() {
+                        if check.is_active() {
+                            list.select_row(Some(&row));
+                        } else {
+                            list.unselect_row(&row);
+                        }
+                    }
+                }
+            ));
+            checks.push(check);
+        }
+        let scrolling = gtk::ScrolledWindow::builder()
+            .min_content_height(120)
+            .max_content_height(288)
+            .propagate_natural_height(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&list)
+            .build();
+        let dialog = adw::AlertDialog::builder()
+            .heading("选择阅读记录")
+            .body("将清除所选漫画的历史、进度和打开次数。收藏、书库副本和外部原件会保留。")
+            .extra_child(&scrolling)
+            .close_response("cancel")
+            .default_response("cancel")
+            .build();
+        dialog.add_response("cancel", "取消");
+        dialog.add_response("confirm", "清除所选记录");
+        dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
+        dialog.set_response_enabled("confirm", false);
+        list.connect_selected_rows_changed(glib::clone!(
+            #[weak]
+            dialog,
+            move |list| {
+                // Keep keyboard range selection and checkboxes in sync.
+                for (i, check) in checks.iter().enumerate() {
+                    check.set_active(
+                        list.row_at_index(i as i32)
+                            .is_some_and(|row| row.is_selected()),
+                    );
+                }
+                dialog.set_response_enabled("confirm", !list.selected_rows().is_empty());
+            }
+        ));
+        let ui = self.clone();
+        glib::spawn_future_local(async move {
+            if dialog.choose_future(Some(&ui.window)).await == "confirm" && !ui.closed.get() {
+                let selected: std::collections::BTreeSet<&str> = list
+                    .selected_rows()
+                    .iter()
+                    .map(|row| ids[row.index() as usize].as_str())
+                    .collect();
+                ui.forget(|id| selected.contains(id));
+            }
+        });
+    }
+
+    fn forget(self: &Rc<Self>, selected: impl Fn(&str) -> bool) {
+        let result = self.library.borrow_mut().forget(&selected);
+        if let Err(msg) = result {
+            self.warn(msg, false);
+            return;
+        }
+        self.nav
+            .borrow_mut()
+            .history
+            .retain(|place| !matches!(&place.page, Page::Reading(book, _) if selected(book)));
+        self.refresh();
+        self.toast("已清除阅读记录");
     }
 
     pub(super) fn confirm_removal(self: &Rc<Self>, book: Option<&str>, delete: bool) {
@@ -70,31 +178,26 @@ impl Ui {
             if dialog.choose_future(Some(&ui.window)).await != "confirm" || ui.closed.get() {
                 return;
             }
-            let result = match &id {
-                Some(book) if delete => ui.library.borrow_mut().remove(book),
-                _ => ui.library.borrow_mut().forget(id.as_deref()),
-            };
-            if let Err(msg) = result {
+            if !delete {
+                ui.forget(|book| id.as_deref().is_none_or(|chosen| chosen == book));
+                return;
+            }
+            let Some(id) = id else { return };
+            if let Err(msg) = ui.library.borrow_mut().remove(&id) {
                 ui.warn(msg, false);
                 return;
             }
-            // Going Back must not resurrect progress or reopen a deleted copy.
+            // Going Back must not reopen a deleted copy.
             let mut nav = ui.nav.borrow_mut();
-            nav.history.retain(|place| match &place.page {
-                Page::Details(book) => !delete || id.as_ref() != Some(book),
-                Page::Reading(book, _) => id.as_ref().is_some_and(|id| id != book),
-                _ => true,
+            nav.history.retain(|place| {
+                !matches!(&place.page, Page::Details(book) | Page::Reading(book, _) if *book == id)
             });
-            if delete && matches!(&nav.page, Page::Details(book) if Some(book) == id.as_ref()) {
+            if matches!(&nav.page, Page::Details(book) if *book == id) {
                 nav.back();
             }
             drop(nav);
             ui.refresh();
-            ui.toast(if delete {
-                "已删除书库副本"
-            } else {
-                "已清除阅读记录"
-            });
+            ui.toast("已删除书库副本");
         });
     }
 }
