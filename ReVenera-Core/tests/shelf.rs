@@ -310,3 +310,134 @@ fn settings_are_scoped_validated_and_independent_of_login() {
         assert_eq!(call(&restricted, req)["error"], "denied");
     }
 }
+
+const BROWSE: &str = include_str!("../../protocol/source/v1/browse.js");
+fn browse_fixture() -> (tempfile::TempDir, Arc<SourceShelf>) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![7; 32]);
+    install(&s, json!({"op":"prepare","script":BROWSE}));
+    install(&s, json!({"op":"prepare","script":SECOND}));
+    (dir, s)
+}
+
+#[test]
+fn browse_preserves_source_options_paging_and_grants() {
+    let (_dir, s) = browse_fixture();
+    let meta = ok(&s, json!({"op":"browseInfo","key":"f5_a"}));
+    assert_eq!(meta["categories"][0]["title"], "冒险");
+    assert_eq!(meta["filters"][0]["value"], "forward");
+    assert_eq!(meta["categoryFilters"][0]["options"][1]["title"], "倒序");
+    assert_eq!(meta["suggest"], true);
+    assert_eq!(
+        ok(&s, json!({"op":"suggest","key":"f5_a","keyword":"冒"}))["tags"],
+        json!(["冒险"])
+    );
+    let mut search = json!({"op":"feed","kind":"search","key":"f5_a","keyword":"风"});
+    let first = ok(&s, search.clone());
+    assert_eq!(first["comics"][0]["id"], "007");
+    assert_eq!(first["comics"][0]["key"], "f5_a");
+    assert_eq!(first["more"], true);
+    search["page"] = json!(2);
+    let second = ok(&s, search.clone());
+    assert_eq!(second["comics"][0]["id"], "卷/二");
+    assert_eq!(second["more"], false);
+    search["page"] = json!(1);
+    search["options"] = json!(["reverse"]);
+    assert_eq!(ok(&s, search.clone())["comics"][0]["title"], "风向");
+    search["options"] = json!(["undefined-choice"]);
+    assert_eq!(call(&s, search)["error"], "invalid_arguments");
+    let other = ok(
+        &s,
+        json!({"op":"feed","key":"b2_other","kind":"search","keyword":"风"}),
+    );
+    assert_eq!(
+        other["comics"][0],
+        json!({"key":"b2_other","id":"007","title":"另一部","subtitle":"","cover":"","tags":[],"details":false})
+    );
+    assert_eq!(
+        call(&s, json!({"op":"detail","key":"b2_other","id":"007"}))["error"],
+        "unsupported"
+    );
+    let mut explore =
+        json!({"op":"feed","key":"f5_a","kind":"discover","channel":meta["discover"][0]["id"]});
+    let a = ok(&s, explore.clone());
+    assert_eq!(a["cursor"], "2:+/风");
+    explore["cursor"] = a["cursor"].clone();
+    explore["page"] = json!(2);
+    assert_eq!(ok(&s, explore)["more"], false);
+    let category = json!({"op":"feed","kind":"category","key":"f5_a","channel":meta["categories"][0]["id"],"options":["reverse"]});
+    assert_eq!(ok(&s, category)["comics"][0]["title"], "风向");
+    let rank = json!({"op":"feed","kind":"rank","key":"f5_a","channel":"day","page":2});
+    assert_eq!(call(&s, rank.clone())["error"], "denied");
+    ok(&s, json!({"op":"grant","key":"f5_a","value":true}));
+    assert_eq!(ok(&s, rank.clone())["comics"][0]["title"], "风向");
+    ok(&s, json!({"op":"grant","key":"f5_a","value":false}));
+    assert_eq!(call(&s, rank)["error"], "denied");
+}
+
+#[test]
+fn browse_opens_original_pages_by_chapter_and_rejects_cross_source_assets() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let (dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    assert_eq!(detail["book"]["tags"][0], "冒险");
+    assert_eq!(detail["author"], "林舟");
+    assert_eq!(detail["rating"], "4.5");
+    assert_eq!(detail["comments"][0], "读者 · 期待下次出航。");
+    assert_eq!(detail["related"][0]["id"], "卷/二");
+    assert_eq!(
+        detail["chapters"],
+        json!([
+        {"id":"01","group":"上卷","title":"启程"},{"id":"e/2","group":"下卷","title":"归途"}])
+    );
+    let pages = ok(
+        &s,
+        json!({"op":"pages","key":"f5_a","id":"007","group":"下卷","chapter":"e/2"}),
+    );
+    assert_eq!(pages["images"].as_array().unwrap().len(), 2);
+    let one = ok(
+        &s,
+        json!({"op":"pages","key":"f5_a","id":"卷/二","chapter":""}),
+    );
+    assert_eq!(one["images"].as_array().unwrap().len(), 1);
+    let image = json!({"op":"image","key":"f5_a","url":pages["images"][0]});
+    let png = STANDARD
+        .decode(ok(&s, image.clone())["bytes"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    #[cfg(feature = "comics")]
+    {
+        use std::io::Read;
+        let fixture = include_bytes!("../../protocol/reading/chapters.cbz");
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(fixture)).unwrap();
+        let mut expected = Vec::new();
+        archive
+            .by_name("卷二/第10话/2.png")
+            .unwrap()
+            .read_to_end(&mut expected)
+            .unwrap();
+        assert_eq!(png, expected);
+    }
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"image","key":"b2_other","url":pages["images"][0]})
+        )["error"],
+        "stale"
+    );
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"image","key":"f5_a","url":"https://unapproved.invalid/a"})
+        )["error"],
+        "stale"
+    );
+    install(&s, json!({"op":"prepare","script":BROWSE}));
+    assert_eq!(call(&s, image)["error"], "stale");
+    drop(s);
+    let restricted = open(&dir, false, vec![7; 32]);
+    assert_eq!(
+        call(&restricted, json!({"op":"browseInfo","key":"f5_a"}))["error"],
+        "no_source"
+    );
+}

@@ -1,6 +1,8 @@
 //! F4 source management. UI clients share one shelf per profile. An action
 //! runs against a private copy of its source and publishes only if still current.
+mod browse;
 mod catalog;
+mod media;
 mod network;
 mod storage;
 
@@ -43,7 +45,7 @@ struct Item {
     session: Session,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Session {
     data: Value,
     cookies: HashMap<String, String>,
@@ -117,6 +119,7 @@ impl Registry {
 
 struct Inner {
     registry: Registry,
+    media: media::References,
     pending: HashMap<String, Item>,
     active: HashMap<String, Arc<SourceCancellation>>,
 }
@@ -130,8 +133,9 @@ impl Inner {
     }
 
     fn cancel(&mut self, key: &str) {
+        let prefix = format!("@read:{key}:");
         self.active.retain(|k, token| {
-            if key.is_empty() || k == key {
+            if key.is_empty() || k == key || k.starts_with(&prefix) {
                 token.cancel();
                 return false;
             }
@@ -165,6 +169,7 @@ impl SourceShelf {
             backend: Arc::new(Http::new()),
             inner: Mutex::new(Inner {
                 registry,
+                media: media::References::default(),
                 pending: HashMap::new(),
                 active: HashMap::new(),
             }),
@@ -269,6 +274,15 @@ impl SourceShelf {
         if op == "script" {
             return Ok(json!({"script":inner.registry.items[index].script}));
         }
+        if matches!(
+            op,
+            "browseInfo" | "suggest" | "feed" | "detail" | "pages" | "image"
+        ) {
+            if !inner.registry.items[index].enabled {
+                return Err("disabled");
+            }
+            return self.browse(inner, index, req);
+        }
         let mut registry = inner.registry.clone();
         let item = &mut registry.items[index];
         if !item.enabled && !matches!(op, "enable" | "remove" | "logout") {
@@ -293,6 +307,7 @@ impl SourceShelf {
                 if !value {
                     inner.cancel("@updates");
                     inner.cancel(key);
+                    inner.media.revoke(key);
                     item.granted = false;
                     inner.pending.retain(|_, i| i.key != key);
                 }
@@ -301,10 +316,12 @@ impl SourceShelf {
                 inner.cancel("@updates");
                 inner.cancel(key);
                 inner.pending.retain(|_, i| i.key != key);
+                inner.media.revoke(key);
                 registry.items.remove(index);
             }
             "logout" => {
                 inner.cancel(key);
+                inner.media.revoke(key);
                 let mut old = item.clone();
                 item.session.reset();
                 self.vault.seal(item)?;
@@ -378,6 +395,8 @@ impl SourceShelf {
         }
         inner.pending.retain(|_, i| i.key != item.key);
         inner.cancel("@updates");
+        inner.cancel(&item.key);
+        inner.media.revoke(&item.key);
         registry.selected = item.key.clone();
         if let Ok(index) = registry.lookup(&item.key, self.external) {
             registry.items[index] = item;
@@ -423,6 +442,8 @@ impl SourceShelf {
             return Err("stale");
         }
         if matches!(result, Err("login_expired")) {
+            inner.cancel(&item.key);
+            inner.media.revoke(&item.key);
             current.session.reset();
             self.vault.seal(current)?;
             self.save(&mut inner, registry)?;
@@ -431,6 +452,10 @@ impl SourceShelf {
         let response = result?;
         if text(req, "op") == "settings" {
             return Ok(response);
+        }
+        if matches!(text(req, "op"), "login" | "cookies" | "web" | "setting") {
+            inner.cancel(&item.key);
+            inner.media.revoke(&item.key);
         }
         current.session = std::mem::take(&mut item.session);
         self.vault.seal(current)?;

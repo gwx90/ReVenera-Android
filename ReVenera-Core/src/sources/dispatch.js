@@ -7,6 +7,8 @@
     let key, source;
     const unavailable = Symbol();
     const denied = Symbol();
+    const browse = globalThis.__browseAdapter(() => source, denied, invoke);
+    delete globalThis.__browseAdapter;
 
     globalThis.sendMessage = message => {
         switch (message.method) {
@@ -86,6 +88,8 @@
                 ranking: typeof ranking?.load === "function",
                 rankingNext: typeof ranking?.loadWithNext === "function",
                 info: typeof source.comic?.loadInfo === "function",
+                thumbnails: typeof source.comic?.loadThumbnails === "function",
+                comments: typeof source.comic?.loadComments === "function",
                 pages: typeof source.comic?.loadEp === "function",
                 login: typeof source.account?.login === "function",
             }
@@ -141,6 +145,7 @@
     // The native API validates each allowed path and its arguments before
     // dispatch. Never hand the client raw VM handles or arbitrary callbacks.
     async function invoke(operation, args) {
+        if (["#menu", "#feed", "#detail", "#media"].includes(operation)) return browse(operation, args);
         if (operation === "#settings") return preferences();
         if (operation === "#setting") return changePreference(...args);
         if (operation === "#snapshot") return Object.fromEntries(data);

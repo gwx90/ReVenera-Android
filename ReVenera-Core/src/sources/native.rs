@@ -11,6 +11,7 @@ const BOOT: &str = concat!(
     "globalThis.appVersion = '1.6.5';\n",
     include_str!("../../../core/jsengine/src/main/assets/init.js"),
     "\n",
+    include_str!("browse.js"),
     include_str!("dispatch.js"),
     "\0"
 );

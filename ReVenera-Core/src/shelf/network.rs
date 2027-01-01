@@ -55,6 +55,8 @@ fn roots() -> ureq::tls::RootCerts {
     ureq::tls::RootCerts::WebPki
 }
 
+#[derive(Clone)]
+struct ImageRequest;
 pub(super) struct Http(ureq::Agent);
 impl Http {
     pub fn new() -> Self {
@@ -92,6 +94,11 @@ impl Backend for Http {
         if cancel.is_cancelled() {
             return Err("cancelled");
         }
+        let limit = if req.extensions().get::<ImageRequest>().is_some() {
+            super::media::MAX_IMAGE
+        } else {
+            MAX_SCRIPT
+        };
         let (parts, mut body) = self.0.run(req).map_err(failure)?.into_parts();
         if parts.status.is_redirection() {
             return Err("invalid_origin");
@@ -101,7 +108,7 @@ impl Backend for Http {
         }
         let data = body
             .with_config()
-            .limit(MAX_SCRIPT as u64)
+            .limit(limit as u64)
             .read_to_vec()
             .map_err(failure)?;
         if cancel.is_cancelled() {
@@ -210,7 +217,16 @@ impl Transport {
         }
         Ok(())
     }
-    fn process(&self, req: &Value, cancel: &SourceCancellation) -> Result<Value> {
+    pub fn image(&self, config: &Value, cancel: &SourceCancellation) -> Result<Value> {
+        let url = text(config, "url");
+        if url.starts_with("data:") {
+            return super::media::response(super::media::inline(url)?);
+        }
+        let req =
+            json!({"method":"http", "url":url,"http_method":"GET","headers":config["headers"]});
+        self.process(&req, cancel, true)
+    }
+    fn process(&self, req: &Value, cancel: &SourceCancellation, image: bool) -> Result<Value> {
         let url = self.scoped(text(req, "url"))?;
         let mut stores = self.stores.lock().map_err(|_| "storage")?;
         let store = stores
@@ -289,6 +305,9 @@ impl Transport {
             .body(data)
             .map_err(|_| "invalid_arguments")?;
         *request.headers_mut() = headers;
+        if image {
+            request.extensions_mut().insert(ImageRequest);
+        }
         let reply = self.backend.send(request, cancel)?;
         let status = reply.status().as_u16();
         if status == 401 {
@@ -302,6 +321,13 @@ impl Transport {
                 }
                 response_headers.insert(name.to_string(), json!(value));
             }
+        }
+        if image {
+            if !reply.status().is_success() {
+                return Err("source_error");
+            }
+            drop(stores);
+            return super::media::response(reply.into_body());
         }
         let body = if req["bytes"] == true {
             if reply.body().len() > 1 << 20 {
@@ -321,7 +347,7 @@ impl SourceTransport for Transport {
         }
         match serde_json::from_str(&input)
             .map_err(|_| "invalid_arguments")
-            .and_then(|v| self.process(&v, &cancel))
+            .and_then(|v| self.process(&v, &cancel, false))
         {
             Ok(v) => v.to_string(),
             Err(e) => {
