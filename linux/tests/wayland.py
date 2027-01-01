@@ -890,6 +890,8 @@ def source_review():
     ctrl("3")
     control("label", "此漫画源未提供")
     check(not find("label", "风向"), "separate result for comic 007 from the second source")
+    source_press("查看作品")
+    check(control("label", "另一部"), "manual preview when no ranking is available")
     source_focus("当前漫画源", "combo box")
     select_row("当前漫画源", 0)
     control("label", "风向")
@@ -921,6 +923,64 @@ def source_review():
           "no GTK diagnostics or account log output")
 
 
+def source_settings_review():
+    fixtures = Path(__file__).resolve().parents[2] / "protocol/source/v1"
+    script = WORK / "source-settings.js"
+    settings = """settings = {
+        theme: { type: 'select', title: '主题', default: 'blue',
+                 options: [{ value: 'blue', text: '蓝色' }, { value: 'red', text: '红色' }] },
+        safe: { type: 'switch', title: '安全模式', default: false },
+        token: { type: 'input', title: '访问令牌', default: '', validator: '^[a-z]{4,}$' },
+        reset: { type: 'callback', title: '连接检查', buttonText: '立即检查',
+                 callback() { this.title = '已手动检查' } }
+    }
+    search = {"""
+    script.write_text((fixtures / "second.js").read_text().replace("search = {", settings))
+    resize(1040, 850)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    source_file(script)
+    respond("确认安装")
+    press("检查更新")
+    control("label", "没有可用的漫画源更新")
+    source_press("另一个书架")
+    source_press("源设置")
+    control("label", "访问令牌")
+    control("label", "连接检查")
+    press("安全模式", "check box")
+    control("check box", "安全模式", Atspi.StateType.CHECKED)
+    source_focus("主题", "combo box")
+    select_row("主题", 1)
+    control("label", "红色")
+    shot("SourceSettings")
+    source_focus("访问令牌", "text")
+    keys("x", "-k", "Return")
+    control("label", "输入格式不正确")
+    source_focus("访问令牌", "text")
+    keys("fixture", "-k", "Return")
+    wait(lambda: not find("label", "输入格式不正确"), "valid setting accepted")
+    source_press("连接检查")
+    check(control("label", "已手动检查"), "source callback runs on explicit activation")
+    key("Escape")
+    source_press("编辑脚本")
+    control("dialog", "编辑脚本")
+    shot("SourceEditor")
+    respond("取消")
+    source_press("编辑脚本")
+    control("dialog", "编辑脚本")
+    respond("保存")
+    control("alert", "更新漫画源")
+    respond("确认更新")
+    check(control("list item", "源设置"), "script editor cancellation, confirmation and reinstallation")
+    ctrl("3")
+    source_press("查看作品")
+    check(control("label", "另一部"), "preview a source without rankings")
+    stop()
+    check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked", "fixture")),
+          "no GTK diagnostics or settings value log output")
+
+
 def main():
     LOG.write_text("")
     config = WORK / "sway.conf"
@@ -933,8 +993,12 @@ def main():
                                             "Wayland display")
         keyboard = sp.Popen(["wtype", "-s", "600000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
-        if os.environ.get("REVENERA_SOURCES_ONLY"):
+        if os.environ.get("REVENERA_SOURCE_SETTINGS_ONLY"):
+            source_settings_review()
+        elif os.environ.get("REVENERA_SOURCES_ONLY"):
             source_review()
+            DATA.rename(WORK / "source-library")
+            source_settings_review()
         elif count > 0:
             cold_starts(count)
         else:
@@ -948,6 +1012,8 @@ def main():
             if not os.environ.get("REVENERA_BATCH_ONLY") and not os.environ.get("REVENERA_LOCAL_ONLY"):
                 DATA.rename(WORK / "batch-library")
                 source_review()
+                DATA.rename(WORK / "source-library")
+                source_settings_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")

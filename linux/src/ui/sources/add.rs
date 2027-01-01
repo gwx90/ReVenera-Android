@@ -85,88 +85,120 @@ impl Ui {
         self.source_call(
             json!({"op":"catalog","url":url}),
             move |ui, entries: Vec<Listing>| {
-                let Some(state) = ui.sources.state() else {
-                    return;
-                };
-                let dialog = adw::Dialog::builder()
-                    .title(title)
-                    .content_width(480)
-                    .content_height(600)
-                    .build();
-                let toolbar = adw::ToolbarView::new();
-                toolbar.add_top_bar(&adw::HeaderBar::new());
-                let search = gtk::SearchEntry::builder()
-                    .placeholder_text("搜索名称或标识")
-                    .build();
-                name(&search, "搜索名称或标识");
-                let close = dialog.downgrade();
-                search.connect_stop_search(move |search| {
-                    if search.text().is_empty() {
-                        if let Some(dialog) = close.upgrade() {
-                            dialog.close();
-                        }
-                    } else {
-                        search.set_text("");
-                    }
-                });
-                pad(&search, 12);
-                toolbar.add_top_bar(&search);
-                let list = gtk::ListBox::builder()
-                    .selection_mode(gtk::SelectionMode::None)
-                    .css_classes(["boxed-list"])
-                    .build();
-                pad(&list, 12);
-                let placeholder = label("没有符合条件的漫画源", "dim-label");
-                pad(&placeholder, 12);
-                list.set_placeholder(Some(&placeholder));
-                for entry in entries {
-                    let mut subtitle = format!("{} · {}", entry.key, entry.version);
-                    if let Some(s) = state.items.iter().find(|s| s.key == entry.key) {
-                        subtitle.push_str(&format!(" · 已安装 {}", s.version));
-                    }
-                    let weak = dialog.downgrade();
-                    let row = ui.action(
-                        &entry.name,
-                        &subtitle,
-                        "network-server-symbolic",
-                        move |ui| {
-                            if let Some(dialog) = weak.upgrade() {
-                                dialog.close();
-                                ui.prepare(json!({
-                                    "op":"prepare",
-                                    "key":entry.key,
-                                    "url":entry.url,
-                                    "minimum":entry.version,
-                                }));
-                            }
-                        },
-                    );
-                    list.append(&row);
-                }
-                let weak = list.downgrade();
-                search.connect_search_changed(move |search| {
-                    let query = search.text().trim().to_lowercase();
-                    if let Some(list) = weak.upgrade() {
-                        list.set_filter_func(move |item| {
-                            let row = item.downcast_ref::<adw::ActionRow>().unwrap();
-                            row.title().to_lowercase().contains(&query)
-                                || row
-                                    .subtitle()
-                                    .is_some_and(|s| s.to_lowercase().contains(&query))
-                        });
-                    }
-                });
-                toolbar.set_content(Some(
-                    &gtk::ScrolledWindow::builder()
-                        .child(&list)
-                        .hscrollbar_policy(gtk::PolicyType::Never)
-                        .build(),
-                ));
-                dialog.set_child(Some(&toolbar));
-                dialog.set_focus(Some(&search));
-                dialog.present(Some(&ui.window));
+                ui.show_catalog(title, entries);
             },
         );
+    }
+
+    pub(super) fn check_updates(self: &Rc<Self>) {
+        #[derive(serde::Deserialize)]
+        struct Updates {
+            items: Vec<Listing>,
+            failed: Vec<String>,
+        }
+        self.source_call(json!({"op":"updates"}), |ui, result: Updates| {
+            let failed = result.failed.len();
+            if result.items.is_empty() {
+                if failed == 0 {
+                    ui.warn("没有可用的漫画源更新。", false);
+                } else {
+                    ui.warn(
+                        &format!("没有发现更新，另有 {failed} 个漫画源检查失败。"),
+                        false,
+                    );
+                }
+                return;
+            }
+            let title = if failed == 0 {
+                "可用更新".to_string()
+            } else {
+                format!("可用更新 · {failed} 个检查失败")
+            };
+            ui.show_catalog(&title, result.items);
+        });
+    }
+
+    fn show_catalog(self: &Rc<Self>, title: &str, entries: Vec<Listing>) {
+        let Some(state) = self.sources.state() else {
+            return;
+        };
+        let dialog = adw::Dialog::builder()
+            .title(title)
+            .content_width(480)
+            .content_height(600)
+            .build();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&adw::HeaderBar::new());
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text("搜索名称或标识")
+            .build();
+        name(&search, "搜索名称或标识");
+        let close = dialog.downgrade();
+        search.connect_stop_search(move |search| {
+            if search.text().is_empty() {
+                if let Some(dialog) = close.upgrade() {
+                    dialog.close();
+                }
+            } else {
+                search.set_text("");
+            }
+        });
+        pad(&search, 12);
+        toolbar.add_top_bar(&search);
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        pad(&list, 12);
+        let placeholder = label("没有符合条件的漫画源", "dim-label");
+        pad(&placeholder, 12);
+        list.set_placeholder(Some(&placeholder));
+        for entry in entries {
+            let mut subtitle = format!("{} · {}", entry.key, entry.version);
+            if let Some(s) = state.items.iter().find(|s| s.key == entry.key) {
+                subtitle.push_str(&format!(" · 已安装 {}", s.version));
+            }
+            let weak = dialog.downgrade();
+            let row = self.action(
+                &entry.name,
+                &subtitle,
+                "network-server-symbolic",
+                move |ui| {
+                    if let Some(dialog) = weak.upgrade() {
+                        dialog.close();
+                        ui.prepare(json!({
+                            "op":"prepare",
+                            "key":entry.key,
+                            "url":entry.url,
+                            "minimum":entry.version,
+                        }));
+                    }
+                },
+            );
+            list.append(&row);
+        }
+        let weak = list.downgrade();
+        search.connect_search_changed(move |search| {
+            let query = search.text().trim().to_lowercase();
+            if let Some(list) = weak.upgrade() {
+                list.set_filter_func(move |item| {
+                    let row = item.downcast_ref::<adw::ActionRow>().unwrap();
+                    row.title().to_lowercase().contains(&query)
+                        || row
+                            .subtitle()
+                            .is_some_and(|s| s.to_lowercase().contains(&query))
+                });
+            }
+        });
+        toolbar.set_content(Some(
+            &gtk::ScrolledWindow::builder()
+                .child(&list)
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .build(),
+        ));
+        dialog.set_child(Some(&toolbar));
+        dialog.set_focus(Some(&search));
+        dialog.present(Some(&self.window));
     }
 
     pub(super) fn source_file(self: &Rc<Self>, expected: Option<String>) {

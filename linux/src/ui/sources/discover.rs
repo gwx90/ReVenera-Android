@@ -10,7 +10,7 @@ impl Ui {
         let Some(state) = self.source_state(body) else {
             return;
         };
-        let group = group(body, "排行榜");
+        let mut group = group(body, "排行榜");
         let manage = icon_button("preferences-system-symbolic", "管理漫画源");
         let weak = Rc::downgrade(self);
         manage.connect_clicked(move |_| {
@@ -50,11 +50,35 @@ impl Ui {
             }
         });
         group.add(&selector);
-        if s.ranking.is_empty() {
+        let preview = s.ranking.is_empty();
+        let requested = self.sources.preview.take();
+        if preview {
             group.add(&row(message("no_ranking"), "可以切换到其他漫画源。"));
-            return;
+            if !s.search {
+                return;
+            }
+            let title = if s.builtin == "xkcd" {
+                "最新一期"
+            } else {
+                "作品预览"
+            };
+            group = super::group(body, title);
+            if requested.as_deref() != Some(&s.key) {
+                let key = s.key.clone();
+                group.add(&self.action(
+                    "查看作品",
+                    "从当前漫画源请求一本漫画",
+                    "view-reveal-symbolic",
+                    move |ui| {
+                        ui.sources.preview.replace(Some(key.clone()));
+                        ui.refresh();
+                    },
+                ));
+                return;
+            }
         }
-        let mut request = json!({"op":"rank","key":s.key});
+        let op = if preview { "probe" } else { "rank" };
+        let mut request = json!({"op":op,"key":s.key});
         if s.ranking.len() > 1 {
             let choices: Vec<_> = s.ranking.iter().map(|v| period(v)).collect();
             let index = {
@@ -85,18 +109,54 @@ impl Ui {
             });
             group.add(&times);
         }
-        if !s.granted {
+        if !preview && !s.granted {
             group.add(&self.toggle("允许读取排行榜", message("denied"), "grant", &s.key, false));
             return;
         }
-        let loading = row("正在读取排行榜…", "");
+        let loading = row(
+            if preview {
+                "正在读取作品…"
+            } else {
+                "正在读取排行榜…"
+            },
+            "",
+        );
         group.add(&loading);
         self.source_task(
             false,
-            move |shelf| perform::<Ranking>(&shelf, request),
+            move |shelf| {
+                if preview {
+                    perform::<Comic>(&shelf, request).map(|comic| Ranking {
+                        comics: vec![comic],
+                    })
+                } else {
+                    perform::<Ranking>(&shelf, request)
+                }
+            },
             move |ui, result| {
                 group.remove(&loading);
+                if preview && result.is_err() {
+                    // A failed request or a login retry resumes only this source.
+                    ui.sources.preview.replace(Some(s.key.clone()));
+                }
                 match result {
+                    Ok(data) if preview => {
+                        let title = data
+                            .comics
+                            .first()
+                            .map(|c| c.title.as_str())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("暂无作品");
+                        group.add(&ui.action(
+                            title,
+                            "刷新预览",
+                            "view-refresh-symbolic",
+                            move |ui| {
+                                ui.sources.preview.replace(Some(s.key.clone()));
+                                ui.refresh();
+                            },
+                        ));
+                    }
                     Ok(data) if data.comics.is_empty() => group.add(&row("榜单暂无内容", "")),
                     Ok(data) => {
                         for (index, comic) in data.comics.iter().enumerate() {
@@ -106,10 +166,17 @@ impl Ui {
                         }
                     }
                     Err(code) if matches!(code.as_str(), "login_required" | "login_expired") => {
-                        group.add(&row(message(&code), "成功后会自动返回这个榜单。"));
+                        group.add(&row(
+                            message(&code),
+                            if preview {
+                                "成功后会自动重试预览。"
+                            } else {
+                                "成功后会自动返回这个榜单。"
+                            },
+                        ));
                         ui.login_actions(&group, &s, state.persistent);
                     }
-                    Err(code) if code == "denied" => group.add(&ui.toggle(
+                    Err(code) if code == "denied" && !preview => group.add(&ui.toggle(
                         "允许读取排行榜",
                         message(&code),
                         "grant",

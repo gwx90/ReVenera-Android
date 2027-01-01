@@ -535,6 +535,9 @@ impl Ui {
             );
         }
         let nav = self.nav.borrow();
+        if nav.page != Page::List(Section::Explore) {
+            self.sources.preview.take();
+        }
         self.back.set_visible(!nav.history.is_empty());
         self.sync_sidebar(nav.section);
         self.editing_search.set(true);
@@ -549,6 +552,7 @@ impl Ui {
         self.title.set_title(match &nav.page {
             Page::List(section) => section.item().1,
             Page::Source(_) => "漫画源详情",
+            Page::SourceSettings(_) => "源设置",
             Page::Search(_) => "搜索",
             Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
@@ -589,6 +593,7 @@ impl Ui {
             Page::Details(book) => self.detail_page(&body, book),
             Page::List(section) => self.list(&body, *section),
             Page::Source(key) => self.source_page(&body, Some(key)),
+            Page::SourceSettings(key) => self.source_settings(&body, key),
             Page::Reading(..) => unreachable!(),
         }
     }

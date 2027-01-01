@@ -58,9 +58,13 @@
 1. 在侧栏选择「管理漫画源」，也可以按 Ctrl+3，从「发现」进入管理页。内置源可选公开的 xkcd 和自建的 Komga 服务器。两个内置目录支持离线浏览，选择其中的脚本后才会下载。也能输入其他 HTTPS 目录或脚本地址，或从本机导入 UTF-8 编码的 JS 文件，最大 4 MiB。
 2. 确认安装前核对标识、版本与允许访问的 HTTPS 站点。脚本可以读取交给此源的登录信息。只安装可信脚本，按需删减允许访问的站点。同标识的脚本可以从网址或文件更新，更新后要重新登录和授权。
 3. 在漫画源详情里测试连接、切换当前源、启用或停用、退出账号及移除来源。登录方式由来源提供，包括账号密码、Cookie 和网页。网页在独立的 [WebKitGTK](https://webkitgtk.org/) 临时会话中打开，点击「完成登录」时仅交给此源当前同源网址可用的 Cookie 和本站本地存储。
-4. 「发现」里的排行榜需要逐源授权，在对应来源的详情页可撤销。登录后自动重试原来的榜单。对未提供排行的来源，可以切换漫画源，或在详情页测试搜索连接。
+4. 「发现」里的排行榜需要逐源授权，在对应来源的详情页可撤销。登录后自动重试原来的榜单。没有榜单但能搜索的来源支持按需预览一本漫画，例如查看 xkcd 最新一期。
 
-登录信息由共享库加密保存，32 字节随机密钥通过 `secret-tool` 存入桌面环境的 Secret Service。密钥环不可用时仅在内存中维持登录，界面会在登录前说明。GNOME 和 KDE 均可使用提供此服务的密钥环。需要网页登录时安装 Python 的 GObject、Adwaita 和 WebKitGTK 6 绑定。
+已安装脚本后，在「管理漫画源」点「检查更新」，应用会检查已启用且提供更新地址的脚本。检查失败会显示数量。选择具体更新后，每个脚本都要单独确认版本和允许访问的站点。在脚本详情点「编辑脚本」可直接修改代码，保存时会再次核对标识和站点。取消编辑不会改动原脚本。
+
+进入已启用脚本的「源设置」可以修改开关、下拉选项和文本。文本默认遮盖，编辑后按回车应用。脚本提供的操作按钮仅在手动激活时执行。更新脚本会清除该源保存的设置、登录信息和授权。Komga 在「发现」中提供「最近入库」和「最近更新」。
+
+登录信息和源设置由共享库加密保存，32 字节随机密钥通过 `secret-tool` 存入桌面环境的 Secret Service。密钥环不可用时仅在内存中维持登录和设置，界面会在登录前说明。GNOME 和 KDE 均可使用提供此服务的密钥环。需要网页登录时安装 Python 的 GObject、Adwaita 和 WebKitGTK 6 绑定。
 
 ```sh
 sudo apt install libsecret-tools python3-gi gir1.2-adw-1 gir1.2-webkit-6.0
@@ -101,7 +105,7 @@ sudo apt install sway grim wtype dbus-daemon at-spi2-core gir1.2-atspi-2.0 \
 linux/verify.sh --wayland
 ```
 
-[测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。可用 `REVENERA_SOURCES_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera` 单独运行漫画源用例，使用[离线协议样例](../protocol/source/v1)和测试账号。检查双目录、取消和确认安装、连接、授权、登录失败与原榜单重试、同 ID 分源、更新、停用、移除和重启。
+[测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。可用 `REVENERA_SOURCES_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera` 单独运行漫画源用例，使用[离线协议样例](../protocol/source/v1)和测试账号。检查双目录、取消和确认安装、连接、授权、登录失败与原榜单重试、同 ID 分源、更新、停用、移除、重启、手动预览、脚本编辑和源设置。
 
 另在隔离的 Wayland 会话中用 GNOME Keyring、WebKitGTK 6 和仅供本次测试的 HTTPS 环回站点检查过网页登录和 Cookie 登录。网页确认只返回当前路径可用的 Cookie，重启应用后能通过系统密钥环恢复登录。上述联网流程使用模拟账号，公开目录中各站点的实际兼容性仍待逐一验证。
 
@@ -142,7 +146,7 @@ sudo apt install kwin-wayland kwin-x11 xvfb xauth x11-utils xdotool imagemagick
 linux/tests/kwin.sh linux/target/release/revenera
 ```
 
-KWin 6.3.6 两种后端都已检查打开书库、取消文件选择、翻页、全屏、鼠标静置隐藏、移动唤回、单击切换、打开设置与退出。复查使用 GTK 文件选择器。完整 Plasma 会话下的 KDE 文件门户授权与撤销、主题切换仍待验收。桌面运行无需设置 `GDK_BACKEND` 或 `XDG_CURRENT_DESKTOP`，这些环境变量仅用于隔离测试。
+KWin 6.3.6 两种后端都已检查打开书库、取消文件选择、翻页、全屏、鼠标静置隐藏、移动唤回、单击切换、打开设置与退出。另用两个后端确认在管理页安装内置 xkcd 后，发现页会说明该源没有榜单。复查使用 GTK 文件选择器。完整 Plasma 会话下的 KDE 文件门户授权与撤销、主题切换仍待验收。桌面运行无需设置 `GDK_BACKEND` 或 `XDG_CURRENT_DESKTOP`，这些环境变量仅用于隔离测试。
 
 ## 数据与发布边界
 

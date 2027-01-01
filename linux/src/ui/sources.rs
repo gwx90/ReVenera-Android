@@ -3,6 +3,7 @@
 mod account;
 mod add;
 mod discover;
+mod settings;
 
 use super::*;
 use crate::sources::{self as model, perform, Comic, Source, State};
@@ -20,6 +21,8 @@ pub(super) struct Sources {
     active: Cell<bool>,
     web: RefCell<Option<gio::Subprocess>>,
     period: RefCell<(String, String)>,
+    settings: RefCell<Option<Vec<settings::Setting>>>,
+    pub(super) preview: RefCell<Option<String>>,
 }
 
 impl Sources {
@@ -54,7 +57,8 @@ fn message(code: &str) -> &'static str {
         "busy" => "漫画源正忙，请稍后重试。",
         "unsupported" => "此漫画源不支持该操作。",
         "invalid_source" => "无法识别漫画源，请检查格式与版本。",
-        "invalid_origin" | "invalid_arguments" => "请检查输入内容和 HTTPS 地址。",
+        "invalid_origin" => "请检查 HTTPS 地址。",
+        "invalid_arguments" => "输入格式不正确，请检查后重试。",
         "wrong_source" => "漫画源标识不一致，已取消更新。",
         "older_version" => "此版本过旧，请选择更新版本。",
         "stale" => "漫画源已改变，请重新确认。",
@@ -136,7 +140,9 @@ impl Ui {
                 ui.sources.shelf.replace(result);
                 let visible = matches!(
                     ui.nav.borrow().page,
-                    Page::List(Section::Sources | Section::Explore) | Page::Source(_)
+                    Page::List(Section::Sources | Section::Explore)
+                        | Page::Source(_)
+                        | Page::SourceSettings(_)
                 );
                 if !ui.closed.get() && visible {
                     ui.refresh();
@@ -227,6 +233,19 @@ impl Ui {
             return;
         }
         let installed = group(body, "已安装");
+        if state.external && state.items.iter().any(|s| s.builtin.is_empty()) {
+            let update = gtk::Button::builder()
+                .label("检查更新")
+                .css_classes(["flat"])
+                .build();
+            let weak = Rc::downgrade(self);
+            update.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.check_updates();
+                }
+            });
+            installed.set_header_suffix(Some(&update));
+        }
         if state.items.is_empty() {
             installed.add(&row(
                 "还没有漫画源",
@@ -320,6 +339,22 @@ impl Ui {
         }
         let manage = group(body, "管理");
         if state.external && s.builtin.is_empty() {
+            if s.enabled {
+                let key = s.key.clone();
+                manage.add(&self.action(
+                    "源设置",
+                    "配置此脚本提供的选项",
+                    "preferences-system-symbolic",
+                    move |ui| ui.navigate(Page::SourceSettings(key.clone()), None),
+                ));
+            }
+            let key = s.key.clone();
+            manage.add(&self.action(
+                "编辑脚本",
+                "修改后需重新登录和授权",
+                "document-edit-symbolic",
+                move |ui| ui.edit_script(key.clone()),
+            ));
             if !s.url.is_empty() {
                 let url = s.url.clone();
                 let key = s.key.clone();
