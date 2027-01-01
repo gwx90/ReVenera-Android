@@ -24,8 +24,8 @@ def run(*args):
     subprocess.run(args, check=True, cwd=ROOT)
 
 
-def prepare():
-    run(sys.executable, "build_bindings.py")
+def prepare(sources):
+    run(sys.executable, "build_bindings.py", *(["--sources"] if sources else []))
     # UniFFI 0.29.5 exposes cross-crate helpers that take a C RustBuffer. Keep those and the
     # Clang module private in the framework build only. The unmodified bindings remain available.
     source = (BINDINGS / "swift/ReVeneraCore.swift").read_text(encoding="utf-8")
@@ -50,7 +50,7 @@ def compile_module(binary, stem, archive, *, flags=(), install_name=None, sdk=No
         raise SystemExit(f"Private Clang module leaked into {interface}")
 
 
-def verify_host():
+def verify_host(sources):
     host = BINDINGS / "host"
     darwin = sys.platform == "darwin"
     name = "libReVeneraCore.dylib" if darwin else "libReVeneraCore.so"
@@ -64,12 +64,18 @@ def verify_host():
     run("swiftc", "-I", host, "-L", host, "-lReVeneraCore", "-Xlinker", "-rpath", "-Xlinker", host,
         "tests/main.swift", "-o", test)
     run(test, "tests/bindings.json")
+    if sources:
+        script_test = BINDINGS / "verify-sources"
+        run("swiftc", "-I", host, "-L", host, "-lReVeneraCore", "-Xlinker", "-rpath", "-Xlinker", host,
+            "tests/sources.swift", "-o", script_test)
+        run(script_test, "../protocol/source/v1")
 
 
-def build_rust():
+def build_rust(sources):
+    features = "ffi,sources" if sources else "ffi"
     for targets in SLICES.values():
         for target in targets.values():
-            cargo("rustc", "--lib", "--release", "--features", "ffi", "--target", target,
+            cargo("rustc", "--lib", "--release", "--features", features, "--target", target,
                   "--crate-type", "staticlib", env={**CARGO_ENV, "IPHONEOS_DEPLOYMENT_TARGET": IOS})
             print(TARGET / target / "release" / LIBRARY, flush=True)
 
@@ -125,16 +131,17 @@ def build_apple():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sources", action="store_true", help="opt into the source host for testing")
     parser.add_argument("--apple", action="store_true", help="also build the iOS XCFramework with Xcode")
     parser.add_argument("--rust-only", action="store_true", help="build only the three iOS Rust archives")
     args = parser.parse_args()
     if args.rust_only:
-        build_rust()
+        build_rust(args.sources)
         sys.exit(0)
     if args.apple and sys.platform != "darwin":
         parser.error("iOS packaging requires macOS and Xcode. Use --rust-only to check the Rust archives.")
-    prepare()
-    verify_host()
+    prepare(args.sources)
+    verify_host(args.sources)
     if args.apple:
-        build_rust()
+        build_rust(args.sources)
         build_apple()

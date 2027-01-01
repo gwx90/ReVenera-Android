@@ -11,7 +11,7 @@ val ndk = androidComponents.sdkComponents.sdkDirectory.get().asFile.resolve("ndk
 
 val generateBridge = tasks.register<Exec>("generateBridge") {
     inputs.files(core.resolve("Cargo.toml"), core.resolve("Cargo.lock"), core.resolve("uniffi.toml"),
-        core.resolve("build_bindings.py"))
+        core.resolve("build.rs"), core.resolve("build_bindings.py"))
     inputs.dir(core.resolve("src"))
     inputs.property("ndkVersion", libs.versions.ndk.get())
     inputs.property("minSdk", libs.versions.minSdk.get())

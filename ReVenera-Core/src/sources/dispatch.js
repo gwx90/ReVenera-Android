@@ -2,6 +2,7 @@
 // There is no filesystem, network stack, UI bridge or persistent cookie jar here.
 ;((exchange) => {
     delete globalThis.__sourceExchange;
+    const {parse, stringify} = JSON;
     const data = new Map();
     let key, source;
     const unavailable = Symbol();
@@ -19,9 +20,9 @@
                 break;
             case "http":
             case "cookie": {
-                const raw = exchange(JSON.stringify(message));
+                const raw = exchange(stringify(message));
                 if (raw === null) throw unavailable;
-                const response = JSON.parse(raw);
+                const response = parse(raw);
                 if (message.method === "http" && message.bytes && Array.isArray(response.body)) {
                     response.body = new Uint8Array(response.body).buffer;
                 }
@@ -117,7 +118,7 @@
     }
 
     // Android's portable operations discard callbacks and binary objects.
-    // JSON.stringify omits undefined fields and leaves null in their array slots.
+    // Omit non-data fields and leave null in their array slots.
     function dataOnly(field, value) {
         if (typeof value === "function" || value instanceof ArrayBuffer ||
             ArrayBuffer.isView(value)) return undefined;
@@ -128,10 +129,10 @@
 
     return async encoded => {
         try {
-            const request = JSON.parse(encoded);
+            const request = parse(encoded);
             const result = source ? await invoke(request.operation, request.args)
                                   : await mount(request.key, request.script);
-            return JSON.stringify(result ?? null, dataOnly) ?? "null";
+            return stringify(result ?? null, dataOnly) ?? "null";
         } catch (error) {
             // The marker is outside JSON, so a source can still return an
             // object or string containing any of these names as normal data.

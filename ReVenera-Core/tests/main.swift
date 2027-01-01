@@ -75,3 +75,22 @@ precondition(page.group == "卷二" && page.chapter == "第10话" && page.key ==
 let png = try comicPage(path: bookPath, key: page.key)
 precondition(png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
 print("Swift: reopened grouped comic at page 3")
+
+// Verify the same seeded candidates as Android through the generated binding.
+let a = RuleBookKey(sourceKey: "a", id: "1")
+let b = RuleBookKey(sourceKey: "b", id: "1")
+let held = RuleBookKey(sourceKey: "a", id: "keep")
+let wave = [a, b, RuleBookKey(sourceKey: "b", id: "2"), RuleBookKey(sourceKey: "a", id: "2"),
+            a, RuleBookKey(sourceKey: "a", id: "3"), held, RuleBookKey(sourceKey: "off", id: "2")]
+let candidates = dailyCandidates(wave: wave, selected: [held], allowed: ["a", "b"], seed: 42)
+precondition(candidates == [4, 3, 2, 5, 1])
+let books = candidates.map { RuleComic(key: wave[Int($0)], title: "书", subtitle: "", description: "", tags: []) }
+let eligible = dailyEligible(books: books, allowed: ["a", "b"], blocked: [], previous: [a])
+let ordered = eligible.map { books[Int($0)].key }
+let picks = dailyPicks(ordered: ordered, read: [wave[3]], downloaded: [wave[2]])
+precondition(picks.map { ordered[Int($0)] } == [wave[5], b, a])
+precondition(!searchHasMore(cursorPaged: true, next: nil, page: 1, maxPage: 2, hasItems: true))
+let chapters = [RuleChapter(id: "007", ep: 1, group: 1), RuleChapter(id: "007", ep: 1, group: 2)]
+precondition(locateChapter(chapters: chapters, id: "007", ep: 1, group: 2) == 1)
+precondition(locateChapter(chapters: chapters, id: "007", ep: 1, group: nil) == nil)
+print("Swift: seeded recommendations, paging and grouped chapter resolution passed")

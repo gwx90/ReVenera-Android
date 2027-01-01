@@ -1,4 +1,5 @@
-//! Layout resolution is pure. The optional reader only opens a host-selected local book.
+//! Layout and content rules operate on snapshots. Optional features read
+//! host-selected books or run a source with host-provided I/O.
 #[cfg(feature = "comics")]
 mod comics;
 #[cfg(feature = "comics")]

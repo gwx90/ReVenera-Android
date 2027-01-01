@@ -81,11 +81,18 @@ const char *rv_source_call(Engine *vm, void *call, const char *json, size_t leng
     JS_FreeValue(ctx, arg);
     if (!JS_IsPromise(promise)) goto release;
 
+    // Let rejected host calls unwind their await chains while cancellation
+    // still blocks I/O and interrupts running JS. A self-queuing script can
+    // never retain jobs into another operation: the worker drops that VM.
+    unsigned cleanup_jobs = 32;
     while (JS_IsJobPending(vm->rt) || JS_PromiseState(ctx, promise) == JS_PROMISE_PENDING) {
         // With no queued job the script is awaiting a host event. Sleep in
         // the cancellable wait instead of spinning or blocking future calls.
         int idle = !JS_IsJobPending(vm->rt);
-        if (vm->stop(call, idle)) goto release;
+        if (vm->stop(call, idle)) {
+            if (idle || !cleanup_jobs) goto release;
+            cleanup_jobs--;
+        }
         JSContext *job_ctx;
         if (!idle && JS_ExecutePendingJob(vm->rt, &job_ctx) < 0) goto release;
     }

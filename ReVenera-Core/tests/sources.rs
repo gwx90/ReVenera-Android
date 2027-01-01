@@ -221,3 +221,42 @@ fn verify_header_and_retry_an_expired_session_at_most_once() {
     call(&vm, "account.logout", json!([])).unwrap();
     assert_eq!(call(&vm, "isLogged", json!([])).unwrap(), false);
 }
+
+#[test]
+fn overlapping_calls_are_busy_and_host_io_can_be_cancelled() {
+    struct Gate(std::sync::mpsc::SyncSender<()>);
+
+    impl SourceTransport for Gate {
+        fn exchange(&self, _: String, _: String, token: Arc<SourceCancellation>) -> String {
+            self.0.send(()).unwrap();
+            // Bound this wait even if cancellation regresses.
+            for _ in 0..500 {
+                if token.is_cancelled() {
+                    return String::new();
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            panic!("transport did not receive cancellation");
+        }
+    }
+
+    let (entered, waiting) = std::sync::mpsc::sync_channel(1);
+    let vm = SourceSession::new(
+        "shelf".into(),
+        TRANSPORT_SCRIPT.into(),
+        Some(Arc::new(Gate(entered))),
+    )
+    .unwrap();
+    let token = SourceCancellation::new();
+    let worker = {
+        let vm = vm.clone();
+        let cancel = token.clone();
+        std::thread::spawn(move || vm.call("comic.loadInfo".into(), r#"["007"]"#.into(), cancel))
+    };
+    waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+    let concurrent = call(&vm, "isLogged", json!([]));
+    token.cancel();
+    assert_eq!(worker.join().unwrap(), Err(SourceError::Cancelled));
+    assert_eq!(concurrent, Err(SourceError::Busy));
+    assert_eq!(call(&vm, "isLogged", json!([])).unwrap(), false);
+}
