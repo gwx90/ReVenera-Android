@@ -206,14 +206,16 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 
 | 平台 | 主导航 | 本地导入与重启续读 | 真实源与离线阅读 | 可安装版本验收 |
 |---|---|---|---|---|
-| iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [管理与授权](./apple/README.md#f4-漫画源与账号)，F5 [搜索与选章](./apple/README.md#f5-在线找书与阅读)，[F6–F7 收藏与离线阅读](./docs/collections.md) | 真机暂缓 |
+| iPhone | [C2.1](./apple/README.md#主导航验收) | F1–F3 共享书库、模块编辑与章节阅读，见[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [管理与授权](./apple/README.md#f4-漫画源与账号)，F5 [搜索与选章](./apple/README.md#f5-在线找书与阅读)，[F6–F7 收藏与离线阅读](./docs/collections.md) | 模拟器通过 17 项界面测试和[升级回退](./apple/README.md#b5-与-c6-复查)。真机暂缓 |
 | iPad | [C2.1](./apple/README.md#主导航验收) | F1–F3 支持自适应导航和同一份[重启测试](./apple/Tests/UI/ReaderUITests.swift) | F4 [共享账号与分窗排行](./apple/Shared/Sources/SourceDiscovery.swift)，F5 [分类与续读](./apple/README.md#f5-在线找书与阅读)，[F6–F7 收藏与离线阅读](./docs/collections.md) | 真机暂缓 |
-| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | F4 [管理与排行](./apple/macOS/README.md#f4-漫画源与账号)，F5 [分窗浏览与阅读](./apple/macOS/README.md#f5-在线找书与阅读)，[F6–F7 收藏与离线阅读](./docs/collections.md) | 本机临时签名，未公证 |
+| Mac | [C3.1](./apple/macOS/README.md#复查) | F1–F3 共享书库、选章和[副本管理](./apple/Tests/ReaderLibrary/main.swift)，[实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53115211578/job/164477812648)覆盖快捷入口、续读按钮和双窗口 | F4 [管理与排行](./apple/macOS/README.md#f4-漫画源与账号)，F5 [分窗浏览与阅读](./apple/macOS/README.md#f5-在线找书与阅读)，[F6–F7 收藏与离线阅读](./docs/collections.md) | 本机临时签名，已复查升级和书库回退。发行公证待验 |
 | Windows | [C4.1](./windows/README.md#验收) | F1–F3 支持多章阅读、模块授权与[本机数据检查](./windows/Checks/Program.cs) | F4 [登录与授权](./windows/README.md#漫画源与账号)，F5 [在线找书与阅读](./windows/README.md#在线找书与阅读)，[F6–F7 收藏与离线阅读](./docs/collections.md) | x64 与 ARM64 已验证用户级安装、升级和卸载。ARM64 已在未检测到开发工具的虚拟机上复测 |
-| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5 [筛选、选章与续读](./linux/README.md#f5-找书与详情)，[F6–F7 收藏与离线阅读](./docs/collections.md) | Debian amd64 包已解包复测，安装、升级与卸载待验 |
+| Linux | [C5.1](./linux/README.md#验收) | F1–F3 支持多章阅读与[实窗测试](./linux/tests/wayland.py)，覆盖重排和权限恢复 | F4 [管理、登录和日榜](./linux/README.md#漫画源与账号)，F5 [筛选、选章与续读](./linux/README.md#f5-找书与详情)，[F6–F7 收藏与离线阅读](./docs/collections.md) | Debian amd64 通过[隔离安装、升级、回退和卸载](./linux/README.md#b5-和-c6-复查)。完整 Plasma 文件门户待验 |
 
 - [ ] **C6 按平台验收可用客户端。** 按[客户端验收记录](./docs/client-coverage.md#b4f8b5c6-验证记录)保留构建、系统版本、操作、已知差异和复测结果。
-  - [x] [Windows x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53180441559) 与 [Linux amd64](./linux/README.md#b5-和-c6-复查) 实际安装后检查本地续读、公开源下载、断网打开、重连和回退。
+  - [x] **Mac 原生窗口。** 受限模式下使用公开源，收藏并下载后重启，离线检查收藏与书库，重连后核对阅读画面。受遮挡时只检查 AppKit 内容，前台快捷键另测。
+  - [x] **iPhone 模拟器。** 17 项常规测试通过，包括跨库导入后从首页打开第二章的原页，锁定保护以及漫画和 PDF 冷启动续读。
+  - [x] [Windows x64 和 ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53185245337) 与 [Linux amd64](./linux/README.md#b5-和-c6-复查) 实际安装后检查本地续读、公开源下载、断网打开、重连和回退。
   - [ ] **本地阅读。** 在无网络、无漫画源、无样例的全新安装中导入一本多章漫画，读到第二章中间一页，结束进程后从首页续读，核对书、分组、章节和画面。
   - [ ] **联网与离线。** 用受支持的真实漫画源从搜索进入详情，选章阅读、收藏并下载。重启后断网从收藏和本地书库打开，再联网检查进度。只有本地路径通过时单独标明本地能力。
   - [ ] **交付复查。** 在可安装版本上检查升级、状态恢复、无障碍和渠道限制，复测隐藏全部模块与登录失效。验证通过的范围逐端标注，只有样例的版本仍标为原型。
@@ -235,11 +237,15 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 - [x] **B4 数据迁移和写入边界。** [书库交换 v1](./protocol/library/v1/README.md)采用数据副本迁移，Room 独占 [revenera.db v3][db] 写入，其他端在自己的应用目录合并。每个数据库只有一个迁移负责人。
   - [x] 本地漫画按摘要、文件名与归档路径匹配，在线作品按来源、作品、分组和章节匹配。保护本机凭据与授权，已下载的正文不随计划复制。
   - [x] 共享核心和 Android 测试覆盖预览、重复合并、写入失败回退与重启。旧版 Android 原生备份继续独立读写。
+  - [x] **手动同步保护。** Android、Apple、Windows 和 Linux 的远端覆盖需要完整合并预览和强 ETag。跳过远端数据、改变同步范围或远端已更新时保留远端副本。
 - [ ] **B5 稳定版本。** 跨端结果与回退方案验收后，再逐项删除重复实现。
   - [x] **基础测试。** [版本矩阵](./compatibility/matrix.json)核对核心、绑定、协议、引擎与各端构建目标。模块 SDK 尚未独立发布。[持续集成](./.github/workflows/shared-core.yml)运行离线协议、规则对照、漫画源、Swift 和 Android 回归。
   - [x] **模块包与配置迁移。** [复跑说明](./compatibility/README.md)记录协议矩阵检查和 27 项 Android 测试。当前实现可安装周榜 1.2.0，A3 可安装 1.3.0。升级需重新授权。A3 无法读取新版分实例配置，尝试写入后原文件仍逐字节相同，切回新版可恢复。
   - [x] **同版本切换。** 在断网的 Android 13 x86_64 模拟器上同时启用 Rust 布局和内容规则，确认八项规则实际调用 Rust。覆盖安装关闭两个开关的同版 FOSS 调试包，核对 Kotlin 结果、源脚本与登录隔离。见[设备复跑步骤](./compatibility/README.md#android-模拟器切换测试)。
+  - [x] **Android 正式签名包升级。** Android 13 x86_64 模拟器断网，从 FOSS v0.1.0 升级到 v0.2.0。核对签名证书、已安装 APK 摘要、版本与应用 UID。正式版只查覆盖安装，未执行降级。见[复跑方法](./compatibility/README.md#android-历史安装包和跨版本恢复)。
+  - [x] **Android 调试包回退。** [五次启动](https://github.com/gwx90/ReVenera-Android/actions/runs/53188712387/job/164708848683)验证旧版导入、新版合并前后页码、冷启动、换回旧版和再升级。后三次均由首页打开第二话第 2 页。
   - [x] **书库格式与桌面回退。** [对照矩阵](./compatibility/matrix.json)固定书库文件、Room schema 和历史基线。Windows 与 Linux 验证旧程序升级、新程序打开和旧程序配套副本回退。
+  - [x] **iPhone 模拟器回退。** 隔离书库首次安装加入四页漫画，覆盖升级后读到第 4 页。关闭阅读器、冷启动和换回旧版后核对卷名、章名、页码与收藏。
   - [x] **Mac 测试版回退。** 两个版本使用独立的本机构建和共享的临时书库，复查分卷、收藏和第 3、4 页的画面。窗口被遮挡时未测前台键盘命令。
   - [ ] **跨版本安装与设备。** 用历史发布包和新版本验证升级、设备断网、降级和恢复。逐端记录可读写的版本范围、权限变化和回退步骤。
 
