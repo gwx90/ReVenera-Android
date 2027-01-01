@@ -16,7 +16,11 @@ struct ReaderLibraryCheck {
             defaults.removePersistentDomain(forName: suite)
             try? manager.removeItem(at: folder)
         }
+        // This is the original PDF-only settings format.
+        defaults.set(Data(#"{"favorites":[],"history":[],"shortcuts":false,"recent":true}"#.utf8),
+                     forKey: "reader.library.v1")
         let library = ReaderLibrary(directory: shelf, defaults: defaults)
+        precondition(!library.showsShortcuts && library.showsRecent)
         precondition(library.visible.isEmpty && library.recent.isEmpty && library.favorites.isEmpty)
 
         let url = folder.appendingPathComponent("测试书.pdf")
@@ -106,6 +110,15 @@ struct ReaderLibraryCheck {
         let rename = edited.book(comic.id)!
         precondition(rename.name == "修订版" && rename.file == comic.file)
         precondition(edited.lastKey(rename) == key && edited.favorites == [rename] && edited.recent == [rename])
+        let before = try ComicFile.bytes(privateFile, key: index.cover)
+        let afterRename = try ComicFile.index(rename.file!, key: edited.lastKey(rename))
+        let renamedCover = try ComicFile.bytes(rename.file!, key: afterRename.cover)
+        precondition(renamedCover == before && afterRename.resume == 2)
+        // An already-open reader can still save the next stable key after another window renames the book.
+        let next = afterRename.pages[3]
+        edited.rememberPage(3, count: 4, in: comic, pageKey: next.key,
+                            label: afterRename.position(at: 3, chapters: afterRename.chapters))
+        precondition(edited.lastKey(rename) == next.key && edited.lastPage(rename) == 3)
         edited.rename(comic.id, to: nil)
         precondition(edited.book(comic.id) == comic)
         launched.clearProgress([comic.id])

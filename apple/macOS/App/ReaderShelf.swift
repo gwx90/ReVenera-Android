@@ -268,7 +268,12 @@ struct ReaderShelf: View {
                 }
                 if modules.isEmpty {
                     Text("已隐藏所有首页模块。").foregroundStyle(.secondary)
-                    editButton
+                    HStack(spacing: Space.item) {
+                        Button("本地漫画", systemImage: "books.vertical") { reader.select(.local) }
+                            .accessibilityIdentifier("home.local")
+                        SettingsLink { Label("设置", systemImage: "gearshape") }
+                        Button("编辑模块", action: reader.editor.edit).disabled(!reader.editor.canEdit)
+                    }
                 }
                 if !library.visible.isEmpty {
                     heading("本地书架")

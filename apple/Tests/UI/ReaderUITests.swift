@@ -3,10 +3,11 @@ import XCTest
 /// Test normal navigation separately from C1. Book selection uses a disposable demo library.
 @MainActor
 final class ReaderUITests: XCTestCase {
-    private func launch(_ arguments: [String] = []) -> XCUIApplication {
+    private func launch(_ arguments: [String] = [], isolated: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-freshScene"] + arguments
+        if isolated { app.launchEnvironment["REVENERA_ARCHIVE_TEST"] = UUID().uuidString }
         app.launch()
         XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.buttons["scene-picker"].exists)
@@ -102,7 +103,7 @@ final class ReaderUITests: XCTestCase {
     }
 
     func testEmptyLibraryAndHomeEditing() {
-        let app = launch()
+        let app = launch(isolated: true)
         let add = app.buttons["home.import"]
         XCTAssertTrue(add.isHittable)
         XCTAssertFalse(app.staticTexts["远行"].exists)
@@ -116,12 +117,26 @@ final class ReaderUITests: XCTestCase {
         app.buttons["home.edit"].firstMatch.tap()
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        let recent = app.switches["edit.recent"].firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         app.buttons["edit.done"].tap()
+        XCTAssertTrue(app.buttons["home.local"].firstMatch.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["home.edit"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["home.addModules"].firstMatch.waitForExistence(timeout: 5))
         let direct = app.buttons["home.local"]
         XCTAssertTrue(direct.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["quick.local"].exists)
         direct.tap()
         XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
+        app.buttons["local.folder"].firstMatch.tap()
+        let cancel = app.alerts.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["local.import"].firstMatch.isHittable)
         app.navigationBars["本地漫画"].buttons.firstMatch.tap()
         app.buttons["home.edit"].firstMatch.tap()
         app.buttons["恢复默认"].tap()

@@ -165,11 +165,11 @@ final class MacReader {
         panel.allowsMultipleSelection = !folder
         editor.choosingFile = true
         panel.beginSheetModal(for: window) { response in
-            let urls = panel.urls
-            guard response == .OK, !urls.isEmpty else {
+            guard response == .OK, !panel.urls.isEmpty else {
                 self.editor.choosingFile = false
                 return
             }
+            let urls = panel.urls
             Task { @MainActor in
                 defer {
                     for url in urls { url.stopAccessingSecurityScopedResource() }

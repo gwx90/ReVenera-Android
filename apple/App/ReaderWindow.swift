@@ -66,7 +66,9 @@ struct ReaderWindow: View {
             Task {
                 defer { importing = false }
                 do {
-                    let outcome = await library.importBooks(try result.get(), folder: folder)
+                    let urls = try result.get()
+                    guard !urls.isEmpty else { return }
+                    let outcome = await library.importBooks(urls, folder: folder)
                     if outcome.added.count == 1, let id = outcome.added.first {
                         navigation[tab].path.append(.work(id))
                     } else if !outcome.added.isEmpty {

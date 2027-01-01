@@ -53,6 +53,8 @@ struct LocalModule: Identifiable, Codable, Equatable {
 }
 
 struct LocalLayout: Codable, Equatable {
+    // Keep the same total (including hidden instances) as Android HomeLayoutConfig.
+    static let maximumInstances = 128
     var slots: [LocalModule]
 
     init(_ slots: [LocalModule] = [LocalModule(.shortcuts), LocalModule(.recent)]) {
@@ -61,13 +63,13 @@ struct LocalLayout: Codable, Equatable {
 
     var visible: [LocalModule] { slots.filter(\.enabled) }
     var valid: Bool {
-        Set(slots.map(\.id)).count == slots.count && slots.allSatisfy { slot in
+        slots.count <= Self.maximumInstances && Set(slots.map(\.id)).count == slots.count && slots.allSatisfy { slot in
             slot.kind == .ranking ? UUID(uuidString: slot.id) != nil : slot.id == "local." + slot.kind.rawValue
         }
     }
 
     func canAdd(_ kind: LocalModule.Kind) -> Bool {
-        kind == .ranking || !slots.contains { $0.kind == kind }
+        slots.count < Self.maximumInstances && (kind == .ranking || !slots.contains { $0.kind == kind })
     }
 
     mutating func add(_ kind: LocalModule.Kind) {

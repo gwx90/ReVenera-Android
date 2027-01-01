@@ -12,6 +12,11 @@ struct ModuleForm: View {
                         Button(kind.label) { layout.add(kind) }.disabled(!layout.canAdd(kind))
                     }
                 } label: { Label("添加模块", systemImage: "plus") }
+                .disabled(layout.slots.count >= LocalLayout.maximumInstances)
+                if layout.slots.count >= LocalLayout.maximumInstances {
+                    Text("已达 \(LocalLayout.maximumInstances) 个模块的上限。移除后可继续添加。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Button("恢复默认") { layout = LocalLayout() }
             }
             ForEach($layout.slots) { $slot in

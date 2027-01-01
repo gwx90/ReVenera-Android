@@ -28,7 +28,11 @@ precondition(restored.slots[4].style == .grid && restored.slots[4].collection ==
 precondition(!LocalLayout([layout.slots[0], layout.slots[0]]).valid)
 for index in layout.slots.indices { layout.slots[index].enabled = false }
 precondition(layout.visible.isEmpty)
-print("Local modules: order, grants, source switches, restart and all hidden passed")
+for _ in 0...LocalLayout.maximumInstances { layout.add(.ranking) }
+precondition(layout.slots.count == 128 && !layout.canAdd(.ranking) && layout.valid)
+layout.slots.append(LocalModule(.ranking))
+precondition(!layout.valid)
+print("Local modules: order, grants, source switches, restart, all hidden and 128-slot cap passed")
 
 let file = URL(fileURLWithPath: CommandLine.arguments[1])
 let catalog = try ComicFile.index(file, verify: true)

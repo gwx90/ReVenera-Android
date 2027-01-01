@@ -146,7 +146,7 @@ struct LibraryScreens: View {
                     }
                 }
                 if library.layout.visible.isEmpty {
-                    Button("添加首页模块", action: edit)
+                    Button("添加首页模块", action: edit).accessibilityIdentifier("home.addModules")
                 }
                 VStack(spacing: 0) {
                     if !library.showsShortcuts {
