@@ -69,8 +69,7 @@ class HomeAcceptanceTest {
                 "offline" -> offlineReading()
                 "beforeUpgrade" -> {
                     check(runBlocking { activity.comicSourceManager.initialize() }.isEmpty())
-                    tap("书库")
-                    tap("本地漫画")
+                    tap("本地")
                     tap("导入")
                     tap("单个归档")
                     choose("继续", asset("chapters.cbz"))
@@ -117,15 +116,19 @@ class HomeAcceptanceTest {
     private fun checkPosition(chapter: Int, page: Int) {
         val path = activity.getDatabasePath("revenera.db").path
         val deadline = SystemClock.elapsedRealtime() + 120_000
+        var last = "no record"
         SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
             do {
                 db.rawQuery("SELECT ep,page FROM history WHERE source_key='local' AND title='chapters'", null).use {
-                    if (it.moveToFirst() && it.getInt(0) == chapter && it.getInt(1) == page) return
+                    if (it.moveToFirst()) {
+                        last = "chapter ${it.getInt(0)} page ${it.getInt(1)}"
+                        if (it.getInt(0) == chapter && it.getInt(1) == page) return
+                    }
                 }
                 Thread.sleep(500)
             } while (SystemClock.elapsedRealtime() < deadline)
         }
-        error("Expected chapter $chapter page $page in Room")
+        error("Expected chapter $chapter page $page in Room, found $last")
     }
 
     private fun installAndArrange() {
@@ -350,7 +353,13 @@ class HomeAcceptanceTest {
             if (main { accept(roots().flatMap { it.semanticsOwner.getAllSemanticsNodes(true) }) }) return
             Thread.sleep(120)
         } while (SystemClock.elapsedRealtime() < deadline)
-        error("Timed out waiting for $label")
+        val labels = main {
+            roots().flatMap { it.semanticsOwner.getAllSemanticsNodes(true) }.flatMap { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            }.distinct().take(50)
+        }
+        error("Timed out waiting for $label, UI=$labels")
     }
 
     private fun expect(label: String, count: Int = 1) = await(label) { nodes ->
