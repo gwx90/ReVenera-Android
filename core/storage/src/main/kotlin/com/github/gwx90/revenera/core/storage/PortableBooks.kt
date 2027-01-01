@@ -84,7 +84,9 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
     }
     private val names = files.groupBy { it.name }
     private val ids = files.associateBy { it.row.comicId }
-    fun byId(id: String) = ids[id]?.takeIf { names[it.name]?.size == 1 }
+    fun byId(id: String) = ids[id]?.also {
+        if (names[it.name]?.size != 1) throw BackupProblem("书库中有同名漫画，请先区分文件名再导出")
+    }
 
     fun match(name: String, digest: String): Copy? {
         val named = names[name].orEmpty()
@@ -93,11 +95,14 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
     }
 }
 
-internal fun DownloadTaskEntity.transfers(): List<JsonObject> {
+internal fun DownloadTaskEntity.transfers(imported: List<JsonObject> = emptyList()): List<JsonObject> {
     if (taskType != "IMAGES") return emptyList()
     val task = toModel()
     val chapters = task.comicDetails?.chapters
     val ids = task.requestedChapters ?: chapters?.chapterIds ?: if (task.comicDetails != null) listOf("") else return emptyList()
+    if (chapters == null && imported.isNotEmpty() &&
+        imported.map { it.getValue("chapter").jsonObject.str("id") }.distinct() == ids
+    ) return imported.map { JsonObject(it + ("book" to portableBook(sourceKey, comicId, title))) }
     val order = chapters?.chapterIds?.withIndex()?.associate { it.value to it.index }.orEmpty()
     return ids.mapIndexed { index, id ->
         buildJsonObject {

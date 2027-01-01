@@ -54,6 +54,9 @@ class AppSettingsStore @Inject constructor(
     // Digests that have not yet been associated with an installed source.
     // Kept out of AppSettings, .venera and automatic WebDAV snapshots.
     private val bookmarks = stringPreferencesKey("unresolvedPortableBookmarks")
+    private val plans = stringPreferencesKey("unresolvedPortablePlans")
+
+    suspend fun portablePlans(): String = dataStore.data.first()[plans].orEmpty()
 
     suspend fun pendingBookmarks(): String = dataStore.data.first()[bookmarks].orEmpty()
 
@@ -61,10 +64,11 @@ class AppSettingsStore @Inject constructor(
         dataStore.edit { prefs -> if (prefs[bookmarks] == expected) prefs[bookmarks] = next }
     }
 
-    suspend fun applyPortable(pending: String, transform: (AppSettings) -> AppSettings) {
+    suspend fun applyPortable(pending: String, chapters: String? = null, transform: (AppSettings) -> AppSettings) {
         dataStore.edit { prefs ->
             prefs.writeAppSettings(transform(prefs.toAppSettings()))
             prefs[bookmarks] = pending
+            if (chapters != null) prefs[plans] = chapters
         }
     }
 

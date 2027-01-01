@@ -87,7 +87,7 @@ class LibraryBackup(
                     previous.resolve(NATIVE_DB), setOf("history", "favorite_folders", "favorite_items"),
                 ) {}
                 for (id in undo.getValue("tasks").jsonArray) db.downloadTaskDao().delete(id.jsonPrimitive.content)
-                settings.applyPortable(undo.str("pending")) { it.mergePortable(undo, emptyMap(), rollback = true) }
+                settings.applyPortable(undo.str("pending"), undo["plans"]?.jsonPrimitive?.content) { it.mergePortable(undo, emptyMap(), rollback = true) }
             }
             check(portablePending.delete())
         }

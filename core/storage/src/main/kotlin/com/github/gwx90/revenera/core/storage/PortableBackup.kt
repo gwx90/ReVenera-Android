@@ -76,6 +76,7 @@ internal class PortableBackup(
         append(current.portableSettings().toString())
         append(current.comicSpecificSettings.toString())
         append(settings.pendingBookmarks())
+        append(settings.portablePlans())
         return value.digest().toByteString().hex()
     }
 
@@ -139,7 +140,8 @@ internal class PortableBackup(
                 }
             }
         }
-        val plans = tasks.observeAll().first().flatMap { it.transfers() }
+        val savedPlans = settings.portablePlans().asPlans()
+        val plans = tasks.observeAll().first().flatMap { it.transfers(savedPlans.rows(it.taskId)) }
         val folders = favorites.observeFolders().first()
         val data = buildJsonObject {
             put("format", PORTABLE)
@@ -174,7 +176,9 @@ internal class PortableBackup(
         }
     }
 
-    private suspend fun addDownloads(plan: PortablePreview): List<String> {
+    private fun String.asPlans() = if (isBlank()) JsonObject(emptyMap()) else Json.parseToJsonElement(this).jsonObject
+
+    private suspend fun addDownloads(plan: PortablePreview, plans: MutableMap<String, JsonElement>): List<String> {
         var order = tasks.maxQueueOrder()
         val ids = mutableListOf<String>()
         val grouped = plan.data.rows("downloads").groupBy {
@@ -192,6 +196,9 @@ internal class PortableBackup(
                 queueOrder = ++order, status = "PAUSED",
                 requestedChaptersJson = buildJsonArray { chapters.forEach { add(it) } }.toString(),
             ))
+            // Android queues keep only IDs. Until the source supplies a real
+            // directory, keep the imported chapter metadata by queue UUID.
+            plans[token] = JsonArray(ordered.map { JsonObject(it - "book") })
             ids.add(token)
         }
         return ids
@@ -240,10 +247,16 @@ internal class PortableBackup(
                     foreign.remove(point.str("book"))
                 }
             }
-            val added = addDownloads(plan)
+            val beforePlans = settings.portablePlans()
+            val live = tasks.ids().toSet()
+            val plans = beforePlans.asPlans().filterKeys { it in live }.toMutableMap()
+            val added = addDownloads(plan, plans)
+            val savedPlans = if (plans.isEmpty()) "" else JsonObject(plans).toString()
+            require(savedPlans.toByteArray().size <= TEXT_LIMIT)
             val undo = buildJsonObject {
                 oldPrefs.portableSettings(true).forEach { (key, value) -> put(key, value) }
                 put("pending", before)
+                put("plans", beforePlans)
                 putJsonArray("tasks") { added.forEach { add(it) } }
                 putJsonObject("layers") {
                     for (key in overrides.keys) put(key, oldPrefs.comicSpecificSettings[key]?.let(::JsonObject) ?: JsonNull)
@@ -254,7 +267,8 @@ internal class PortableBackup(
             previous.resolve(APP_DATA).outputStream().use { it.write(bytes); it.fd.sync() }
             check(pending.createNewFile())
             val global = JsonObject(plan.data + ("preferences" to (plan.host["preferences"] ?: JsonObject(emptyMap()))))
-            settings.applyPortable(if (foreign.isEmpty()) "" else JsonArray(foreign.values.toList()).toString()) { current ->
+            val marksJson = if (foreign.isEmpty()) "" else JsonArray(foreign.values.toList()).toString()
+            settings.applyPortable(marksJson, savedPlans) { current ->
                 current.mergePortable(global, overrides)
             }
             job.ensureActive()
