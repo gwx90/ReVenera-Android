@@ -1,3 +1,4 @@
+mod profile;
 use super::*;
 use crate::modules::{self, Layout, Source, View, DAILY};
 
@@ -38,6 +39,7 @@ impl Ui {
         collection.add(&automatic);
         collection.add(&notify);
         page.add(&collection);
+        let profile = profile::Editor::add(self, &page);
         let draft = Rc::new(RefCell::new(self.library.borrow().state.layout.clone()));
         let group = adw::PreferencesGroup::builder()
             .title("首页模块")
@@ -75,8 +77,11 @@ impl Ui {
             notify,
             #[weak]
             auto_hide,
+            #[strong]
+            profile,
             move |_| {
                 auto_hide.set_active(true);
+                profile.reset();
                 for row in &pickers {
                     row.set_selected(0);
                 }
@@ -103,6 +108,8 @@ impl Ui {
             notify,
             #[weak]
             auto_hide,
+            #[strong]
+            profile,
             move |_| {
                 let [order, insert, favorite, follow] = &pickers;
                 let selected = |row: &adw::ComboRow| {
@@ -120,6 +127,7 @@ impl Ui {
                             selected(follow)
                         };
                     }
+                    profile.apply(&mut s.profile);
                     s.direct_read = direct.is_active();
                     s.layout = draft.borrow().clone();
                     s.auto_hide = auto_hide.is_active();
@@ -132,6 +140,8 @@ impl Ui {
                         if order.is_sensitive() {
                             ui.save_order(order.selected(), insert.selected());
                         }
+                        ui.apply_appearance();
+                        ui.configure_network();
                         ui.back();
                         ui.toast("已保存偏好设置");
                     }
@@ -144,7 +154,10 @@ impl Ui {
         buttons.append(&cancel);
         buttons.append(&save);
         buttons.set_margin_top(12);
-        group.add(&buttons);
+        buttons.set_margin_bottom(12);
+        buttons.set_margin_start(12);
+        buttons.set_margin_end(12);
+        self.view.append(&buttons);
         let help = adw::PreferencesGroup::new();
         let shortcuts = adw::ExpanderRow::builder().title("键盘快捷键").build();
         shortcuts.add_prefix(&gtk::Image::from_icon_name("input-keyboard-symbolic"));
@@ -156,6 +169,7 @@ impl Ui {
             ("收藏当前页", "<Control><Shift>d"),
             ("切换侧栏", "F9"),
             ("设置", "<Control>comma"),
+            ("立即锁定", "<Control>l"),
             ("收藏或取消收藏", "<Control>d"),
             ("返回", "<Alt>Left"),
             ("全屏阅读", "F11"),
@@ -173,6 +187,20 @@ impl Ui {
             shortcuts.add_row(&row);
         }
         help.add(&shortcuts);
+        help.add(&self.action(
+            "关于 ReVenera",
+            "版本 0.1.0 preview 3",
+            "help-about-symbolic",
+            |ui| {
+                adw::AboutDialog::builder()
+                    .application_name("ReVenera")
+                    .application_icon(crate::ID)
+                    .version("0.1.0 preview 3")
+                    .website("https://github.com/gwx90/ReVenera-Android")
+                    .build()
+                    .present(Some(&ui.window));
+            },
+        ));
         page.add(&help);
     }
 }

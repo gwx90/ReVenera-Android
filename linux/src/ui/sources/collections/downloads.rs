@@ -185,7 +185,11 @@ impl Ui {
     // Commit each page before requesting the next. A terminal storage error
     // stops scheduling until the user retries. Cancellations can race a step.
     pub(super) fn run_download(self: &Rc<Self>) {
-        if self.closed.get() || self.desk().downloading.get() || self.desk().halted.get() {
+        if self.closed.get()
+            || self.library.borrow().state.profile.offline
+            || self.desk().downloading.get()
+            || self.desk().halted.get()
+        {
             return;
         }
         let Some(id) = self.snapshot().and_then(|s| s.pending()) else {

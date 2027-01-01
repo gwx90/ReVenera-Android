@@ -106,7 +106,22 @@ fn group(body: &gtk::Box, title: &str) -> adw::PreferencesGroup {
 }
 
 impl Ui {
-    fn action(
+    pub(super) fn configure_network(&self) {
+        if let Some(shelf) = self.sources.shelf.borrow().as_deref() {
+            let library = self.library.borrow();
+            let p = &library.state.profile;
+            if perform::<Value>(
+                shelf,
+                json!({"op":"networkOptions","timeout":p.timeout,"offline":p.offline}),
+            )
+            .is_err()
+            {
+                self.toast("未能应用网络偏好设置。");
+            }
+        }
+    }
+
+    pub(super) fn action(
         self: &Rc<Self>,
         title: &str,
         subtitle: &str,
@@ -165,6 +180,7 @@ impl Ui {
                 ui.sources.failed.set(result.is_none());
                 ui.sources.shelf.replace(result);
                 if !ui.closed.get() && !ui.sources.failed.get() {
+                    ui.configure_network();
                     ui.shelf_ready();
                 }
                 let visible = matches!(

@@ -10,3 +10,5 @@ button.resume progressbar trough, button.resume progressbar progress { min-heigh
 .cover { border-radius: 8px; background: alpha(currentColor, 0.065); }
 .book-status { font-variant-numeric: tabular-nums; }
 .reader { background: #18181b; }
+window.font-115 { font-size: 115%; }
+window.font-130 { font-size: 130%; }

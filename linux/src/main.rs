@@ -5,6 +5,7 @@ mod library;
 mod modules;
 mod navigation;
 mod pdf;
+mod preferences;
 mod sources;
 mod ui;
 

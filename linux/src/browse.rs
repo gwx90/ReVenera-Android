@@ -25,6 +25,13 @@ impl Work {
 
 fn fingerprint(first: &str, second: &str) -> String {
     // Some sources use URLs as IDs. No URL or query token goes into Library.json.
+    let bytes = format!("{}:{first}{second}", first.len());
+    glib::compute_checksum_for_data(glib::ChecksumType::Sha256, bytes.as_bytes())
+        .unwrap()
+        .into()
+}
+
+fn legacy(first: &str, second: &str) -> String {
     let bytes = serde_json::to_vec(&(first, second)).unwrap();
     glib::compute_checksum_for_data(glib::ChecksumType::Sha256, &bytes)
         .unwrap()
@@ -83,6 +90,25 @@ impl Chapter {
     pub fn identity(&self) -> String {
         fingerprint(&self.group, &self.id)
     }
+    pub fn matches_id(&self, key: &str) -> bool {
+        self.identity() == key || legacy(&self.group, &self.id) == key
+    }
+    // Android can supply an episode ID without its volume. Only the full
+    // catalog can establish uniqueness. A subset of downloads cannot.
+    pub fn locate(chapters: &[Self], key: &str, complete: bool) -> Option<usize> {
+        if let Some(exact) = chapters.iter().position(|c| c.matches_id(key)) {
+            return Some(exact);
+        }
+        if !complete {
+            return None;
+        }
+        let mut matches = chapters
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| fingerprint("", &c.id) == key);
+        let (first, _) = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
     pub fn label(&self) -> String {
         [&self.group[..], &self.title[..]]
             .into_iter()
@@ -114,6 +140,8 @@ pub struct Preferences {
     pub scope: Scope,
     pub history: Vec<String>,
     pub progress: BTreeMap<String, Progress>,
+    #[serde(default)]
+    pub recent: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -134,9 +162,20 @@ impl Preferences {
         self.history.truncate(24);
     }
 
+    pub fn resume(&self, work: &Work) -> Option<&Progress> {
+        self.progress
+            .get(&work.identity())
+            .or_else(|| self.progress.get(&legacy(&work.key, &work.id)))
+    }
+
     pub fn record(&mut self, reading: &Reading, total: u32) {
+        let old = legacy(&reading.work.key, &reading.work.id);
+        self.progress.remove(&old);
+        let key = reading.work.identity();
+        self.recent.retain(|id| *id != key && *id != old);
+        self.recent.insert(0, key.clone());
         self.progress.insert(
-            reading.work.identity(),
+            key,
             Progress {
                 chapter: reading.chapters[reading.chapter].identity(),
                 page: reading.page,
@@ -383,4 +422,68 @@ mod tests {
         assert_eq!(state.history, ["风", "雨"]);
         assert!(!serde_json::to_string(&state).unwrap().contains("https://"));
     }
+}
+
+#[test]
+fn legacy_and_portable_online_progress_resolve_without_revealing_source_ids() {
+    let work = Work {
+        key: "f5_a".into(),
+        id: "007".into(),
+    };
+    let chapter = Chapter {
+        group: "上卷".into(),
+        id: "壹".into(),
+        title: "开端".into(),
+    };
+    let mut state = Preferences::default();
+    let old = legacy(&work.key, &work.id);
+    state.progress.insert(
+        old.clone(),
+        Progress {
+            chapter: legacy(&chapter.group, &chapter.id),
+            page: 2,
+            total: 5,
+        },
+    );
+    assert!(chapter.matches_id(&state.resume(&work).unwrap().chapter));
+    assert_eq!(
+        chapter.identity(),
+        glib::compute_checksum_for_data(glib::ChecksumType::Sha256, "6:上卷壹".as_bytes())
+            .unwrap()
+            .to_string()
+    );
+    state.record(
+        &Reading {
+            offline: false,
+            book: Arc::default(),
+            work: work.clone(),
+            chapters: Arc::from([chapter]),
+            chapter: 0,
+            page: 3,
+        },
+        5,
+    );
+    assert!(!state.progress.contains_key(&old));
+    assert_eq!(state.resume(&work).unwrap().page, 3);
+}
+
+#[test]
+fn android_episode_only_progress_requires_unique_id_in_complete_catalog() {
+    let mut all = vec![Chapter {
+        group: "上".into(),
+        title: "1".into(),
+        id: "e/2".into(),
+    }];
+    let key = fingerprint("", "e/2");
+    assert_eq!(Chapter::locate(&all, &key, true), Some(0));
+    assert_eq!(Chapter::locate(&all, &key, false), None);
+    all.push(Chapter {
+        group: "下".into(),
+        title: "2".into(),
+        id: "e/2".into(),
+    });
+    assert_eq!(Chapter::locate(&all, &key, true), None);
+    assert_eq!(Chapter::locate(&all, &all[1].identity(), true), Some(1));
+    all[1].group.clear();
+    assert_eq!(Chapter::locate(&all, &key, true), Some(1));
 }

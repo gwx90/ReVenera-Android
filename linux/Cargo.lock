@@ -1095,6 +1095,7 @@ dependencies = [
  "libadwaita",
  "poppler-rs",
  "revenera-core",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

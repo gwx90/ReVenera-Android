@@ -2,6 +2,7 @@ mod books;
 mod cover;
 mod management;
 mod pages;
+mod privacy;
 mod reader;
 mod settings;
 mod sources;
@@ -23,6 +24,8 @@ use std::{
 
 pub struct Ui {
     window: adw::ApplicationWindow,
+    privacy: privacy::Privacy,
+    committing: Cell<bool>,
     split: adw::OverlaySplitView,
     stage: gtk::Stack,
     reader: RefCell<Option<Rc<reader::Reader>>>,
@@ -188,9 +191,11 @@ impl Ui {
             .build();
         stage.add_child(&split);
         overlay.set_child(Some(&stage));
-        window.set_content(Some(&overlay));
-        let nav = Navigation::new(library.state.section);
+        let privacy = privacy::Privacy::new(&window, &overlay);
+        let nav = Navigation::new(library.state.profile.start_page(library.state.section));
         let ui = Rc::new(Self {
+            privacy,
+            committing: Cell::new(false),
             window,
             split,
             stage,
@@ -220,9 +225,9 @@ impl Ui {
     }
 
     pub fn present(self: &Rc<Self>) {
-        self.refresh();
+        self.apply_appearance();
+        self.start_privacy();
         self.window.present();
-        self.start_collection();
     }
 
     pub fn shutdown(&self) {
@@ -253,14 +258,24 @@ impl Ui {
         let bind = |id: &str, keys: &[&str], callback: fn(&Rc<Self>)| {
             let action = gio::SimpleAction::new(id, None);
             let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, _| {
+            action.connect_activate(move |a, _| {
                 if let Some(ui) = weak.upgrade() {
+                    if ui.committing.get() || (ui.privacy.hidden() && a.name() != "quit") {
+                        return;
+                    }
                     callback(&ui)
                 }
             });
             self.window.add_action(&action);
             app.set_accels_for_action(&format!("win.{id}"), keys);
         };
+        bind("lock", &["<Control>l"], |ui| {
+            if ui.privacy.enabled() {
+                ui.cover_window();
+            } else {
+                ui.toast("请先在设置中启用应用锁。");
+            }
+        });
         bind("open", &["<Control>o"], Self::pick);
         bind("open-folder", &["<Control><Shift>o"], Self::pick_folder);
         bind("downloads", &["<Control>j"], |ui| {
@@ -314,6 +329,9 @@ impl Ui {
             #[upgrade_or]
             glib::Propagation::Proceed,
             move |_| {
+                if ui.committing.get() {
+                    return glib::Propagation::Stop;
+                }
                 ui.shutdown();
                 glib::Propagation::Proceed
             }
@@ -402,6 +420,9 @@ impl Ui {
 
     fn key(self: &Rc<Self>, key: gdk::Key, mods: gdk::ModifierType) -> bool {
         use gdk::Key;
+        if self.privacy.hidden() || self.committing.get() {
+            return false;
+        }
         if self.window.visible_dialog().is_some() {
             // Modal controls own Escape, arrows and Enter.
             return false;

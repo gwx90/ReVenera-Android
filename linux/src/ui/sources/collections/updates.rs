@@ -3,12 +3,12 @@ use std::time::Duration;
 
 impl Ui {
     pub fn receive_update(self: &Rc<Self>, id: &str, cold: bool) {
-        if cold {
+        if cold && !self.privacy.hidden() {
             self.select(Section::Updates);
         }
         self.window.present();
         self.desk().notification.replace(Some(id.to_owned()));
-        self.open_notification();
+        self.pending_update();
     }
 
     pub(super) fn install_update_timer(self: &Rc<Self>) {
@@ -24,8 +24,9 @@ impl Ui {
     }
 
     pub(super) fn check_if_enabled(self: &Rc<Self>) {
-        self.open_notification();
-        if self.library.borrow().state.automatic_updates
+        self.pending_update();
+        if !self.library.borrow().state.profile.offline
+            && self.library.borrow().state.automatic_updates
             && self.snapshot().is_some_and(|state| {
                 state
                     .favorites
@@ -37,7 +38,10 @@ impl Ui {
         }
     }
 
-    fn open_notification(self: &Rc<Self>) {
+    pub(in crate::ui) fn pending_update(self: &Rc<Self>) {
+        if self.privacy.hidden() {
+            return;
+        }
         let Some(state) = self.snapshot() else {
             return;
         };
@@ -84,7 +88,8 @@ impl Ui {
                     let failures = data.failures;
                     ui.publish(Rc::new(data));
                     if let Some(state) = ui.snapshot() {
-                        let notify = ui.library.borrow().state.notify_updates;
+                        let notify =
+                            ui.library.borrow().state.notify_updates && !ui.privacy.hidden();
                         let mut seen = std::collections::HashSet::new();
                         for entry in state.favorites.iter().filter(|e| {
                             e.updated && e.following && (folder.is_empty() || e.folder == folder)

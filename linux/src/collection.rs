@@ -184,20 +184,18 @@ impl Reading {
         target: Option<(&Chapter, Option<u32>)>,
         offline: bool,
     ) -> Result<Self, String> {
-        let chapter = target
-            .map(|(ch, _)| ch.identity())
-            .or_else(|| progress.map(|p| p.chapter.clone()));
-        let found = detail
-            .chapters
-            .iter()
-            .position(|c| Some(c.identity()) == chapter);
+        let resume = progress.and_then(|p| Chapter::locate(&detail.chapters, &p.chapter, !offline));
+        let found = match target {
+            Some((ch, _)) => Chapter::locate(&detail.chapters, &ch.identity(), false),
+            None => resume,
+        };
         if detail.chapters.is_empty() || (target.is_some() && found.is_none()) {
             return Err("missing_page".into());
         }
         let chapter = found.unwrap_or(0);
         let page = target.and_then(|(_, p)| p).unwrap_or_else(|| {
             progress
-                .filter(|p| p.chapter == detail.chapters[chapter].identity())
+                .filter(|_| resume == Some(chapter))
                 .map_or(0, |p| p.page)
         });
         Ok(Self {

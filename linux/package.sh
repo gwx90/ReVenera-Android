@@ -29,11 +29,11 @@ tar --owner=0 --group=0 -czf "out/$archive" -C "$stage/usr" bin share
 # after exit. A portable archive has no fixed executable path.
 install -Dm644 "$app.service" "$stage/usr/share/dbus-1/services/$app.service"
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
-package="revenera_${version}~preview2_amd64.deb"
+package="revenera_${version}~preview3_amd64.deb"
 mkdir "$stage/DEBIAN"
 cat >"$stage/DEBIAN/control" <<CONTROL
 Package: revenera
-Version: $version~preview2
+Version: $version~preview3
 Section: graphics
 Priority: optional
 Architecture: amd64

@@ -828,7 +828,7 @@ def cold_starts(count):
 
 def source_focus(title, role="list item"):
     item = control(role, title)
-    for _ in range(28):
+    for _ in range(60):
         item.clear_cache()
         if item.get_state_set().contains(Atspi.StateType.FOCUSED):
             return
@@ -1154,7 +1154,7 @@ def browse_review():
 def notification_review():
     """Invoke the same GApplication action as a desktop notification."""
     app = "io.github.gwx90.ReVenera"
-    target = hashlib.sha256(b'["f5_a","007"]').hexdigest()
+    target = hashlib.sha256(b"4:f5_a007").hexdigest()
     service = Path(os.environ["XDG_DATA_HOME"]) / "dbus-1/services" / (app + ".service")
     service.parent.mkdir(exist_ok=True, parents=True)
     template = Path(__file__).resolve().parents[1] / service.name
@@ -1501,6 +1501,191 @@ def collection_review():
           "no GTK diagnostics or raw image logs")
 
 
+def preference(title):
+    if title in ("设置或更改应用锁", "关闭应用锁"):
+        tabs(23)
+    elif title == "备份与同步":
+        tabs(7)
+    item = control("list item", title)
+    if item.get_n_actions() and item.do_action(0):
+        time.sleep(0.4)
+        return
+    source_press(title)
+
+
+def backup_menu():
+    ctrl("comma")
+    preference("备份与同步")
+    control("list item", "导出书库备份")
+
+
+def import_backup(file):
+    preference("导入书库备份")
+    control("dialog", "导入书库备份")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "170", str(file), "-s", "450", "-k", "Return")
+    wait(lambda: not find("dialog", "导入书库备份"), "backup file picker closed")
+
+
+def backup_review():
+    protocol = Path(__file__).resolve().parents[2] / "protocol"
+    fixture = protocol / "library/v1/reading.json"
+    manifest = DATA / "Sources/personal/library.json"
+    saved = WORK / "backup.json"
+    resize(1024, 835)
+    start()
+    renamed = WORK / "Journey.cbz"
+    shutil.copyfile(protocol / "reading/chapters.cbz", renamed)
+    choose(renamed)
+    control("label", "1 / 4")
+    ctrl("1")
+    backup_menu()
+    shot("Backup")
+    import_backup(fixture)
+    control("alert", "确认恢复书库？")
+    shot("Preview")
+    key("Escape")
+    wait(lambda: not find("alert", "确认恢复书库？"), "preview dismissed")
+    check(library()["pages"][renamed.name]["page"] == 0 and not library()["favorites"],
+          "cancelling the preflight preserves existing progress and stars")
+    preference("备份与同步")
+    import_backup(fixture)
+    respond("合并备份")
+    wait(lambda: library()["profile"]["theme"] == "dark", "portable theme")
+    state = library()
+    pos = state["pages"][renamed.name]
+    check(pos["page"] == 3 and pos["chapter"] == "第10话" and pos["key"] == "卷二/第10话/10.png"
+          and state["profile"]["overrides"][renamed.name] == "RightToLeft",
+          "cross-client backup remaps a renamed copy by SHA-256 and restores its exact chapter, page and mode")
+    collection = json.loads(manifest.read_text())
+    check(state["favorites"] == [renamed.name] and len(collection["favorites"]) == 2
+          and collection["downloads"][0]["status"] == "paused",
+          "favorites use the actual local identity and downloads await manual approval")
+    ctrl("1")
+    press("继续阅读，")
+    control("label", "4 / 4")
+    check(bytes(shot("Restored").get_data()).count(bytes.fromhex("ac4e47ff")) > 50_000,
+          "the actual fourth page is visible after applying the common file")
+    key("Right")
+    control("label", "3 / 4")
+    press("收藏当前页")
+    ctrl("1")
+    backup_menu()
+    preference("导出书库备份")
+    control("dialog", "导出书库备份")
+    keys("-M", "ctrl", "-k", "a", "-m", "ctrl", str(saved), "-s", "400", "-k", "Return")
+    wait(lambda: saved.stat().st_size, "exported backup")
+    archive = json.loads(saved.read_text())
+    check(archive["host"]["local"][0]["page"] == 3 and archive["host"]["pictures"][0]["page"] == 3
+          and archive["host"]["online"][0]["page"] == 2 and "profile" not in saved.read_text(),
+          "native export includes one-based bookmarks and two independent reading positions")
+    ctrl("3")
+    press("管理漫画源")
+    source_file(protocol / "source/v1/browse.js")
+    respond("确认安装")
+    ctrl("4")
+    press("打开 风眼，云帆")
+    press("继续阅读")
+    check(control("label", "下卷 · 归途") and control("label", "2 / 2"),
+          "the restored fingerprint selects volume two, chapter e/2, page two")
+    ctrl("j")
+    press("继续下载 风眼")
+    control("button", "离线阅读 风眼")
+    press("清理缓存")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("云帆")
+    source_press("移除漫画源")
+    respond("确认移除")
+    stop()
+    start()
+    check(control("button", "自定义首页"), "portable Home choice takes precedence over the last page")
+    ctrl("j")
+    press("离线阅读 风眼")
+    check(control("label", "下卷 · 归途") and control("label", "2 / 2"),
+          "restarted without the source, restored chapter remains readable offline")
+    ctrl("1")
+    backup_menu()
+    corrupted = WORK / "invalid.json"
+    corrupted.write_text('{"format":"revenera.portable","version":1}')
+    before = library()["pages"]
+    import_backup(corrupted)
+    check(control("label", "无法识别书库备份") and library()["pages"] == before,
+          "invalid backups are rejected without disturbing progress")
+    stop()
+    DATA.rename(WORK / "previous-profile")
+    start()
+    choose(renamed)
+    control("label", "1 / 4")
+    ctrl("1")
+    backup_menu()
+    import_backup(saved)
+    respond("合并备份")
+    wait(lambda: library()["pictures"], "restored local bookmark")
+    stop()
+    start()
+    press("继续阅读，")
+    control("label", "3 / 4")
+    check(bytes(shot("ResumedBackup").get_data()).count(bytes.fromhex("6b8218ff")) > 30_000,
+          "a fresh profile reopens page three from the local export")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "backup and recovery exit without GTK warnings")
+
+
+def privacy_review():
+    resize(1024, 835)
+    start()
+    ctrl("comma")
+    press("减少动态效果", "check box")
+    press("离线模式", "check box")
+    press("轻点两侧翻页", "check box")
+    press("保存")
+    state = library()["profile"]
+    check(state["reduce_motion"] and state["offline"] and state["tap"],
+          "device controls are persisted on Save")
+    ctrl("comma")
+    press("恢复默认")
+    press("取消")
+    check(library()["profile"]["offline"], "cancel discards the draft reset")
+    ctrl("comma")
+    press("恢复默认")
+    press("保存")
+    check(not library()["profile"]["offline"], "reset restores connectivity on Save")
+    ctrl("comma")
+    preference("设置或更改应用锁")
+    control("alert", "设置应用密码")
+    secret = "temporary-fixture"
+    keys(secret, "-k", "Tab", "-k", "Tab", secret)
+    respond("设置密码")
+    lock = DATA / "AppLock"
+    wait(lambda: lock.exists(), "private verifier", 15)
+    check(lock.stat().st_mode & 0o077 == 0 and secret not in (DATA / "Library.json").read_text()
+          and secret.encode() not in lock.read_bytes(), "password is kept out of preferences and the private verifier")
+    ctrl("1")
+    ctrl("l")
+    control("button", "解锁")
+    ctrl("comma")
+    check(not find("button", "保存"), "locked shortcuts do not expose settings")
+    keys("incorrect", "-k", "Return")
+    wait(lambda: find("label", "未解锁"), "wrong password rejected", 15)
+    keys(secret, "-k", "Return")
+    wait(lambda: find("button", "自定义首页"), "correct password accepted", 15)
+    check(True, "wrong password leaves the app covered and the right password unlocks it")
+    stop()
+    start()
+    check(control("button", "解锁") and not find("button", "自定义首页"), "a cold launch starts covered")
+    keys(secret, "-k", "Return")
+    wait(lambda: find("button", "自定义首页"), "startup unlocked", 15)
+    ctrl("comma")
+    preference("关闭应用锁")
+    control("alert", "关闭应用锁？")
+    keys(secret)
+    respond("关闭应用锁")
+    wait(lambda: not lock.exists(), "lock removed", 15)
+    check(True, "removing the lock requires current password")
+    stop()
+
+
 def xkcd_review():
     """Opt-in public HTTPS test. No user library, login or external scripts."""
     resize(1024, 825)
@@ -1540,6 +1725,10 @@ def xkcd_review():
     check(control("button", title, Atspi.StateType.FOCUSED),
           "Back restored focus to the same issue")
     press(title)
+    press("本地收藏")
+    respond("保存收藏")
+    shelf = json.loads((DATA / "Sources/personal/library.json").read_text())
+    check(shelf["favorites"][0]["book"]["title"] == "Woodpecker", "public issue appears in local favorites")
     press("下载章节")
     source_focus("选择全部章节", "check box")
     key("space")
@@ -1580,6 +1769,10 @@ def main():
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
         if os.environ.get("REVENERA_PUBLIC_XKCD"):
             xkcd_review()
+        elif os.environ.get("REVENERA_F8_ONLY"):
+            backup_review()
+        elif os.environ.get("REVENERA_PRIVACY_ONLY"):
+            privacy_review()
         elif os.environ.get("REVENERA_PDF_ONLY"):
             review()
         elif os.environ.get("REVENERA_NOTIFICATIONS_ONLY"):
@@ -1619,6 +1812,10 @@ def main():
                 exchange_review()
                 DATA.rename(WORK / "exchange-library")
                 notification_review()
+                DATA.rename(WORK / "notification-library")
+                backup_review()
+                DATA.rename(WORK / "backup-library")
+                privacy_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")

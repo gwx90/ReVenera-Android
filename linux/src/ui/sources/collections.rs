@@ -1,5 +1,6 @@
 //! The shared shelf serializes durable changes. The GTK thread only owns UI
 //! snapshots. Long transfers and update checks never block navigation or edits.
+mod backup;
 mod downloads;
 mod exchange;
 mod favorites;
@@ -31,6 +32,7 @@ pub(super) struct Desk {
     halted: Cell<bool>,
     checking: Cell<bool>,
     notification: RefCell<Option<String>>,
+    server_revision: RefCell<Option<(String, String)>>,
     progress: RefCell<HashMap<String, glib::WeakRef<adw::ActionRow>>>,
 }
 
@@ -468,14 +470,7 @@ impl Ui {
         let chapter = chapter.cloned();
         let op = if offline { "offlineDetail" } else { "detail" };
         let lane = "collection-open";
-        let progress = self
-            .library
-            .borrow()
-            .state
-            .online
-            .progress
-            .get(&work.identity())
-            .cloned();
+        let progress = self.library.borrow().state.online.resume(&work).cloned();
         self.warn("正在打开漫画…", false);
         self.request(
             json!({"op":op,"key":work.key,"id":work.id,"lane":lane}),

@@ -56,6 +56,16 @@ impl Ui {
         let shelf = books::flow(6, 12);
         shelf.set_min_children_per_line(2);
         for (i, book) in books.filter(|b| b.key == s.key).enumerate() {
+            let seen = {
+                let library = self.library.borrow();
+                let state = &library.state;
+                if state.profile.blocked(&book.title, false)
+                    || state.profile.blocked(&book.subtitle, false)
+                {
+                    continue;
+                }
+                state.profile.marks && state.online.resume(&book.work()).is_some()
+            };
             let card = gtk::Box::new(Vertical, 6);
             card.set_valign(gtk::Align::Start);
             card.append(&self.online_cover(&book.key, &book.cover));
@@ -66,6 +76,11 @@ impl Ui {
             let text = label(&book.title, "heading");
             text.set_max_width_chars(8);
             line.append(&text);
+            if seen {
+                let mark = gtk::Image::from_icon_name("object-select-symbolic");
+                name(&mark, "已阅读");
+                line.append(&mark);
+            }
             card.append(&line);
             if !book.subtitle.is_empty() {
                 let caption = label(&book.subtitle, "caption");
@@ -193,6 +208,9 @@ impl Ui {
         if !d.comments.is_empty() {
             let comments = group(body, "评论");
             for comment in &d.comments {
+                if self.library.borrow().state.profile.blocked(comment, true) {
+                    continue;
+                }
                 let line = paragraph(comment, "");
                 pad(&line, 12);
                 comments.add(&line);
@@ -206,17 +224,10 @@ impl Ui {
 
     fn chapters(self: &Rc<Self>, body: &gtk::Box, d: &Detail) {
         let work = d.book.work();
-        let progress = self
-            .library
-            .borrow()
-            .state
-            .online
-            .progress
-            .get(&work.identity())
-            .cloned();
+        let progress = self.library.borrow().state.online.resume(&work).cloned();
         let last = progress
             .as_ref()
-            .and_then(|p| d.chapters.iter().position(|ch| ch.identity() == p.chapter));
+            .and_then(|p| browse::Chapter::locate(&d.chapters, &p.chapter, true));
         let reading = Reading {
             offline: false,
             work,
@@ -272,7 +283,8 @@ impl Ui {
         let list = group(body, "章节");
         let mut order: Vec<_> = d.chapters.iter().enumerate().collect();
         if order.len() > 1 {
-            let reverse = self.view_state().borrow().reverse;
+            let flipped = self.view_state().borrow().reverse;
+            let reverse = flipped ^ self.library.borrow().state.profile.reverse_chapters;
             if reverse {
                 order.reverse();
             }
@@ -291,7 +303,7 @@ impl Ui {
             let weak = Rc::downgrade(self);
             sort.connect_clicked(move |_| {
                 if let Some(ui) = weak.upgrade() {
-                    ui.view_state().borrow_mut().reverse = !reverse;
+                    ui.view_state().borrow_mut().reverse = !flipped;
                     ui.view_state().borrow_mut().chapter_batch = 0;
                     let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
                     ui.refresh();

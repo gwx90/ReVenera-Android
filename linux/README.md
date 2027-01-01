@@ -113,7 +113,7 @@ linux/target/release/revenera
 ```sh
 linux/package.sh
 (cd linux/out && sha256sum -c SHA256SUMS.txt)
-dpkg-deb -x linux/out/revenera_0.1.0~preview2_amd64.deb linux/target/unpacked
+dpkg-deb -x linux/out/revenera_0.1.0~preview3_amd64.deb linux/target/unpacked
 linux/tests/wayland.sh "$PWD/linux/target/unpacked/usr/bin/revenera"
 ```
 

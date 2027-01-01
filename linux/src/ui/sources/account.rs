@@ -96,6 +96,9 @@ impl Ui {
                 },
             ));
         }
+        if self.library.borrow().state.profile.offline {
+            return;
+        }
         if let Some(url) = https(&s.website) {
             let key = s.key.clone();
             account.add(&self.action(

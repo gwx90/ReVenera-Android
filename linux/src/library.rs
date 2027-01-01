@@ -1,3 +1,4 @@
+pub mod backup;
 use crate::{comic, modules::Layout, navigation::Section};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -46,7 +47,7 @@ impl LocalPicture {
     }
 }
 
-#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Mode {
     #[default]
     Paged,
@@ -61,6 +62,8 @@ pub enum Mode {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub profile: crate::preferences::Profile,
     #[serde(default)]
     pub pictures: Vec<LocalPicture>,
     #[serde(default)]
@@ -125,6 +128,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             version: 1,
+            profile: crate::preferences::Profile::default(),
             pictures: vec![],
             automatic_updates: false,
             notify_updates: false,
@@ -168,6 +172,7 @@ fn book_name(file: &str) -> bool {
         })
 }
 
+#[derive(Clone)]
 pub struct Library {
     root: PathBuf,
     pub books: Vec<String>,
@@ -351,6 +356,7 @@ impl Library {
         // Persist metadata first. A failed state write must not delete a book.
         self.save(|s| {
             s.favorites.remove(name);
+            s.profile.overrides.remove(name);
             s.pictures.retain(|p| p.id != name);
             s.titles.remove(name);
             s.pages.remove(name);

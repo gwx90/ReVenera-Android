@@ -11,6 +11,7 @@ const HIDE_AFTER: Duration = Duration::from_millis(2500);
 pub(super) struct Reader {
     ui: Weak<Ui>,
     book: String,
+    key: String,
     remote: Option<RefCell<Reading>>,
     refs: RefCell<Arc<Vec<String>>>,
     pub toolbar: adw::ToolbarView,
@@ -133,6 +134,10 @@ impl Reader {
         bottom.set_css_classes(&["toolbar", "background"]);
         bottom.append(&bar);
         toolbar.add_bottom_bar(&bottom);
+        let key = remote
+            .as_ref()
+            .map_or_else(|| book.to_owned(), |r| r.work.identity());
+        let prefs = &ui.library.borrow().state;
         let reader = Rc::new(Self {
             ui: Rc::downgrade(ui),
             book: book.into(),
@@ -154,7 +159,8 @@ impl Reader {
             timer: RefCell::default(),
             title,
             controls,
-            mode: Cell::new(ui.library.borrow().state.mode),
+            mode: Cell::new(prefs.profile.reader(&key, prefs.mode)),
+            key,
             index: RefCell::default(),
             retry_key: RefCell::default(),
             missing: Cell::default(),
@@ -189,6 +195,30 @@ impl Reader {
             panel.add_controller(hover);
         }
         reader.connect();
+        let seconds = prefs.profile.auto_seconds;
+        if seconds > 0 {
+            let weak = Rc::downgrade(&reader);
+            glib::timeout_add_local(Duration::from_secs(seconds.into()), move || {
+                let Some(reader) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let Some(ui) = reader.ui.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if ui.window.is_active()
+                    && !ui.privacy.hidden()
+                    && ui.window.visible_dialog().is_none()
+                    && reader.ready.get()
+                    && reader.canvas.has_focus()
+                    && reader.next.is_sensitive()
+                    && !reader.hovering.get()
+                    && reader.zoom_level.get() == 1.
+                {
+                    reader.next.emit_clicked();
+                }
+                glib::ControlFlow::Continue
+            });
+        }
         reader
     }
 
@@ -300,7 +330,31 @@ impl Reader {
         tap.connect_released(glib::clone!(
             #[weak(rename_to=reader)]
             self,
-            move |_, _, _, _| reader.toggle_tools()
+            move |_, count, x, _| {
+                let Some(ui) = reader.ui.upgrade() else {
+                    return;
+                };
+                let (tap, reverse, zoom) = {
+                    let library = ui.library.borrow();
+                    let prefs = &library.state.profile;
+                    (prefs.tap, prefs.reverse_tap, prefs.double_zoom)
+                };
+                let side = x / f64::from(reader.canvas.width().max(1));
+                if tap && !(0.3..=0.7).contains(&side) {
+                    let button = if (side > 0.7) ^ reader.mode.get().rtl() ^ reverse {
+                        &reader.next
+                    } else {
+                        &reader.previous
+                    };
+                    if count == 1 && reader.ready.get() && button.is_sensitive() {
+                        button.emit_clicked();
+                    }
+                } else if count == 2 && zoom && reader.ready.get() {
+                    reader.set_zoom(reader.zoom_level.get() == 1.);
+                } else if count == 1 {
+                    reader.toggle_tools();
+                }
+            }
         ));
         self.canvas.add_controller(tap);
         self.canvas.connect_has_focus_notify(glib::clone!(
@@ -579,6 +633,9 @@ impl Reader {
             format!("{}–{end}", current + 1)
         };
         reader.indicator.set_text(&format!("{range} / {total}"));
+        reader
+            .indicator
+            .set_visible(ui.library.borrow().state.profile.show_number);
         reader.navigation.set_direction(if mode.rtl() {
             gtk::TextDirection::Rtl
         } else {
@@ -844,12 +901,39 @@ impl Reader {
             }
         ));
         let mode = self.mode.get().picker();
+        let previous = {
+            let lib = ui.library.borrow();
+            let profile = &lib.state.profile;
+            if profile.overrides.contains_key(&self.key) {
+                2
+            } else if profile.device_mode.is_some() {
+                1
+            } else {
+                0
+            }
+        };
+        let scope = adw::ComboRow::builder()
+            .title("阅读方式适用范围")
+            .model(&gtk::StringList::new(&[
+                "全局",
+                "仅此设备",
+                "仅此漫画",
+                "此漫画恢复继承",
+            ]))
+            .selected(previous)
+            .build();
+        scope.connect_selected_notify(glib::clone!(
+            #[weak]
+            mode,
+            move |row| mode.set_sensitive(row.selected() != 3)
+        ));
         let list = gtk::ListBox::new();
         list.add_css_class("boxed-list");
         list.set_selection_mode(gtk::SelectionMode::None);
         list.append(&picker);
         list.append(&number);
         list.append(&mode);
+        list.append(&scope);
         let dialog = adw::AlertDialog::builder()
             .heading("章节与阅读方式")
             .extra_child(&list)
@@ -871,10 +955,33 @@ impl Reader {
             let Some(&selected) = Mode::ALL.get(mode.selected() as usize) else {
                 return;
             };
-            if reader.mode.replace(selected) != selected {
-                if let Err(msg) = ui.library.borrow_mut().save(|s| s.mode = selected) {
+            if reader.mode.get() != selected || scope.selected() != previous {
+                let saved = ui.library.borrow_mut().save(|s| {
+                    let p = &mut s.profile;
+                    match scope.selected() {
+                        0 => {
+                            s.mode = selected;
+                            p.device_mode = None;
+                            p.overrides.remove(&reader.key);
+                        }
+                        1 => {
+                            p.device_mode = Some(selected);
+                            p.overrides.remove(&reader.key);
+                        }
+                        2 => {
+                            p.overrides.insert(reader.key.clone(), selected);
+                        }
+                        _ => {
+                            p.overrides.remove(&reader.key);
+                        }
+                    }
+                });
+                if let Err(msg) = saved {
                     ui.toast(msg);
+                    return;
                 }
+                let s = &ui.library.borrow().state;
+                reader.mode.set(s.profile.reader(&reader.key, s.mode));
             }
             reader.go_to(
                 picker.selected() as usize,

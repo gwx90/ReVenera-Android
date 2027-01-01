@@ -217,9 +217,9 @@ impl Ui {
                 .downloads
                 .iter()
                 .filter(|j| j.readable() && j.book.work() == book.work());
-            let offline = lib.state.online.progress.get(&identity).map_or_else(
+            let offline = lib.state.online.resume(&book.work()).map_or_else(
                 || available.clone().next().is_some(),
-                |p| available.clone().any(|j| j.chapter.identity() == p.chapter),
+                |p| available.clone().any(|j| j.chapter.matches_id(&p.chapter)),
             );
             let open = move |ui: &Rc<Self>, read| {
                 if read {

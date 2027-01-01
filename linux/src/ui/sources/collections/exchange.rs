@@ -5,7 +5,7 @@ use std::{io::Read, path::Path};
 
 const MAX_IMPORT: u64 = 16 * 1024 * 1024;
 
-fn read_folder(path: &Path) -> Result<String, String> {
+pub(super) fn read_folder(path: &Path) -> Result<String, String> {
     if !path.is_file() {
         return Err("invalid_arguments".into());
     }
