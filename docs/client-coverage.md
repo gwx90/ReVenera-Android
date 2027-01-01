@@ -110,16 +110,18 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 
 | 范围 | 可复查的结果 |
 |---|---|
-| Android | [Room 与收藏测试](../feature/favorites/src/test/kotlin/com/github/gwx90/revenera/feature/favorites/RemoteFavoritesTest.kt)对照同一份网络收藏脚本和文件。修复重命名时 Room 先发布新列表导致选中项丢失的问题。该用例另连续复跑 4 次通过。数据库、收藏、追更、下载、阅读器和详情共 215 项通过。A3 迁移另通过 27 项。[Android 构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53162716369/job/164626686010)还验证了两种 ABI 和切换 Rust 规则后的调试包 |
+| Android | [Room 与收藏测试](../feature/favorites/src/test/kotlin/com/github/gwx90/revenera/feature/favorites/RemoteFavoritesTest.kt)对照同一份网络收藏脚本和文件。修复重命名时 Room 先发布新列表导致选中项丢失的问题。该用例另连续复跑 4 次通过。数据库、收藏、追更、下载、阅读器和详情共 215 项通过。A3 迁移另通过 27 项。[Android 构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53165168466/job/164634434802)还验证了两种 ABI 和切换 Rust 规则后的调试包 |
 | 共享核心 | [来源和存储](../ReVenera-Core/tests/shelf.rs)、[受控传输](../ReVenera-Core/src/shelf/tests.rs)等共 51 项离线测试通过。模拟超时、断网、写入限额、缺页和图片损坏。暂停、删除和撤销来源权限后，迟到的响应不会使未完成章节变成可读。另联网下载 xkcd 第 614 期，清缓存、移除来源并重开后逐字节对照正文 |
 | 跨端顺序与追更 | 先下载下卷再补上卷，或在两卷入队后优先下载下卷，均按原目录离线阅读。按 Android 的[日期规则](../feature/follow/src/main/kotlin/com/github/gwx90/revenera/feature/follow/FollowChecks.kt)读取作品更新时间和中英文标签日期，核对跨日、位数变化和无效日期 |
 | 大图与缓存 | Linux 单独运行 `large_pages_are_decoded_individually_and_cache_is_bounded`，解码 4096 × 4096 RGB 图片并拒绝宽 32,769 像素的输入。写入 24 个各 2 MiB 的缓存条目后保留 32 MiB，撤销后归零。此测试进程峰值 RSS 为 57,848 KiB，实际设备的渲染内存需分开测量 |
-| Apple 绑定 | [Swift 回放](../apple/Tests/SourceShelf/main.swift)对照同编号作品、三种阅读后排序、跨文件夹转移、JSON 往返、网络同步冲突、下载暂停重启、停源后阅读和独立图片副本 |
-| iPhone 和 iPad 模拟器 | iOS 和 iPadOS 26.5 的 [iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53161557369/job/164623053802) 和 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53161557369/job/164623053585) 各通过 15 项界面测试。[离线重启用例](../apple/Tests/UI/ReaderUITests.swift)下载两卷，清缓存、结束进程、停用测试源，重开下卷后收藏第 2 页。翻回第 1 页退出，再从图片收藏打开。两端的正文区域分别为 1206 × 1608、1815 × 2420 像素，同一设备两次显示的第 2 页逐像素一致 |
-| Mac | [原生窗口检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53162716517/job/164626686591)核对单独下载下卷、离线阅读入口、双窗口及恢复。Debug 和 Release 均通过 |
+| Apple 绑定 | [Swift 回放](../apple/Tests/SourceShelf/main.swift)和[框架构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53165168466/job/164634434853)通过。测试对照同编号作品、三种阅读后排序、跨文件夹转移、JSON 往返、网络同步冲突、下载暂停重启、停源后阅读和独立图片副本 |
+| iPhone 和 iPad 模拟器 | iOS 和 iPadOS 26.5 的 [iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53161557369/job/164623053802) 和 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53167800687/job/164642730195) 各通过 15 项界面测试。[离线重启用例](../apple/Tests/UI/ReaderUITests.swift)下载两卷，清缓存、结束进程、停用测试源，重开下卷后收藏第 2 页。翻回第 1 页退出，再从图片收藏打开。两端的正文区域分别为 1206 × 1608、1815 × 2420 像素，同一设备两次显示的第 2 页逐像素一致 |
+| Mac | [原生窗口检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53167311520/job/164641203615)核对单独下载下卷、离线阅读入口、双窗口及恢复。Debug 和 Release 均通过 |
 | Windows | [.NET 与 Rust](../windows/Checks/CollectionChecks.cs)核对旧星标、缺少原件的收藏、文件往返、分页同步、三种阅读后排序、授权中断与恢复、断网后原图和收藏图片。[x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235890/job/164631506589) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235890/job/164631506348) 实窗均通过收藏标签筛选、网络文件夹、手动查更、卸源后离线阅读和图片书签检查。高对比度、用户级安装和升级保留书库均通过 |
 | Linux | [GTK 实窗](../linux/tests/wayland.py)验证阅读后排序、手动检查、网络收藏与本地书目、原页定位，清缓存并删除来源后在离线进程重新打开下卷第 2 页。隔离 D-Bus 会话验证追更动作在运行中和冷启动时的跳转及返回。Sway 分组通过 158 项离线检查，其中收藏和离线流程、书单交换及通知分别为 24、9、4 项。[KWin](../linux/tests/kwin.py) 的 Wayland 与 X11 各通过 9 项 |
 | Linux 公网 | 从 [Debian 包](../linux/README.md#验收)解出的 Release 程序搜索并下载 xkcd 第 614 期。清缓存、移除来源并重启后，通过下载页打开。线上与离线两张完整窗口截图逐像素一致。共通过 7 项检查 |
+
+iPhone 的[后续构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235945/job/164631507026)通过了离线重启和原页收藏检查。另一个在线跨卷用例在等待下卷第 1 页时超时。录屏显示的是绿色三条纹，XCTest 在超时后取得的辅助功能标签同样为「下卷 · 归途 · 第 1 / 2 页」。iPad 使用相同的应用和测试代码通过了这两项。
 
 **仍需在目标设备验收。** 真机测试按计划暂缓。联网用例没有访问私人 Komga 或个人网络收藏账号。真实账号、系统通知投递和冷启动点击、后台时间耗尽、用户文件选择与系统分享面板等按平台留在 C6。移动商店构建不加载云帆脚本。Android 的推送中继和整包归档下载仍为 Android 专有，其他客户端使用应用内检查和按章下载。
 

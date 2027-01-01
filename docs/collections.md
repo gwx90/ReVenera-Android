@@ -21,8 +21,8 @@
 
 截图来自各客户端运行时的测试书库。条纹用于识别章节和页码。
 
-- **iPhone**　从收藏标签进入下载管理。通过图片收藏重开[下卷第 2 页](./images/apple-iphone-offline-reader.png)，右上角的心形表示当前图片已收藏。
-- **iPad**　可从宽窗口侧栏直接进入图片收藏和下载管理。打开[离线正文](./images/apple-ipad-offline-reader.png)后可用键盘或下方控件翻页。
+- **iPhone**　从收藏标签进入[下载管理](./images/apple-iphone-downloads.png)。通过图片收藏重开[下卷第 2 页](./images/apple-iphone-offline-reader.png)，右上角的心形表示当前图片已收藏。
+- **iPad**　可从宽窗口侧栏直接进入图片收藏和[下载管理](./images/apple-ipad-downloads.png)。打开[离线正文](./images/apple-ipad-offline-reader.png)后可用键盘或下方控件翻页。
 - **Mac**　在侧栏打开[下载管理](./images/apple-mac-downloads.png)。只下载了下卷，清理缓存后仍可离线阅读。
 - **Windows**　按「海洋」标签[筛选收藏](./images/windows-favorites.png)，从[下载队列](./images/windows-downloads.png)打开下卷。再从图片收藏回到[第 2 页](./images/windows-offline-reader.png)。
 - **Linux**　[收藏书架](./images/linux-favorites.png)同时显示本地漫画与在线作品。[追更列表](./images/linux-updates.png)可以按文件夹检查更新。[图片收藏](./images/linux-saved-pictures.png)保留原章和页码。[下载列表](./images/linux-downloads.png)分开统计缓存和下载占用。
