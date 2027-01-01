@@ -33,7 +33,7 @@ class ComicSourceParseException(message: String) : IllegalArgumentException(mess
 /** Parsed source metadata backed by a live ComicSource instance in QuickJS-NG. */
 class ComicSource internal constructor(
     val name: String,
-    val key: String,
+    override val key: String,
     val version: String,
     val minAppVersion: String,
     val url: String,
@@ -41,7 +41,7 @@ class ComicSource internal constructor(
     val metadata: Map<String, Any?>,
     private val runtime: QuickJsRuntime,
     internal val sourceText: String,
-) {
+) : SourceHost {
     // Locally edited and reinstalled scripts can keep the same key and version.
     val scriptDigest = sourceText.encodeUtf8().sha256().hex()
 
@@ -66,6 +66,51 @@ class ComicSource internal constructor(
             ?.mapValues { it.value == true }
             .orEmpty()
 
+    override suspend fun sourceRequest(operation: String, args: List<Any?>): Any? = try {
+        invokeSourceData(operation, args)
+    } catch (error: JavaScriptRuntimeException) {
+        val text = error.message.orEmpty()
+        val code = when {
+            text.contains("Login required", true) || text.contains("Login expired", true) -> SourceError.LOGIN_REQUIRED
+            text.contains("Unsupported source operation") -> SourceError.UNSUPPORTED
+            else -> SourceError.SOURCE_ERROR
+        }
+        throw SourceRequestException(code)
+    }
+
+    /** Android's search UI needs the original JS exception to handle a Cloudflare challenge. */
+    suspend fun invokeSourceData(operation: String, args: List<Any?>): Any? {
+        checkSourceRequest(operation, args)
+        return when (operation) {
+            "isLogged" -> isLogged()
+            "account.logout" -> {
+                logout()
+                null
+            }
+            "account.login" -> {
+                if (capabilities["account.login"] != true) throw SourceRequestException(SourceError.UNSUPPORTED)
+                val result = login(args[0] as String, args[1] as String)
+                try { result != false } finally { JsValues.releaseAll(result) }
+            }
+            else -> {
+                val result = invokePath(operation.split('.'), args, retryLogin = true, requireFunction = true)
+                try { result.sourceData() } finally { JsValues.releaseAll(result) }
+            }
+        }
+    }
+
+    // The richer Android API below still supports callbacks. Portable calls expose only data.
+    private fun Any?.sourceData(): Any? = when (this) {
+        is JsCallbackRef, is ByteArray -> null
+        is List<*> -> map { it.sourceData() }
+        is Map<*, *> -> buildMap {
+            for ((field, member) in this@sourceData) {
+                if (member !is JsCallbackRef && member !is ByteArray) put(field, member.sourceData())
+            }
+        }
+        else -> this
+    }
+
     suspend fun invoke(functionPath: String, args: List<Any?> = emptyList()): Any? =
         invokeWithRelogin(functionPath, args, retryLogin = true)
 
@@ -84,7 +129,9 @@ class ComicSource internal constructor(
         retryLogin,
     )
 
-    private suspend fun invokePath(path: List<String>, args: List<Any?>, retryLogin: Boolean): Any? {
+    private suspend fun invokePath(
+        path: List<String>, args: List<Any?>, retryLogin: Boolean, requireFunction: Boolean = false,
+    ): Any? {
         require(path.isNotEmpty() && path.all {
             it.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*|[0-9]+")) &&
                 it !in setOf("__proto__", "prototype", "constructor")
@@ -98,6 +145,7 @@ class ComicSource internal constructor(
                         receiver = value;
                         value = value?.[field];
                     }
+                    if ($requireFunction && typeof value !== 'function') throw Error('Unsupported source operation');
                     return typeof value === 'function' ? value.apply(receiver, args) : value;
                 }
                 """.trimIndent(),
@@ -107,7 +155,7 @@ class ComicSource internal constructor(
             if (!retryLogin || path.first() in setOf("account", "loadData", "saveData", "deleteData") ||
                 !error.message.orEmpty().contains("Login expired", ignoreCase = true) || !reLogin()
             ) throw error
-            invokePath(path, args, false)
+            invokePath(path, args, false, requireFunction)
         }
     }
 

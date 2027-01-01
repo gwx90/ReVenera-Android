@@ -72,6 +72,9 @@ val compileHostQuickJsJni = tasks.register<Exec>("compileHostQuickJsJni") {
 
 tasks.withType<Test>().configureEach {
     dependsOn(compileHostQuickJsJni)
+    val fixture = rootProject.file("protocol/source/v1")
+    inputs.dir(fixture)
+    systemProperty("source.fixture", fixture.absolutePath)
     systemProperty("java.library.path", hostBuild.absolutePath)
     // Both Robolectric and the real host JNI library load native code during these tests.
     jvmArgs("--enable-native-access=ALL-UNNAMED")

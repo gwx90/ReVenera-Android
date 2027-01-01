@@ -29,13 +29,11 @@ suspend fun ComicSource.rankingPage(period: String, page: Int, next: String?): R
     require(page >= 1) { "排行页码无效" }
     if (!spec.cursorPaging) {
         require(next == null) { "页码排行不接受游标" }
-        return call("categoryComics.ranking.load", listOf(period, page)) {
-            ComicMapping.page(it, key).copy(next = null)
-        }
+        val raw = invokeSourceData("categoryComics.ranking.load", listOf(period, page))
+        return ComicMapping.page(raw, key).copy(next = null)
     }
     require(if (page == 1) next == null else !next.isNullOrBlank()) { "排行游标无效" }
-    return call("categoryComics.ranking.loadWithNext", listOf(period, next)) {
-        val result = ComicMapping.page(it, key)
-        result.copy(next = result.next?.takeIf { token -> token.isNotBlank() && token != next })
-    }
+    val raw = invokeSourceData("categoryComics.ranking.loadWithNext", listOf(period, next))
+    val result = ComicMapping.page(raw, key)
+    return result.copy(next = result.next?.takeIf { token -> token.isNotBlank() && token != next })
 }

@@ -109,6 +109,99 @@ class ComicSourceContractTest {
     """.trimIndent()
 
     @Test
+    fun protocolV1ReplaysRealQuickJsCallsAndPreservesLegacyIdentifiers() = runBlocking {
+        val fixture = java.io.File(checkNotNull(System.getProperty("source.fixture")))
+        val protocol = JsValueCodec.decode(fixture.resolve("cases.json").readText()) as Map<*, *>
+        assertEquals(1L, protocol["version"])
+        val source = manager.install(fixture.resolve("source.js").readText(), "shelf.js")
+        val other = manager.install(fixture.resolve("second.js").readText(), "other.js")
+        val host: SourceHost = source
+        assertEquals(protocol["source"], host.key)
+        val cases = protocol["cases"] as List<*>
+        assertTrue(cases.isNotEmpty())
+        for (raw in cases) {
+            val sample = raw as Map<*, *>
+            val name = sample["name"] as String
+            val operation = sample["operation"] as String
+            val args = sample["args"] as List<*>
+            if (sample["error"] == "cancelled") {
+                val waiting = launch { host.sourceRequest(operation, args) }
+                try {
+                    withTimeout(5_000) {
+                        while (source.loadData("pending") != true) yield()
+                    }
+                    assertTrue(name, waiting.isActive)
+                } finally {
+                    waiting.cancelAndJoin()
+                }
+                assertTrue(name, waiting.isCancelled)
+                continue
+            }
+            if ("error" in sample) {
+                val error = runCatching { host.sourceRequest(operation, args) }.exceptionOrNull()
+                assertEquals(name, sample["error"], (error as? SourceRequestException)?.error?.code)
+                continue
+            }
+            assertTrue(name, "result" in sample)
+            val value = host.sourceRequest(operation, args)
+            assertEquals(name, sample["result"], value)
+            if (operation == "isLogged" && value == true) {
+                assertEquals("b2_other", other.key)
+                assertEquals(false, other.sourceRequest("isLogged"))
+                val preview = other.sourceRequest("search.load", listOf("风", emptyList<String>(), 1))
+                val row = ((preview as Map<*, *>)["comics"] as List<*>).single() as Map<*, *>
+                assertEquals("007", row["id"])
+                assertEquals("另一部", row["title"])
+            }
+            if (!operation.startsWith("account.")) {
+                // Compare every successful content call, including raw chapter keys and cursors.
+                val old = source.invoke(operation, args)
+                try {
+                    if (name == "data-only-details") {
+                        val rawBook = old as Map<*, *>
+                        assertTrue(rawBook["onProbe"] is JsCallbackRef)
+                        assertTrue(rawBook["bytes"] is ByteArray)
+                        assertEquals(rawBook["title"], (value as Map<*, *>)["title"])
+                    } else {
+                        assertEquals(name, old, value)
+                    }
+                } finally {
+                    JsValues.releaseAll(old)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun protocolV1RejectsPrivateCallsAndReleasesCallbacksBeforeReturning() = runBlocking {
+        val source = manager.install("""
+            class DataOnly extends ComicSource {
+                key = 'data_only'; name = 'Private'; version = '1.0.0';
+                comic = { loadInfo(id) { return { title: id, nested: [{ callback() {} }] } } };
+                account = { login(user, secret) { throw Error('Unexpected: ' + secret) } };
+            }
+        """.trimIndent(), "private.js")
+        val before = runtime.callbackCount()
+        val book = source.sourceRequest("comic.loadInfo", listOf("01")) as Map<*, *>
+        assertEquals("01", book["title"])
+        assertEquals(listOf(emptyMap<String, Any>()), book["nested"])
+        assertEquals(before, runtime.callbackCount())
+
+        for (operation in listOf("saveData", "account.loginWithCookies", "__proto__", "search.load")) {
+            val error = runCatching {
+                source.sourceRequest(operation, listOf("风", emptyList<String>(), 1))
+            }.exceptionOrNull()
+            assertEquals(SourceError.UNSUPPORTED, (error as? SourceRequestException)?.error)
+        }
+        val failedLogin = runCatching {
+            source.sourceRequest("account.login", listOf("fixture", "sensitive"))
+        }.exceptionOrNull()
+        assertEquals(SourceError.SOURCE_ERROR, (failedLogin as? SourceRequestException)?.error)
+        assertFalse(failedLogin.toString().contains("sensitive"))
+        assertEquals(false, source.sourceRequest("isLogged"))
+    }
+
+    @Test
     fun coldStartDoesNotAuthorizeAnEmptySnapshotUntilTheScanCompletes() = runBlocking {
         assertEquals(InstalledScriptsStatus.UNINITIALIZED, manager.installedScripts.value.status)
         assertFalse(manager.installedScripts.value.isComplete)

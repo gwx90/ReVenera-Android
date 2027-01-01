@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 /**
  * Invokes a source function and releases every callback handle the result carries.
  *
- * This is the single choke point for the handle rule: results are mapped inside
+ * For calls that need callbacks, results are mapped inside
  * [map] and returned only after the nested JsCallbackRefs went back to their VM.
  */
 suspend fun <T> ComicSource.call(
@@ -58,7 +58,7 @@ fun ComicSource.supportsRating(): Boolean = member("comic")?.get("starRating") !
 fun ComicSource.translatesTags(): Boolean = member("comic")?.get("enableTagsTranslate") == true
 
 suspend fun ComicSource.loadDetails(comicId: String): ComicDetails =
-    call("comic.loadInfo", listOf(comicId)) { ComicMapping.details(it, key, comicId) }
+    ComicMapping.details(invokeSourceData("comic.loadInfo", listOf(comicId)), key, comicId)
 
 fun ComicSource.exploreUsesLoadNext(index: Int): Boolean {
     val entry = (metadata["explore"] as? List<*>)?.getOrNull(index) as? Map<*, *> ?: return false
@@ -103,10 +103,10 @@ suspend fun ComicSource.categoryComicsOptions(category: String, param: String?):
     call("categoryComics.optionLoader", listOf(category, param)) { ComicMapping.optionGroups(it) }
 
 suspend fun ComicSource.searchPage(keyword: String, options: List<String>, page: Int): PageResult =
-    call("search.load", listOf(keyword, options, page)) { ComicMapping.page(it, key) }
+    ComicMapping.page(invokeSourceData("search.load", listOf(keyword, options, page)), key)
 
 suspend fun ComicSource.searchNextPage(keyword: String, options: List<String>, next: String?): PageResult =
-    call("search.loadNext", listOf(keyword, options, next)) { ComicMapping.page(it, key) }
+    ComicMapping.page(invokeSourceData("search.loadNext", listOf(keyword, options, next)), key)
 
 suspend fun ComicSource.likeComic(comicId: String, liked: Boolean): Boolean =
     call("comic.likeComic", listOf(comicId, liked)) { it != false }

@@ -3,6 +3,7 @@ package com.github.gwx90.revenera.feature.details
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
+import com.github.gwx90.revenera.core.jsengine.SourceHost
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.feature.details.data.CategoryPartType
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
@@ -21,6 +22,8 @@ import com.github.gwx90.revenera.feature.details.data.parsePageJump
 import com.github.gwx90.revenera.feature.details.data.likeComic
 import com.github.gwx90.revenera.feature.details.data.rateComic
 import com.github.gwx90.revenera.feature.details.data.searchOptionGroups
+import com.github.gwx90.revenera.feature.details.data.rankingPage
+import com.github.gwx90.revenera.feature.details.data.searchNextPage
 import com.github.gwx90.revenera.feature.details.data.searchPage
 import com.github.gwx90.revenera.feature.details.data.supportsLike
 import com.github.gwx90.revenera.feature.details.data.supportsRating
@@ -48,6 +51,33 @@ class DetailsContractTest {
     @After
     fun tearDown() {
         environment.close()
+    }
+
+    @Test
+    fun portableQueriesMapTheSameSourceBookAndChapterIdentifiers() = runBlocking {
+        val folder = java.io.File(checkNotNull(System.getProperty("source.fixture")))
+        val source = environment.manager.install(folder.resolve("source.js").readText(), "shelf.js")
+        val other = environment.manager.install(folder.resolve("second.js").readText(), "other.js")
+        val host: SourceHost = source
+        val old = source.call("search.load", listOf("风", emptyList<String>(), 1)) { ComicMapping.page(it, source.key) }
+        val book = source.searchPage("风", emptyList(), 1).comics.single()
+        val rawPage = host.sourceRequest("search.load", listOf("风", emptyList<String>(), 1))
+        assertEquals(book, ComicMapping.page(rawPage, host.key).comics.single())
+        assertEquals(old.comics.single(), book)
+        assertEquals("b2_local" to "007", book.sourceKey to book.id)
+        val unrelated = other.searchPage("风", emptyList(), 1).comics.single()
+        assertEquals("b2_other" to "007", unrelated.sourceKey to unrelated.id)
+        val cursor = source.searchNextPage("风", emptyList(), null)
+        assertEquals("卷/二", source.searchNextPage("风", emptyList(), cursor.next).comics.single().id)
+        val details = source.loadDetails(book.id)
+        val rawDetails = host.sourceRequest("comic.loadInfo", listOf(book.id))
+        assertEquals(details, ComicMapping.details(rawDetails, host.key, book.id))
+        val chapters = details.chapters as ComicChapters.Grouped
+        assertEquals(listOf("上卷", "下卷"), chapters.groupNames)
+        assertEquals(listOf("01", "e/2"), chapters.chapterIds)
+        assertEquals(true, host.sourceRequest("account.login", listOf("fixture", "accept")))
+        val ranked = source.rankingPage("day", 2, null).comics.single()
+        assertEquals(details.sourceKey to details.id, ranked.sourceKey to ranked.id)
     }
 
     @Test

@@ -36,6 +36,9 @@ kotlin {
 // Contract tests drive the real QuickJS-NG engine through its host build.
 tasks.withType<Test>().configureEach {
     dependsOn(":core:jsengine:compileHostQuickJsJni")
+    val fixture = rootProject.file("protocol/source/v1")
+    inputs.dir(fixture)
+    systemProperty("source.fixture", fixture.absolutePath)
     systemProperty("java.library.path", rootProject.file("core/jsengine/build/host/quickjs").absolutePath)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
