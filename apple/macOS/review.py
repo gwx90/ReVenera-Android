@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import uuid
 
 APP = Path(__file__).resolve().parents[1] / "build/macOS/Debug/ReVenera.app/Contents/MacOS/ReVenera"
 TARGET = APP.parents[5] / "MacReview"
@@ -14,7 +15,7 @@ READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryS
           "OnlineDiscover", "OnlineDetail", "SavedDownloads"}
 
 
-def check(flag, expected):
+def check(flag, expected, *args):
     TARGET.mkdir(exist_ok=True)
     if b"-reviewMac" not in APP.read_bytes() and not (APP.parent / "ReVenera.debug.dylib").exists():
         sys.exit("Build the Debug configuration before running the Mac review.")
@@ -23,8 +24,8 @@ def check(flag, expected):
         report = Path(folder) / "events"
         report.touch()
         result = subprocess.run(["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
-                                 "--args", flag],
-                                stdin=subprocess.DEVNULL, timeout=60)
+                                 "--args", flag, *args],
+                                stdin=subprocess.DEVNULL, timeout=120 if args else 60)
         status, output = result.returncode, report.read_bytes()
     saved = set()
     for line in output.splitlines():
@@ -41,9 +42,16 @@ def check(flag, expected):
             print(line.decode("utf-8", errors="replace"))
     if status or saved != expected or b"PASS macOS" not in output.splitlines():
         sys.exit(f"Mac review failed (exit {status}, missing {sorted(expected - saved)})")
-    print("Mac review passed: commands, resize, two windows, conflict, reload and file round trip")
+    print("Passed", flag, *args[:2])
 
 
 if __name__ == "__main__":
-    check("-reviewMac", VIEWS)
-    check("-reviewReader", READER)
+    if sys.argv[1:] == ["live"]:
+        profile = str(uuid.uuid4())
+        for phase in ("online", "offline", "reconnect"):
+            check("-reviewReader", {"Public-" + phase}, "-publicReader", phase, profile)
+    elif len(sys.argv) == 1:
+        check("-reviewMac", VIEWS)
+        check("-reviewReader", READER)
+    else:
+        sys.exit("Usage: review.py [live]")

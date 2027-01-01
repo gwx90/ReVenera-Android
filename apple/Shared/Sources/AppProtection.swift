@@ -117,6 +117,7 @@ struct PrivacySettings: View {
 struct ProtectedWindow: ViewModifier {
     @ObservedObject private var privacy = AppProtection.shared
     @ObservedObject private var preferences = PreferenceCenter.shared
+    @ObservedObject private var transfer = LibraryTransfer.shared
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
@@ -137,6 +138,7 @@ struct ProtectedWindow: ViewModifier {
             } else {
                 content.privacySensitive(privacy.enabled || privacy.conceal)
                     .defaultAppStorage(preferences.defaults)
+                    .disabled(transfer.applying)
             }
         }
         .environment(\.locale, preferences.locale)

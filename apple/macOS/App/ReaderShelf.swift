@@ -129,6 +129,11 @@ struct ReaderShelf: View {
                     .accessibilityIdentifier("reader.open")
             }
             if reader.location.section == .local && reader.current == nil {
+                if !library.visible.isEmpty, saved.value?.downloads.isEmpty == false {
+                    ToolbarItem {
+                        Button("下载管理", systemImage: "arrow.down.circle") { reader.select(.downloads) }
+                    }
+                }
                 ToolbarItem {
                     Button("导入图片文件夹", systemImage: "folder.badge.plus", action: reader.importFolder)
                         .help("将文件夹导入为一本漫画（⇧⌘O）").disabled(reader.editor.busy)
@@ -207,8 +212,9 @@ struct ReaderShelf: View {
             if library.visible.isEmpty { NavigationStack { SourceDiscovery() } }
             else { books(library.visible) }
         case .local:
-            if library.visible.isEmpty { welcome }
-            else { books(library.visible) }
+            if !library.visible.isEmpty { books(library.visible) }
+            else if !library.isDemo && saved.value?.downloads.isEmpty == false { SavedDownloads() }
+            else { welcome }
         case .categories:
             if let origin = reader.location.origin {
                 books(library.visible.filter { $0.origin == origin })

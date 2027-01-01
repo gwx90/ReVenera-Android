@@ -15,6 +15,11 @@ case "$suite" in
         models=(iPhone iPad)
         ;;
     iPhone|iPad) models=("$1") ;;
+    live-iPhone|live-iPad)
+        models=("${suite#live-}")
+        options+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) REVENERA_STORE C6_LIVE'
+                  -only-testing:ReVeneraUITests/ReaderUITests/testPublicSourceContinuity)
+        ;;
     inputs|keyboard|reader-inputs|reader-keyboard)
         sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
         if [[ ${sdk%%.*} -lt 27 ]]; then
@@ -37,10 +42,10 @@ case "$suite" in
                       -skip-testing:ReVeneraUITests/SimulatorInputTests/testReaderWindowTiling)
         fi
         ;;
-    *) echo "Usage: $0 [build|iPhone|iPad|inputs|keyboard|reader-inputs|reader-keyboard]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [build|iPhone|iPad|inputs|keyboard|reader-inputs|reader-keyboard|live-iPhone|live-iPad]" >&2; exit 2 ;;
 esac
 
-if [[ "$suite" == reader-* ]]; then
+if [[ "$suite" == reader-* || "$suite" == live-* ]]; then
     options+=(EXCLUDED_SOURCE_FILE_NAMES=HomeSamples)
 fi
 
@@ -118,7 +123,7 @@ status=0
 for model in "${models[@]}"; do
     run_simulator_tests "$model" 2>&1 | tee "$results/$model.log" || status=1
 done
-if [[ "$suite" == reader-* ]]; then
+if [[ "$suite" == reader-* || "$suite" == live-* ]]; then
     app="$PWD/build/DerivedData/Build/Products/Debug-iphonesimulator/ReVenera.app"
     test -d "$app" && test ! -e "$app/HomeSamples" || { echo "Expected a simulator app without samples" >&2; exit 1; }
 fi

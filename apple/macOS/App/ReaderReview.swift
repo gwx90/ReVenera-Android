@@ -26,7 +26,15 @@ struct ReaderReviewWindow: NSViewRepresentable {
 @MainActor
 enum ReaderReview {
     static let enabled = CommandLine.arguments.contains("-reviewReader")
-    private static let suite = "ReVeneraReview-" + UUID().uuidString
+    private static let live: (phase: String, profile: UUID)? = {
+        let arguments = CommandLine.arguments
+        guard let position = arguments.firstIndex(of: "-publicReader"),
+              arguments.indices.contains(position + 2),
+              ["online", "offline", "reconnect"].contains(arguments[position + 1]),
+              let profile = UUID(uuidString: arguments[position + 2]) else { return nil }
+        return (arguments[position + 1], profile)
+    }()
+    private static let suite = "ReVeneraReview-" + (live?.profile ?? UUID()).uuidString
     static let defaults = UserDefaults(suiteName: suite)!
     static let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     private static var windows: [(NSWindow, MacReader)] = []
@@ -39,14 +47,19 @@ enum ReaderReview {
         Task {
             var status: Int32 = 0
             do {
-                try await check(window, reader, open)
+                if let live { try await checkPublic(window, reader, phase: live.phase) }
+                else { try await check(window, reader, open) }
                 MacReview.emit("PASS macOS")
             } catch {
-                MacReview.emit("FAIL " + ((error as? Failure)?.step ?? "personal library review"))
+                MacReview.emit("FAIL " + ((error as? Failure)?.step ?? (error as? SourceFailure)?.code ?? "personal library review"))
                 status = 1
             }
-            defaults.removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: directory)
+            if live == nil || live?.phase == "reconnect" || status != 0 {
+                defaults.removePersistentDomain(forName: suite)
+                try? FileManager.default.removeItem(at: directory)
+            } else {
+                defaults.synchronize()
+            }
             exit(status)
         }
     }
@@ -106,7 +119,8 @@ enum ReaderReview {
 
         // SwiftUI may publish the new view's accessibility children after the
         // first rendered frame. Each attempt inspects one complete tree.
-        for attempt in 0..<12 {
+        let attempts = live != nil && element == "browse.page" ? 72 : 12
+        for attempt in 0..<attempts {
             if attempt > 0 { try await MacReview.settle() }
             seen.removeAll()
             identifiers.removeAll()
@@ -118,7 +132,7 @@ enum ReaderReview {
                     MacReview.emit("STEP AX found " + element)
                     return
                 }
-                if attempt == 11 {
+                if attempt == attempts - 1 {
                     MacReview.emit("STEP AX expected " + element + ", found " + identifiers.sorted().joined(separator: ", "))
                 }
                 continue
@@ -227,6 +241,72 @@ enum ReaderReview {
         reader.select(.pictures)
         try await inspect(window, expecting: "picture.read.f5_a.007")
         reader.select(.home)
+    }
+
+    // Each launch goes through the actual window, settings, source registry,
+    // downloader and renderer. Only a generated UUID can select a review profile.
+    private static func checkPublic(_ window: NSWindow, _ reader: MacReader, phase: String) async throws {
+        window.setContentSize(NSSize(width: 1080, height: 816))
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+        let source = SourceStore.shared
+        let saved = SavedStore.shared
+        let preferences = PreferenceCenter.shared
+        let offline = phase == "offline"
+        let key = "xkcd"
+        let id = "614"
+        for _ in 0..<18 where saved.value == nil { try await MacReview.settle() }
+        try require(saved.value != nil && source.state?.external == false, "Opened restricted profile")
+        let policy: NetworkPolicy = try await source.perform(SourceRequest(op: "networkOptions"))
+        try require(policy.offline == offline && preferences.model.offline == offline, "Verified launch network policy")
+        if phase == "online" {
+            try require(source.state?.items.isEmpty == true, "No script samples or preinstalled sources")
+            let preview: SourcePreview = try await source.perform(SourceRequest(op: "prepare", builtin: key))
+            let _: SourceState = try await source.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+            let result: BrowsePage = try await source.browse(SourceRequest(op: "feed", key: key, kind: "search",
+                keyword: id, options: [], page: 1), revision: source.revision(key))
+            try require(result.comics.first?.id == id, "Search found xkcd issue 614")
+        }
+        let request = SourceRequest(op: offline ? "offlineDetail" : "detail", key: key, id: id)
+        let detail: BrowseDetail = try await source.browse(request, revision: source.revision(key))
+        guard let chapter = detail.chapters.first, detail.chapters.count == 1, detail.book.title == "Woodpecker" else {
+            throw Failure(step: "Resolve issue 614")
+        }
+        let book = detail.book
+        let position = BrowseHistory.shared.value.last(in: detail, fullCatalog: !offline)
+        if phase != "online" {
+            try require(position?.index == 0 && position?.page == 0, "Found persisted chapter and page")
+            try require(saved.value?.offline(book, chapter: chapter) != nil, "Local chapter available")
+            reader.select(.favorites)
+            try await inspect(window, expecting: "saved.book.xkcd.614")
+            reader.select(.local)
+            try await inspect(window, expecting: "download.read.xkcd.614." + chapter.id)
+        }
+        let start = BrowseStart(chapter: position?.index ?? 0, page: position?.page ?? 0)
+        let view = BrowseReader(detail: detail, start: start, offline: offline)
+            .environment(\.accessibilityEnabled, true)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: view))
+        sheet.setContentSize(NSSize(width: 780, height: 640))
+        window.beginSheet(sheet, completionHandler: nil)
+        defer { window.endSheet(sheet) }
+        try await inspect(sheet, expecting: "browse.page")
+        try await MacReview.capture("Public-" + phase, sheet)
+        try require(BrowseHistory.shared.value.last(in: detail)?.page == 0, "Displayed issue and saved reading position")
+        if phase == "online" {
+            try await saved.apply(SourceRequest(op: "favorite", book: book, chapters: detail.chapters,
+                                                folder: saved.defaultFolder))
+            try await saved.apply(SourceRequest(op: "enqueue", book: book, chapters: [chapter]))
+            for _ in 0..<48 where saved.value?.offline(book, chapter: chapter) == nil {
+                try await MacReview.settle()
+            }
+            try require(saved.value?.offline(book, chapter: chapter)?.done == 1, "Downloaded issue 614")
+            try await saved.apply(SourceRequest(op: "clearCache"))
+        }
+        if phase != "reconnect" {
+            let changed: NetworkPolicy = try await source.perform(SourceRequest(op: "networkOptions", offline: !offline))
+            preferences.model.offline = changed.offline
+        }
     }
 
     private static func check(_ window: NSWindow, _ reader: MacReader, _ open: () -> Void) async throws {

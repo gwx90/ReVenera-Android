@@ -355,6 +355,101 @@ final class ReaderUITests: XCTestCase {
         capture(app, "OfflinePicture")
     }
 
+    #if C6_LIVE
+    // Opt-in only. Compiled without HomeSamples, in the built-in-source channel.
+    func testPublicSourceContinuity() {
+        let app = launch(isolated: true)
+        func item(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        func tap(_ id: String, timeout: TimeInterval = 4) {
+            let target = item(id)
+            for _ in 0..<3 {
+                if target.waitForExistence(timeout: timeout) && target.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(target.exists, id)
+            target.tap()
+        }
+        func first(_ prefix: String) -> XCUIElement {
+            let button = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 24), prefix)
+            return button
+        }
+        func relaunch() {
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(item("home.settings").waitForExistence(timeout: 12))
+        }
+        func page(_ name: String) {
+            let image = app.images["browse.page"].firstMatch
+            XCTAssertTrue(image.waitForExistence(timeout: 24), name)
+            XCTAssertTrue(image.label.contains("1 / 1"), image.label)
+            capture(app, name)
+            tap("browse.close")
+        }
+        func setOffline(_ value: Bool) {
+            tap("home.settings")
+            tap("preferences.network")
+            let toggle = app.switches["preferences.offline"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+            XCTAssertEqual(toggle.value as? String, value ? "0" : "1")
+            toggle.tap()
+            let expected = NSPredicate(format: "value == %@ AND enabled == true", value ? "1" : "0")
+            let done = XCTNSPredicateExpectation(predicate: expected, object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 10), .completed)
+            relaunch()
+        }
+        tab(app, "explore", "发现")
+        tap("link.sources")
+        tap("source.add")
+        tap("source.xkcd")
+        tap("source.confirm")
+        _ = first("source.detail.")
+        relaunch()
+        tab(app, "search", "搜索")
+        tap("browse.search")
+        let query = app.textFields["browse.query"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 12))
+        query.tap()
+        query.typeText("614\n")
+        tap("browse.book.xkcd.614", timeout: 22)
+        tap("browse.read", timeout: 22)
+        page("PublicOnline")
+        tap("saved.favorite")
+        first("saved.add.").tap()
+        tap("saved.download")
+        tap("download.all")
+        tap("download.confirm")
+        XCTAssertTrue(item("download.confirm").waitForNonExistence(timeout: 12))
+        relaunch()
+        tab(app, "favorites", "收藏")
+        XCTAssertTrue(item("saved.book.xkcd.614").waitForExistence(timeout: 12))
+        tap("saved.downloads")
+        _ = first("download.read.xkcd.614.")
+        tap("download.clearCache")
+        tab(app, "home", "首页")
+        setOffline(true)
+        tab(app, "favorites", "收藏")
+        tap("saved.book.xkcd.614")
+        page("PublicOfflineFavorite")
+        tab(app, "home", "首页")
+        tap("quick.local")
+        tap("link.downloads")
+        first("download.read.xkcd.614.").tap()
+        page("PublicOfflineLibrary")
+        relaunch()
+        setOffline(false)
+        tab(app, "favorites", "收藏")
+        tap("saved.book.xkcd.614")
+        let resume = item("browse.read")
+        XCTAssertTrue(resume.waitForExistence(timeout: 24))
+        XCTAssertTrue(resume.label.contains("继续阅读"), resume.label)
+        resume.tap()
+        page("PublicReconnected")
+    }
+    #endif
+
     func testInstallBuiltinWithoutNetwork() {
         let app = launch(isolated: true)
         tab(app, "explore", "发现")

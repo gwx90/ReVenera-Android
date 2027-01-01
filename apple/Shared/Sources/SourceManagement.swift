@@ -6,18 +6,20 @@ import UniformTypeIdentifiers
 struct SourceSheet<Content: View>: View {
     let title: String
     @ViewBuilder let content: () -> Content
+    @ObservedObject private var transfer = LibraryTransfer.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             content()
-                .navigationTitle(title)
+                .navigationTitle(LocalizedStringKey(title))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                            .disabled(transfer.applying)
                     }
                 }
         }

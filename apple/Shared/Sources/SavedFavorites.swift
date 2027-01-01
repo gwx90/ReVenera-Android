@@ -336,10 +336,11 @@ struct SavedFavorites: View {
         if book.local {
             guard let copy = local.book(book.localID) else { unavailable = true; return }
             if read { readLocal(copy) } else { showLocal(copy) }
-        } else if read {
+        } else {
             let preferOffline = (PreferenceCenter.shared.model.offline || sources.state?.item(book.key)?.enabled != true) &&
                 store.value?.offline(book) != nil
-            reading = SavedLaunch(book: book, offline: preferOffline)
-        } else { detail = book.identity }
+            if read || preferOffline { reading = SavedLaunch(book: book, offline: preferOffline) }
+            else { detail = book.identity }
+        }
     }
 }

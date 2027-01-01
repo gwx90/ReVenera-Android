@@ -33,10 +33,11 @@ struct SourceClient {
         let loadSamples = ProcessInfo.processInfo.arguments.contains("-browseReview")
         #else
         let profile = reviewDirectory
-        let loadSamples = profile != nil
+        let loadSamples = profile != nil && !CommandLine.arguments.contains("-publicReader")
         #endif
         if let profile {
-            let client = try Self(directory: profile, external: external, vaultKey: Data())
+            let live = CommandLine.arguments.contains("-publicReader")
+            let client = try Self(directory: profile, external: external && !live, vaultKey: Data())
             let state: SourceState = try client.perform(SourceRequest(op: "state"))
             if loadSamples && state.items.isEmpty {
                 // Only bundled, reviewed fixtures in a disposable profile.

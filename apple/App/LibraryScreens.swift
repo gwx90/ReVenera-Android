@@ -251,6 +251,7 @@ struct ShelfScreen: View {
     @State private var marked: PageMark?
     @State private var confirmingFolder = false
     @State private var cleaning = false
+    @ObservedObject private var saved = SavedStore.shared
     @EnvironmentObject private var library: ReaderLibrary
 
     var body: some View {
@@ -302,8 +303,10 @@ struct ShelfScreen: View {
             }
         case .local:
             let local = library.visible.filter { $0.file != nil }
+            let hasDownloads = !library.isDemo && saved.value?.downloads.isEmpty == false
             if local.isEmpty {
                 EmptyShelf(icon: link.icon, title: "书库还是空的", text: "从「文件」选择 PDF、ZIP、CBZ、7Z 或 CB7，副本保存在本地书库。") {
+                    if hasDownloads { ShelfButton(.downloads) }
                     Button("导入漫画", action: pick).accessibilityIdentifier("local.import")
                     Button("导入图片文件夹") { confirmingFolder = true }
                         .accessibilityIdentifier("local.folder")
@@ -311,6 +314,7 @@ struct ShelfScreen: View {
             } else {
                 TitleList(books: local, trail: $trail)
                     .toolbar {
+                        if hasDownloads { ShelfButton(.downloads) }
                         Button("导入漫画", action: pick)
                         Button { confirmingFolder = true } label: {
                             Label("导入图片文件夹", systemImage: "folder.badge.plus")
