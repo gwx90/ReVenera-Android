@@ -22,6 +22,7 @@ struct ReVeneraMac: App {
             samples = workspace
             if MacReview.enabled { MacReview.start() }
         }
+        if ReaderReview.enabled { ReaderReview.start() }
         if ReaderReview.enabled || samples != nil || CommandLine.arguments.contains("-navigationDemo") {
             defaults = ReaderReview.defaults
             library = ReaderLibrary(directory: ReaderReview.directory, defaults: defaults)

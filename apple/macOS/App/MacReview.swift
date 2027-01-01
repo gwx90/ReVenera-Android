@@ -59,7 +59,8 @@ enum MacReview {
                 emit("PASS macOS")
                 exit(0)
             } catch {
-                emit("FAIL " + ((error as? Failure)?.reason ?? "AppKit review failed"))
+                let issue = error as NSError
+                emit("FAIL " + ((error as? Failure)?.reason ?? "AppKit \(issue.domain) \(issue.code)"))
                 exit(1)
             }
         }

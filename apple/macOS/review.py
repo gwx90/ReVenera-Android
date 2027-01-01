@@ -23,10 +23,16 @@ def check(flag, expected, *args):
     with tempfile.TemporaryDirectory(dir=TARGET) as folder:
         report = Path(folder) / "events"
         report.touch()
-        result = subprocess.run(["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
-                                 "--args", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", flag, *args],
-                                stdin=subprocess.DEVNULL, timeout=120 if args else 60)
-        status, output = result.returncode, report.read_bytes()
+        command = ["/usr/bin/open", "-n", "-W", "--stdout", report, APP.parents[2],
+                   "--args", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", flag, *args]
+        try:
+            status = subprocess.run(command, stdin=subprocess.DEVNULL, timeout=120 if args else 60).returncode
+        except subprocess.TimeoutExpired:
+            # Preserve app-specific diagnostic events even when LaunchServices
+            # cannot return control before the temporary file is removed.
+            print("Timed out waiting for", flag, *args[:2], flush=True)
+            status = 124
+        output = report.read_bytes()
     saved = set()
     for line in output.splitlines():
         if line.startswith(b"IMAGE "):
@@ -51,7 +57,13 @@ if __name__ == "__main__":
         for phase in ("online", "offline", "reconnect"):
             check("-reviewReader", {"Public-" + phase}, "-publicReader", phase, profile)
     elif len(sys.argv) == 1:
-        check("-reviewMac", VIEWS)
-        check("-reviewReader", READER)
+        failures = []
+        for flag, captures in (("-reviewMac", VIEWS), ("-reviewReader", READER)):
+            try:
+                check(flag, captures)
+            except SystemExit as error:
+                failures.append(f"{flag} {error}")
+        if failures:
+            sys.exit("\n".join(failures))
     else:
         sys.exit("Usage: review.py [live]")

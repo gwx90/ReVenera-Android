@@ -39,10 +39,27 @@ enum ReaderReview {
     static let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     private static var windows: [(NSWindow, MacReader)] = []
     static weak var panel: NSOpenPanel?
+    private static var activity: NSObjectProtocol?
+
+    static func start() {
+        MacReview.emit("STEP reader startup " + (live?.phase ?? "library"))
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                        reason: "Review ReVenera reader windows")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            guard windows.isEmpty else { return }
+            MacReview.emit("FAIL no reader window in this login session")
+            exit(1)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (live == nil ? 55 : 115)) {
+            MacReview.emit("FAIL reader window review timed out")
+            exit(1)
+        }
+    }
 
     static func attach(_ window: NSWindow, _ reader: MacReader, _ open: @escaping () -> Void) {
         guard !windows.contains(where: { $0.0 === window }) else { return }
         windows.append((window, reader))
+        MacReview.emit("STEP reader window \(windows.count)")
         guard windows.count == 1 else { return }
         Task {
             var status: Int32 = 0
@@ -51,7 +68,9 @@ enum ReaderReview {
                 else { try await check(window, reader, open) }
                 MacReview.emit("PASS macOS")
             } catch {
-                MacReview.emit("FAIL " + ((error as? Failure)?.step ?? (error as? SourceFailure)?.code ?? "personal library review"))
+                let issue = error as NSError
+                let message = (error as? Failure)?.step ?? (error as? SourceFailure)?.code ?? "\(issue.domain) \(issue.code)"
+                MacReview.emit("FAIL reader " + message)
                 status = 1
             }
             if live == nil || live?.phase == "reconnect" || status != 0 {
