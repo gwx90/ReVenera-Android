@@ -413,11 +413,7 @@ impl SourceShelf {
                 let auth = STANDARD.encode(format!("{user}:{password}"));
                 item.session.data = json!({"server":item.server,"auth":format!("Basic {auth}")});
             } else if !logged {
-                return Err(if op == "rank" {
-                    "no_ranking"
-                } else {
-                    "login_required"
-                });
+                return Err("login_required");
             }
         }
         let (vm, transport) = self.mount(item, token.clone())?;
@@ -526,3 +522,6 @@ impl SourceShelf {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -320,7 +320,7 @@ private struct SourceAdd: View {
                 let installed = store.state?.item(entry.key)
                 let newer = installed.map { entry.newer(than: $0) } ?? false
                 Button {
-                    prepare(SourceRequest(op: "prepare", key: entry.key, url: entry.url))
+                    prepare(SourceRequest(op: "prepare", key: entry.key, url: entry.url, minimum: entry.version))
                 } label: {
                     VStack(alignment: .leading, spacing: Space.tight) {
                         Text(entry.name).font(ReadingFont.title)

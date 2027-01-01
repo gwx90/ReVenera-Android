@@ -103,7 +103,7 @@ internal sealed partial class ReaderWindow
             list.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = list.SelectedIndex >= 0;
             if (!await Show(dialog)) return;
             var entry = entries[list.SelectedIndex];
-            await Install(new { op = "prepare", key = entry.Key, url = entry.Url });
+            await Install(new { op = "prepare", key = entry.Key, url = entry.Url, minimum = entry.Version });
         }
 
         private async Task Install(object request, bool script = true)

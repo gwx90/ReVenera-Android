@@ -31,12 +31,37 @@ pub(super) trait Backend: Send + Sync {
         -> Result<Response<Vec<u8>>>;
 }
 
+// Respect administrator-installed CAs on Linux, including private Komga
+// servers. Platforms without a system PEM bundle use the bundled WebPKI roots.
+fn roots() -> ureq::tls::RootCerts {
+    #[cfg(target_os = "linux")]
+    for path in [
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            let certs: Vec<_> = ureq::tls::parse_pem(&bytes)
+                .filter_map(|entry| match entry {
+                    Ok(ureq::tls::PemItem::Certificate(cert)) => Some(cert),
+                    _ => None,
+                })
+                .collect();
+            if !certs.is_empty() {
+                return certs.into();
+            }
+        }
+    }
+    ureq::tls::RootCerts::WebPki
+}
+
 pub(super) struct Http(ureq::Agent);
 impl Http {
     pub fn new() -> Self {
         // Use the same ring provider on all slices, including iOS simulators.
         #[allow(deprecated)]
         let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(roots())
             .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .build();
         Self(

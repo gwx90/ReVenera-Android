@@ -1,0 +1,240 @@
+#![cfg(feature = "shelf")]
+use revenera_core::SourceShelf;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const SOURCE: &str = include_str!("../../protocol/source/v1/source.js");
+const SECOND: &str = include_str!("../../protocol/source/v1/second.js");
+fn open(temp: &tempfile::TempDir, external: bool, key: Vec<u8>) -> Arc<SourceShelf> {
+    SourceShelf::new(temp.path().display().to_string(), external, key).unwrap()
+}
+fn call(shelf: &SourceShelf, request: Value) -> Value {
+    serde_json::from_str(&shelf.perform(request.to_string())).unwrap()
+}
+fn ok(shelf: &SourceShelf, request: Value) -> Value {
+    let result = call(shelf, request);
+    assert_eq!(result["ok"], true, "{}", result["error"]);
+    result["data"].clone()
+}
+fn install(shelf: &SourceShelf, req: Value) -> Value {
+    let preview = ok(shelf, req);
+    ok(shelf, json!({"op":"commit","ticket":preview["ticket"]}))
+}
+fn fixture(shelf: &SourceShelf) {
+    install(shelf, json!({"op":"prepare","script":SOURCE}));
+    ok(shelf, json!({"op":"grant","key":"b2_local","value":true}));
+}
+fn login(shelf: &SourceShelf) {
+    ok(
+        shelf,
+        json!({"op":"login","key":"b2_local","username":"fixture","password":"accept"}),
+    );
+}
+#[test]
+fn catalog_and_confirmation_are_inert_and_channel_policy_applies_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![]);
+    assert_eq!(
+        call(&s, json!({"op":"probe","key":"b2_local"}))["error"],
+        "no_source"
+    );
+    for cat in ["official", "community"] {
+        let data = ok(&s, json!({"op":"catalog","url":cat}));
+        assert!(data.as_array().unwrap().len() > 3);
+        assert!(data[0]["url"].as_str().unwrap().starts_with("https://"));
+    }
+    let bad = ok(
+        &s,
+        json!({"op":"prepare","script":format!("throw new Error()\n{SOURCE}")}),
+    );
+    assert_eq!(ok(&s, json!({"op":"state"}))["items"], json!([]));
+    assert_eq!(
+        call(&s, json!({"op":"commit","ticket":bad["ticket"]}))["error"],
+        "invalid_source"
+    );
+    assert_eq!(
+        call(&s, json!({"op":"commit","ticket":bad["ticket"]}))["error"],
+        "stale"
+    );
+    fixture(&s);
+    let state = install(&s, json!({"op":"prepare","builtin":"xkcd"}));
+    assert_eq!(state["items"][1]["ranking"], json!([]));
+    assert_eq!(state["persistent"], false);
+    login(&s);
+    drop(s);
+    let store = open(&dir, false, vec![]);
+    assert_eq!(
+        ok(&store, json!({"op":"state"}))["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for req in [
+        json!({"op":"prepare","script":SOURCE}),
+        json!({"op":"catalog","url":"official"}),
+        json!({"op":"prepare","url":"https://test.invalid/a.js"}),
+    ] {
+        assert_eq!(call(&store, req)["error"], "denied");
+    }
+    assert_eq!(
+        call(&store, json!({"op":"probe","key":"b2_local"}))["error"],
+        "no_source"
+    );
+    assert_eq!(
+        call(
+            &store,
+            json!({"op":"prepare","builtin":"xkcd","script":SOURCE})
+        )["error"],
+        "invalid_arguments"
+    );
+    drop(store);
+    assert_eq!(
+        ok(&open(&dir, true, vec![]), json!({"op":"state"}))["items"][0]["logged"],
+        false
+    );
+}
+
+#[test]
+fn auth_and_grants_do_not_cross_sources_updates_or_logout() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![9; 32]);
+    fixture(&s);
+    let rank = json!({"op":"rank","key":"b2_local"});
+    assert_eq!(call(&s, rank.clone())["error"], "login_required");
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"login","key":"b2_local","username":"fixture","password":"wrong"})
+        )["error"],
+        "login_failed"
+    );
+    login(&s);
+    assert_eq!(
+        ok(&s, json!({"op":"probe","key":"b2_local"})),
+        json!({"id":"007","title":"风眼"})
+    );
+    let second = install(&s, json!({"op":"prepare","script":SECOND}));
+    assert_eq!(second["selected"], "b2_other");
+    assert_eq!(
+        ok(&s, json!({"op":"probe","key":"b2_other"}))["title"],
+        "另一部"
+    );
+    assert_eq!(
+        call(&s, json!({"op":"rank","key":"b2_other"}))["error"],
+        "denied"
+    );
+    ok(&s, json!({"op":"grant","key":"b2_other","value":true}));
+    assert_eq!(
+        call(&s, json!({"op":"rank","key":"b2_other"}))["error"],
+        "no_ranking"
+    );
+    drop(s);
+    assert_eq!(
+        ok(&open(&dir, true, vec![4; 32]), json!({"op":"state"}))["items"][0]["logged"],
+        false
+    );
+    let s = open(&dir, true, vec![9; 32]);
+    assert_eq!(ok(&s, rank.clone())["comics"][0]["id"], "卷/二");
+    assert_eq!(
+        call(&s, json!({"op":"rank","key":"b2_local","period":"missing"}))["error"],
+        "no_ranking"
+    );
+    ok(&s, json!({"op":"logout","key":"b2_local"}));
+    assert_eq!(call(&s, rank.clone())["error"], "login_required");
+    login(&s);
+    for (script, key, error) in [
+        (SECOND.to_owned(), "b2_local", "wrong_source"),
+        (
+            SOURCE.replace("1.0.0", "0.9.0"),
+            "b2_local",
+            "older_version",
+        ),
+    ] {
+        assert_eq!(
+            call(&s, json!({"op":"prepare","script":script,"key":key}))["error"],
+            error
+        );
+    }
+    let state = install(
+        &s,
+        json!({"op":"prepare","script":SOURCE.replace("1.0.0","2.0.0")}),
+    );
+    assert_eq!(state["items"][0]["logged"], false);
+    assert_eq!(call(&s, rank.clone())["error"], "denied");
+    let state = ok(&s, json!({"op":"enable","key":"b2_local","value":false}));
+    assert_eq!(state["selected"], "b2_other");
+    assert_eq!(call(&s, rank.clone())["error"], "disabled");
+    ok(&s, json!({"op":"remove","key":"b2_local"}));
+    assert_eq!(call(&s, rank)["error"], "no_source");
+}
+
+#[test]
+fn web_login_requires_the_approved_site_and_session_contents_stay_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![2; 32]);
+    let script = r#"class Web extends ComicSource {
+        key = 'web'
+        version = '1.0.1'
+        name = 'Web'
+        account = {
+            loginWithCookies: {fields:['session'], validate: values=>values[0].length>5},
+            loginWithWebview: {
+                url:'https://site.invalid/login',
+                checkStatus: (url,title)=>title==='Done',
+                onLoginSuccess: ()=>Network.getCookies('https://site.invalid/')[0].value===this.loadData('_localStorage').token
+            }
+        }
+        search = {load:()=>{throw new Error('Login expired')}}
+    }"#;
+    let state = install(&s, json!({"op":"prepare","script":script}));
+    assert_eq!(state["items"][0]["cookies"], json!(["session"]));
+    assert_eq!(
+        call(&s, json!({"op":"cookies","key":"web","values":["x"]}))["error"],
+        "login_failed"
+    );
+    ok(
+        &s,
+        json!({"op":"cookies","key":"web","values":["secret-cookie"]}),
+    );
+    ok(&s, json!({"op":"logout","key":"web"}));
+    let mut web = json!({"op":"web","key":"web","url":"https://site.invalid.evil/","cookies":"session=private-value","title":"Done","storage":{"token":"private-value"}});
+    assert_eq!(call(&s, web.clone())["error"], "invalid_origin");
+    web["url"] = json!("https://site.invalid/done");
+    let state = ok(&s, web);
+    assert_eq!(state["items"][0]["logged"], true);
+    assert!(!state.to_string().contains("private-value"));
+    assert!(!std::fs::read_to_string(dir.path().join("registry.json"))
+        .unwrap()
+        .contains("private-value"));
+    drop(s);
+    let s = open(&dir, true, vec![2; 32]);
+    assert_eq!(
+        call(&s, json!({"op":"probe","key":"web"}))["error"],
+        "login_expired"
+    );
+    assert_eq!(ok(&s, json!({"op":"state"}))["items"][0]["logged"], false);
+}
+
+#[test]
+fn unsupported_registry_and_invalid_key_are_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("registry.json");
+    assert!(SourceShelf::new(dir.path().display().to_string(), true, vec![1]).is_err());
+    for content in ["{", r#"{"version":2,"selected":"","items":[]}"#] {
+        std::fs::write(&path, content).unwrap();
+        assert!(SourceShelf::new(dir.path().display().to_string(), true, vec![]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+    }
+}
+
+#[test]
+#[ignore = "opt-in live HTTPS check, does not require an account"]
+fn public_xkcd() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, false, vec![]);
+    install(&s, json!({"op":"prepare","builtin":"xkcd"}));
+    let data = ok(&s, json!({"op":"probe","key":"xkcd"}));
+    assert!(!data["title"].as_str().unwrap().is_empty());
+    assert!(data["id"].as_str().unwrap().parse::<u32>().unwrap() > 0);
+}

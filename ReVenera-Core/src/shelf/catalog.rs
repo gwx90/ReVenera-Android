@@ -54,16 +54,28 @@ pub(super) fn list(
     if entries.len() > 2048 {
         return Err("limit");
     }
+    let mut keys = BTreeSet::new();
     let mut out = Vec::new();
     for entry in entries {
         let key = text(&entry, "key");
         let name = text(&entry, "name");
         let version = text(&entry, "version");
-        let mut path = text(&entry, "url");
-        if path.is_empty() {
-            path = text(&entry, "fileName")
-        }
-        if path.is_empty() || !valid_key(key) || name.trim().is_empty() || version.is_empty() {
+        let explicit = text(&entry, "url").trim();
+        let file = text(&entry, "fileName");
+        let file = if file.is_empty() {
+            text(&entry, "filename")
+        } else {
+            file
+        };
+        let path = if explicit.is_empty() { file } else { explicit };
+        if path.is_empty()
+            || path.contains('\\')
+            || path.starts_with("//")
+            || (explicit.is_empty() && Url::parse(path).is_ok())
+            || !valid_key(key)
+            || name.trim().is_empty()
+            || parse(version).is_err()
+        {
             continue;
         }
         if let Ok(url) = base
@@ -71,6 +83,23 @@ pub(super) fn list(
             .map_err(|_| "invalid_origin")
             .and_then(|u| location(u.as_str()))
         {
+            let filename = url.path().rsplit('/').next().unwrap_or_default();
+            if !filename.ends_with(".js")
+                || !filename
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            {
+                continue;
+            }
+            if !keys.insert(key.to_owned()) {
+                return Err("invalid_source");
+            }
+            // Match ComicSourceParser's corrections for the bundled original index.
+            let version = match (input, key, version) {
+                ("official", "ehentai", "1.1.8") | ("official", "lanraragi", "1.1.0") => "1.2.0",
+                ("official", "manwaba", "1.0.2") => "1.0.3",
+                _ => version,
+            };
             out.push(json!({"name":name,"version":version,"key":key,"url":url.as_str()}));
         }
     }
@@ -187,10 +216,22 @@ pub(super) fn prepare(
     if !expected.is_empty() && expected != item.key {
         return Err("wrong_source");
     }
+    let minimum = text(req, "minimum");
+    if !minimum.is_empty()
+        && parse(&item.version)?
+            .cmp_precedence(&parse(minimum)?)
+            .is_lt()
+    {
+        return Err("older_version");
+    }
     Ok(item)
 }
+
+fn parse(v: &str) -> Result<Version> {
+    Version::parse(v.trim_start_matches('v')).map_err(|_| "invalid_source")
+}
+
 pub(super) fn check_version(registry: &Registry, item: &Item) -> Result<()> {
-    let parse = |v: &str| Version::parse(v.trim_start_matches('v')).map_err(|_| "invalid_source");
     let next = parse(&item.version)?;
     if let Some(old) = registry.items.iter().find(|i| i.key == item.key) {
         if old.builtin != item.builtin {

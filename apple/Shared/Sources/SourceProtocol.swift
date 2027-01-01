@@ -8,6 +8,7 @@ struct SourceRequest: Encodable {
     let op: String
     var key: String?
     var url: String?
+    var minimum: String?
     var script: String?
     var builtin: String?
     var server: String?
