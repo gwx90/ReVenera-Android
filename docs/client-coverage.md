@@ -121,7 +121,7 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 | Linux | [GTK 实窗](../linux/tests/wayland.py)验证阅读后排序、手动检查、网络收藏与本地书目、原页定位，清缓存并删除来源后在离线进程重新打开下卷第 2 页。隔离 D-Bus 会话验证追更动作在运行中和冷启动时的跳转及返回。Sway 分组通过 158 项离线检查，其中收藏和离线流程、书单交换及通知分别为 24、9、4 项。[KWin](../linux/tests/kwin.py) 的 Wayland 与 X11 各通过 9 项 |
 | Linux 公网 | 从 [Debian 包](../linux/README.md#验收)解出的 Release 程序搜索并下载 xkcd 第 614 期。清缓存、移除来源并重启后，通过下载页打开。线上与离线两张完整窗口截图逐像素一致。共通过 7 项检查 |
 
-iPhone 的[后续构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235945/job/164631507026)通过了离线重启和原页收藏检查。另一个在线跨卷用例在等待下卷第 1 页时超时。录屏显示的是绿色三条纹，XCTest 在超时后取得的辅助功能标签同样为「下卷 · 归途 · 第 1 / 2 页」。iPad 使用相同的应用和测试代码通过了这两项。
+iPhone 的[后续构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235945/job/164631507026)通过了离线重启和原页收藏检查。另一个在线跨卷用例在等待下卷第 1 页时超时。录屏显示的是绿色三条纹，XCTest 在超时后取得的辅助功能标签同样为「下卷 · 归途 · 第 1 / 2 页」。iPad 使用相同的应用和测试代码通过了这两项。[iPhone 保留原断言重跑](https://github.com/gwx90/ReVenera-Android/actions/runs/53167800687/job/164659276666)也通过全部 15 项。
 
 **仍需在目标设备验收。** 真机测试按计划暂缓。联网用例没有访问私人 Komga 或个人网络收藏账号。真实账号、系统通知投递和冷启动点击、后台时间耗尽、用户文件选择与系统分享面板等按平台留在 C6。移动商店构建不加载云帆脚本。Android 的推送中继和整包归档下载仍为 Android 专有，其他客户端使用应用内检查和按章下载。
 

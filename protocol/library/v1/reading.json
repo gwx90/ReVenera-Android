@@ -1,0 +1,86 @@
+{
+  "format": "revenera.portable",
+  "version": 1,
+  "host": {
+    "local": [
+      {
+        "id": "chapters.cbz",
+        "digest": "82222b9152c434029faddda653da23b0555f58e7c227c6a6641e6945fbaf1ac9",
+        "title": "分卷样本",
+        "page": 4,
+        "total": 4,
+        "pageKey": "卷二/第10话/10.png",
+        "group": "卷二",
+        "chapter": "第10话",
+        "mode": "rtl"
+      }
+    ],
+    "online": [
+      {
+        "book": "70bca23d840ba932db71013fbe1235e3bf6ad127c5b150418af00e6aedff55f0",
+        "chapter": "27064a53a4442f57b4e424d75a29f763965a95e69b423fc147d81960b71752f8",
+        "page": 2,
+        "total": 2
+      }
+    ],
+    "preferences": {
+      "mode": "ltr",
+      "start": "home",
+      "theme": "dark"
+    }
+  },
+  "folders": [
+    "默认收藏",
+    "航海"
+  ],
+  "favorites": [
+    {
+      "folder": "航海",
+      "book": {
+        "key": "f5_a",
+        "id": "007",
+        "title": "风眼",
+        "subtitle": "林舟",
+        "tags": [
+          "海洋"
+        ],
+        "details": true
+      },
+      "updated": false,
+      "latest": ""
+    },
+    {
+      "folder": "默认收藏",
+      "book": {
+        "key": "@local",
+        "id": "chapters.cbz",
+        "title": "分卷样本"
+      },
+      "updated": false,
+      "latest": ""
+    }
+  ],
+  "downloads": [
+    {
+      "book": {
+        "key": "f5_a",
+        "id": "007",
+        "title": "风眼",
+        "subtitle": "林舟",
+        "tags": [
+          "海洋"
+        ],
+        "details": true
+      },
+      "chapter": {
+        "group": "下卷",
+        "id": "e/2",
+        "title": "归途"
+      },
+      "position": 1
+    }
+  ],
+  "pictures": [],
+  "order": "first",
+  "insert": "last"
+}

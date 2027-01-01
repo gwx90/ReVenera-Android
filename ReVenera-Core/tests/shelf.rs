@@ -1059,3 +1059,33 @@ fn offline_policy_is_device_only_and_prevents_webdav_requests() {
         json!({"offline":false,"timeout":10})
     );
 }
+
+#[test]
+fn shared_reading_sample_survives_a_failed_commit_and_retry() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, false, vec![]);
+    let content = include_str!("../../protocol/library/v1/reading.json");
+    let old = ok(&s, json!({"op":"folder","folder":"保留"}));
+    let view = ok(&s, json!({"op":"backupInspect","content":content}));
+    assert_eq!(view["host"]["local"][0]["pageKey"], "卷二/第10话/10.png");
+    assert_eq!(view["host"]["online"][0]["page"], 2);
+    let request = json!({"op":"backupApply","content":content,"revision":view["revision"]});
+    let file = dir.path().join("personal/library.json");
+    let saved = file.with_extension("original");
+    fs::rename(&file, &saved).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert_eq!(call(&s, request.clone())["error"], "storage");
+    assert_eq!(ok(&s, json!({"op":"library"}))["folders"], old["folders"]);
+    fs::remove_dir(&file).unwrap();
+    fs::rename(saved, file).unwrap();
+    drop(s);
+    let t = open(&dir, false, vec![]);
+    let merged = ok(&t, request);
+    assert_eq!(merged["favorites"].as_array().unwrap().len(), 2);
+    assert_eq!(merged["downloads"][0]["status"], "paused");
+    assert!(merged["folders"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("保留")));
+}
