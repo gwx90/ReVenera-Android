@@ -153,9 +153,13 @@ class ReaderViewModel @Inject internal constructor(
                     source(key).loadDetails(id)
                 }
             } else null
+            val imported = if (snapshot == null && favorite == null && selectedEid == null && details != null) {
+                com.github.gwx90.revenera.core.storage.resolvePortableProgress(settings, history, details, direct = true)
+            } else null
             val chapters = if (details != null) details.chapters else row?.chapters
             val book = ReaderStateMachine(chapters)
             val target = when {
+                imported != null -> Target(book.resolve(imported.ep, imported.chapterGroup), imported.page)
                 requestedEid != null -> {
                     val selected = book.byId(requestedEid, if (selectedEid != null) group else saved?.chapterGroup)
                     Target(checkNotNull(selected) { "找不到选中的章节" }, saved?.page ?: page)

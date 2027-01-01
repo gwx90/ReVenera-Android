@@ -362,6 +362,22 @@ class ReaderContractTest {
     }
 
     @Test
+    fun directReadingResolvesImportedChapterBeforeRecordingTheFirstPage() = runBlocking {
+        install()
+        val book = "a9bd6fc8ae28815cfcc6f9b545342802ebd7b9e6a97ee28e68194ad903841e43"
+        val chapter = "6fbd32a573adc72e365e25d98f88cce2ab586fe3ec0544d5c1748d6fda85ffef"
+        val mark = """[{"book":"$book","chapter":"$chapter","page":2,"total":3,"importedAt":1}]"""
+        settings.applyPortable(mark) { it }
+        vm.start("reader_test", "id", 1, 1, null)
+        val restored = awaitChapter()
+        assertEquals("c", restored.chapter.id)
+        assertEquals(2, restored.page)
+        assertEquals("https://reader.invalid/c/2", restored.pages.key(restored.page))
+        assertEquals(2, awaitProgress(2, 2).chapterGroup)
+        assertEquals("", settings.pendingBookmarks())
+    }
+
+    @Test
     fun imageFavoriteRestoresOriginalPageAcrossRotationModeCanvasAndDiscussion() = runBlocking {
         install()
         settings.update { it.copy(
