@@ -35,6 +35,24 @@ private struct SavedReader: View {
     var body: some View {
         if let detail, let start {
             BrowseReader(detail: detail, start: start, offline: launch.offline)
+        } else if let detail {
+            SourceSheet(title: "章节") {
+                List {
+                    Text("当前目录中找不到上次阅读的章节。已保留原进度，请手动选章。")
+                        .accessibilityIdentifier("saved.chapter.unavailable")
+                    ForEach(detail.chapters.indices, id: \.self) { index in
+                        let chapter = detail.chapters[index]
+                        Button {
+                            let saved = BrowseHistory.shared.value.page(launch.book.identity, chapter: chapter,
+                                                                         catalog: launch.offline ? nil : detail.chapters)
+                            start = BrowseStart(chapter: index, page: saved)
+                        } label: {
+                            if chapter.label.isEmpty { Text("第 \(index + 1) 话") }
+                            else { Text(chapter.label) }
+                        }.accessibilityIdentifier("saved.chapter.\(index)")
+                    }
+                }
+            }
         } else {
             VStack(spacing: Space.item) {
                 if let error {
@@ -56,15 +74,22 @@ private struct SavedReader: View {
             try Task.checkCancellation()
             guard info.book.identity == book.identity, !info.chapters.isEmpty else { throw SourceFailure("incomplete") }
             let history = BrowseHistory.shared.value
-            let index: Int
             if let selected = launch.chapter {
-                guard let found = info.chapters.firstIndex(where: { $0.matches(selected) }) else {
+                guard let index = info.chapters.firstIndex(where: { $0.matches(selected) }) else {
                     throw SourceFailure("stale")
                 }
-                index = found
-            } else { index = history.last(in: info, fullCatalog: !launch.offline)?.index ?? 0 }
-            let position = launch.page ?? history.page(book.identity, chapter: info.chapters[index], catalog: launch.offline ? nil : info.chapters)
-            start = BrowseStart(chapter: index, page: position)
+                let position = launch.page ?? history.page(book.identity, chapter: selected,
+                                                            catalog: launch.offline ? nil : info.chapters)
+                start = BrowseStart(chapter: index, page: position)
+            } else {
+                do {
+                    let saved = try history.resume(in: info, fullCatalog: !launch.offline)
+                    start = BrowseStart(chapter: saved.index, page: saved.page)
+                } catch let issue as SourceFailure where issue.code == "missing_chapter" {
+                    // Show the catalog without opening a page or recording a read.
+                    start = nil
+                }
+            }
             detail = info
         } catch {
             if !Task.isCancelled { self.error = error as? SourceFailure ?? SourceFailure("source_error") }

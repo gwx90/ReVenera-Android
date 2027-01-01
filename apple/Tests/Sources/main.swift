@@ -193,8 +193,9 @@ precondition(restored.page(alternative.identity, chapter: two) == 0)
 precondition(restored.page(urlBook, chapter: urlChapter) == 6)
 let detail = BrowseDetail(book: cloud, author: "", description: "", rating: "", chapters: [one, two],
                           related: [], thumbnails: [], comments: [])
-restored.record(cloud.identity, chapter: urlChapter, page: 10)
 precondition(restored.last(in: detail)?.index == 1 && restored.last(in: detail)?.page == 7)
+restored.record(cloud.identity, chapter: urlChapter, page: 10)
+precondition(restored.last(in: detail) == nil && restored.page(cloud.identity, chapter: two) == 7)
 restored.record(cloud.identity, chapter: one, page: 8)
 precondition(restored.last(in: detail)?.index == 0 && restored.page(cloud.identity, chapter: one) == 8)
 restored.forget(nil)
@@ -280,3 +281,28 @@ imported.merge(positions: [extensionRecord])
 precondition(imported.last(in: unambiguous)?.page == 2)
 precondition(imported.page(sampleBook.identity, chapter: one, catalog: unambiguous.chapters) == 2)
 print("Android positions: unique chapter fallback, repeated IDs, partial offline lists and exact group priority passed.")
+
+func expectUnmatched(_ state: BrowsePreferences, in info: BrowseDetail, fullCatalog: Bool) throws {
+    do {
+        _ = try state.resume(in: info, fullCatalog: fullCatalog)
+        preconditionFailure("Do not replace a missing chapter with the first or another previously read chapter.")
+    } catch let error as SourceFailure {
+        precondition(error.code == "missing_chapter")
+    }
+}
+var direct = BrowsePreferences(digest: digest32)
+let freshStart = try direct.resume(in: ambiguous, fullCatalog: true)
+precondition(freshStart.index == 0 && freshStart.page == 0)
+direct.record(sampleBook.identity, chapter: one, page: 1)
+direct.record(sampleBook.identity, chapter: two, page: 8)
+let lastKnown = try direct.resume(in: ambiguous, fullCatalog: false)
+precondition(lastKnown.index == 1 && lastKnown.page == 8)
+let originalPoints = direct.positions
+try expectUnmatched(direct, in: unambiguous, fullCatalog: false)
+try expectUnmatched(direct, in: unambiguous, fullCatalog: true)
+precondition(direct.positions == originalPoints && direct.page(sampleBook.identity, chapter: one) == 1)
+try expectUnmatched(fromRoom, in: ambiguous, fullCatalog: true)
+try expectUnmatched(fromRoom, in: unambiguous, fullCatalog: false)
+let foundAlias = try fromRoom.resume(in: unambiguous, fullCatalog: true)
+precondition(foundAlias.page == 9)
+print("Direct reading preserves unavailable and ambiguous progress, including partial downloads.")

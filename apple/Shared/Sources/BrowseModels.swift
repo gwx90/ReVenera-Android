@@ -248,30 +248,28 @@ struct BrowsePreferences {
 
     func last(in detail: BrowseDetail, fullCatalog: Bool = true) -> (index: Int, page: Int)? {
         let book = key(detail.book.key, detail.book.id)
-        let saved = storage.progress.filter { $0.book == book }
-        guard !saved.isEmpty else { return nil }
-        let exact = Set(saved.map(\.chapter))
-        var indices = [Data: Int]()
-        var unique = [String: Int]()
-        for (index, chapter) in detail.chapters.enumerated() {
-            let id = key(chapter.group, chapter.id)
-            indices[id] = index
-            if id == saved.first?.chapter { return (index, saved[0].page) }
-            if fullCatalog { unique[chapter.id] = unique[chapter.id] == nil ? index : -1 }
+        guard let latest = storage.progress.first(where: { $0.book == book }) else { return nil }
+        if let index = detail.chapters.firstIndex(where: { key($0.group, $0.id) == latest.chapter }) {
+            return (index, latest.page)
         }
-        // Android Room can supply the chapter ID without its group. Only
-        // accept this alias for an unambiguous ID in a complete catalogue.
-        // A downloaded subset cannot establish uniqueness across volumes.
-        for (id, index) in unique where index >= 0 {
-            let chapter = detail.chapters[index]
-            if !chapter.group.isEmpty && !exact.contains(key(chapter.group, id)) {
-                indices[key("", id)] = index
-            }
-        }
-        for point in saved {
-            if let index = indices[point.chapter] { return (index, point.page) }
-        }
-        return nil
+        // An Android entry can lack its group. Accept an ungrouped ID only
+        // in a complete catalog where it identifies a single chapter. An
+        // older exact position for that same chapter still takes precedence.
+        guard fullCatalog,
+              let index = detail.chapters.firstIndex(where: { !$0.group.isEmpty && key("", $0.id) == latest.chapter })
+        else { return nil }
+        let chapter = detail.chapters[index]
+        guard detail.chapters.filter({ $0.id == chapter.id }).count == 1 else { return nil }
+        return (index, page(detail.book.identity, chapter: chapter, catalog: detail.chapters))
+    }
+
+    /// Starting the first chapter is safe only for a new book. Never let
+    /// auto-resume silently replace an unavailable saved chapter.
+    func resume(in detail: BrowseDetail, fullCatalog: Bool) throws -> (index: Int, page: Int) {
+        guard !detail.chapters.isEmpty else { throw SourceFailure("incomplete") }
+        if let latest = last(in: detail, fullCatalog: fullCatalog) { return latest }
+        guard !hasRead(detail.book.identity) else { throw SourceFailure("missing_chapter") }
+        return (0, 0)
     }
 
     func page(_ identity: BrowseIdentity, chapter: BrowseChapter, catalog: [BrowseChapter]? = nil) -> Int {

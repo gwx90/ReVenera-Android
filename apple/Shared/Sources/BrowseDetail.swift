@@ -83,6 +83,7 @@ private struct BrowseDetailContent: View {
 
     var body: some View {
         let last = history.value.last(in: detail)
+        let unavailable = last == nil && history.value.hasRead(book.identity)
         List {
             Section {
                 if type.isAccessibilitySize {
@@ -94,7 +95,10 @@ private struct BrowseDetailContent: View {
                     Text(detail.description).textSelection(.enabled)
                 }
                 if !book.tags.isEmpty { tags }
-                if !detail.chapters.isEmpty {
+                if unavailable {
+                    Text("当前目录中找不到上次阅读的章节。已保留原进度，请手动选章。")
+                        .accessibilityIdentifier("browse.chapter.unavailable")
+                } else if !detail.chapters.isEmpty {
                     let index = last?.index ?? 0
                     if let last {
                         Text("上次读到 \(detail.chapters[index].label) · 第 \(last.page + 1) 页")
@@ -105,7 +109,7 @@ private struct BrowseDetailContent: View {
                 }
             }
             SavedActions(detail: detail)
-            if detail.chapters.count > 1 { chapters(last: last?.index) }
+            if detail.chapters.count > 1 || (unavailable && !detail.chapters.isEmpty) { chapters(last: last?.index) }
             if !detail.thumbnails.isEmpty { thumbnails }
             let comments = detail.comments.filter { !settings.model.excludes($0, comments: true) }
             if !comments.isEmpty {
@@ -175,7 +179,7 @@ private struct BrowseDetailContent: View {
                     }
                 }.pickerStyle(.menu).accessibilityIdentifier("browse.group")
             }
-            Toggle("倒序显示", isOn: $reverse)
+            if indices.count > 1 { Toggle("倒序显示", isOn: $reverse) }
             ForEach(reverse ? Array(indices.reversed()) : indices, id: \.self) { index in
                 let chapter = detail.chapters[index]
                 Button { read(index) } label: {
