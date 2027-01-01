@@ -12,6 +12,10 @@ struct RestorePlan: Identifiable {
     let previousOnline: [OnlinePosition]
     let previousBooks: [ShelfTitle]
     let previousPreferences: ReaderPreferences
+    let requiredCopies: Set<String>
+    let missingCopies, omittedRemoteData: Bool
+
+    var complete: Bool { unmatched == 0 && !missingCopies && !omittedRemoteData }
 
     var unmatched: Int {
         (preview.host.local?.count ?? 0) - local.count + (preview.host.pictures?.count ?? 0) - pictures.count
@@ -44,18 +48,23 @@ final class LibraryTransfer: ObservableObject {
         return data.content
     }
 
-    func prepare(_ content: String, for library: ReaderLibrary, excluding: [String]) async throws -> RestorePlan {
+    func prepare(_ content: String, for library: ReaderLibrary, excluding: [String],
+                 remote: Bool = false) async throws -> RestorePlan {
         let request = SourceRequest(op: "backupInspect", content: content, exclude: excluding)
         let preview: BackupPreview = try await SourceStore.shared.perform(request)
         let books = library.books
         let files = BookFiles(books)
-        let (mapping, local, pictures) = try await Task.detached {
-            try files.forImport(preview.host, favorites: Set(preview.localFavorites ?? []))
+        let (mapping, local, pictures, copies, missing, omitted) = try await Task.detached {
+            let (mapping, local, pictures) = try files.forImport(preview.host, favorites: Set(preview.localFavorites ?? []))
+            let copies = preview.requiredCopies(mapping: mapping)
+            let omitted = remote && !WebDAVSession.covers(content, excluding: excluding)
+            return (mapping, local, pictures, copies, !files.containsCopies(copies), omitted)
         }.value
         return RestorePlan(content: content, excluded: excluding, preview: preview, mapping: mapping,
                            local: local, pictures: pictures, previousLocal: library.localPositions,
                            previousPictures: library.localPictures, previousOnline: BrowseHistory.shared.value.positions,
-                           previousBooks: books, previousPreferences: PreferenceCenter.shared.model)
+                           previousBooks: books, previousPreferences: PreferenceCenter.shared.model,
+                           requiredCopies: copies, missingCopies: missing, omittedRemoteData: omitted)
     }
 
     func apply(_ plan: RestorePlan, to library: ReaderLibrary) async throws {

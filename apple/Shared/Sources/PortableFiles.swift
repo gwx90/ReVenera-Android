@@ -14,6 +14,13 @@ struct BookFiles {
                            uniquingKeysWith: { first, _ in first })
     }
 
+    func containsCopies(_ ids: Set<String>) -> Bool {
+        ids.allSatisfy { id in
+            guard let file = files[id], FileManager.default.fileExists(atPath: file.path) else { return false }
+            return (try? ComicFile.regular(file)) == true
+        }
+    }
+
     private func digest(_ file: URL) throws -> String {
         guard try ComicFile.regular(file) else { throw CocoaError(.fileReadCorruptFile) }
         let handle = try FileHandle(forReadingFrom: file)

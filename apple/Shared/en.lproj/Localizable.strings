@@ -158,6 +158,7 @@
 "将图片文件夹导入为一本漫画" = "Import folder as a single book";
 "将文件夹导入为一本漫画（⇧⌘O）" = "Import a folder as one book (⇧⌘O)";
 "将要导入" = "Import preview";
+"已合并匹配的记录。其余数据请在补齐副本或调整范围后重新导入。" = "Merged matching records. Add missing copies or change the selection, then import again for the remaining data.";
 "已安装" = "Installed";
 "已导入的漫画" = "Imported comics";
 "已导出" = "Exported";
@@ -383,6 +384,7 @@
 "编辑首页布局…" = "Edit home layout…";
 "编辑首页布局（⇧⌘L）" = "Edit home layout (⇧⌘L)";
 "缩小" = "Zoom out";
+"缺少本地漫画副本，请先将副本加入书库再恢复。" = "Some local comics are missing. Add them to the library before restoring.";
 "网络与存储" = "Network and storage";
 "网络列表" = "Online list";
 "网络收藏" = "Remote favorites";
@@ -404,7 +406,7 @@
 "请在漫画源管理中启用并选择漫画源。" = "Enable and select a source in Manage sources.";
 "请在登录后返回原网站再继续。" = "Return to the original website after signing in.";
 "请求超时" = "Request timeout";
-"请输入完整 HTTPS 文件地址，例如 https://example.org/dav/ReVenera.json。密码仅本次使用。覆盖已有文件前请先拉取，服务器需支持强 ETag。" = "Enter a full HTTPS file URL such as https://example.org/dav/ReVenera.json. The password is for this session only. Download before replacing an existing file. The server must support strong ETags.";
+"请输入完整 HTTPS 文件地址。密码仅本次使用。替换前须拉取并成功合并全部远程数据，服务器需支持强 ETag。更改地址、账号、密码或同步范围后请重新拉取。" = "Enter the full HTTPS file URL. The password is used for this session only. Replacing a file requires a successful merge of all remote data and a strong ETag. Download again after changing the URL, account, password or selection.";
 "请选择" = "Choose";
 "请选择可用的漫画源。" = "Select an available source.";
 "请重新准备样例资源并构建应用。" = "Prepare samples and rebuild the app.";
@@ -430,6 +432,7 @@
 "这个漫画源没有排行榜。" = "No charts available.";
 "这个版本仅支持内置漫画源。" = "This version only supports built-in sources.";
 "这本漫画已不可用" = "Book unavailable";
+"远程备份包含未选择的数据。请扩大同步范围后重新拉取，或上传为新文件。" = "The remote backup includes unselected data. Select it and download again, or upload as a new file.";
 "远程备份已保存。" = "Remote backup saved.";
 "远程文件将包含所选数据，系统不会自动合并未导入的远程内容。" = "The remote file will include selected data. Unimported remote items will not be merged automatically.";
 "远程文件已存在或已更改，请重新拉取并确认。" = "Remote file exists or has changed. Download it again before continuing.";

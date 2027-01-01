@@ -160,6 +160,11 @@ struct BackupPreview: Decodable {
     let localFavorites: [String]?
     let revision: Int
     let summary: Summary
+
+    func requiredCopies(mapping: [String: String]) -> Set<String> {
+        let entries = (host.local ?? []) + (host.pictures ?? [])
+        return Set((entries.map(\.id) + (localFavorites ?? [])).map { mapping[$0] ?? $0 })
+    }
 }
 
 struct BackupText: Decodable { let content: String; var etag: String? }
@@ -177,6 +182,86 @@ extension Data {
             guard let byte = UInt8(String(decoding: bytes[index...index + 1], as: UTF8.self), radix: 16)
             else { return nil }
             append(byte)
+        }
+    }
+}
+
+/// Exists only while the sync form is open. A preview token is never an
+/// upload credential. Only its successfully applied plan can promote it.
+struct WebDAVSession {
+    var address = "" { didSet { if !oldValue.utf8.elementsEqual(address.utf8) { invalidate() } } }
+    var user = "" { didSet { if !oldValue.utf8.elementsEqual(user.utf8) { invalidate() } } }
+    var password = "" { didSet { if !oldValue.utf8.elementsEqual(password.utf8) { invalidate() } } }
+
+    private struct Version {
+        let plan: UUID
+        let tag: String
+        let excluded: [String]
+        let copies: Set<String>
+    }
+    private(set) var generation = UUID()
+    private var pending: Version?
+    private var appliedVersion: Version?
+
+    mutating func invalidate() {
+        generation = UUID()
+        pending = nil
+        appliedVersion = nil
+    }
+
+    mutating func begin() -> UUID {
+        invalidate()
+        return generation
+    }
+
+    mutating func preview(request: UUID, id: UUID, etag: String?, excluding: [String],
+                          complete: Bool, copies: Set<String> = []) {
+        guard request == generation else { return }
+        pending = nil
+        guard complete, let etag, (2...512).contains(etag.utf8.count),
+              etag.utf8.first == 34, etag.utf8.last == 34,
+              etag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) }) else { return }
+        pending = Version(plan: id, tag: etag, excluded: excluding, copies: copies)
+    }
+
+    mutating func dismiss() { pending = nil }
+
+    mutating func applied(_ plan: UUID, excluding: [String]) {
+        let candidate = pending
+        invalidate()
+        guard let candidate, candidate.plan == plan, candidate.excluded == excluding else { return }
+        appliedVersion = candidate
+    }
+
+    func etag(excluding: [String]) -> String? {
+        guard let appliedVersion, appliedVersion.excluded == excluding else { return nil }
+        return appliedVersion.tag
+    }
+
+    var requiredCopies: Set<String> { appliedVersion?.copies ?? [] }
+
+    // syncPull returns the complete, core-validated archive. A filtered
+    // import must not authorize a PUT that would erase unselected data.
+    static func covers(_ content: String, excluding: [String]) -> Bool {
+        guard !excluding.isEmpty else { return true }
+        guard let raw = try? JSONSerialization.jsonObject(with: Data(content.utf8)),
+              let file = raw as? [String: Any], let host = file["host"] as? [String: Any] else { return false }
+        func has(_ key: String, in object: [String: Any]) -> Bool {
+            (object[key] as? [Any])?.isEmpty == false
+        }
+        return excluding.allSatisfy { key in
+            switch key {
+            case "history": return !has("local", in: host) && !has("online", in: host)
+            case "favorites": return !has("favorites", in: file) && !has("folders", in: file)
+            case "pictures": return !has("pictures", in: host) && !has("pictures", in: file)
+            case "downloads": return !has("downloads", in: file)
+            case "preferences":
+                guard host["preferences"] == nil, file["order"] == nil, file["insert"] == nil else { return false }
+                return ["local", "pictures"].allSatisfy { key in
+                    (host[key] as? [[String: Any]])?.allSatisfy { $0["mode"] == nil } ?? true
+                }
+            default: return false
+            }
         }
     }
 }

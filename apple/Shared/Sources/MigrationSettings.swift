@@ -11,14 +11,12 @@ struct MigrationSettings: View {
     @State private var document: SavedFile?
     @State private var busy = false
     @State private var notice: String?
-    @State private var address = ""
-    @State private var user = ""
-    @State private var password = ""
-    @State private var etag: String?
+    @State private var session = WebDAVSession()
     @State private var pushing = false
 
     private var excluded: [String] { settings.model.excluded }
-    private var webAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var webAddress: String { session.address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var etag: String? { session.etag(excluding: excluded) }
 
     var body: some View {
         Form {
@@ -71,9 +69,13 @@ struct MigrationSettings: View {
             case let .failure(error): report(error)
             }
         }
-        .sheet(item: $plan) { plan in
+        .onChange(of: excluded) { _ in session.invalidate() }
+        .onChange(of: library.books) { _ in session.invalidate() }
+        .onChange(of: session.generation) { _ in pushing = false }
+        .sheet(item: $plan, onDismiss: { session.dismiss() }) { plan in
             SourceSheet(title: "确认恢复") {
                 RestoreConfirmation(plan: plan, library: library) { text in
+                    session.applied(plan.id, excluding: excluded)
                     self.plan = nil
                     notice = text
                 }
@@ -91,6 +93,7 @@ struct MigrationSettings: View {
         Toggle(label, isOn: Binding(get: { !excluded.contains(key) }, set: { enabled in
             var set = Set(excluded)
             if enabled { set.remove(key) } else { set.insert(key) }
+            session.invalidate()
             settings.model.excluded = set.sorted()
         }))
     }
@@ -98,28 +101,26 @@ struct MigrationSettings: View {
     private var remote: some View {
         Section {
             Group {
-                TextField("HTTPS 文件地址", text: $address)
-                TextField("用户名", text: $user)
-                SecureField("密码或应用专用密码", text: $password)
+                TextField("HTTPS 文件地址", text: $session.address)
+                TextField("用户名", text: $session.user)
+                SecureField("密码或应用专用密码", text: $session.password)
             }
             .autocorrectionDisabled()
             #if os(iOS)
             .textInputAutocapitalization(.never)
             #endif
-            .onChange(of: address) { _ in etag = nil }
-            .onChange(of: user) { _ in etag = nil }
-            .onChange(of: password) { _ in etag = nil }
             Group {
                 Button("拉取并预览") { pull() }
                 Button(LocalizedStringKey(etag == nil ? "上传为新文件" : "更新远程备份")) { pushing = true }
             }
             .disabled(!ReaderPreferences.validCatalog(webAddress) || settings.model.offline)
         } header: { Text("WebDAV") } footer: {
-            Text("请输入完整 HTTPS 文件地址，例如 https://example.org/dav/ReVenera.json。密码仅本次使用。覆盖已有文件前请先拉取，服务器需支持强 ETag。")
+            Text("请输入完整 HTTPS 文件地址。密码仅本次使用。替换前须拉取并成功合并全部远程数据，服务器需支持强 ETag。更改地址、账号、密码或同步范围后请重新拉取。")
         }
     }
 
     private func inspect(_ url: URL) {
+        session.invalidate()
         run {
             let data = try await Task.detached { try SavedFile.readFolder(url) }.value
             plan = try await transfer.prepare(data, for: library, excluding: excluded)
@@ -127,27 +128,34 @@ struct MigrationSettings: View {
     }
 
     private func pull() {
+        let generation = session.begin()
+        let scope = excluded
+        let request = SourceRequest(op: "syncPull", url: webAddress, username: session.user, password: session.password)
         run {
-            let request = SourceRequest(op: "syncPull", url: webAddress, username: user, password: password)
             let result: BackupText = try await SourceStore.shared.perform(request)
-            let review = try await transfer.prepare(result.content, for: library, excluding: excluded)
-            etag = strong(result.etag)
+            let review = try await transfer.prepare(result.content, for: library, excluding: scope, remote: true)
+            guard generation == session.generation, scope == excluded else { throw SourceFailure("conflict") }
+            session.preview(request: generation, id: review.id, etag: result.etag, excluding: scope,
+                            complete: review.complete, copies: review.requiredCopies)
             plan = review
         }
     }
 
-    private func strong(_ tag: String?) -> String? {
-        guard let tag, tag.count > 2, tag.first == "\"", tag.last == "\"" else { return nil }
-        return tag
-    }
-
     private func push() {
+        let scope = excluded
+        let required = session.requiredCopies
+        let target = SourceRequest(op: "syncPush", url: webAddress, username: session.user,
+                                   password: session.password, etag: etag ?? "")
+        // Spend the approval once, including when export or PUT fails.
+        let generation = session.begin()
         run {
-            let data = try await transfer.export(library, excluding: excluded)
-            let request = SourceRequest(op: "syncPush", url: webAddress, username: user, password: password,
-                                        content: data, etag: etag ?? "")
-            let result: RemoteVersion = try await SourceStore.shared.perform(request)
-            etag = strong(result.etag)
+            var request = target
+            request.content = try await transfer.export(library, excluding: scope)
+            let files = BookFiles(library.books)
+            let present = await Task.detached { files.containsCopies(required) }.value
+            guard generation == session.generation, scope == excluded, present,
+                  required.isSubset(of: BookFiles(library.books).files.keys) else { throw SourceFailure("conflict") }
+            let _: RemoteVersion = try await SourceStore.shared.perform(request)
             notice = "远程备份已保存。"
         }
     }
@@ -170,7 +178,7 @@ struct MigrationSettings: View {
         }
         switch (error as? SourceFailure)?.code {
         case "conflict":
-            etag = nil
+            session.invalidate()
             notice = "远程文件已存在或已更改，请重新拉取并确认。"
         case "limit": notice = "备份超出限制，请减少数据范围或排除图片收藏。"
         case "invalid_arguments", "unsupported": notice = "备份格式或版本不受支持，请选择 ReVenera 书库 JSON 文件。"
@@ -216,6 +224,12 @@ private struct RestoreConfirmation: View {
                 LabeledContent("图片收藏", value: "\(totals.pictures)")
                 LabeledContent("下载任务", value: "\(totals.downloads)")
                 if plan.preview.host.preferences != nil { Label("含阅读与外观偏好", systemImage: "gear") }
+                if plan.missingCopies {
+                    Text("缺少本地漫画副本，请先将副本加入书库再恢复。")
+                }
+                if plan.omittedRemoteData {
+                    Text("远程备份包含未选择的数据。请扩大同步范围后重新拉取，或上传为新文件。")
+                }
                 if plan.unmatched > 0 {
                     Text("有 \(plan.unmatched) 条进度或书签尚未匹配文件，导入漫画后请重新恢复。")
                 }
@@ -236,7 +250,7 @@ private struct RestoreConfirmation: View {
         Task {
             do {
                 try await transfer.apply(plan, to: library)
-                complete("恢复完成，可以从上次阅读的位置继续。")
+                complete(plan.complete ? "恢复完成，可以从上次阅读的位置继续。" : "已合并匹配的记录。其余数据请在补齐副本或调整范围后重新导入。")
             } catch {
                 problem = (error as? SourceFailure)?.code == "conflict"
                     ? "预览后书库发生了变化。请关闭并重新预览。"

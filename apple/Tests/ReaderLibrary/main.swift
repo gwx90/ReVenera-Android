@@ -145,6 +145,9 @@ struct ReaderLibraryCheck {
         let fixture = URL(fileURLWithPath: "../protocol/library/v1/reading.json")
         let shared = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: fixture))
         let known = BookFiles(edited.books)
+        precondition(known.containsCopies([comic.id.comic]))
+        precondition(!known.containsCopies([comic.id.comic, "missing.pdf"]))
+        precondition(!known.containsCopies([elsewhere.path]))
         let (mapped, positions, marks) = try known.forImport(shared.host)
         precondition(mapped["chapters.cbz"] == comic.id.comic && positions.count == 1)
         let restorePrevious = try edited.mergePositions(positions, marks: marks)
@@ -167,6 +170,7 @@ struct ReaderLibraryCheck {
         } catch PortableFileProblem.conflictingFavorite {}
         restorePrevious()
         try edited.removeCopy(comic)
+        precondition(!known.containsCopies([comic.id.comic]))
         precondition(edited.visible.isEmpty && edited.favorites.isEmpty && edited.bookmarks.isEmpty)
         precondition(manager.fileExists(atPath: elsewhere.path) && !manager.fileExists(atPath: privateFile.path))
         let titled = try await edited.importBook(URL(fileURLWithPath: "build/inserted.cbz"))
