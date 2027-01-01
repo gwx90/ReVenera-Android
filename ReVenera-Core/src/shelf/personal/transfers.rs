@@ -13,6 +13,9 @@ pub(super) struct Job {
     pub pages: Vec<Blob>,
 }
 impl Job {
+    pub fn id(&self) -> &str {
+        &self.job
+    }
     pub fn complete(&self) -> bool {
         self.status == "complete" && self.total > 0 && self.total == self.pages.len()
     }

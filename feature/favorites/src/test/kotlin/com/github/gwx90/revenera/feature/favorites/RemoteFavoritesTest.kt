@@ -7,6 +7,7 @@ import com.github.gwx90.revenera.core.database.LibrarySearch
 import com.github.gwx90.revenera.core.database.di.DatabaseModule
 import com.github.gwx90.revenera.core.jsengine.*
 import com.github.gwx90.revenera.core.network.*
+import com.github.gwx90.revenera.feature.favorites.ui.FavoriteFolderJson
 import com.github.gwx90.revenera.feature.favorites.ui.RemoteFavorites
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
@@ -31,6 +32,18 @@ import org.robolectric.annotation.GraphicsMode
 
 class RemoteFavoritesTest {
     private val book = Comic("1", "A", "source")
+
+    @Test
+    fun folderExchangeMatchesTheSharedReader() {
+        val file = java.io.File(checkNotNull(System.getProperty("favorite.fixture"))).resolveSibling("favorites.json")
+        val (name, entries) = file.inputStream().use { FavoriteFolderJson.decode(it, setOf("f5_a")) }
+        assertEquals("航行", name)
+        assertEquals(listOf("007", "local-example"), entries.map { it.comicId })
+        assertTrue(entries.last().isLocal)
+        val encoded = FavoriteFolderJson.encode(name, entries.map { it.copy(addedTime = "") })
+        val json = kotlinx.serialization.json.Json
+        assertEquals(json.parseToJsonElement(file.readText()), json.parseToJsonElement(encoded.decodeToString()))
+    }
 
     @Test
     fun latestWindowProbesFirstPageOnlyOnceAndClampsToAvailablePages() = runBlocking {

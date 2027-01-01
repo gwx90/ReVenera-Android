@@ -835,3 +835,41 @@ fn sync_refuses_an_unrelated_folder_and_preserves_read_order_across_batch_transf
     renamed["name"] = json!("另一份");
     assert_eq!(ok(&s, renamed)["added"], 2);
 }
+
+#[test]
+fn android_and_native_clients_export_the_same_folder_fields() {
+    let (_dir, s) = browse_fixture();
+    let file = include_str!("../../protocol/source/v1/favorites.json");
+    let folder = ok(&s, json!({"op":"importFolder","content":file}));
+    let saved = ok(&s, json!({"op":"exportFolder","folder":folder["imported"]}));
+    let decode = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+    assert_eq!(decode(saved["content"].as_str().unwrap()), decode(file));
+}
+
+#[test]
+fn failed_sync_does_not_claim_a_local_folder_and_dates_follow_android_calendar_order() {
+    let (_dir, s) = browse_fixture();
+    let request = json!({"op":"syncFolder","key":"no_such_source","folder":"test","name":"旅行"});
+    assert_eq!(call(&s, request)["error"], "no_source");
+    assert_eq!(
+        ok(&s, json!({"op":"library"}))["folders"],
+        json!(["默认收藏"])
+    );
+    let script = r#"class Dates extends ComicSource {
+        key="dates";name="Dates";version="1.0.0";
+        comic={loadInfo:()=>({title:"书",updateTime:"2026-2-10"}),loadEp:()=>({images:[]})}
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    ok(
+        &s,
+        json!({"op":"favorite","folder":"默认收藏","book":{"key":"dates","id":"007","title":"书"},
+                  "chapters":[],"updateTime":"2026-2-9"}),
+    );
+    let result = ok(&s, json!({"op":"checkUpdates"}));
+    assert_eq!(result["favorites"][0]["updated"], true);
+    ok(&s, json!({"op":"markRead","key":"dates","id":"007"}));
+    assert_eq!(
+        ok(&s, json!({"op":"checkUpdates"}))["favorites"][0]["updated"],
+        false
+    );
+}

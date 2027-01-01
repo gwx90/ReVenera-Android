@@ -134,12 +134,16 @@ impl Inner {
     }
 
     fn cancel(&mut self, key: &str) {
+        self.cancel_requests(key, !key.is_empty());
+    }
+    fn cancel_requests(&mut self, key: &str, include_work: bool) {
         let prefix = format!("@read:{key}:");
+        let background = format!("@work:{key}:");
         self.active.retain(|k, token| {
             if (key.is_empty() && !k.starts_with("@work:"))
                 || k == key
                 || k.starts_with(&prefix)
-                || k.starts_with(&format!("@work:{key}:"))
+                || (include_work && k.starts_with(&background))
             {
                 token.cancel();
                 return false;
@@ -318,7 +322,7 @@ impl SourceShelf {
             "select" => {
                 if registry.selected != key {
                     if !registry.selected.is_empty() {
-                        inner.cancel(&registry.selected);
+                        inner.cancel_requests(&registry.selected, false);
                     }
                     registry.selected = key.into();
                 }
@@ -417,7 +421,7 @@ impl SourceShelf {
         let mut registry = inner.registry.clone();
         catalog::check_version(&registry, &item)?;
         if !registry.selected.is_empty() {
-            inner.cancel(&registry.selected)
+            inner.cancel_requests(&registry.selected, false)
         }
         inner.pending.retain(|_, i| i.key != item.key);
         inner.cancel("@updates");

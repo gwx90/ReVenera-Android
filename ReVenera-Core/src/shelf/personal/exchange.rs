@@ -214,16 +214,17 @@ impl SourceShelf {
                     .ok_or("invalid_arguments")
             })
             .transpose()?;
-        let link = {
-            let mut work = self.personal.lock()?;
+        let (link, create) = {
+            let work = self.personal.lock()?;
             let mut state = work.library().clone();
             if state.folders.iter().any(|n| n == target) {
-                state
+                let existing = state
                     .links
                     .get(target)
                     .filter(|link| link.key == key && link.remote == remote)
                     .cloned()
-                    .ok_or("conflict")?
+                    .ok_or("conflict")?;
+                (existing, false)
             } else {
                 state.folder(&json!({"folder":target}))?;
                 let link = Link {
@@ -231,9 +232,7 @@ impl SourceShelf {
                     remote: remote.into(),
                     token: storage::ticket()?,
                 };
-                state.links.insert(target.into(), link.clone());
-                self.personal.commit(&mut work, state)?;
-                link
+                (link, true)
             }
         };
         let mut page = 1;
@@ -260,7 +259,14 @@ impl SourceShelf {
             let mut state = work.library().clone();
             // A delete/recreate with the same name is a different link. A page
             // that arrives after such a change must not resurrect a folder.
-            if state.links.get(target) != Some(&link) {
+            let first = create && count == 1;
+            if first {
+                if state.folders.iter().any(|n| n == target) {
+                    return Err("conflict");
+                }
+                state.folder(&json!({"folder":target}))?;
+                state.links.insert(target.into(), link.clone());
+            } else if state.links.get(target) != Some(&link) {
                 return Err("conflict");
             }
             let mut existing: HashSet<_> = state
@@ -282,7 +288,7 @@ impl SourceShelf {
                     added += 1;
                 }
             }
-            if before != added {
+            if first || before != added {
                 self.personal.commit(&mut work, state)?;
             }
             if reply["more"] != true || limit == Some(count) {

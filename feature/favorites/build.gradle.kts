@@ -38,6 +38,7 @@ tasks.withType<Test>().configureEach {
     val nativeDir = project(":core:jsengine").layout.buildDirectory.dir("host/quickjs").get().asFile
     val browse = rootProject.file("protocol/source/v1/browse.js")
     inputs.file(browse)
+    inputs.file(browse.resolveSibling("favorites.json"))
     systemProperty("favorite.fixture", browse.absolutePath)
     inputs.file(nativeDir.resolve(System.mapLibraryName("revenera_qjs")))
     systemProperty("java.library.path", nativeDir.absolutePath)

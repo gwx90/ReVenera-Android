@@ -126,6 +126,23 @@ struct Favorite {
     stamp: String,
     revision: u64,
 }
+// Android sources publish both YYYY-M-D and YYYY-MM-DD. Comparing the
+// original strings would treat 2-10 as older than 2-9.
+fn newer(next: &str, old: &str) -> bool {
+    fn calendar(value: &str) -> Option<(u16, u8, u8)> {
+        let mut parts = value.split(['T', ' ']).next()?.split('-');
+        let year = parts.next()?.parse().ok()?;
+        let month = parts.next()?.parse().ok()?;
+        let day = parts.next()?.parse().ok()?;
+        ((1..=12).contains(&month) && (1..=31).contains(&day) && parts.next().is_none())
+            .then_some((year, month, day))
+    }
+    if let (Some(a), Some(b)) = (calendar(next), calendar(old)) {
+        return a > b;
+    }
+    matches!((next.parse::<u64>(),old.parse::<u64>()),(Ok(a),Ok(b)) if a>b)
+}
+
 impl Favorite {
     fn new(book: Book, folder: &str, revision: u64, follow: bool) -> Self {
         Self {
@@ -148,11 +165,11 @@ impl Favorite {
         let old: HashSet<_> = self.known.iter().collect();
         if !baseline
             && ((!old.is_empty() && known.iter().any(|id| !old.contains(id)))
-                || (!self.stamp.is_empty() && !stamp.is_empty() && stamp > self.stamp.as_str()))
+                || newer(stamp, &self.stamp))
         {
             self.updated = true;
         }
-        if !stamp.is_empty() {
+        if self.stamp.is_empty() || newer(stamp, &self.stamp) {
             self.stamp = stamp.into();
         }
         self.known = known;
@@ -496,6 +513,15 @@ impl SourceShelf {
                 {
                     return Ok(work.library().view(self.cache_size()?));
                 }
+                let interrupted = if matches!(op, "pause" | "cancelDownload") {
+                    work.library()
+                        .downloads
+                        .iter()
+                        .find(|j| j.id() == id)
+                        .map(|j| format!("@work:{}:{id}", j.book.key))
+                } else {
+                    None
+                };
                 let mut state = work.library().clone();
                 state.change(req)?;
                 let mut saved = None;
@@ -516,7 +542,8 @@ impl SourceShelf {
                     }
                     return Err(reason);
                 }
-                if op == "cancelDownload" || op == "pause" {
+                if let Some(lane) = interrupted {
+                    self.inner.lock().map_err(|_| "storage")?.cancel(&lane);
                     work.active.remove(id);
                     work.plans.remove(id);
                 }
