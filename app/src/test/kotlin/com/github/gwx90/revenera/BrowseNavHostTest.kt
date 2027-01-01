@@ -1761,7 +1761,9 @@ class BrowseNavHostTest {
             val home = nav.currentBackStackEntry
             val vm = ViewModelProvider.create(checkNotNull(home))[HomeViewModel::class]
             val batch = awaitFrame("加载推荐批次") {
-                vm.state.value.takeIf { it.dailyBatch > 0 && !it.dailyLoading }?.dailyBatch
+                // The feed shadow supplies books, while the real pager reports
+                // its initial selection on a subsequent Compose frame.
+                vm.state.value.takeIf { it.dailyBatch > 0 && !it.dailyLoading && it.selectedDailyKey != null }?.dailyBatch
             }
             assertEquals("feed" to "id0", vm.state.value.selectedDailyKey)
             val first = node("海报0").boundsInRoot
