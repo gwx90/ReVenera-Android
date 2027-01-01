@@ -150,7 +150,7 @@ iPhone 的[后续构建](https://github.com/gwx90/ReVenera-Android/actions/runs/
 | [Windows x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53180441559/job/164682710712)、[ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53180441559/job/164682711049) | 使用 b2a8baa 的真实二进制安装、升级、配套书库回退和新版恢复。安装版不带样例，验证第二章第 4 页、首页续读及隐藏所有模块后的书库入口 | 安装目录里的绑定调用 xkcd 第 614 期，搜索、详情、收藏、下载、清缓存。关闭后从 WinUI 收藏和本地书库打开离线页，重连后摘要一致 |
 | [Linux amd64](../linux/README.md#b5-和-c6-复查) | Debian 隔离 dpkg 根目录使用系统运行库，preview2 到 preview3 验证截断包拒绝、升级、还原和回退共 9 项。无来源和网络时导入六页 CBZ，重启后第二章中段第 5 页像素一致 | 安装、联网、离线与卸载 19 项。xkcd 第 614 期下载后仅保留回环接口，收藏及本地书库均能读原页。重连后进度保持，移除来源后再次离线打开。Sway 分组复查 184 项，KWin Wayland 与 X11 各 12 项 |
 
-[Linux 原生备份页](./images/linux-backup.png)与[确认前的预览](./images/linux-backup-preview.png)来自实际应用。Linux 实窗使用 8cb64bd 的共享核心，更新到 178107a 后默认和受限构建各通过 33 项单测。批量导入曾遇到文件选择器焦点不稳定，调整等待逻辑后单独重跑 7 项通过。
+[Linux 原生备份页](./images/linux-backup.png)与[确认前的预览](./images/linux-backup-preview.png)来自实际应用。Linux 实窗使用 8cb64bd 的共享核心，后续补测 WebDAV 覆盖限制和收藏直接阅读，默认和受限构建各通过 36 项单测。Sway 调试版另通过 4 项跨端进度检查，并重跑了 11 项设置与恢复检查。批量导入曾遇到文件选择器焦点不稳定，调整等待逻辑后单独重跑 7 项通过。
 
 **范围说明。** 旧版回退使用对应的封存书库，不能保证旧版能无损改写新字段。测试没有连接个人 WebDAV、Komga 或登录账号。系统认证、通知投递、低存储、完整 Plasma 门户与 Orca、跨屏和真机等仍按平台记录。此轮不会移除旧的读写路径。
 
