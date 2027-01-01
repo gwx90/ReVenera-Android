@@ -13,9 +13,16 @@ struct ShelfTitle: Identifiable, Hashable {
     var origin: String { file == nil ? sourceName(id.source) : "本地漫画" }
 }
 
+struct PageMark: Codable, Hashable {
+    let book: TitleID
+    let page: Int
+    let key, label: String
+}
+
 private struct LibraryPreferences: Codable {
     var favorites = Set<TitleID>()
     var history = [TitleID]()
+    var bookmarks: [PageMark]?
     var shortcuts = true
     var recent = true
     var layout: LocalLayout?
@@ -38,6 +45,8 @@ final class ReaderLibrary: ObservableObject {
     @Published private(set) var books: [ShelfTitle] = []
     @Published var disabledSources = Set<String>()
     let isDemo: Bool
+    var onStar: ((ShelfTitle, Bool) -> Void)?
+    var onRead: ((ShelfTitle) -> Void)?
 
     init(directory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?.appendingPathComponent("LocalPDF", isDirectory: true), defaults: UserDefaults = .standard) {
@@ -154,12 +163,41 @@ final class ReaderLibrary: ObservableObject {
     func isFavorite(_ id: TitleID) -> Bool { preferences.favorites.contains(id) }
 
     func toggleFavorite(_ id: TitleID) {
-        if isFavorite(id) { preferences.favorites.remove(id) }
-        else { preferences.favorites.insert(id) }
+        guard let item = book(id) else { return }
+        setFavorite(id, to: !isFavorite(id))
+        if item.file != nil { onStar?(item, isFavorite(id)) }
+    }
+
+    func setFavorite(_ id: TitleID, to starred: Bool) {
+        guard isFavorite(id) != starred else { return }
+        if starred { preferences.favorites.insert(id) }
+        else { preferences.favorites.remove(id) }
+    }
+
+    var bookmarks: [PageMark] {
+        (preferences.bookmarks ?? []).filter { book($0.book) != nil }
+    }
+
+    func mark(_ item: ShelfTitle, page: Int, key: String = "", label: String = "") -> PageMark {
+        PageMark(book: item.id, page: page, key: key, label: label.isEmpty ? "第 \(page + 1) 页" : label)
+    }
+
+    func marked(_ point: PageMark) -> Bool {
+        bookmarks.contains { $0.book == point.book && (point.key.isEmpty ? $0.page == point.page : $0.key == point.key) }
+    }
+
+    func toggleMark(_ point: PageMark) {
+        guard book(point.book)?.file != nil else { return }
+        var marks = preferences.bookmarks ?? []
+        if marked(point) {
+            marks.removeAll { $0.book == point.book && (point.key.isEmpty ? $0.page == point.page : $0.key == point.key) }
+        } else { marks.insert(point, at: 0) }
+        preferences.bookmarks = marks
     }
 
     func record(_ id: TitleID) {
-        guard book(id) != nil else { return }
+        guard let item = book(id) else { return }
+        if item.file != nil { onRead?(item) }
         var updated = preferences
         updated.history = [id] + updated.history.filter { $0 != id }
         if updated.opens == nil { updated.opens = [:] }
@@ -227,7 +265,9 @@ final class ReaderLibrary: ObservableObject {
             // A missing copy can still be removed from the shelf.
         }
         clearProgress([title.id])
+        if isFavorite(title.id) { onStar?(title, false) }
         preferences.favorites.remove(title.id)
+        preferences.bookmarks?.removeAll { $0.book == title.id }
         preferences.customTitles?.removeValue(forKey: title.id.comic)
         preferences.archiveTitles?.removeValue(forKey: title.id.comic)
         books.removeAll { $0.id == title.id }

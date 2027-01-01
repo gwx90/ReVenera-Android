@@ -9,6 +9,7 @@ struct LibraryScreens: View {
     let pick: () -> Void
     let resume: (ShelfTitle) -> Void
     @EnvironmentObject private var library: ReaderLibrary
+    @ObservedObject private var saved = SavedStore.shared
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
 
@@ -46,7 +47,9 @@ struct LibraryScreens: View {
         switch tab {
         case .home: home
         case .favorites:
-            if library.favorites.isEmpty {
+            if !library.isDemo {
+                SavedFavorites(local: library, showLocal: { trail.path.append(.work($0.id)) }, readLocal: resume)
+            } else if library.favorites.isEmpty {
                 EmptyShelf(icon: "star", title: "还没有收藏", text: "在作品详情中轻点星标，喜欢的漫画就会出现在这里。")
             } else {
                 TitleList(books: library.favorites, trail: $trail)
@@ -128,7 +131,7 @@ struct LibraryScreens: View {
                             LazyVGrid(columns: columns, spacing: Space.item) {
                                 ForEach([ShelfLink.local, .history, .updates, .pictures]) { link in
                                     NavigationLink(value: ReaderRoute.shelf(link)) {
-                                        Label("\(link.title) · \(library.count(for: link))", systemImage: link.icon)
+                                        Label("\(link.title) · \(saved.count(link, in: library))", systemImage: link.icon)
                                             .labelStyle(.titleAndIcon)
                                             .font(ReadingFont.title)
                                             .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
@@ -165,6 +168,10 @@ struct LibraryScreens: View {
                         Divider().padding(.leading, Space.inset)
                     }
                     entry(.sources)
+                    if !library.isDemo {
+                        Divider().padding(.leading, Space.inset)
+                        entry(.downloads)
+                    }
                 }.readingSurface()
             }
             .frame(maxWidth: layout.canPair ? 744 : 560)
@@ -239,12 +246,16 @@ struct ShelfScreen: View {
     let edit: () -> Void
     let pick: () -> Void
     let pickFolder: () -> Void
+    @State private var marked: PageMark?
     @State private var confirmingFolder = false
     @State private var cleaning = false
     @EnvironmentObject private var library: ReaderLibrary
 
     var body: some View {
         content.navigationTitle(link.title).navigationBarTitleDisplayMode(.inline)
+            .fullScreenCover(isPresented: Binding(get: { marked != nil }, set: { if !$0 { marked = nil } })) {
+                if let marked, let book = library.book(marked.book) { DocumentScreen(title: book, start: marked) }
+            }
             .alert("将图片文件夹导入为一本漫画", isPresented: $confirmingFolder) {
                 Button("选择文件夹", action: pickFolder)
                 Button("取消", role: .cancel) {}
@@ -263,7 +274,10 @@ struct ShelfScreen: View {
                     ShelfButton(.sources)
                 }
                 Section("书库") {
-                    ForEach([ShelfLink.local, .history, .updates, .pictures]) { ShelfButton($0) }
+                    ForEach([ShelfLink.local, .history, .updates, .pictures, .downloads]) { ShelfButton($0) }
+                }
+                if !library.isDemo {
+                    Section("收藏") { FavoriteSettings() }
                 }
             }
         case .sources:
@@ -311,9 +325,11 @@ struct ShelfScreen: View {
                     .sheet(isPresented: $cleaning) { HistoryCleaner(library: library) }
             }
         case .updates:
-            EmptyShelf(icon: link.icon, title: "暂无更新", text: "这里会显示你关注的连载漫画更新。") { ShelfButton(.sources) }
+            SavedUpdates()
         case .pictures:
-            EmptyShelf(icon: link.icon, title: "暂无图片收藏", text: "阅读时收藏的图片会集中显示在这里。")
+            SavedPictures(local: library) { _, point in marked = point }
+        case .downloads:
+            SavedDownloads()
         }
     }
 }
@@ -397,6 +413,7 @@ struct WorkScreen: View {
                 Button(book.file == nil ? "预览封面" : action, action: read)
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .accessibilityIdentifier("work.open")
+                if book.file != nil { FavoriteMenu(book: book.savedBook) }
                 BookManagement(book: book, library: library)
             }
             .multilineTextAlignment(.center)
@@ -415,6 +432,7 @@ struct WorkScreen: View {
 
 struct DocumentScreen: View {
     let title: ShelfTitle
+    var start: PageMark?
     @EnvironmentObject private var library: ReaderLibrary
     @Environment(\.dismiss) private var dismiss
     var body: some View {
@@ -422,9 +440,9 @@ struct DocumentScreen: View {
             Group {
                 if let url = title.file {
                     if title.isArchive {
-                        ComicReader(book: title, file: url, library: library)
+                        ComicReader(book: title, file: url, library: library, start: start)
                     } else {
-                        PDFReader(book: title, url: url, library: library)
+                        PDFReader(book: title, url: url, library: library, start: start?.page)
                     }
                 } else {
                     LocalCover(book: title).padding(Space.section)
@@ -443,15 +461,21 @@ struct DocumentScreen: View {
 
 private struct PDFReader: View {
     @StateObject private var state: PDFPosition
+    @EnvironmentObject private var library: ReaderLibrary
+    let book: ShelfTitle
 
-    init(book: ShelfTitle, url: URL, library: ReaderLibrary) {
-        _state = StateObject(wrappedValue: PDFPosition(book: book, url: url, library: library))
+    init(book: ShelfTitle, url: URL, library: ReaderLibrary, start: Int?) {
+        self.book = book
+        _state = StateObject(wrappedValue: PDFPosition(book: book, url: url, library: library, start: start))
     }
 
     var body: some View {
         if state.count > 0 {
             PDFPages(view: state.view)
                 .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        PageStar(library: library, mark: library.mark(book, page: state.index))
+                    }
                     ToolbarItemGroup(placement: .bottomBar) {
                         Button { state.go(to: state.index - 1) } label: {
                             Label("上一页", systemImage: "chevron.backward")
@@ -506,11 +530,11 @@ private final class PDFPosition: NSObject, ObservableObject {
     @Published private(set) var index: Int
     var count: Int { view.document?.pageCount ?? 0 }
 
-    init(book: ShelfTitle, url: URL, library: ReaderLibrary) {
+    init(book: ShelfTitle, url: URL, library: ReaderLibrary, start: Int?) {
         self.book = book
         self.library = library
         let document = PDFDocument(url: url)
-        index = min(library.lastPage(book), max(0, (document?.pageCount ?? 0) - 1))
+        index = min(start ?? library.lastPage(book), max(0, (document?.pageCount ?? 0) - 1))
         super.init()
         guard let document, !document.isLocked, document.pageCount > 0 else { return }
         view.document = document

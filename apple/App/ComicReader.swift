@@ -6,6 +6,7 @@ struct ComicReader: View {
     let book: ShelfTitle
     let file: URL
     @ObservedObject var library: ReaderLibrary
+    var start: PageMark?
     @State private var catalog: ComicIndex?
     @State private var failure = false
     @State private var missing = false
@@ -25,8 +26,8 @@ struct ComicReader: View {
         .task(id: attempt) {
             guard catalog == nil else { return }
             failure = false
-            let key = library.lastKey(book)
-            let fallback = library.lastPage(book)
+            let key = start?.key ?? library.lastKey(book)
+            let fallback = start?.page ?? library.lastPage(book)
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try ComicFile.index(file, key: key, fallback: fallback)
@@ -207,6 +208,9 @@ private struct ComicPages: View {
             .accessibilityHint("选择章节或页码")
             arrow(left: false, scroll: scroll)
             Menu {
+                PageStar(library: library, mark: library.mark(book, page: page, key: catalog.pages[page].key,
+                                                          label: catalog.position(at: page, chapters: chapters)))
+                    .disabled(lastDisplayed != page)
                 Picker("阅读方向", selection: $flow) {
                     ForEach(ReadingFlow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }

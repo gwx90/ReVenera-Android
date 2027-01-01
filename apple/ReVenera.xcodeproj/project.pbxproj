@@ -36,6 +36,13 @@
 		F54000000000000000000000 /* BrowseReader.swift in Sources */ = { isa = PBXBuildFile; fileRef = F54000000000000000000001 /* BrowseReader.swift */; };
 		F55000000000000000000000 /* BrowseSearch.swift in Sources */ = { isa = PBXBuildFile; fileRef = F55000000000000000000001 /* BrowseSearch.swift */; };
 		F56000000000000000000000 /* BrowseSupport.swift in Sources */ = { isa = PBXBuildFile; fileRef = F56000000000000000000001 /* BrowseSupport.swift */; };
+		F61000000000000000000000 /* SavedModels.swift in Sources */ = { isa = PBXBuildFile; fileRef = F61000000000000000000001 /* SavedModels.swift */; };
+		F62000000000000000000000 /* SavedStore.swift in Sources */ = { isa = PBXBuildFile; fileRef = F62000000000000000000001 /* SavedStore.swift */; };
+		F63000000000000000000000 /* SavedFavorites.swift in Sources */ = { isa = PBXBuildFile; fileRef = F63000000000000000000001 /* SavedFavorites.swift */; };
+		F64000000000000000000000 /* SavedDownloads.swift in Sources */ = { isa = PBXBuildFile; fileRef = F64000000000000000000001 /* SavedDownloads.swift */; };
+		F65000000000000000000000 /* SavedRemote.swift in Sources */ = { isa = PBXBuildFile; fileRef = F65000000000000000000001 /* SavedRemote.swift */; };
+		F66000000000000000000000 /* SavedPictures.swift in Sources */ = { isa = PBXBuildFile; fileRef = F66000000000000000000001 /* SavedPictures.swift */; };
+		F67000000000000000000000 /* SavedUpdates.swift in Sources */ = { isa = PBXBuildFile; fileRef = F67000000000000000000001 /* SavedUpdates.swift */; };
 		A0000000000000000000001B /* HomeSession.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000007 /* HomeSession.swift */; };
 		A0000000000000000000001D /* ReVeneraCore.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; };
 		A0000000000000000000001F /* HomeSamples in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000C /* HomeSamples */; };
@@ -101,6 +108,13 @@
 		F54000000000000000000001 /* BrowseReader.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseReader.swift"; path = "Sources/BrowseReader.swift"; sourceTree = "<group>"; };
 		F55000000000000000000001 /* BrowseSearch.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseSearch.swift"; path = "Sources/BrowseSearch.swift"; sourceTree = "<group>"; };
 		F56000000000000000000001 /* BrowseSupport.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowseSupport.swift"; path = "Sources/BrowseSupport.swift"; sourceTree = "<group>"; };
+		F61000000000000000000001 /* SavedModels.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedModels.swift"; path = "Sources/SavedModels.swift"; sourceTree = "<group>"; };
+		F62000000000000000000001 /* SavedStore.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedStore.swift"; path = "Sources/SavedStore.swift"; sourceTree = "<group>"; };
+		F63000000000000000000001 /* SavedFavorites.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedFavorites.swift"; path = "Sources/SavedFavorites.swift"; sourceTree = "<group>"; };
+		F64000000000000000000001 /* SavedDownloads.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedDownloads.swift"; path = "Sources/SavedDownloads.swift"; sourceTree = "<group>"; };
+		F65000000000000000000001 /* SavedRemote.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedRemote.swift"; path = "Sources/SavedRemote.swift"; sourceTree = "<group>"; };
+		F66000000000000000000001 /* SavedPictures.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedPictures.swift"; path = "Sources/SavedPictures.swift"; sourceTree = "<group>"; };
+		F67000000000000000000001 /* SavedUpdates.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedUpdates.swift"; path = "Sources/SavedUpdates.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
 		D10000000000000000000008 /* ReaderUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderUITests.swift"; sourceTree = "<group>"; };
@@ -171,6 +185,13 @@
 				F54000000000000000000001 /* BrowseReader.swift */,
 				F55000000000000000000001 /* BrowseSearch.swift */,
 				F56000000000000000000001 /* BrowseSupport.swift */,
+				F61000000000000000000001 /* SavedModels.swift */,
+				F62000000000000000000001 /* SavedStore.swift */,
+				F63000000000000000000001 /* SavedFavorites.swift */,
+				F64000000000000000000001 /* SavedDownloads.swift */,
+				F65000000000000000000001 /* SavedRemote.swift */,
+				F66000000000000000000001 /* SavedPictures.swift */,
+				F67000000000000000000001 /* SavedUpdates.swift */,
 				A00000000000000000000007 /* HomeSession.swift */,
 			);
 			path = Shared;
@@ -337,6 +358,13 @@
 				F54000000000000000000000 /* BrowseReader.swift in Sources */,
 				F55000000000000000000000 /* BrowseSearch.swift in Sources */,
 				F56000000000000000000000 /* BrowseSupport.swift in Sources */,
+				F61000000000000000000000 /* SavedModels.swift in Sources */,
+				F62000000000000000000000 /* SavedStore.swift in Sources */,
+				F63000000000000000000000 /* SavedFavorites.swift in Sources */,
+				F64000000000000000000000 /* SavedDownloads.swift in Sources */,
+				F65000000000000000000000 /* SavedRemote.swift in Sources */,
+				F66000000000000000000000 /* SavedPictures.swift in Sources */,
+				F67000000000000000000000 /* SavedUpdates.swift in Sources */,
 				A0000000000000000000001B /* HomeSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

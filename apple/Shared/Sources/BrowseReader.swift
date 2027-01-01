@@ -4,6 +4,9 @@ import SwiftUI
 /// leaves the user's last successfully opened page untouched.
 struct BrowseReader: View {
     let detail: BrowseDetail
+    let offline: Bool
+    @State private var recordedRead = false
+    @State private var displayed: String?
     @ObservedObject private var store = SourceStore.shared
     @ObservedObject private var history = BrowseHistory.shared
     @Environment(\.dismiss) private var dismiss
@@ -27,7 +30,8 @@ struct BrowseReader: View {
         let chapter: Int?
     }
 
-    init(detail: BrowseDetail, start: BrowseStart) {
+    init(detail: BrowseDetail, start: BrowseStart, offline: Bool = false) {
+        self.offline = offline
         self.detail = detail
         _chapter = State(initialValue: start.chapter)
         _page = State(initialValue: start.page)
@@ -42,12 +46,12 @@ struct BrowseReader: View {
     }
 
     var body: some View {
-        let request = Request(revision: store.revision(book.key), attempt: retry, chapter: chapter)
+        let request = Request(revision: offline ? 0 : store.revision(book.key), attempt: retry, chapter: chapter)
         NavigationStack {
             Group {
-                if store.state?.item(book.key)?.enabled != true {
+                if !offline && store.state?.item(book.key)?.enabled != true {
                     Text("漫画源已停用或删除。")
-                } else if store.expired.contains(book.key) {
+                } else if !offline && store.expired.contains(book.key) {
                     BrowseProblem(key: book.key, problem: SourceFailure("login_expired")) { retry += 1 }
                 } else if completed != request {
                     ProgressView("正在加载章节").task(id: request) { await load(request) }
@@ -74,6 +78,12 @@ struct BrowseReader: View {
             .toolbar(hidden ? .hidden : .visible, for: .navigationBar)
             #endif
             .toolbar {
+                if let chapter, completed == request, problem == nil, references.indices.contains(page),
+                   displayed == references[page] {
+                    ToolbarItem(placement: .primaryAction) {
+                        PictureStar(book: book, chapter: detail.chapters[chapter], page: page, url: references[page])
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("browse.close")
@@ -94,7 +104,12 @@ struct BrowseReader: View {
                 BrowsePicture(key: book.key, reference: references[index], revision: request.revision,
                               page: true, label: label) {
                     guard let episode = request.chapter, completed == request, page == index,
-                          store.revision(book.key) == request.revision else { return }
+                          offline || store.revision(book.key) == request.revision else { return }
+                    displayed = references[index]
+                    if !recordedRead {
+                        recordedRead = true
+                        SavedStore.shared.send(book.readRequest)
+                    }
                     history.value.record(book.identity, chapter: detail.chapters[episode], page: index)
                 }
                 .id(index)
@@ -194,7 +209,8 @@ struct BrowseReader: View {
             if let index = request.chapter {
                 guard detail.chapters.indices.contains(index) else { throw SourceFailure("stale") }
                 let episode = detail.chapters[index]
-                let query = SourceRequest(op: "pages", key: book.key, id: book.id, chapter: episode.id,
+                let query = SourceRequest(op: offline ? "offlinePages" : "pages", key: book.key, id: book.id,
+                                          chapter: .id(episode.id),
                                           group: episode.group, lane: lane)
                 let pages: BrowsePages = try await store.browse(query, revision: request.revision)
                 urls = pages.images

@@ -208,3 +208,26 @@ let bounded = BrowsePreferences(saved: restored.encoded, digest: fingerprint)
 precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "0", title: "", group: "")) == 0)
 precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "1", title: "", group: "")) == 2)
 print("Browse filters, stale results, cursor retries, explicit search scope and bounded opaque progress passed.")
+
+let sampleBook = BrowseBook(key: "coast", id: "007", title: "风眼", subtitle: "林舟", cover: "", tags: ["冒险"], details: true)
+let copyBook = BrowseBook(key: "@local", id: "007", title: "另一本", subtitle: "", cover: "", tags: [], details: false)
+let followed = SavedFavorite(book: sampleBook, folder: "航海", updated: true, following: true, latest: "归途")
+let localStar = SavedFavorite(book: copyBook, folder: "航海", updated: false, following: false, latest: "")
+let sameBook = SavedFavorite(book: sampleBook, folder: "副本", updated: true, following: true, latest: "归途")
+let ready = SavedDownload(job: "a", book: sampleBook, chapter: two, status: "complete", error: "", done: 2, total: 2, bytes: 10)
+let partial = SavedDownload(job: "b", book: sampleBook, chapter: one, status: "queued", error: "", done: 1, total: 2, bytes: 5)
+let marks = [SavedPicture(book: sampleBook, chapter: one, page: 1, cover: "offline:mark")]
+let collection = SavedLibrary(revision: 11, folders: ["航海", "副本"], order: "last",
+                              favorites: [followed, localStar, sameBook], pictures: marks,
+                              downloads: [partial, ready], cacheBytes: 0)
+precondition(collection.inFolder("").count == 2 && collection.inFolder("副本").count == 1)
+precondition(collection.updates.count == 1 && collection.containing(sampleBook) == ["航海", "副本"])
+precondition(collection.queued?.job == "b" && collection.offline(sampleBook, chapter: one) == nil)
+precondition(collection.offline(sampleBook, chapter: two)?.job == "a" && collection.offline(copyBook) == nil)
+precondition(collection.picture(sampleBook, chapter: one, page: 1)?.cover == "offline:mark")
+precondition(collection.picture(sampleBook, chapter: two, page: 1) == nil)
+precondition(sampleBook.matches("冒险", origin: "云帆") && sampleBook.matches("舟", origin: "云帆"))
+precondition(!copyBook.matches("冒险", origin: "本地漫画"))
+let remove = try JSONSerialization.jsonObject(with: Data(marks[0].removal.json().utf8)) as! [String: Any]
+precondition((remove["chapter"] as? [String: String])?["group"] == one.group)
+print("Saved library: distinct source and volume identities, search, progress, queue and picture markers passed.")

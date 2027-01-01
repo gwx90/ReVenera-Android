@@ -226,6 +226,60 @@ final class ReaderUITests: XCTestCase {
         capture(app, "OnlineReopened")
     }
 
+    func testOfflineDownloadsAndPictureAfterRestart() {
+        let app = launch(["-browseReview"], isolated: true)
+        func element(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        func tap(_ id: String) {
+            let target = element(id)
+            if !target.waitForExistence(timeout: 5) || !target.isHittable { app.swipeUp() }
+            XCTAssertTrue(target.waitForExistence(timeout: 12), id)
+            target.tap()
+        }
+        func checkPage(_ number: Int) {
+            let image = app.images["browse.page"].firstMatch
+            let valid = NSPredicate(format: "exists == true AND label CONTAINS %@ AND label CONTAINS %@",
+                                    "下卷", "第 " + String(number) + " / 2 页")
+            let wait = XCTNSPredicateExpectation(predicate: valid, object: image)
+            XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 12), .completed, image.debugDescription)
+        }
+
+        tab(app, "explore", "发现")
+        tap("browse.book.f5_a.007")
+        tap("saved.download")
+        tap("download.all")
+        tap("download.confirm")
+        XCTAssertTrue(element("browse.read").waitForExistence(timeout: 10))
+        tab(app, "favorites", "收藏")
+        tap("saved.downloads")
+        let chapter = "download.read.f5_a.007.e/2"
+        XCTAssertTrue(element(chapter).waitForExistence(timeout: 15))
+        capture(app, "Downloaded")
+        tap("download.clearCache")
+        app.terminate()
+        app.launchArguments.append("-offlineReview")
+        app.launch()
+        XCTAssertTrue(element("home.settings").waitForExistence(timeout: 10))
+        tab(app, "favorites", "收藏")
+        tap("saved.downloads")
+        tap(chapter)
+        checkPage(1)
+        tap("browse.next")
+        checkPage(2)
+        tap("picture.save")
+        XCTAssertTrue(element("picture.remove").waitForExistence(timeout: 10))
+        capture(app, "OfflinePage")
+        tap("browse.previous")
+        checkPage(1)
+        tap("browse.close")
+        tab(app, "home", "首页")
+        tap("quick.pictures")
+        tap("picture.read.f5_a.007")
+        checkPage(2)
+        capture(app, "OfflinePicture")
+    }
+
     func testInstallBuiltinWithoutNetwork() {
         let app = launch(isolated: true)
         tab(app, "explore", "发现")

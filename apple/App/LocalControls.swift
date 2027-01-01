@@ -67,6 +67,7 @@ struct ModuleForm: View {
 
 struct LocalCover: View {
     let book: ShelfTitle
+    var mark: PageMark?
     @State private var image: Image?
 
     var body: some View {
@@ -81,13 +82,14 @@ struct LocalCover: View {
             .task(id: book.id) {
                 image = nil
                 guard let file = book.file else { return }
+                let point = mark
                 let result = await Task.detached(priority: .utility) { () -> Image? in
                     if book.isArchive {
                         guard let index = try? ComicFile.index(file),
-                              let cg = try? ComicFile.image(file, key: index.cover, pixels: 640) else { return nil }
+                              let cg = try? ComicFile.image(file, key: point?.key ?? index.cover, pixels: 640) else { return nil }
                         return Image(decorative: cg, scale: 1)
                     }
-                    guard let thumbnail = PDFDocument(url: file)?.page(at: 0)?.thumbnail(
+                    guard let thumbnail = PDFDocument(url: file)?.page(at: point?.page ?? 0)?.thumbnail(
                         of: CGSize(width: 480, height: 640), for: .mediaBox) else { return nil }
                     #if os(macOS)
                     return Image(nsImage: thumbnail)

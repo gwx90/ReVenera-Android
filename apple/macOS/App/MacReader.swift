@@ -40,7 +40,7 @@ final class PersonalEditor: LayoutEditing {
 }
 
 enum MacSection: String, CaseIterable, Codable {
-    case home, favorites, explore, categories, local, history, updates, pictures, sources
+    case home, favorites, explore, categories, local, history, updates, pictures, downloads, sources
 
     var label: (String, String) {
         if let tab = ReaderTab(rawValue: rawValue) { return (tab.title, tab.icon) }
@@ -65,6 +65,7 @@ final class MacReader {
     var columns = NavigationSplitViewVisibility.all
     var document: PDFDocument?
     var archive: ShelfTitle?
+    var marked: PageMark?
     var find = false
     var page = 0
     private var previousColumns = NavigationSplitViewVisibility.all
@@ -113,11 +114,12 @@ final class MacReader {
 
     func lastPage(_ book: ShelfTitle) -> Int { library.lastPage(book) }
 
-    func read(_ book: ShelfTitle) {
+    func read(_ book: ShelfTitle, start: PageMark? = nil) {
         if book.isArchive {
             show(book)
             previousColumns = columns
             columns = .detailOnly
+            marked = start
             archive = book
             return
         }
@@ -126,7 +128,7 @@ final class MacReader {
             return
         }
         show(book)
-        page = min(lastPage(book), pdf.pageCount - 1)
+        page = min(start?.page ?? lastPage(book), pdf.pageCount - 1)
         document = pdf
         library.rememberPage(page, count: pdf.pageCount, in: book)
         library.record(book.id)
@@ -143,6 +145,7 @@ final class MacReader {
     private func closeReader() {
         guard document != nil || archive != nil else { return }
         archive = nil
+        marked = nil
         document = nil
         columns = previousColumns
     }

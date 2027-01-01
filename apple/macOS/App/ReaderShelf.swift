@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ReaderShelf: View {
     @ObservedObject var library: ReaderLibrary
+    @ObservedObject private var saved = SavedStore.shared
     @State private var reader: MacReader
     @SceneStorage("revenera.mac.reader.v1") private var snapshot: Data?
     @State private var restored = false
@@ -25,7 +26,7 @@ struct ReaderShelf: View {
                 if let section = $0 { reader.select(section) }
             })) {
                 Section("浏览") { entries([.home, .favorites, .explore, .categories]) }
-                Section("书库") { entries([.local, .history, .updates, .pictures]) }
+                Section("书库") { entries([.local, .history, .updates, .pictures, .downloads]) }
                 Section("来源") { entries([.sources]) }
             }
             .listStyle(.sidebar)
@@ -95,6 +96,9 @@ struct ReaderShelf: View {
         }
         if let pdf = reader.document {
             ToolbarItemGroup {
+                if let current = reader.current {
+                    PageStar(library: library, mark: library.mark(current, page: reader.page))
+                }
                 Button("上一页", systemImage: "chevron.left") { reader.go(to: reader.page - 1) }
                     .disabled(reader.page == 0).keyboardShortcut(.leftArrow, modifiers: [])
                 Text("\(reader.page + 1) / \(pdf.pageCount)").monospacedDigit()
@@ -150,7 +154,7 @@ struct ReaderShelf: View {
         if let pdf = reader.document {
             MacPages(document: pdf, reader: reader).id(ObjectIdentifier(pdf))
         } else if let book = reader.archive, let file = book.file {
-            ComicReader(book: book, file: file, library: library).id(book.id)
+            ComicReader(book: book, file: file, library: library, start: reader.marked).id(book.id)
         } else if let book = reader.current {
             ReadingPage { _ in
                 VStack(spacing: Space.inset) {
@@ -165,6 +169,7 @@ struct ReaderShelf: View {
                         star(book)
                     }
                     .controlSize(.large)
+                    if book.file != nil { FavoriteMenu(book: book.savedBook) }
                     BookManagement(book: book, library: library)
                 }
                 .frame(maxWidth: .infinity)
@@ -185,7 +190,11 @@ struct ReaderShelf: View {
         switch reader.location.section {
         case .home: home
         case .favorites:
-            if library.favorites.isEmpty { empty("还没有收藏", "star", "在作品详情中点击星标，或右键点按漫画加入收藏。") }
+            if !library.isDemo {
+                NavigationStack {
+                    SavedFavorites(local: library, showLocal: reader.show, readLocal: { reader.read($0) })
+                }
+            } else if library.favorites.isEmpty { empty("还没有收藏", "star", "在作品详情中点击星标，或右键点按漫画加入收藏。") }
             else { books(library.favorites) }
         case .history:
             if library.recent.isEmpty { empty("还没有阅读记录", "clock", "开始阅读后，可以从这里继续。") }
@@ -211,13 +220,9 @@ struct ReaderShelf: View {
                     }
                 }
             }
-        case .updates:
-            ContentUnavailableView {
-                Label("暂无更新", systemImage: "bell")
-            } description: { Text("本地文件没有连载更新。") } actions: {
-                Button("管理漫画源") { reader.select(.sources) }
-            }
-        case .pictures: empty("还没有收藏图片", "photo.on.rectangle", "暂未支持从阅读器收藏单页。")
+        case .updates: NavigationStack { SavedUpdates() }
+        case .pictures: SavedPictures(local: library) { book, point in reader.read(book, start: point) }
+        case .downloads: SavedDownloads()
         case .sources:
             SourceManager {
                 Button("浏览本地漫画") { reader.select(.local) }
@@ -310,7 +315,7 @@ struct ReaderShelf: View {
     }
 
     private func shortcut(_ entry: MacSection) -> some View {
-        let count = ShelfLink(rawValue: entry.rawValue).map(library.count(for:)) ?? 0
+        let count = ShelfLink(rawValue: entry.rawValue).map { saved.count($0, in: library) } ?? 0
         return VStack(spacing: Space.related) {
             Image(systemName: entry.label.1).font(.title2).foregroundStyle(.tint)
             Text(entry.label.0).font(ReadingFont.title)

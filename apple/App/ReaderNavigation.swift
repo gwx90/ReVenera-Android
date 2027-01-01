@@ -30,7 +30,7 @@ struct TitleID: Hashable, Codable {
 }
 
 enum ShelfLink: String, CaseIterable, Identifiable, Codable {
-    case local, history, updates, pictures, sources, settings
+    case local, history, updates, pictures, downloads, sources, settings
     var id: Self { self }
 
     var title: String {
@@ -39,6 +39,7 @@ enum ShelfLink: String, CaseIterable, Identifiable, Codable {
         case .history: return "阅读历史"
         case .updates: return "追更"
         case .pictures: return "图片收藏"
+        case .downloads: return "下载管理"
         case .sources: return "管理漫画源"
         case .settings: return "设置"
         }
@@ -50,6 +51,7 @@ enum ShelfLink: String, CaseIterable, Identifiable, Codable {
         case .history: return "clock"
         case .updates: return "bell"
         case .pictures: return "photo.on.rectangle"
+        case .downloads: return "arrow.down.circle"
         case .sources: return "globe"
         case .settings: return "gearshape"
         }

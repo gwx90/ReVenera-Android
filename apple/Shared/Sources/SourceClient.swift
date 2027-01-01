@@ -49,6 +49,13 @@ struct SourceClient {
                     let _: SourceState = try client.perform(SourceRequest(op: "commit", ticket: preview.ticket))
                 }
             }
+            #if targetEnvironment(simulator)
+            if loadSamples && ProcessInfo.processInfo.arguments.contains("-offlineReview") {
+                for source in state.items where source.enabled {
+                    let _: SourceState = try client.perform(SourceRequest(op: "enable", key: source.key, value: false))
+                }
+            }
+            #endif
             return client
         }
         #endif

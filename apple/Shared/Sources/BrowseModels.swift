@@ -20,6 +20,7 @@ struct BrowseFilter: Decodable, Equatable {
 
 struct BrowseInfo: Decodable {
     let search, details, read: Bool
+    var remote: Bool?
     let discover, categories: [BrowseChoice]
     let filters, categoryFilters: [BrowseFilter]
     let tags: [String]
@@ -30,10 +31,12 @@ struct BrowseTags: Decodable {
     let tags: [String]
 }
 
-struct BrowseBook: Decodable, Equatable {
+struct BrowseBook: Codable, Equatable {
     let key, id, title, subtitle, cover: String
     let tags: [String]
     let details: Bool
+
+    var favoriteId: String?
 
     var identity: BrowseIdentity { BrowseIdentity(source: key, comic: id) }
 }
@@ -107,7 +110,7 @@ struct BrowseListing {
     }
 }
 
-struct BrowseChapter: Decodable, Equatable, Hashable {
+struct BrowseChapter: Codable, Equatable, Hashable {
     let id, title, group: String
 
     var label: String {
@@ -121,6 +124,8 @@ struct BrowseDetail: Decodable {
     let chapters: [BrowseChapter]
     let related: [BrowseBook]
     let thumbnails, comments: [String]
+    var remote: Bool?
+    var updateTime: String?
 
     var groups: [String] {
         var seen = Set<String>()

@@ -14,7 +14,7 @@ swiftc -swift-version 5 -warnings-as-errors Shared/ReadingLayout.swift Tests/Lay
 build/Layout
 swiftc -swift-version 5 -warnings-as-errors App/ReaderNavigation.swift Tests/Navigation/main.swift -o build/Navigation
 build/Navigation
-swiftc -swift-version 5 -warnings-as-errors Shared/Sources/SourceProtocol.swift Shared/Sources/BrowseModels.swift Tests/Sources/main.swift -o build/Sources
+swiftc -swift-version 5 -warnings-as-errors Shared/Sources/SourceProtocol.swift Shared/Sources/BrowseModels.swift Shared/Sources/SavedModels.swift Tests/Sources/main.swift -o build/Sources
 build/Sources
 ../ReVenera-Core/verify-swift.sh
 target="${REVENERA_CORE_TARGET:-../ReVenera-Core/target}"

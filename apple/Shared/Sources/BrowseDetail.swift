@@ -103,6 +103,7 @@ private struct BrowseDetailContent: View {
                         .accessibilityIdentifier("browse.read")
                 }
             }
+            SavedActions(detail: detail)
             if detail.chapters.count > 1 { chapters(last: last?.index) }
             if !detail.thumbnails.isEmpty { thumbnails }
             if !detail.comments.isEmpty {

@@ -10,6 +10,7 @@ struct ReVeneraMac: App {
     #endif
 
     init() {
+        SavedAlerts.shared.configure()
         #if DEBUG
         if MacReview.enabled || CommandLine.arguments.contains("-homeSamples") {
             guard let url = Bundle.main.url(forResource: "HomeSamples", withExtension: nil),
@@ -61,7 +62,7 @@ struct ReVeneraMac: App {
     }
 
     private var reader: some View {
-        ReaderShelf(library: library, layout: layout, defaults: defaults)
+        ReaderShelf(library: library, layout: layout, defaults: defaults).modifier(SavedSession(local: library))
     }
 }
 
@@ -151,6 +152,7 @@ private struct MacSettings: View {
                 Text("打开漫画会在本机保存副本。收藏、历史和页码仅保存在这台 Mac 上。")
                     .foregroundStyle(.secondary)
             }
+            Section("收藏") { FavoriteSettings() }
             Section("阅读") {
                 Toggle("打开漫画时适应页宽", isOn: $fitWidth)
             }

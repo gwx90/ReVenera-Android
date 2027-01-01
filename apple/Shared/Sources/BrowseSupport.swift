@@ -58,7 +58,7 @@ struct BrowseProblem: View {
 /// There is no disk cache. Even an identical reference is scoped to one
 /// source revision, including an account change or an updated script.
 @MainActor
-private final class BrowseImages {
+final class BrowseImages {
     static let shared = BrowseImages()
     private let cache = NSCache<NSString, CGImage>()
     private var available = 4
@@ -68,6 +68,8 @@ private final class BrowseImages {
         cache.countLimit = 72
         cache.totalCostLimit = 48 * 1024 * 1024
     }
+
+    func clear() { cache.removeAllObjects() }
 
     private func acquire() async {
         if available > 0 { available -= 1 }
@@ -112,7 +114,9 @@ private final class BrowseImages {
             return image
         }.value
         try Task.checkCancellation()
-        guard SourceStore.shared.revision(key) == revision else { throw SourceFailure("stale") }
+        guard reference.hasPrefix("offline:") || SourceStore.shared.revision(key) == revision else {
+            throw SourceFailure("stale")
+        }
         let cost = decoded.bytesPerRow * decoded.height
         if cost < cache.totalCostLimit { cache.setObject(decoded, forKey: identity, cost: cost) }
         return decoded

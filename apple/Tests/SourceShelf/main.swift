@@ -228,7 +228,7 @@ do {
     var seen = Set<Data>()
     for episode in detail.chapters {
         let chapter: BrowsePages = try shelf.perform(
-            SourceRequest(op: "pages", key: source, id: book.id, chapter: episode.id, group: episode.group))
+            SourceRequest(op: "pages", key: source, id: book.id, chapter: .id(episode.id), group: episode.group))
         precondition(chapter.images.count == 2)
         for reference in chapter.images {
             precondition(!reference.hasPrefix("data:"))
@@ -243,3 +243,71 @@ do {
     try expect("disabled", ranking, on: shelf)
 }
 print("Browse bridge: simultaneous scopes, filters, cursor, rankings, details and four image pages passed.")
+
+let saved = directory.appendingPathComponent("collection")
+let cloud = "f5_a"
+do {
+    let shelf = try SourceClient(directory: saved, external: true, vaultKey: key)
+    let preview: SourcePreview = try shelf.perform(SourceRequest.read(fixtures.appendingPathComponent("browse.js")))
+    let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+    let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: cloud, id: "007"))
+    let book = detail.book
+    let chapter = detail.chapters[1]
+    let _: SavedLibrary = try shelf.perform(SourceRequest(op: "folder", folder: "航海"))
+    let _: SavedLibrary = try shelf.perform(SourceRequest(op: "favorite", book: book, chapters: detail.chapters, folder: "航海"))
+    let local = BrowseBook(key: "@local", id: "007", title: "本地漫画", subtitle: "", cover: "", tags: [], details: false)
+    let _: SavedLibrary = try shelf.perform(SourceRequest(op: "favorite", book: local, chapters: [], folder: "航海"))
+    for (order, first) in [("first", cloud), ("last", "@local"), ("keep", "@local")] {
+        let _: SavedLibrary = try shelf.perform(SourceRequest(op: "order", order: order))
+        let updated: SavedLibrary = try shelf.perform(SourceRequest(op: "read", key: cloud, id: book.id))
+        precondition(updated.inFolder("航海").map { $0.book.key }.first == first)
+    }
+    let checks: SavedLibrary = try shelf.perform(SourceRequest(op: "checkUpdates"))
+    precondition(checks.failures == 0 && checks.favorites.count == 2)
+    precondition(detail.remote == true)
+    let folders: RemoteFolders = try shelf.perform(SourceRequest(op: "remoteFolders", key: cloud, id: book.id))
+    precondition(folders.folders.contains { $0.id == "later" })
+    let result: RemoteSaved = try shelf.perform(SourceRequest(op: "remoteFavorite", key: cloud, id: book.id, folder: "later", enabled: true))
+    precondition(result.saved)
+    let list: BrowsePage = try shelf.perform(SourceRequest(op: "remoteList", key: cloud, page: 1, folder: "later"))
+    precondition(list.comics.contains { $0.identity == book.identity })
+    let started: SavedLibrary = try shelf.perform(SourceRequest(op: "enqueue", book: book, chapters: [chapter]))
+    let id = started.downloads[0].job
+    let part: SavedLibrary = try shelf.perform(SourceRequest(op: "step", job: id))
+    precondition(part.downloads[0].done == 1 && part.offline(book, chapter: chapter) == nil)
+    let paused: SavedLibrary = try shelf.perform(SourceRequest(op: "pause", job: id))
+    precondition(paused.downloads[0].status == "paused")
+}
+do {
+    let shelf = try SourceClient(directory: saved, external: true, vaultKey: key)
+    let paused: SavedLibrary = try shelf.perform(SourceRequest(op: "library"))
+    precondition(paused.downloads[0].status == "paused" && paused.downloads[0].done == 1)
+    let id = paused.downloads[0].job
+    let _: SavedLibrary = try shelf.perform(SourceRequest(op: "resume", job: id))
+    let complete: SavedLibrary = try shelf.perform(SourceRequest(op: "step", job: id))
+    precondition(complete.downloads[0].complete && complete.downloads[0].done == 2)
+    let _: SourceState = try shelf.perform(SourceRequest(op: "enable", key: cloud, value: false))
+    let _: SavedLibrary = try shelf.perform(SourceRequest(op: "clearCache"))
+}
+do {
+    let shelf = try SourceClient(directory: saved, external: true, vaultKey: key)
+    let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "offlineDetail", key: cloud, id: "007"))
+    precondition(detail.chapters.count == 1 && detail.chapters[0].group == "下卷")
+    let chapter = detail.chapters[0]
+    let pages: BrowsePages = try shelf.perform(SourceRequest(op: "offlinePages", key: cloud, id: "007",
+                                                            chapter: .id(chapter.id), group: chapter.group))
+    precondition(pages.images.count == 2 && pages.images[1].hasPrefix("offline:"))
+    let image: BrowseImage = try shelf.perform(SourceRequest(op: "image", key: cloud, url: pages.images[1]))
+    precondition(Data(base64Encoded: image.bytes)?.starts(with: [137, 80, 78, 71]) == true)
+    let marked: SavedLibrary = try shelf.perform(SourceRequest(op: "picture", url: pages.images[1], page: 1,
+                                                             chapter: .info(chapter), book: detail.book))
+    let mark = marked.pictures[0]
+    precondition(mark.chapter == chapter && mark.page == 1 && mark.book.identity == detail.book.identity)
+    let deleted: SavedLibrary = try shelf.perform(SourceRequest(op: "cancelDownload", job: marked.downloads[0].job))
+    precondition(deleted.downloads.isEmpty)
+    let standalone: BrowseImage = try shelf.perform(SourceRequest(op: "image", key: cloud, url: mark.cover))
+    precondition(standalone.bytes == image.bytes)
+    let unmarked: SavedLibrary = try shelf.perform(mark.removal)
+    precondition(unmarked.pictures.isEmpty)
+}
+print("Collections: local and online order, remote folder, partial restart, offline chapter and persistent picture passed.")

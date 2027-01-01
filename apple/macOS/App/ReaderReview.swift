@@ -194,6 +194,41 @@ enum ReaderReview {
         try await MacReview.capture("OnlineDetail", sheet)
     }
 
+    private static func checkSaved(_ window: NSWindow, _ reader: MacReader) async throws {
+        let source = SourceStore.shared
+        let store = SavedStore.shared
+        let detail: BrowseDetail = try await source.browse(
+            SourceRequest(op: "detail", key: "f5_a", id: "007"), revision: source.revision("f5_a"))
+        guard let chapter = detail.chapters.last, chapter.group == "下卷" else {
+            throw Failure(step: "Download requires the second volume")
+        }
+        try await store.apply(SourceRequest(op: "folder", folder: "航海"))
+        try await store.apply(SourceRequest(op: "favorite", book: detail.book, chapters: detail.chapters, folder: "航海"))
+        try await store.apply(SourceRequest(op: "enqueue", book: detail.book, chapters: [chapter]))
+        reader.select(.favorites)
+        try await inspect(window, expecting: "saved.book.f5_a.007")
+        for _ in 0..<16 where store.value?.offline(detail.book, chapter: chapter) == nil {
+            try await MacReview.settle()
+        }
+        let offline = store.value?.offline(detail.book, chapter: chapter)
+        try require(offline?.done == 2, "Download the selected chapter, not the full series")
+        let _: SourceState = try await source.perform(SourceRequest(op: "enable", key: "f5_a", value: false))
+        try await store.apply(SourceRequest(op: "clearCache"))
+        reader.select(.downloads)
+        try await inspect(window, expecting: "download.read.f5_a.007.e/2")
+        try await MacReview.capture("SavedDownloads", window)
+        let pages: BrowsePages = try await source.browse(
+            SourceRequest(op: "offlinePages", key: "f5_a", id: "007", chapter: .id(chapter.id),
+                          group: chapter.group), revision: 0)
+        guard let last = pages.images.last else { throw Failure(step: "Get offline image") }
+        let result = try await store.apply(SourceRequest(op: "picture", url: last, page: 1,
+                                                       chapter: .info(chapter), book: detail.book))
+        try require(result.pictures.first?.page == 1, "Save a page with its source disabled")
+        reader.select(.pictures)
+        try await inspect(window, expecting: "picture.read.f5_a.007")
+        reader.select(.home)
+    }
+
     private static func check(_ window: NSWindow, _ reader: MacReader, _ open: () -> Void) async throws {
         window.setContentSize(NSSize(width: 1080, height: 816))
         NSApp.activate()
@@ -202,6 +237,8 @@ enum ReaderReview {
         try require(library.visible.isEmpty, "No samples on first launch")
         try await MacReview.capture("LibraryEmpty", window)
         try await checkBrowse(window, reader)
+        try await MacReview.settle()
+        try await checkSaved(window, reader)
         try await MacReview.settle()
         let a = try await add("远行", ["42", "90"], library: library)
         let b = try await add("风眼", ["57", "31"], library: library)

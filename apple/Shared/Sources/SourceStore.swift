@@ -26,6 +26,7 @@ final class SourceStore: ObservableObject {
                 let loaded: SourceState = try client.perform(SourceRequest(op: "state"))
                 self.client = client
                 state = loaded
+                SavedStore.shared.load()
             } catch {
                 unavailable = true
             }
@@ -44,6 +45,11 @@ final class SourceStore: ObservableObject {
     /// Detail and aggregate-search navigation must never change the source used
     /// by Discover. Validate the origin again after crossing the async bridge.
     func browse<T: Decodable>(_ request: SourceRequest, revision: Int) async throws -> T {
+        if request.op == "offlinePages" || request.op == "offlineDetail" ||
+            (request.op == "image" && request.url?.hasPrefix("offline:") == true) {
+            try Task.checkCancellation()
+            return try await perform(request)
+        }
         guard let key = request.key, let source = state?.item(key) else { throw SourceFailure("no_source") }
         guard source.enabled else { throw SourceFailure("disabled") }
         try Task.checkCancellation()
@@ -56,7 +62,8 @@ final class SourceStore: ObservableObject {
 
     func perform<T: Decodable>(_ request: SourceRequest) async throws -> T {
         guard let client else { throw SourceFailure("storage") }
-        var refresh = !["image", "pages", "detail", "feed", "suggest", "browseInfo"].contains(request.op)
+        var refresh = ["enable", "grant", "setting", "login", "cookies", "web", "logout", "remove",
+                       "commit", "select", "probe", "rank", "checkUpdates"].contains(request.op)
         defer {
             // Another window may already have changed the same source. Read
             // the latest in-memory state, even if this window has gone away.

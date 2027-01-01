@@ -1,0 +1,102 @@
+import Foundation
+
+struct SavedLibrary: Decodable {
+    let revision: Int
+    let folders: [String]
+    let order: String
+    let favorites: [SavedFavorite]
+    let pictures: [SavedPicture]
+    let downloads: [SavedDownload]
+    let cacheBytes: Int
+    var failures: Int?
+
+    func inFolder(_ folder: String) -> [SavedFavorite] {
+        if !folder.isEmpty { return favorites.filter { $0.folder == folder } }
+        var seen = Set<BrowseIdentity>()
+        return favorites.filter { seen.insert($0.book.identity).inserted }
+    }
+
+    func containing(_ book: BrowseBook) -> [String] {
+        favorites.filter { $0.book.identity == book.identity }.map(\.folder)
+    }
+
+    func offline(_ book: BrowseBook, chapter: BrowseChapter? = nil) -> SavedDownload? {
+        downloads.first {
+            job in job.complete && job.book.identity == book.identity && (chapter.map { job.chapter.matches($0) } ?? true)
+        }
+    }
+
+    func picture(_ book: BrowseBook, chapter: BrowseChapter, page: Int) -> SavedPicture? {
+        pictures.first { $0.book.identity == book.identity && $0.chapter.matches(chapter) && $0.page == page }
+    }
+
+    var updates: [SavedFavorite] { inFolder("").filter { $0.updated && $0.following } }
+
+    var queued: SavedDownload? { downloads.first { $0.status == "queued" } }
+}
+
+struct SavedFavorite: Decodable {
+    let book: BrowseBook
+    let folder: String
+    let updated, following: Bool
+    let latest: String
+
+    func move(to destination: String, copy: Bool = false) -> SourceRequest {
+        SourceRequest(op: "favorite", book: book, folder: destination, copy: copy, from: folder)
+    }
+
+    var removal: SourceRequest {
+        SourceRequest(op: "unfavorite", key: book.key, id: book.id, folder: folder)
+    }
+}
+
+struct SavedPicture: Decodable {
+    let book: BrowseBook
+    let chapter: BrowseChapter
+    let page: Int
+    let cover: String
+
+    var removal: SourceRequest {
+        SourceRequest(op: "removePicture", key: book.key, page: page, id: book.id, chapter: .info(chapter))
+    }
+}
+
+struct SavedDownload: Decodable, Identifiable {
+    let job: String
+    let book: BrowseBook
+    let chapter: BrowseChapter
+    let status, error: String
+    let done, total, bytes: Int
+
+    var id: String { job }
+    var complete: Bool { status == "complete" && total > 0 && done == total }
+
+    func command(_ op: String) -> SourceRequest { SourceRequest(op: op, job: job) }
+}
+
+struct RemoteFolders: Decodable {
+    struct Folder: Decodable, Identifiable {
+        let id, title: String
+        let selected: Bool
+    }
+    let folders: [Folder]
+    let multiple, canCreate, canDelete, canModify: Bool
+    let allId: String?
+}
+
+struct RemoteSaved: Decodable { let saved: Bool }
+
+extension BrowseChapter {
+    // A chapter may be renamed and two volumes can use the same id.
+    func matches(_ other: Self) -> Bool { id == other.id && group == other.group }
+}
+
+extension BrowseBook {
+    var local: Bool { key == "@local" }
+    var readRequest: SourceRequest { SourceRequest(op: "read", key: key, id: id) }
+
+    func matches(_ search: String, origin: String) -> Bool {
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.isEmpty || ([title, subtitle, origin] + tags).contains { $0.localizedStandardContains(term) }
+    }
+}

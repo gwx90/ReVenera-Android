@@ -32,9 +32,33 @@ struct SourceRequest: Encodable {
     var page: Int?
     var cursor: String?
     var id: String?
-    var chapter: String?
+    var chapter: ChapterArgument?
     var group: String?
     var lane: String?
+    var book: BrowseBook?
+    var chapters: [BrowseChapter]?
+    var folder: String?
+    var name: String?
+    var order: String?
+    var index: Int?
+    var enabled: Bool?
+    var job: String?
+    var copy: Bool?
+    var from: String?
+    var favoriteId: String?
+    var updateTime: String?
+
+    enum ChapterArgument: Encodable {
+        case id(String)
+        case info(BrowseChapter)
+
+        func encode(to encoder: Encoder) throws {
+            switch self {
+            case .id(let id): try id.encode(to: encoder)
+            case .info(let chapter): try chapter.encode(to: encoder)
+            }
+        }
+    }
 
     func json() throws -> String { String(decoding: try JSONEncoder().encode(self), as: UTF8.self) }
 
@@ -92,8 +116,11 @@ struct SourceFailure: Error, Equatable {
         case "invalid_source": return "无法读取漫画源，请检查脚本是否有效。"
         case "invalid_arguments": return "输入格式不正确，请检查后重试。"
         case "unsupported": return "此版本不支持这项操作。"
-        case "limit": return "内容超出限制。脚本最大为 4 MB。"
-        case "storage": return "无法读取或保存漫画源，请检查存储空间与访问权限。"
+        case "limit": return "内容超出限制，请减少所选内容后重试。"
+        case "duplicate": return "名称已存在，请换一个名称。"
+        case "no_space": return "存储空间不足，释放空间后可重试。"
+        case "missing_page", "not_downloaded", "incomplete": return "这一话还未下载完成，请在下载管理中继续下载。"
+        case "storage": return "无法读取或保存数据，请检查存储空间与访问权限。"
         case "older_version": return "已安装的版本更新。"
         case "login_failed": return "登录未成功，请检查凭据后重试。"
         case "wrong_source": return "下载的漫画源与所选来源不符。"

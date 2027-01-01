@@ -11,7 +11,7 @@ VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Empty", "Denied", "
 
 
 READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryStars", "LibraryNarrow",
-          "OnlineDiscover", "OnlineDetail"}
+          "OnlineDiscover", "OnlineDetail", "SavedDownloads"}
 
 
 def check(flag, expected):

@@ -4,6 +4,8 @@ import SwiftUI
 struct ReVeneraApp: App {
     @StateObject private var library = makeLibrary()
 
+    init() { SavedAlerts.shared.configure() }
+
     @MainActor private static func makeLibrary() -> ReaderLibrary {
         #if DEBUG && targetEnvironment(simulator)
         if let key = ProcessInfo.processInfo.environment["REVENERA_ARCHIVE_TEST"],
@@ -49,10 +51,10 @@ struct ReVeneraApp: App {
                 if ProcessInfo.processInfo.arguments.contains("-homeSamples") {
                     HomeWindow()
                 } else {
-                    ReaderWindow(demo: library.isDemo).environmentObject(library)
+                    ReaderWindow(demo: library.isDemo).environmentObject(library).modifier(SavedSession(local: library))
                 }
                 #else
-                ReaderWindow(demo: false).environmentObject(library)
+                ReaderWindow(demo: false).environmentObject(library).modifier(SavedSession(local: library))
                 #endif
             }
                 #if DEBUG
