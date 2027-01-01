@@ -787,7 +787,7 @@ impl Ui {
     }
 }
 
-fn flow(max: u32, spacing: u32) -> gtk::FlowBox {
+pub(super) fn flow(max: u32, spacing: u32) -> gtk::FlowBox {
     gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(true)

@@ -354,6 +354,7 @@ impl Ui {
                         nav.batch = 0;
                     }
                 }
+                ui.reset_query();
                 ui.refresh();
             }
         ));
@@ -361,6 +362,9 @@ impl Ui {
             #[weak(rename_to=ui)]
             self,
             move |entry| {
+                if ui.submit_search() {
+                    return;
+                }
                 let first = ui.nav.borrow().batch * books::BATCH;
                 let book = ui
                     .library
@@ -535,9 +539,6 @@ impl Ui {
             );
         }
         let nav = self.nav.borrow();
-        if nav.page != Page::List(Section::Explore) {
-            self.sources.preview.take();
-        }
         self.back.set_visible(!nav.history.is_empty());
         self.sync_sidebar(nav.section);
         self.editing_search.set(true);
@@ -554,15 +555,24 @@ impl Ui {
             Page::Source(_) => "漫画源详情",
             Page::SourceSettings(_) => "源设置",
             Page::Search(_) => "搜索",
+            Page::Online(_) => "漫画详情",
+            Page::OnlineRead(reading) => &reading.title,
             Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
         drop(lib);
-        if let Page::Reading(book, page) = &nav.page {
-            let reader = reader::Reader::new(self, book);
+        let opening = match &nav.page {
+            Page::Reading(book, page) => Some((book, *page, None)),
+            Page::OnlineRead(reading) => {
+                Some((&reading.title, reading.page, Some(reading.clone())))
+            }
+            _ => None,
+        };
+        if let Some((book, page, remote)) = opening {
+            let reader = reader::Reader::new(self, book, remote);
             self.stage.add_child(&reader.toolbar);
             self.stage.set_visible_child(&reader.toolbar);
             self.reader.replace(Some(reader.clone()));
-            reader.load(*page);
+            reader.load(page);
             return;
         }
         if nav.page == Page::List(Section::Settings) {
@@ -584,17 +594,13 @@ impl Ui {
         self.scroll.replace(Some(scroll.vadjustment()));
         self.view.append(&scroll);
         match &nav.page {
-            Page::Search(term) => self.books(
-                &body,
-                self.library.borrow().search(term),
-                "没有符合条件的漫画",
-                false,
-            ),
+            Page::Search(term) => self.search_page(&body, term),
+            Page::Online(work) => self.online_detail(&body, work),
             Page::Details(book) => self.detail_page(&body, book),
             Page::List(section) => self.list(&body, *section),
             Page::Source(key) => self.source_page(&body, Some(key)),
             Page::SourceSettings(key) => self.source_settings(&body, key),
-            Page::Reading(..) => unreachable!(),
+            Page::Reading(..) | Page::OnlineRead(_) => unreachable!(),
         }
     }
 
@@ -620,12 +626,13 @@ impl Ui {
             }
             Section::Explore | Section::Local => {
                 if section == Section::Explore {
-                    self.discover_sources(body);
+                    self.discover_sources(body, false);
                     body.append(&label("本地漫画", "title-2"));
                 }
                 self.books(body, lib.books.clone(), "书库还是空的", true)
             }
             Section::Categories => {
+                self.discover_sources(body, true);
                 body.append(&label("按来源浏览", "title-2"));
                 self.link(body, Section::Local);
             }

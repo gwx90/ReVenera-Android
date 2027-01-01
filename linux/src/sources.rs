@@ -62,11 +62,6 @@ pub struct Comic {
     pub title: String,
 }
 
-#[derive(Deserialize)]
-pub struct Ranking {
-    pub comics: Vec<Comic>,
-}
-
 pub fn perform<T: DeserializeOwned>(shelf: &SourceShelf, request: Value) -> Result<T, String> {
     let mut reply: Value =
         serde_json::from_str(&shelf.perform(request.to_string())).map_err(|_| "source_error")?;

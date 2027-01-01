@@ -1,4 +1,6 @@
+use crate::browse::{Reading, View, Work};
 use serde::{Deserialize, Serialize};
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Section {
@@ -47,6 +49,8 @@ pub enum Page {
     Source(String),
     SourceSettings(String),
     Reading(String, u32),
+    Online(Work),
+    OnlineRead(Reading),
 }
 
 #[derive(Clone)]
@@ -55,6 +59,7 @@ pub struct Place {
     pub section: Section,
     pub offset: f64,
     pub batch: usize,
+    pub browse: Rc<RefCell<View>>,
     pub focus: Option<String>,
 }
 
@@ -63,6 +68,7 @@ pub struct Navigation {
     pub section: Section,
     pub history: Vec<Place>,
     pub batch: usize,
+    pub browse: Rc<RefCell<View>>,
 }
 
 impl Navigation {
@@ -72,11 +78,13 @@ impl Navigation {
             section,
             history: vec![],
             batch: 0,
+            browse: Rc::default(),
         }
     }
 
     pub fn open(&mut self, page: Page, offset: f64, focus: Option<String>) {
-        if page == self.page {
+        // The same keyword can be followed as a tag on a different source.
+        if page == self.page && !matches!(page, Page::Search(_)) {
             return;
         }
         self.history.push(Place {
@@ -84,6 +92,7 @@ impl Navigation {
             page: std::mem::replace(&mut self.page, page),
             offset,
             batch: std::mem::take(&mut self.batch),
+            browse: std::mem::take(&mut self.browse),
             focus,
         });
         if let Page::List(section) = self.page {
@@ -99,6 +108,7 @@ impl Navigation {
         self.page = place.page.clone();
         self.section = place.section;
         self.batch = place.batch;
+        self.browse = place.browse.clone();
         Some(place)
     }
 }

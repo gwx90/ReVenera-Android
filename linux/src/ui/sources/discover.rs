@@ -1,24 +1,30 @@
 use super::*;
-use crate::sources::Ranking;
 
-fn period(value: &str) -> (&str, &str) {
+pub(super) fn period(value: &str) -> (&str, &str) {
     value.split_once('-').unwrap_or((value, value))
 }
 
 impl Ui {
-    pub(in crate::ui) fn discover_sources(self: &Rc<Self>, body: &gtk::Box) {
+    pub(in crate::ui) fn discover_sources(self: &Rc<Self>, body: &gtk::Box, categories: bool) {
         let Some(state) = self.source_state(body) else {
             return;
         };
-        let mut group = group(body, "排行榜");
+        let header = group(
+            body,
+            if categories {
+                "在线分类"
+            } else {
+                "漫画源"
+            },
+        );
         let manage = icon_button("preferences-system-symbolic", "管理漫画源");
         let weak = Rc::downgrade(self);
         manage.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
-                ui.select(Section::Sources);
+                ui.select(Section::Sources)
             }
         });
-        group.set_header_suffix(Some(&manage));
+        header.set_header_suffix(Some(&manage));
         let enabled: Vec<_> = state.items.iter().filter(|s| s.enabled).collect();
         let Some(index) = enabled.iter().position(|s| s.key == state.selected) else {
             let (title, code) = if state.items.is_empty() {
@@ -26,14 +32,14 @@ impl Ui {
             } else {
                 ("选择漫画源", "disabled")
             };
-            group.add(
+            header.add(
                 &self.action(title, message(code), "network-server-symbolic", |ui| {
                     ui.select(Section::Sources)
                 }),
             );
             return;
         };
-        let s = enabled[index].clone();
+        let source = enabled[index].clone();
         let selector = adw::ComboRow::builder()
             .title("当前漫画源")
             .use_markup(false)
@@ -49,146 +55,79 @@ impl Ui {
                 ui.change(json!({"op":"select","key":key}));
             }
         });
-        group.add(&selector);
-        let preview = s.ranking.is_empty();
-        let requested = self.sources.preview.take();
-        if preview {
-            group.add(&row(message("no_ranking"), "可以切换到其他漫画源。"));
-            if !s.search {
+        header.add(&selector);
+        if categories {
+            self.with_info(body, &source, "", move |ui, slot, s, info| {
+                if info.categories.is_empty() {
+                    group(slot, "分类").add(&row("此漫画源没有提供分类", ""));
+                    return;
+                }
+                ui.feed_section(slot, s, info, Kind::Category, "");
+            });
+            return;
+        }
+        self.with_info(body, &source, "", move |ui, slot, s, info| {
+            if !info.discover.is_empty() {
+                ui.feed_section(slot, s, info, Kind::Discover, "");
+            }
+            if !s.ranking.is_empty() {
+                ui.feed_section(slot, s, info, Kind::Rank, "");
                 return;
             }
-            let title = if s.builtin == "xkcd" {
+            group(slot, "排行榜").add(&row(message("no_ranking"), "可以切换到其他漫画源。"));
+            if s.search && info.discover.is_empty() {
+                ui.preview_source(slot, s);
+            }
+        });
+    }
+
+    fn preview_source(self: &Rc<Self>, body: &gtk::Box, s: &Source) {
+        let group = group(
+            body,
+            if s.builtin == "xkcd" {
                 "最新一期"
             } else {
                 "作品预览"
-            };
-            group = super::group(body, title);
-            if requested.as_deref() != Some(&s.key) {
-                let key = s.key.clone();
-                group.add(&self.action(
-                    "查看作品",
-                    "从当前漫画源请求一本漫画",
-                    "view-reveal-symbolic",
-                    move |ui| {
-                        ui.sources.preview.replace(Some(key.clone()));
-                        ui.refresh();
-                    },
-                ));
-                return;
-            }
-        }
-        let op = if preview { "probe" } else { "rank" };
-        let mut request = json!({"op":op,"key":s.key});
-        if s.ranking.len() > 1 {
-            let choices: Vec<_> = s.ranking.iter().map(|v| period(v)).collect();
-            let index = {
-                let current = self.sources.period.borrow();
-                choices
-                    .iter()
-                    .position(|(id, _)| s.key == current.0 && *id == current.1)
-                    .unwrap_or_default()
-            };
-            request["period"] = json!(choices[index].0);
-            let times = adw::ComboRow::builder()
-                .title("榜单")
-                .use_markup(false)
-                .model(&gtk::StringList::new(
-                    &choices.iter().map(|(_, label)| *label).collect::<Vec<_>>(),
-                ))
-                .selected(index as u32)
-                .build();
-            let periods: Vec<_> = choices.iter().map(|(id, _)| id.to_string()).collect();
-            let key = s.key.clone();
-            let weak = Rc::downgrade(self);
-            times.connect_selected_notify(move |row| {
-                if let (Some(ui), Some(id)) = (weak.upgrade(), periods.get(row.selected() as usize))
-                {
-                    ui.sources.period.replace((key.clone(), id.clone()));
+            },
+        );
+        let key = s.key.clone();
+        if self.view_state().borrow_mut().preview.take().as_ref() != Some(&key) {
+            group.add(&self.action(
+                "查看作品",
+                "从当前漫画源请求一本漫画",
+                "view-reveal-symbolic",
+                move |ui| {
+                    ui.view_state().borrow_mut().preview = Some(key.clone());
                     ui.refresh();
-                }
-            });
-            group.add(&times);
-        }
-        if !preview && !s.granted {
-            group.add(&self.toggle("允许读取排行榜", message("denied"), "grant", &s.key, false));
+                },
+            ));
             return;
         }
-        let loading = row(
-            if preview {
-                "正在读取作品…"
-            } else {
-                "正在读取排行榜…"
-            },
-            "",
-        );
+        let source = s.clone();
+        let loading = row("正在读取作品…", "");
         group.add(&loading);
-        self.source_task(
-            false,
-            move |shelf| {
-                if preview {
-                    perform::<Comic>(&shelf, request).map(|comic| Ranking {
-                        comics: vec![comic],
-                    })
-                } else {
-                    perform::<Ranking>(&shelf, request)
-                }
-            },
-            move |ui, result| {
+        self.request(
+            json!({"op":"probe","key":key}),
+            move |ui, result: Result<Comic, String>| {
                 group.remove(&loading);
-                if preview && result.is_err() {
-                    // A failed request or a login retry resumes only this source.
-                    ui.sources.preview.replace(Some(s.key.clone()));
-                }
                 match result {
-                    Ok(data) if preview => {
-                        let title = data
-                            .comics
-                            .first()
-                            .map(|c| c.title.as_str())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("暂无作品");
-                        group.add(&ui.action(
-                            title,
-                            "刷新预览",
-                            "view-refresh-symbolic",
-                            move |ui| {
-                                ui.sources.preview.replace(Some(s.key.clone()));
-                                ui.refresh();
-                            },
-                        ));
-                    }
-                    Ok(data) if data.comics.is_empty() => group.add(&row("榜单暂无内容", "")),
-                    Ok(data) => {
-                        for (index, comic) in data.comics.iter().enumerate() {
-                            let item = row(&comic.title, "");
-                            item.add_prefix(&label(&format!("{:02}", index + 1), "accent"));
-                            group.add(&item);
-                        }
-                    }
-                    Err(code) if matches!(code.as_str(), "login_required" | "login_expired") => {
-                        group.add(&row(
-                            message(&code),
-                            if preview {
-                                "成功后会自动重试预览。"
-                            } else {
-                                "成功后会自动返回这个榜单。"
-                            },
-                        ));
-                        ui.login_actions(&group, &s, state.persistent);
-                    }
-                    Err(code) if code == "denied" && !preview => group.add(&ui.toggle(
-                        "允许读取排行榜",
-                        message(&code),
-                        "grant",
-                        &s.key,
-                        false,
-                    )),
-                    Err(code) => group.add(&ui.action(
-                        "重试",
-                        message(&code),
+                    Ok(book) => group.add(&ui.action(
+                        if book.title.is_empty() {
+                            "暂无作品"
+                        } else {
+                            &book.title
+                        },
+                        "刷新预览",
                         "view-refresh-symbolic",
-                        |ui| ui.refresh(),
+                        move |ui| {
+                            ui.view_state().borrow_mut().preview = Some(key.clone());
+                            ui.refresh();
+                        },
                     )),
+                    Err(code) => {
+                        ui.view_state().borrow_mut().preview = Some(key);
+                        ui.browse_error(&group, &source, &code);
+                    }
                 }
             },
         );

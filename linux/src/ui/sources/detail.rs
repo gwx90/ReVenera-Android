@@ -1,0 +1,360 @@
+use super::*;
+
+impl Ui {
+    // Session image references are opaque. Only the core can resolve a cover,
+    // a thumbnail or a page, with the same source and credentials that issued it.
+    fn online_cover(self: &Rc<Self>, key: &str, url: &str) -> cover::Cover {
+        let slot = gtk::Stack::builder()
+            .overflow(gtk::Overflow::Hidden)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .css_classes(["card"])
+            .build();
+        let cover = cover::Cover::new(slot.upcast_ref());
+        let fallback = gtk::Image::from_icon_name("image-missing-symbolic");
+        fallback.add_css_class("dim-label");
+        slot.add_child(&fallback);
+        if url.is_empty() {
+            return cover;
+        }
+        let id = (key.to_owned(), url.to_owned());
+        let show = move |image: &gdk::MemoryTexture| {
+            let picture = gtk::Picture::for_paintable(image);
+            picture.set_content_fit(gtk::ContentFit::Contain);
+            slot.add_child(&picture);
+            slot.set_visible_child(&picture);
+        };
+        if let Some((_, texture)) = self.sources.images.borrow().iter().find(|(k, _)| k == &id) {
+            show(texture);
+            return cover;
+        }
+        let (key, url) = id.clone();
+        self.browse_job(
+            true,
+            move |shelf| browse::raster(&shelf, &key, &url, 400, 0, 1),
+            move |ui, result| {
+                if let Ok(image) = result {
+                    let texture = image.texture();
+                    show(&texture);
+                    let mut cache = ui.sources.images.borrow_mut();
+                    if cache.len() >= 32 {
+                        cache.pop_front();
+                    }
+                    cache.push_back((id, texture));
+                }
+            },
+        );
+        cover
+    }
+
+    pub(super) fn book_grid<'a>(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        s: &Source,
+        books: impl Iterator<Item = &'a Book>,
+        rank: bool,
+    ) {
+        let shelf = books::flow(6, 12);
+        shelf.set_min_children_per_line(2);
+        for (i, book) in books.filter(|b| b.key == s.key).enumerate() {
+            let card = gtk::Box::new(Vertical, 6);
+            card.set_valign(gtk::Align::Start);
+            card.append(&self.online_cover(&book.key, &book.cover));
+            let line = gtk::Box::new(Horizontal, 6);
+            if rank {
+                line.append(&label(&format!("{:02}", i + 1), "accent"));
+            }
+            let text = label(&book.title, "heading");
+            text.set_max_width_chars(8);
+            line.append(&text);
+            card.append(&line);
+            if !book.subtitle.is_empty() {
+                let caption = label(&book.subtitle, "caption");
+                caption.set_max_width_chars(12);
+                caption.add_css_class("dim-label");
+                card.append(&caption);
+            }
+            if !book.details {
+                pad(&card, 6);
+                shelf.append(&card);
+                continue;
+            }
+            let button = gtk::Button::builder()
+                .css_classes(["flat", "book"])
+                .child(&card)
+                .tooltip_text(&book.title)
+                .build();
+            name(&button, &format!("打开 {}，{}", book.title, s.name));
+            let work = book.work();
+            let focus = format!("online:{}:{}", work.identity(), rank);
+            self.buttons
+                .borrow_mut()
+                .insert(focus.clone(), button.clone());
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.navigate(Page::Online(work.clone()), Some(focus.clone()));
+                }
+            });
+            shelf.append(&button);
+        }
+        body.append(&shelf);
+    }
+
+    pub(in crate::ui) fn online_detail(self: &Rc<Self>, body: &gtk::Box, work: &Work) {
+        let Some(state) = self.source_state(body) else {
+            return;
+        };
+        let Some(source) = state.items.iter().find(|s| s.enabled && s.key == work.key) else {
+            group(body, "").add(&self.action(
+                "管理漫画源",
+                "此漫画源已停用或移除。",
+                "preferences-system-symbolic",
+                |ui| ui.select(Section::Sources),
+            ));
+            return;
+        };
+        let work = work.clone();
+        self.with_info(body, source, "", move |ui, slot, s, info| {
+            if !info.details {
+                slot.append(&label(message("unsupported"), "dim-label"));
+                return;
+            }
+            let detail = ui.view_state().borrow().detail.clone();
+            if let Some(data) = detail.filter(|d| d.book.work() == work) {
+                ui.show_detail(slot, s, info, &data);
+                return;
+            }
+            let source = s.clone();
+            let info = info.clone();
+            let slot = slot.clone();
+            let loading = label("正在打开漫画…", "dim-label");
+            slot.append(&loading);
+            ui.request(
+                json!({"op":"detail","key":work.key,"id":work.id}),
+                move |ui, result: Result<Detail, String>| {
+                    slot.remove(&loading);
+                    match result {
+                        Ok(detail) if detail.book.work() == work => {
+                            let detail = Rc::new(detail);
+                            ui.view_state().borrow_mut().detail = Some(detail.clone());
+                            ui.show_detail(&slot, &source, &info, &detail);
+                        }
+                        Ok(_) => ui.browse_error(&group(&slot, ""), &source, "wrong_source"),
+                        Err(code) => ui.browse_error(&group(&slot, ""), &source, &code),
+                    }
+                },
+            );
+        });
+    }
+
+    fn show_detail(self: &Rc<Self>, body: &gtk::Box, s: &Source, info: &Info, d: &Detail) {
+        let header = gtk::Box::new(Horizontal, 18);
+        let book = &d.book;
+        let cover = self.online_cover(&book.key, &book.cover);
+        cover.set_valign(gtk::Align::Start);
+        header.append(&cover);
+        let meta = gtk::Box::new(Vertical, 6);
+        meta.set_valign(gtk::Align::Center);
+        meta.set_hexpand(true);
+        meta.append(&label(&s.name, "dim-label"));
+        meta.append(&paragraph(&book.title, "title-1"));
+        if !d.author.is_empty() {
+            meta.append(&paragraph(&d.author, "heading"));
+        }
+        if !book.subtitle.is_empty() && book.subtitle != d.author {
+            meta.append(&paragraph(&book.subtitle, "dim-label"));
+        }
+        if !d.rating.is_empty() {
+            meta.append(&label(&format!("评分 {}", d.rating), "caption"));
+        }
+        header.append(&meta);
+        body.append(&header);
+        if !d.description.is_empty() {
+            body.append(&paragraph(&d.description, ""));
+        }
+        if info.search {
+            self.tags(body, &s.key, &d.book.tags);
+        } else if !d.book.tags.is_empty() {
+            body.append(&paragraph(&d.book.tags.join(" · "), "dim-label"));
+        }
+        if info.read && !d.chapters.is_empty() {
+            self.chapters(body, d);
+        }
+        if !d.thumbnails.is_empty() {
+            let previews = books::flow(6, 12);
+            previews.set_min_children_per_line(2);
+            for url in &d.thumbnails {
+                previews.append(&self.online_cover(&book.key, url));
+            }
+            body.append(&label("预览", "heading"));
+            body.append(&previews);
+        }
+        if !d.comments.is_empty() {
+            let comments = group(body, "评论");
+            for comment in &d.comments {
+                let line = paragraph(comment, "");
+                pad(&line, 12);
+                comments.add(&line);
+            }
+        }
+        if !d.related.is_empty() {
+            body.append(&label("相关推荐", "heading"));
+            self.book_grid(body, s, d.related.iter(), false);
+        }
+    }
+
+    fn chapters(self: &Rc<Self>, body: &gtk::Box, d: &Detail) {
+        let work = d.book.work();
+        let progress = self
+            .library
+            .borrow()
+            .state
+            .online
+            .progress
+            .get(&work.identity())
+            .cloned();
+        let last = progress
+            .as_ref()
+            .and_then(|p| d.chapters.iter().position(|ch| ch.identity() == p.chapter));
+        let reading = Reading {
+            work,
+            title: d.book.title.clone(),
+            chapters: Arc::from(d.chapters.clone()),
+            chapter: last.unwrap_or(0),
+            page: progress
+                .as_ref()
+                .filter(|_| last.is_some())
+                .map_or(0, |p| p.page),
+        };
+        let text = if last.is_some() {
+            "继续阅读"
+        } else {
+            "开始阅读"
+        };
+        let start = gtk::Button::builder()
+            .label(text)
+            .css_classes(["pill", "suggested-action"])
+            .halign(gtk::Align::Center)
+            .build();
+        let resume = reading.clone();
+        let weak = Rc::downgrade(self);
+        start.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                ui.navigate(Page::OnlineRead(resume.clone()), Some("resume".into()));
+            }
+        });
+        self.buttons
+            .borrow_mut()
+            .insert("resume".into(), start.clone());
+        body.append(&start);
+        if let Some(p) = progress {
+            let text = last.map_or_else(
+                || "上次阅读的章节已不存在，请重新选择。".into(),
+                |i| {
+                    format!(
+                        "{} · 第 {} 页 / {} 页",
+                        d.chapters[i].label(),
+                        p.page + 1,
+                        p.total
+                    )
+                },
+            );
+            let location = label(&text, "dim-label");
+            location.set_halign(gtk::Align::Center);
+            body.append(&location);
+        }
+        let single = d.chapters.len() == 1 && d.chapters[0].id.is_empty();
+        if single && last.is_none() {
+            return;
+        }
+        let list = group(body, "章节");
+        let mut order: Vec<_> = d.chapters.iter().enumerate().collect();
+        if order.len() > 1 {
+            let reverse = self.view_state().borrow().reverse;
+            if reverse {
+                order.reverse();
+            }
+            let sort = icon_button(
+                if reverse {
+                    "view-sort-ascending-symbolic"
+                } else {
+                    "view-sort-descending-symbolic"
+                },
+                if reverse {
+                    "章节正序"
+                } else {
+                    "章节倒序"
+                },
+            );
+            let weak = Rc::downgrade(self);
+            sort.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.view_state().borrow_mut().reverse = !reverse;
+                    ui.view_state().borrow_mut().chapter_batch = 0;
+                    let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
+                    ui.refresh();
+                    ui.restore_focus(None, offset);
+                }
+            });
+            list.set_header_suffix(Some(&sort));
+        }
+        // Do not allocate thousands of native preference rows for a long series.
+        // Indices always refer to the original source order, even in reverse.
+        const BATCH: usize = 48;
+        let batch = self
+            .view_state()
+            .borrow()
+            .chapter_batch
+            .min((order.len() - 1) / BATCH);
+        if order.len() > BATCH {
+            let sections = (0..order.len().div_ceil(BATCH))
+                .map(|i| Choice {
+                    id: i.to_string(),
+                    title: format!("{}–{}", i * BATCH + 1, ((i + 1) * BATCH).min(order.len())),
+                })
+                .collect();
+            list.add(
+                &self.picker("章节范围", &batch.to_string(), sections, |ui, id| {
+                    if let Ok(i) = id.parse() {
+                        ui.view_state().borrow_mut().chapter_batch = i;
+                        let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
+                        ui.refresh();
+                        ui.restore_focus(None, offset);
+                    }
+                }),
+            );
+        }
+        for (i, chapter) in order.into_iter().skip(batch * BATCH).take(BATCH) {
+            let mut target = reading.clone();
+            target.chapter = i;
+            // An explicit chapter choice always starts at the first page,
+            // even if the previous page no longer exists on this source.
+            target.page = 0;
+            let item = self.action(
+                if single {
+                    "从头阅读"
+                } else {
+                    &chapter.title
+                },
+                &chapter.group,
+                "text-x-generic-symbolic",
+                move |ui| {
+                    ui.navigate(Page::OnlineRead(target.clone()), None);
+                },
+            );
+            if last == Some(i) {
+                item.add_suffix(&gtk::Image::from_icon_name("bookmark-new-symbolic"));
+            }
+            list.add(&item);
+        }
+    }
+}
+
+fn paragraph(text: &str, style: &str) -> gtk::Label {
+    let line = label(text, style);
+    line.set_wrap(true);
+    line.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    line.set_ellipsize(gtk::pango::EllipsizeMode::None);
+    line.set_selectable(true);
+    line
+}

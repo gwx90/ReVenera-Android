@@ -1,3 +1,4 @@
+mod browse;
 mod comic;
 mod library;
 mod modules;

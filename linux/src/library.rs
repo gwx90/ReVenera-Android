@@ -47,6 +47,8 @@ pub enum Mode {
 pub struct State {
     version: u32,
     pub layout: Layout,
+    #[serde(default)]
+    pub online: crate::browse::Preferences,
     pub favorites: BTreeSet<String>,
     history: Vec<String>,
     #[serde(default)]
@@ -92,6 +94,7 @@ impl Default for State {
         Self {
             version: 1,
             layout: Layout::default(),
+            online: crate::browse::Preferences::default(),
             favorites: BTreeSet::new(),
             history: vec![],
             titles: BTreeMap::new(),

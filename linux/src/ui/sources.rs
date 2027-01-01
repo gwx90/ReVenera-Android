@@ -2,10 +2,16 @@
 //! thread, and run every operation except the in-memory snapshot off it.
 mod account;
 mod add;
+mod detail;
 mod discover;
+mod feeds;
+mod search;
 mod settings;
 
 use super::*;
+use crate::browse::{
+    self, Book, Choice, Detail, Feed, Filter, Info, Kind, Reading, Scope, View, Work,
+};
 use crate::sources::{self as model, perform, Comic, Source, State};
 use revenera_core::SourceShelf;
 use serde::de::DeserializeOwned;
@@ -20,15 +26,17 @@ pub(super) struct Sources {
     request: Cell<u64>,
     active: Cell<bool>,
     web: RefCell<Option<gio::Subprocess>>,
-    period: RefCell<(String, String)>,
+    jobs: RefCell<std::collections::VecDeque<Box<dyn FnOnce()>>>,
+    running: Cell<usize>,
+    images: RefCell<std::collections::VecDeque<((String, String), gdk::MemoryTexture)>>,
     settings: RefCell<Option<Vec<settings::Setting>>>,
-    pub(super) preview: RefCell<Option<String>>,
 }
 
 impl Sources {
     pub(super) fn cancel(&self) {
         self.request.set(self.request.get().wrapping_add(1));
-        if self.active.replace(false) {
+        self.jobs.borrow_mut().clear();
+        if self.active.replace(false) || self.running.get() > 0 {
             if let Some(shelf) = self.shelf.borrow().as_ref() {
                 shelf.cancel(String::new());
             }
@@ -38,12 +46,12 @@ impl Sources {
         }
     }
 
-    fn state(&self) -> Option<State> {
+    pub(super) fn state(&self) -> Option<State> {
         perform(self.shelf.borrow().as_deref()?, json!({"op":"state"})).ok()
     }
 }
 
-fn message(code: &str) -> &'static str {
+pub(super) fn message(code: &str) -> &'static str {
     match code {
         "no_source" => "还没有漫画源，请先添加。",
         "disabled" => "漫画源已停用，请先启用。",
@@ -52,6 +60,8 @@ fn message(code: &str) -> &'static str {
         "login_expired" => "登录已过期，请重新登录。",
         "login_failed" => "登录失败，请检查账号或凭据。",
         "no_ranking" => "此漫画源未提供该榜单。",
+        "image" => "无法读取图片，请重新加载。",
+        "missing_page" => "原阅读页已不存在，请重新选择章节。",
         "offline" => "无法连接漫画源，请检查网络后重试。",
         "timeout" => "连接超时，请稍后重试。",
         "busy" => "漫画源正忙，请稍后重试。",
@@ -140,7 +150,9 @@ impl Ui {
                 ui.sources.shelf.replace(result);
                 let visible = matches!(
                     ui.nav.borrow().page,
-                    Page::List(Section::Sources | Section::Explore)
+                    Page::List(Section::Sources | Section::Explore | Section::Categories)
+                        | Page::Online(_)
+                        | Page::Search(_)
                         | Page::Source(_)
                         | Page::SourceSettings(_)
                 );
@@ -195,11 +207,26 @@ impl Ui {
         request: Value,
         done: impl FnOnce(&Rc<Self>, T) + 'static,
     ) {
+        let invalidate = matches!(
+            request["op"].as_str(),
+            Some(
+                "login" | "web" | "cookies" | "logout" | "enable" | "remove" | "commit" | "setting"
+            )
+        );
+        // Revocation invalidates issued media. Granting a ranking should
+        // leave the current Discover list and its cursor in place.
+        let invalidate = invalidate || (request["op"] == "grant" && request["value"] == false);
+        let key = request["key"].as_str().unwrap_or_default().to_owned();
         self.source_task(
             true,
             move |shelf| perform(&shelf, request),
             move |ui, result| match result {
-                Ok(data) => done(ui, data),
+                Ok(data) => {
+                    if invalidate {
+                        ui.invalidate_source(&key);
+                    }
+                    done(ui, data);
+                }
                 Err(code) => {
                     ui.refresh();
                     ui.warn(message(&code), false);
@@ -249,7 +276,7 @@ impl Ui {
         if state.items.is_empty() {
             installed.add(&row(
                 "还没有漫画源",
-                "从下方添加漫画源，即可在“发现”查看排行榜。",
+                "从下方添加漫画源，浏览和搜索在线漫画。",
             ));
         }
         for s in &state.items {

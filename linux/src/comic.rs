@@ -128,6 +128,11 @@ impl Index {
 fn image(path: &Path, key: &str, width: i32, page: u32, total: u32) -> Result<Raster> {
     const ERROR: &str = "无法解码漫画图片。";
     let bytes = revenera_core::comic_page(checked_path(path)?, key.into()).map_err(|_| ERROR)?;
+    decode(&bytes, width, page, total)
+}
+
+pub fn decode(bytes: &[u8], width: i32, page: u32, total: u32) -> Result<Raster> {
+    const ERROR: &str = "无法解码漫画图片。";
     // The canvas scales small pages. Avoid allocating a full-size raster
     // per thumbnail, neighbour or comic strip when the original is smaller.
     let loader = PixbufLoader::new();
@@ -140,7 +145,7 @@ fn image(path: &Path, key: &str, width: i32, page: u32, total: u32) -> Result<Ra
             );
         }
     });
-    let write = loader.write(&bytes);
+    let write = loader.write(bytes);
     write.and(loader.close()).map_err(|_| ERROR)?;
     let pixels = loader.pixbuf().ok_or(ERROR)?;
     let surface =

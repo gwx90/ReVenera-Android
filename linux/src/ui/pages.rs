@@ -1,7 +1,15 @@
 //! Keep at most the current page and its immediate neighbours decoded. The
 //! scroll position is relative to the selected page, never to the whole book.
-use crate::{comic::Index, library::Mode, pdf::Raster};
+use crate::{
+    browse::{self, Pages, Reading},
+    comic::Index,
+    library::Mode,
+    pdf::Raster,
+    sources::perform,
+};
 use gtk::cairo;
+use revenera_core::SourceShelf;
+use serde_json::json;
 use std::{path::Path, sync::Arc};
 
 impl Mode {
@@ -57,7 +65,7 @@ impl Mode {
 }
 
 pub struct Batch {
-    pub index: Arc<Index>,
+    pub index: Option<Arc<Index>>,
     pub current: u32,
     pub total: u32,
     pub missing: bool,
@@ -79,22 +87,57 @@ impl Batch {
             let (target, missing) = (index.resume, index.missing);
             (Arc::new(index), target, missing)
         };
+        Self::render(Some(index.clone()), target, missing, mode, |page, width| {
+            index.render(path, page, width)
+        })
+    }
+
+    pub fn online(
+        shelf: &SourceShelf,
+        reading: &Reading,
+        page: u32,
+        mode: Mode,
+        mut urls: Arc<Vec<String>>,
+    ) -> Result<(Self, Arc<Vec<String>>), String> {
+        let work = &reading.work;
+        if urls.is_empty() {
+            let ch = &reading.chapters[reading.chapter];
+            let pages: Pages = perform(
+                shelf,
+                json!({"op":"pages","key":work.key,"id":work.id,"chapter":ch.id,"group":ch.group}),
+            )?;
+            urls = Arc::new(pages.images);
+        }
+        let batch = Self::render(None, page, false, mode, |p, width| {
+            let url = urls.get(p as usize).ok_or("missing_page")?;
+            browse::raster(shelf, &work.key, url, width, p, urls.len() as u32)
+        })?;
+        Ok((batch, urls))
+    }
+
+    fn render<E>(
+        index: Option<Arc<Index>>,
+        target: u32,
+        missing: bool,
+        mode: Mode,
+        render: impl Fn(u32, i32) -> Result<Raster, E>,
+    ) -> Result<Self, E> {
         let width = if mode.continuous() || mode.spread() {
             1440
         } else {
             2048
         };
-        let main = index.render(path, target, width)?;
+        let main = render(target, width)?;
         let (current, total) = (main.page, main.total);
         let mut images = Vec::with_capacity(3);
         if mode.continuous() && current > 0 {
-            if let Ok(prev) = index.render(path, current - 1, width) {
+            if let Ok(prev) = render(current - 1, width) {
                 images.push(prev);
             }
         }
         images.push(main);
         if (mode.continuous() || mode.spread()) && current + 1 < total {
-            match index.render(path, current + 1, width) {
+            match render(current + 1, width) {
                 Ok(next) => images.push(next),
                 // Never skip an unreadable half of a spread.
                 Err(e) if mode.spread() => return Err(e),
@@ -202,5 +245,72 @@ pub fn arrange(
         (w, cursor, tiles)
     } else {
         (cursor, h, tiles)
+    }
+}
+
+#[cfg(test)]
+mod online_tests {
+    use super::*;
+    use crate::browse::{Detail, Work};
+    use crate::sources::Preview;
+
+    #[test]
+    fn online_pages_share_spread_layout_and_cannot_be_reused_after_disable() {
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = SourceShelf::new(dir.path().to_str().unwrap().into(), true, vec![]).unwrap();
+        let script = include_str!("../../../protocol/source/v1/browse.js");
+        let preview: Preview = perform(&shelf, json!({"op":"prepare","script":script})).unwrap();
+        let _: serde_json::Value =
+            perform(&shelf, json!({"op":"commit","ticket":preview.ticket})).unwrap();
+        let work = Work {
+            key: preview.key,
+            id: "007".into(),
+        };
+        let detail: Detail =
+            perform(&shelf, json!({"op":"detail","key":work.key,"id":work.id})).unwrap();
+        let reading = Reading {
+            work,
+            title: detail.book.title,
+            chapters: Arc::from(detail.chapters),
+            chapter: 1,
+            page: 0,
+        };
+        let (batch, urls) =
+            Batch::online(&shelf, &reading, 0, Mode::SpreadRightToLeft, Arc::default()).unwrap();
+        assert_eq!(batch.total, 2);
+        assert_eq!(
+            batch.images.iter().map(|r| r.page).collect::<Vec<_>>(),
+            [1, 0]
+        );
+        assert_eq!(batch.surfaces().unwrap()[0].surface.width(), 144);
+        let (batch, _) = Batch::online(&shelf, &reading, 1, Mode::Vertical, urls.clone()).unwrap();
+        assert_eq!(batch.images.len(), 2);
+        assert!(
+            matches!(Batch::online(&shelf,&reading,2,Mode::Paged,urls.clone()),Err(e) if e=="missing_page")
+        );
+        let _: serde_json::Value = perform(
+            &shelf,
+            json!({"op":"enable","key":reading.work.key,"value":false}),
+        )
+        .unwrap();
+        assert!(
+            matches!(Batch::online(&shelf,&reading,0,Mode::Paged,urls),Err(e) if e=="disabled")
+        );
+    }
+
+    #[test]
+    fn tall_images_fit_the_page_and_thumbnail_raster_budgets() {
+        use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
+        let pixbuf = Pixbuf::new(Colorspace::Rgb, false, 8, 640, 8192).unwrap();
+        pixbuf.fill(0x1f2345ff);
+        let png = pixbuf.save_to_bufferv("png", &[]).unwrap();
+        for bound in [400, 1440, 2048] {
+            let surface = crate::comic::decode(&png, bound, 0, 1)
+                .unwrap()
+                .surface()
+                .unwrap();
+            assert_eq!(surface.height(), bound * 2);
+            assert!(surface.width() <= bound);
+        }
     }
 }

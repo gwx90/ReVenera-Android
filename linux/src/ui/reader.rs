@@ -1,5 +1,9 @@
 use super::*;
-use crate::{comic::Index, library::Mode};
+use crate::{
+    browse::Reading,
+    comic::{Chapter, Index},
+    library::{Mode, Position},
+};
 use std::{rc::Weak, sync::Arc, time::Duration};
 
 const HIDE_AFTER: Duration = Duration::from_millis(2500);
@@ -7,6 +11,8 @@ const HIDE_AFTER: Duration = Duration::from_millis(2500);
 pub(super) struct Reader {
     ui: Weak<Ui>,
     book: String,
+    remote: Option<RefCell<Reading>>,
+    refs: RefCell<Arc<Vec<String>>>,
     pub toolbar: adw::ToolbarView,
     canvas: gtk::DrawingArea,
     scroll: gtk::ScrolledWindow,
@@ -44,13 +50,22 @@ impl Drop for Reader {
 }
 
 impl Reader {
-    pub fn new(ui: &Rc<Ui>, book: &str) -> Rc<Self> {
+    pub fn new(ui: &Rc<Ui>, book: &str, remote: Option<Reading>) -> Rc<Self> {
         let auto_hide = ui.library.borrow().state.auto_hide;
         let toolbar = adw::ToolbarView::new();
         toolbar.set_extend_content_to_top_edge(auto_hide);
         toolbar.set_extend_content_to_bottom_edge(auto_hide);
         let header = adw::HeaderBar::new();
-        let title = adw::WindowTitle::new(ui.library.borrow().display_name(book), "");
+        let lib = ui.library.borrow();
+        let title = adw::WindowTitle::new(
+            if remote.is_some() {
+                book
+            } else {
+                lib.display_name(book)
+            },
+            "",
+        );
+        drop(lib);
         header.set_title_widget(Some(&title));
         let back = icon_button("go-previous-symbolic", "返回");
         back.set_action_name(Some("win.back"));
@@ -117,6 +132,8 @@ impl Reader {
         let reader = Rc::new(Self {
             ui: Rc::downgrade(ui),
             book: book.into(),
+            remote: remote.map(RefCell::new),
+            refs: RefCell::default(),
             toolbar,
             canvas,
             scroll,
@@ -210,7 +227,16 @@ impl Reader {
                 self,
                 move |_| {
                     let distance = if reader.mode.get().spread() { 2 } else { 1 };
-                    reader.open_page(reader.page.get().saturating_add_signed(step * distance), 0.);
+                    let forward = step > 0;
+                    let target = reader.page.get().saturating_add_signed(step * distance);
+                    if reader.remote.is_some()
+                        && ((forward && target >= reader.total.get())
+                            || (!forward && reader.page.get() == 0))
+                    {
+                        reader.change_chapter(forward);
+                    } else {
+                        reader.open_page(target, 0.);
+                    }
                 }
             ));
         }
@@ -404,6 +430,28 @@ impl Reader {
         ] {
             b.set_sensitive(false);
         }
+        if let Some(remote) = &self.remote {
+            let reading = remote.borrow().clone();
+            let urls = self.refs.borrow().clone();
+            let mode = self.mode.get();
+            self.indicator.set_text("正在打开…");
+            let weak = Rc::downgrade(self);
+            ui.browse_job(
+                false,
+                move |shelf| pages::Batch::online(&shelf, &reading, page, mode, urls),
+                move |ui, result| {
+                    let Some(reader) = weak.upgrade() else { return };
+                    match result {
+                        Ok((batch, urls)) => {
+                            reader.refs.replace(urls);
+                            reader.display(ui, batch, page, offset);
+                        }
+                        Err(code) => reader.remote_failed(ui, page, &code),
+                    }
+                },
+            );
+            return;
+        }
         let lib = ui.library.borrow();
         let path = lib.path(&self.book);
         let index = self.index.borrow().clone();
@@ -427,87 +475,180 @@ impl Reader {
                 reader.failed(page);
                 return;
             };
-            let (current, total, missing) = (batch.current, batch.total, batch.missing);
-            let position = batch.index.position(current, total);
-            reader.index.replace(Some(batch.index.clone()));
-            reader.retry_key.take();
-            let Ok(images) = batch.surfaces() else {
-                reader.failed(page);
-                return;
-            };
-            reader
-                .toolbar
-                .set_extend_content_to_top_edge(reader.auto_hide);
-            reader
-                .toolbar
-                .set_extend_content_to_bottom_edge(reader.auto_hide);
-            reader.toolbar.set_content(Some(&reader.scroll));
-            reader.notice.set_revealed(false);
-            reader.title.set_subtitle(&position.location());
-            reader.page.set(current);
-            reader.total.set(total);
-            reader.images.replace(images);
-            reader.arrange(offset);
-            let id = &reader.book;
-            name(
-                &reader.canvas,
-                &format!(
-                    "{}，{}，第 {} 页，共 {total} 页",
-                    ui.library.borrow().display_name(id),
-                    position.location(),
-                    current + 1
-                ),
-            );
-            let end = if mode.spread() {
-                (current + 2).min(total)
-            } else {
-                current + 1
-            };
-            let range = if current + 1 == end {
-                end.to_string()
-            } else {
-                format!("{}–{end}", current + 1)
-            };
-            reader.indicator.set_text(&format!("{range} / {total}"));
-            reader.navigation.set_direction(if mode.rtl() {
-                gtk::TextDirection::Rtl
-            } else {
-                gtk::TextDirection::Ltr
-            });
-            let (back, forward) = if mode.rtl() {
-                ("go-next-symbolic", "go-previous-symbolic")
-            } else if matches!(mode, Mode::Vertical | Mode::PagedVertical) {
-                ("go-up-symbolic", "go-down-symbolic")
-            } else {
-                ("go-previous-symbolic", "go-next-symbolic")
-            };
-            reader.previous.set_icon_name(back);
-            reader.next.set_icon_name(forward);
-            reader.previous.set_sensitive(current > 0);
-            reader.next.set_sensitive(end < total);
-            reader.controls.set_sensitive(true);
-            reader.fit.set_sensitive(reader.zoom_level.get() > 1.);
-            reader.zoom.set_sensitive(reader.zoom_level.get() == 1.);
-            reader.canvas.grab_focus();
-            reader.ready.set(true);
-            reader.schedule_hide();
-            ui.nav.borrow_mut().page = Page::Reading(id.clone(), current);
-            let mut lib = ui.library.borrow_mut();
-            if missing || reader.missing.get() == Some(current) {
-                reader.missing.set(Some(current));
-                reader.warn(
-                    "原阅读页已缺失，暂时显示附近页面。翻页后保存新进度。",
-                    false,
-                );
-            } else if lib.read_only {
-                reader.warn("书库记录暂时只读，无法保存进度。", false);
-            } else if let Err(msg) = lib.record(id, position, !reader.opened.get()) {
-                reader.warn(msg, false);
-            } else {
-                reader.missing.set(None);
-                reader.opened.set(true);
-            }
+            reader.display(&ui, batch, page, offset);
         });
+    }
+
+    fn display(self: &Rc<Self>, ui: &Rc<Ui>, batch: pages::Batch, page: u32, offset: f64) {
+        let reader = self;
+        let mode = self.mode.get();
+        let (current, total, missing) = (batch.current, batch.total, batch.missing);
+        let position = if let Some(remote) = &reader.remote {
+            let reading = remote.borrow();
+            let ch = &reading.chapters[reading.chapter];
+            Position {
+                group: ch.group.clone(),
+                chapter: ch.title.clone(),
+                page: current,
+                total,
+                ..Position::default()
+            }
+        } else {
+            batch.index.as_ref().unwrap().position(current, total)
+        };
+        reader.index.replace(batch.index.clone());
+        reader.retry_key.take();
+        let Ok(images) = batch.surfaces() else {
+            if reader.remote.is_some() {
+                reader.remote_failed(ui, page, "image");
+                return;
+            }
+            reader.failed(page);
+            return;
+        };
+        reader
+            .toolbar
+            .set_extend_content_to_top_edge(reader.auto_hide);
+        reader
+            .toolbar
+            .set_extend_content_to_bottom_edge(reader.auto_hide);
+        reader.toolbar.set_content(Some(&reader.scroll));
+        reader.notice.set_revealed(false);
+        reader.title.set_subtitle(&position.location());
+        reader.page.set(current);
+        reader.total.set(total);
+        reader.images.replace(images);
+        reader.arrange(offset);
+        let id = &reader.book;
+        name(
+            &reader.canvas,
+            &format!(
+                "{}，{}，第 {} 页，共 {total} 页",
+                if reader.remote.is_some() {
+                    id.clone()
+                } else {
+                    ui.library.borrow().display_name(id).to_owned()
+                },
+                position.location(),
+                current + 1
+            ),
+        );
+        let end = if mode.spread() {
+            (current + 2).min(total)
+        } else {
+            current + 1
+        };
+        let range = if current + 1 == end {
+            end.to_string()
+        } else {
+            format!("{}–{end}", current + 1)
+        };
+        reader.indicator.set_text(&format!("{range} / {total}"));
+        reader.navigation.set_direction(if mode.rtl() {
+            gtk::TextDirection::Rtl
+        } else {
+            gtk::TextDirection::Ltr
+        });
+        let (back, forward) = if mode.rtl() {
+            ("go-next-symbolic", "go-previous-symbolic")
+        } else if matches!(mode, Mode::Vertical | Mode::PagedVertical) {
+            ("go-up-symbolic", "go-down-symbolic")
+        } else {
+            ("go-previous-symbolic", "go-next-symbolic")
+        };
+        reader.previous.set_icon_name(back);
+        reader.next.set_icon_name(forward);
+        let (prev_ch, next_ch) = reader.remote.as_ref().map_or((false, false), |r| {
+            let r = r.borrow();
+            (r.chapter > 0, r.chapter + 1 < r.chapters.len())
+        });
+        for (button, label, enabled) in [
+            (
+                &reader.previous,
+                if current == 0 && prev_ch {
+                    "上一章"
+                } else {
+                    "上一页"
+                },
+                current > 0 || prev_ch,
+            ),
+            (
+                &reader.next,
+                if end >= total && next_ch {
+                    "下一章"
+                } else {
+                    "下一页"
+                },
+                end < total || next_ch,
+            ),
+        ] {
+            button.set_sensitive(enabled);
+            button.set_tooltip_text(Some(label));
+            name(button, label);
+        }
+        reader.controls.set_sensitive(true);
+        reader.fit.set_sensitive(reader.zoom_level.get() > 1.);
+        reader.zoom.set_sensitive(reader.zoom_level.get() == 1.);
+        reader.canvas.grab_focus();
+        reader.ready.set(true);
+        reader.schedule_hide();
+        if let Some(remote) = &reader.remote {
+            let mut reading = remote.borrow_mut();
+            reading.page = current;
+            ui.nav.borrow_mut().page = Page::OnlineRead(reading.clone());
+            if let Err(msg) = ui
+                .library
+                .borrow_mut()
+                .save(|s| s.online.record(&reading, total))
+            {
+                reader.warn(msg, false);
+            }
+            return;
+        }
+        ui.nav.borrow_mut().page = Page::Reading(id.clone(), current);
+        let mut lib = ui.library.borrow_mut();
+        if missing || reader.missing.get() == Some(current) {
+            reader.missing.set(Some(current));
+            reader.warn(
+                "原阅读页已缺失，暂时显示附近页面。翻页后保存新进度。",
+                false,
+            );
+        } else if lib.read_only {
+            reader.warn("书库记录暂时只读，无法保存进度。", false);
+        } else if let Err(msg) = lib.record(id, position, !reader.opened.get()) {
+            reader.warn(msg, false);
+        } else {
+            reader.missing.set(None);
+            reader.opened.set(true);
+        }
+    }
+
+    fn remote_failed(self: &Rc<Self>, ui: &Rc<Ui>, page: u32, code: &str) {
+        let mut target = self.remote.as_ref().unwrap().borrow().clone();
+        target.page = page;
+        let state = ui.sources.state();
+        let source = state.as_ref().and_then(|state| {
+            state
+                .items
+                .iter()
+                .find(|s| s.key == target.work.key && s.enabled)
+        });
+        let actions = adw::PreferencesGroup::new();
+        if let Some(s) = source {
+            ui.browse_error(&actions, s, code);
+        }
+        ui.nav.borrow_mut().page = Page::OnlineRead(target);
+        self.indicator.set_text("无法读取");
+        let status = adw::StatusPage::builder()
+            .title("无法读取此页")
+            .description(sources::message(code))
+            .icon_name("dialog-warning-symbolic")
+            .child(&actions)
+            .build();
+        self.toolbar.set_extend_content_to_top_edge(false);
+        self.toolbar.set_extend_content_to_bottom_edge(false);
+        self.toolbar.set_content(Some(&status));
+        self.reveal(true);
     }
 
     fn arrange(&self, offset: f64) {
@@ -566,7 +707,28 @@ impl Reader {
         }
     }
 
+    fn go_to(self: &Rc<Self>, chapter: usize, page: u32) {
+        if let Some(remote) = &self.remote {
+            let mut reading = remote.borrow_mut();
+            if chapter >= reading.chapters.len() {
+                return;
+            }
+            if reading.chapter != chapter {
+                reading.chapter = chapter;
+                self.refs.take();
+            }
+        }
+        self.load(page);
+    }
+
     fn change_chapter(self: &Rc<Self>, forward: bool) {
+        if let Some(remote) = &self.remote {
+            let current = remote.borrow().chapter;
+            if let Some(i) = current.checked_add_signed(if forward { 1 } else { -1 }) {
+                self.go_to(i, 0);
+            }
+            return;
+        }
         let Some(index) = self.index.borrow().clone() else {
             return;
         };
@@ -580,12 +742,32 @@ impl Reader {
 
     fn options(self: &Rc<Self>) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let Some(index) = self.index.borrow().clone() else {
+        self.show_tools();
+        let (chapters, current) = if let Some(remote) = &self.remote {
+            let reading = remote.borrow();
+            let list: Vec<Chapter> = reading
+                .chapters
+                .iter()
+                .enumerate()
+                .map(|(i, ch)| Chapter {
+                    label: ch.label(),
+                    start: 0,
+                    end: if i == reading.chapter {
+                        self.total.get()
+                    } else {
+                        1
+                    },
+                })
+                .collect();
+            (list, reading.chapter)
+        } else if let Some(index) = self.index.borrow().as_ref() {
+            let list = index.chapters(self.total.get());
+            let selected = list.partition_point(|ch| ch.end <= self.page.get());
+            (list, selected)
+        } else {
             return;
         };
-        self.show_tools();
-        let chapters = Rc::new(index.chapters(self.total.get()));
-        let current = chapters.partition_point(|ch| ch.end <= self.page.get());
+        let chapters = Rc::new(chapters);
         let chapter = &chapters[current];
         let titles = gtk::StringList::new(&[]);
         for ch in chapters.iter() {
@@ -644,7 +826,10 @@ impl Reader {
                     ui.toast(msg);
                 }
             }
-            reader.load(chapter.start + number.value() as u32 - 1);
+            reader.go_to(
+                picker.selected() as usize,
+                chapter.start + number.value() as u32 - 1,
+            );
         });
     }
 
