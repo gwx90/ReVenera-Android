@@ -679,6 +679,119 @@ def module_controls():
     check(not library()["layout"]["modules"], "reset removes instances and grants")
 
 
+def select_all_files(folder):
+    ctrl("o")
+    control("dialog", "导入漫画")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "170", str(folder), "-s", "500", "-k", "Return")
+    time.sleep(0.7)
+    ctrl("a")
+
+
+def import_while_navigating(fixture):
+    # Pause the app's read at open(2) using a Linux file lease. No oversized
+    # fixtures, machine-dependent delays, or hooks in the release binary.
+    import fcntl
+    import signal
+
+    folder = WORK / "pending"
+    folder.mkdir()
+    source = folder / "后台.cbz"
+    shutil.copyfile(fixture, source)
+    (folder / "坏包.zip").write_bytes(b"invalid")
+    select_all_files(folder)
+    requests = []
+    previous = signal.signal(signal.SIGIO, lambda *_: requests.append(True))
+    try:
+        with source.open("r+b") as locked:
+            try:
+                fcntl.fcntl(locked, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            except OSError as error:
+                key("Escape")
+                print("SKIP page switch test, file leases unavailable:", error, flush=True)
+                return
+            key("Return")
+            wait(lambda: requests, "import worker started")
+            wait(lambda: not find("dialog", "导入漫画"), "file picker dismissed")
+            ctrl("4")
+            control("label", "按来源浏览")
+    finally:
+        signal.signal(signal.SIGIO, previous)
+    control("button", "查看详情")
+    check(find("label", "按来源浏览") and not find("alert", "已导入"),
+          "switching pages during import stays on Categories")
+    press("查看详情")
+    control("alert", "已导入 1 本，失败 1 项")
+    control("label", "坏包.zip")
+    respond("完成")
+    check(find("label", "按来源浏览"), "deferred import report keeps the new page")
+    ctrl("1")
+    control("button", "打开 后台")
+
+
+def batch_review():
+    """Select valid, duplicate and broken files together in GtkFileDialog."""
+    from zipfile import ZipFile
+
+    resize(1024, 800)
+    fixture = Path(__file__).resolve().parents[2] / "protocol/reading/chapters.cbz"
+    folder = WORK / "batch"
+    folder.mkdir()
+    originals = WORK / "originals"
+    make(originals)
+    shutil.copyfile(fixture, originals / "已有.cbz")
+    shutil.copyfile(originals / "远行.pdf", folder / "新书.pdf")
+    shutil.copyfile(fixture, folder / "新书.cbz")
+    with ZipFile(folder / "新书.cbz", "a") as archive:
+        archive.writestr("metadata.json", json.dumps({"title": "批量图集"}))
+    (folder / "已有.cbz").write_bytes(b"conflicting content")
+    (folder / "损坏.zip").write_bytes(b"broken archive")
+    sources = {path.name: path.read_bytes() for path in folder.iterdir()}
+
+    start()
+    choose(originals / "已有.cbz")
+    control("label", "1 / 4")
+    key("Right")
+    control("label", "2 / 4")
+    ctrl("d")
+    ctrl("1")
+    control("button", "继续阅读，已有")
+    before = library()
+    select_all_files(folder)
+    key("Return")
+    control("alert", "已导入 2 本，失败 2 项")
+    control("label", "已有.cbz")
+    control("label", "损坏.zip")
+    shot("BatchImport")
+    respond("完成")
+    check(find("button", "打开 新书") and find("button", "打开 批量图集"),
+          "mixed selection adds a PDF and CBZ without starting a reader")
+    after = library()
+    check(all(before[key] == after[key] for key in ("history", "pages", "opens", "favorites")),
+          "batch leaves history, progress, counts and favorites unchanged")
+    books = DATA / "Books"
+    check((books / "已有.cbz").read_bytes() == fixture.read_bytes()
+          and not (books / "损坏.zip").exists() and len(list(books.iterdir())) == 3
+          and all((folder / name).read_bytes() == content for name, content in sources.items()),
+          "batch preserves original files and duplicate, discards broken copy")
+    import_while_navigating(fixture)
+
+    valid = WORK / "valid"
+    valid.mkdir()
+    archives = Path(__file__).resolve().parents[2] / "core/storage/src/test/resources"
+    shutil.copyfile(archives / "solid-pages.7z", valid / "分卷.7z")
+    shutil.copyfile(archives / "solid-pages.7z", valid / "相册.cb7")
+    shutil.copyfile(fixture, valid / "分页.zip")
+    select_all_files(valid)
+    key("Return")
+    control("label", "已导入 3 本漫画")
+    check(all((books / path.name).read_bytes() == path.read_bytes() for path in valid.iterdir())
+          and library()["history"] == before["history"] and not find("alert", "已导入"),
+          "successful 7Z, CB7 and ZIP selection reports the total and keeps history")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "clean GTK exit after batch import")
+
+
 def cold_starts(count):
     # Reproduce startup with six simultaneous thumbnail requests, including
     # the book that appears twice (resume card and library).
@@ -716,10 +829,13 @@ def main():
         if count > 0:
             cold_starts(count)
         else:
-            if not os.environ.get("REVENERA_LOCAL_ONLY"):
-                review()
-                DATA.rename(WORK / "pdf-library")
-            local_review()
+            if not os.environ.get("REVENERA_BATCH_ONLY"):
+                if not os.environ.get("REVENERA_LOCAL_ONLY"):
+                    review()
+                    DATA.rename(WORK / "pdf-library")
+                local_review()
+                DATA.rename(WORK / "archive-library")
+            batch_review()
     except Exception:
         if process and process.poll() is None:
             shot("Failure")

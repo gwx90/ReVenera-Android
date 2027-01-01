@@ -1,6 +1,6 @@
 # ReVenera for Linux
 
-原生 GTK 4 与 Libadwaita 客户端，使用 [gtk4-rs](https://gtk-rs.org/) 直接调用 [ReVenera-Core](../ReVenera-Core) 计算首页布局和解析漫画压缩包。首次启动打开空书库，按 **Ctrl+O** 选择本地 PDF、ZIP、CBZ、7Z 或 CB7，或按 **Ctrl+Shift+O** 选择单本漫画的图片文件夹。程序会保存独立副本，导入后可以移走外部原件。测试漫画只在隔离测试环境中生成。
+原生 GTK 4 与 Libadwaita 客户端，使用 [gtk4-rs](https://gtk-rs.org/) 直接调用 [ReVenera-Core](../ReVenera-Core) 计算首页布局和解析漫画压缩包。首次启动打开空书库，按 **Ctrl+O** 选择一个或多个本地 PDF、ZIP、CBZ、7Z 或 CB7 文件，或按 **Ctrl+Shift+O** 选择单本漫画的图片文件夹。程序会保存独立副本，导入后可以移走外部原件。测试漫画只在隔离测试环境中生成。
 
 <p>
   <img alt="宽窗口的首页、续读卡和书架" src="../docs/images/linux-home.png" width="66%">
@@ -37,9 +37,11 @@
 
 ### 漫画压缩包与进度
 
+点击「导入漫画」后可多选文件。只选一本时，导入成功会自动打开。批量导入时可继续浏览，结束后会显示成功数量，并列出失败文件和原因。重名或损坏的文件不会阻止其他文件入库。批量导入不写入阅读历史，切换页面后可通过通知里的「查看详情」查看失败项。
+
 点击标题栏的「导入图片文件夹」，选择单本漫画的目录。应用将其中的图片打包为 `文件夹名.cbz`，保留原来的子目录和文件。子目录可区分卷和章节。导入失败不留下半成品。
 
-[压缩包索引](../ReVenera-Core/src/comics.rs)按目录和文件名自然排序。比如 `卷二/第10话/2.png` 位于同一话的 `10.png` 前。支持的压缩包中可以包含多组章节和独立封面。导入时检查临时副本，成功后才写入书库，重名不会覆盖。压缩包内的图片按需读取。
+[压缩包索引](../ReVenera-Core/src/comics.rs)按目录和文件名自然排序。比如 `卷二/第10话/2.png` 位于同一话的 `10.png` 前。支持的压缩包中可以包含多组章节和独立封面。导入时检查临时副本，成功后才写入书库，重名不会覆盖。压缩包内的图片按需读取。目前支持 JPEG、PNG、GIF、WebP 和 BMP，含 AVIF 或 HEIC 漫画页的压缩包会报告导入失败。
 
 [阅读器](src/ui/reader.rs)按图片在压缩包中的路径恢复进度。插入其他章节后仍可回到原图。原图缺失时提示并暂时显示相邻页，翻页前保留原记录。副本暂时不可读时，恢复权限后可在原页重试。PDF 沿用原有页码。
 
@@ -69,7 +71,7 @@ linux/target/release/revenera
 linux/package.sh
 (cd linux/out && sha256sum -c SHA256SUMS.txt)
 dpkg-deb -x linux/out/revenera_0.1.0~preview2_amd64.deb linux/target/unpacked
-linux/tests/wayland.sh linux/target/unpacked/usr/bin/revenera
+linux/tests/wayland.sh "$PWD/linux/target/unpacked/usr/bin/revenera"
 ```
 
 ## 验收
@@ -91,6 +93,7 @@ linux/verify.sh --wayland
 | 范围 | 通过条件 |
 |---|---|
 | 文件 | 在 GTK 选择器中取消、选择损坏或无权限的文件，再重新选择。失败不留副本，重名不覆盖。撤销书库副本权限时保留进度，恢复权限后重试 |
+| 批量导入 | 选择有效 PDF 和 CBZ、重名文件和损坏的 ZIP。核对成功数量、失败项、保留的原件和已有书库副本，以及导入前后的阅读记录、次数与收藏。再同时导入有效 7Z、CB7 和 ZIP，核对全部成功的通知。支持文件租约的系统还会暂停一次导入，切换至分类后验证完成通知与详情 |
 | 书目管理 | 用选择器将包含子目录的图片文件夹导入为一本书。导入带标题的 CBZ，编辑书名后保留副本标识和原进度。从三本中勾选两本清除，核对未选中书目的进度和次数。分别取消和确认清除记录与删除副本，核对外部原件 |
 | 章节与图像 | 用[两卷测试漫画](../protocol/reading/chapters.cbz)切换章节，缩窄窗口后放大。重启后分别从首页、收藏和历史核对第三页的绿色像素。插入前置章节后原图变成第 4 页。移除该图时保留记录，恢复后能再次续读。另检查右翻、双页顺序和纵向连续滚动 |
 | 推荐与榜单 | 新建两份榜单，将收藏设为网格，将历史设为列表，添加每日推荐并刷新。只撤销其中一份榜单的授权，另一份仍可用。恢复默认后实例和授权一起清除 |
@@ -99,10 +102,16 @@ linux/verify.sh --wayland
 | 搜索与书架 | 返回后保留筛选和焦点。在 26 本的书库切换到第二批，打开书目，Alt+← 返回同一批和同一本书 |
 | 布局 | 验证取消、调序、全部隐藏、重启与恢复默认。关闭全部模块后，重新启动，逐项用键盘进入侧栏其余九个页面，再从书架进入本地漫画 |
 
+单独复测批量导入可在构建后执行以下命令。
+
+```sh
+REVENERA_BATCH_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
+```
+
 **冷启动回归**　曾在有六本 PDF 和续读卡的书库启动时遇到间歇崩溃，调用栈显示 Poppler 在多个工作线程同时处理颜色配置。[PDF 后台任务](src/pdf.rs)现按顺序完成文档打开、绘制与释放。执行以下命令可用单独的临时书库连续启动和正常退出 50 次。每次均检查续读卡和书架。
 
 ```sh
-REVENERA_COLD_STARTS=50 linux/tests/wayland.sh linux/target/release/revenera
+REVENERA_COLD_STARTS=50 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
 ```
 
 另在相同的隔离环境用虚拟鼠标右键点书目，再左键选择「加入收藏」，检查星标与原书焦点。自动化用 Shift+F10 打开同一菜单。AT-SPI 检查覆盖名称、焦点和操作，Orca 实际朗读、物理显示器跨屏缩放与发行版安装升级仍需单独复查。

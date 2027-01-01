@@ -162,6 +162,50 @@ mod tests {
     const BOOK: &[u8] = include_bytes!("../../protocol/reading/chapters.cbz");
 
     #[test]
+    fn batch_import_keeps_successes_and_never_changes_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(dir.path().join("data")).unwrap();
+        let folder = library.import_folder();
+        let previous = "已有.cbz";
+        fs::write(dir.path().join(previous), BOOK).unwrap();
+        let original = import(&folder, &dir.path().join(previous)).unwrap();
+        library.add_imports(&[original]).unwrap();
+        library.toggle(previous).unwrap();
+        let index = Index::open(&library.path(previous), false, String::new(), 0).unwrap();
+        let position = index.position(2, 4);
+        library.record(previous, position.clone(), true).unwrap();
+        let mut successes = Vec::new();
+        let mut failed = Vec::new();
+        for (name, bytes) in [
+            (previous, b"different".as_slice()),
+            ("第一本.cbz", BOOK),
+            ("坏包.zip", b"invalid".as_slice()),
+            ("第二本.zip", BOOK),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            match import(&folder, &path) {
+                Ok(book) => successes.push(book),
+                Err(_) => failed.push(name),
+            }
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+        assert_eq!(failed, [previous, "坏包.zip"]);
+        successes[1].1 = "本地书名".into();
+        library.add_imports(&successes).unwrap();
+        assert_eq!(library.books, ["第一本.cbz", "第二本.zip", previous]);
+        let library = Library::open(dir.path().join("data")).unwrap();
+        assert_eq!(library.display_name("第二本.zip"), "本地书名");
+        assert_eq!(library.history(), [previous]);
+        assert_eq!(library.state.pages.len(), 1);
+        assert_eq!(library.state.pages[previous].key, position.key);
+        assert_eq!(library.opens(previous), 1);
+        assert!(library.state.favorites.contains(previous));
+        assert_eq!(fs::read(library.path(previous)).unwrap(), BOOK);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 3);
+    }
+
+    #[test]
     fn picture_directory_becomes_one_validated_book_with_untouched_originals() {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path().join("data")).unwrap();

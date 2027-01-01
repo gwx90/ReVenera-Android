@@ -194,6 +194,25 @@ impl Library {
             .map_or_else(|| title(book), String::as_str)
     }
 
+    // Files have already been published with persist_noclobber. Merge just
+    // the new books into the current state so concurrent reading isn't lost.
+    pub fn add_imports(&mut self, books: &[(String, String)]) -> Result<(), &'static str> {
+        let ids: BTreeSet<&str> = books.iter().map(|(id, _)| id.as_str()).collect();
+        self.books.retain(|id| !ids.contains(id.as_str()));
+        self.books
+            .splice(0..0, books.iter().map(|(id, _)| id.clone()));
+        if books.iter().any(|(_, title)| valid_title(title)) {
+            self.save(|s| {
+                for (id, title) in books {
+                    if valid_title(title) {
+                        s.titles.entry(id.clone()).or_insert_with(|| title.clone());
+                    }
+                }
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn rename(&mut self, book: &str, text: &str) -> Result<(), &'static str> {
         let text = text.trim();
         if !valid_title(text) {

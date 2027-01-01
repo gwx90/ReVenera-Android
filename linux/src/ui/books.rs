@@ -60,57 +60,181 @@ impl Ui {
             dialog.set_filters(Some(&filters));
             dialog.set_default_filter(Some(&filter));
         }
+        let generation = self.generation.get();
         let ui = self.clone();
         glib::spawn_future_local(async move {
             let result = if directory {
-                dialog.select_folder_future(Some(&ui.window)).await
+                dialog
+                    .select_folder_future(Some(&ui.window))
+                    .await
+                    .map(|file| vec![file])
             } else {
-                dialog.open_future(Some(&ui.window)).await
+                dialog
+                    .open_multiple_future(Some(&ui.window))
+                    .await
+                    .map(|items| {
+                        (0..items.n_items())
+                            .filter_map(|i| items.item(i)?.downcast::<gio::File>().ok())
+                            .collect()
+                    })
             };
-            let folder = ui.library.borrow().import_folder();
-            let generation = ui.generation.get();
-            let imported = match result {
-                Ok(file) => match file.path() {
-                    Some(path) => gio::spawn_blocking(move || library::import(&folder, &path))
-                        .await
-                        .unwrap_or(Err("无法读取文件，请重新选择。")),
-                    None => Err("请选择本机可访问的漫画文件。"),
-                },
-                Err(e)
-                    if e.matches(gtk::DialogError::Dismissed)
-                        || e.matches(gtk::DialogError::Cancelled) =>
-                {
-                    ui.importing.set(false);
-                    return;
+            match result {
+                Ok(files) if !files.is_empty() && !ui.closed.get() => {
+                    ui.import_files(files, generation, directory).await;
                 }
-                Err(_) => Err("无法打开文件，请重新选择。"),
-            };
+                Err(e)
+                    if !e.matches(gtk::DialogError::Dismissed)
+                        && !e.matches(gtk::DialogError::Cancelled)
+                        && !ui.closed.get() =>
+                {
+                    ui.import_error("无法打开文件，请重新选择。", generation);
+                }
+                _ => (),
+            }
             ui.importing.set(false);
-            if ui.closed.get() {
+        });
+    }
+
+    fn import_error(&self, message: &str, generation: u64) {
+        if generation == self.generation.get() && self.window.visible_dialog().is_none() {
+            self.warn(message, true);
+        } else {
+            self.toast(message);
+        }
+    }
+
+    async fn import_files(
+        self: &Rc<Self>,
+        files: Vec<gio::File>,
+        generation: u64,
+        directory: bool,
+    ) {
+        let batch = files.len() > 1;
+        let page = self.nav.borrow().page.clone();
+        let progress = batch.then(|| {
+            let toast = adw::Toast::new(&format!("正在导入 {} 个文件…", files.len()));
+            toast.set_timeout(0);
+            self.overlay.add_toast(toast.clone());
+            toast
+        });
+        let folder = self.library.borrow().import_folder();
+        let mut imported = Vec::new();
+        let mut failures = Vec::new();
+        // Validate one copy at a time. A large batch must not hold a decoded
+        // image per selected file, or make one broken archive abort its peers.
+        for (i, file) in files.into_iter().enumerate() {
+            let result = if let Some(path) = file.path() {
+                let folder = folder.clone();
+                gio::spawn_blocking(move || {
+                    if !directory && path.is_dir() {
+                        return Err("请使用“导入图片文件夹”选择单本漫画。");
+                    }
+                    library::import(&folder, &path)
+                })
+                .await
+                .unwrap_or(Err("无法读取文件，请重新选择。"))
+            } else {
+                Err("请选择本机可访问的漫画文件。")
+            };
+            if self.closed.get() {
                 return;
             }
-            match imported {
-                Ok((book, metadata_title)) => {
-                    {
-                        let mut lib = ui.library.borrow_mut();
-                        lib.books.retain(|id| id != &book);
-                        lib.books.insert(0, book.clone());
-                        if library::valid_title(&metadata_title) {
-                            if let Err(msg) = lib.rename(&book, &metadata_title) {
-                                ui.toast(msg);
-                            }
-                        }
-                    }
-                    if generation == ui.generation.get() {
-                        ui.details(&book);
-                        ui.read(&book, "read");
-                    } else {
-                        ui.toast("已导入到本地漫画");
-                    }
+            match result {
+                Ok(book) => imported.push(book),
+                Err(reason) if batch => {
+                    let name = file
+                        .basename()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| format!("第 {} 个文件", i + 1));
+                    failures.push((name, reason));
                 }
-                Err(msg) => ui.warn(msg, true),
+                Err(reason) => {
+                    self.import_error(reason, generation);
+                    return;
+                }
             }
-        });
+        }
+        if let Some(toast) = progress {
+            toast.dismiss();
+        }
+        if let Err(message) = self.library.borrow_mut().add_imports(&imported) {
+            self.toast(message);
+        }
+        let current = self.generation.get() == generation
+            && self.nav.borrow().page == page
+            && self.window.visible_dialog().is_none();
+        if !batch {
+            if current {
+                let book = &imported[0].0;
+                self.details(book);
+                self.read(book, "read");
+            } else {
+                self.toast("已导入到本地漫画");
+            }
+            return;
+        }
+        // Never recreate a reader or discard a settings draft after a batch.
+        // Only the unchanged shelf/search needs new thumbnails.
+        if current
+            && !imported.is_empty()
+            && matches!(
+                page,
+                Page::List(Section::Home | Section::Local | Section::Explore) | Page::Search(_)
+            )
+        {
+            let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
+            self.refresh();
+            self.restore_focus(None, offset);
+        }
+        if failures.is_empty() {
+            self.toast(&format!("已导入 {} 本漫画", imported.len()));
+            return;
+        }
+        let summary = format!("已导入 {} 本，失败 {} 项", imported.len(), failures.len());
+        if current {
+            self.import_report(&summary, &failures);
+        } else {
+            let toast = adw::Toast::new(&summary);
+            toast.set_timeout(10);
+            toast.set_button_label(Some("查看详情"));
+            toast.connect_button_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.import_report(&summary, &failures)
+            ));
+            self.overlay.add_toast(toast);
+        }
+    }
+
+    fn import_report(&self, summary: &str, failures: &[(String, &str)]) {
+        let rows = gtk::ListBox::new();
+        rows.add_css_class("boxed-list");
+        rows.set_selection_mode(gtk::SelectionMode::None);
+        for (filename, reason) in failures {
+            rows.append(
+                &adw::ActionRow::builder()
+                    .use_markup(false)
+                    .title(filename)
+                    .subtitle(*reason)
+                    .build(),
+            );
+        }
+        let scroll = gtk::ScrolledWindow::builder()
+            .min_content_height(80)
+            .max_content_height(288)
+            .propagate_natural_height(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&rows)
+            .build();
+        let report = adw::AlertDialog::builder()
+            .heading(summary)
+            .body("以下文件未导入。原件和已有书库副本均保留。")
+            .extra_child(&scroll)
+            .close_response("close")
+            .default_response("close")
+            .build();
+        report.add_response("close", "完成");
+        report.present(Some(&self.window));
     }
 
     pub(super) fn details(self: &Rc<Self>, book: &str) {
@@ -573,7 +697,9 @@ impl Ui {
                     .css_classes(["suggested-action", "pill"])
                     .build();
                 builder = builder
-                    .description("选择 PDF、ZIP、CBZ、7Z 或 CB7，离线阅读并保存进度。")
+                    .description(
+                        "可一次选择多本 PDF、ZIP、CBZ、7Z 或 CB7 漫画，离线阅读并保存进度。",
+                    )
                     .child(&button);
             } else {
                 builder = builder.icon_name("system-search-symbolic");
