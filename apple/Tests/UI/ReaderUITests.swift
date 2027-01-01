@@ -102,24 +102,51 @@ final class ReaderUITests: XCTestCase {
         confirm(1)
     }
 
-    func testEmptyLibraryAndHomeEditing() {
+    private func toggleModule(_ name: String, in app: XCUIApplication) {
+        let control = app.switches["edit." + name].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(control.isHittable)
+        // SwiftUI exposes the whole row. Resolve the switch frame once so
+        // XCTest doesn't keep rediscovering a changing Form during the tap.
+        let row = control.frame
+        let window = app.windows.firstMatch
+        let origin = window.frame.origin
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: row.minX + row.width * 0.94 - origin.x,
+                                 dy: row.midY - origin.y)).tap()
+    }
+
+    func testEmptyLibraryAndFolderCancellation() {
         let app = launch(isolated: true)
-        let add = app.buttons["home.import"]
-        XCTAssertTrue(add.isHittable)
+        XCTAssertTrue(app.buttons["home.import"].isHittable)
         XCTAssertFalse(app.staticTexts["远行"].exists)
         capture(app, "Home")
+        let shortcut = app.buttons["quick.local"].firstMatch
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+        shortcut.tap()
+        let page = app.navigationBars["本地漫画"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        let folder = app.buttons["local.folder"].firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        XCTAssertTrue(folder.isHittable, app.debugDescription)
+        folder.tap()
+        let cancel = app.alerts.buttons["取消"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5), app.debugDescription)
+        cancel.tap()
+        XCTAssertTrue(app.buttons["local.import"].firstMatch.isHittable)
+        page.buttons.firstMatch.tap()
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 5))
+    }
+
+    func testEmptyLibraryAndHomeEditing() {
+        let app = launch(isolated: true)
         app.buttons["home.edit"].firstMatch.tap()
-        let toggle = app.switches["edit.shortcuts"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        toggleModule("shortcuts", in: app)
         app.buttons["edit.cancel"].tap()
         XCTAssertTrue(app.buttons["quick.local"].waitForExistence(timeout: 5))
         app.buttons["home.edit"].firstMatch.tap()
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-        let recent = app.switches["edit.recent"].firstMatch
-        XCTAssertTrue(recent.waitForExistence(timeout: 5))
-        recent.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        toggleModule("shortcuts", in: app)
+        toggleModule("recent", in: app)
         app.buttons["edit.done"].tap()
         XCTAssertTrue(app.buttons["home.local"].firstMatch.waitForExistence(timeout: 5))
         app.terminate()
@@ -132,11 +159,7 @@ final class ReaderUITests: XCTestCase {
         XCTAssertFalse(app.buttons["quick.local"].exists)
         direct.tap()
         XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
-        app.buttons["local.folder"].firstMatch.tap()
-        let cancel = app.alerts.buttons["取消"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
-        cancel.tap()
-        XCTAssertTrue(app.buttons["local.import"].firstMatch.isHittable)
+        XCTAssertTrue(app.buttons["local.folder"].firstMatch.isHittable)
         app.navigationBars["本地漫画"].buttons.firstMatch.tap()
         app.buttons["home.edit"].firstMatch.tap()
         app.buttons["恢复默认"].tap()
