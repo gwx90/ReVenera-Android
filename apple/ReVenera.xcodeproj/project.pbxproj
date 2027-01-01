@@ -44,6 +44,11 @@
 		F66000000000000000000000 /* SavedPictures.swift in Sources */ = { isa = PBXBuildFile; fileRef = F66000000000000000000001 /* SavedPictures.swift */; };
 		F67000000000000000000000 /* SavedUpdates.swift in Sources */ = { isa = PBXBuildFile; fileRef = F67000000000000000000001 /* SavedUpdates.swift */; };
 		F68000000000000000000000 /* SavedExchange.swift in Sources */ = { isa = PBXBuildFile; fileRef = F68000000000000000000001 /* SavedExchange.swift */; };
+		F81000000000000000000000 /* ReaderPreferences.swift in Sources */ = { isa = PBXBuildFile; fileRef = F81000000000000000000001 /* ReaderPreferences.swift */; };
+		F82000000000000000000000 /* PreferenceCenter.swift in Sources */ = { isa = PBXBuildFile; fileRef = F82000000000000000000001 /* PreferenceCenter.swift */; };
+		F83000000000000000000000 /* AppProtection.swift in Sources */ = { isa = PBXBuildFile; fileRef = F83000000000000000000001 /* AppProtection.swift */; };
+		F84000000000000000000000 /* LibraryTransfer.swift in Sources */ = { isa = PBXBuildFile; fileRef = F84000000000000000000001 /* LibraryTransfer.swift */; };
+		F85000000000000000000000 /* MigrationSettings.swift in Sources */ = { isa = PBXBuildFile; fileRef = F85000000000000000000001 /* MigrationSettings.swift */; };
 		A0000000000000000000001B /* HomeSession.swift in Sources */ = { isa = PBXBuildFile; fileRef = A00000000000000000000007 /* HomeSession.swift */; };
 		A0000000000000000000001D /* ReVeneraCore.xcframework in Frameworks */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000A /* ReVeneraCore.xcframework */; };
 		A0000000000000000000001F /* HomeSamples in Resources */ = { isa = PBXBuildFile; fileRef = A0000000000000000000000C /* HomeSamples */; };
@@ -117,6 +122,11 @@
 		F66000000000000000000001 /* SavedPictures.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedPictures.swift"; path = "Sources/SavedPictures.swift"; sourceTree = "<group>"; };
 		F67000000000000000000001 /* SavedUpdates.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedUpdates.swift"; path = "Sources/SavedUpdates.swift"; sourceTree = "<group>"; };
 		F68000000000000000000001 /* SavedExchange.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SavedExchange.swift"; path = "Sources/SavedExchange.swift"; sourceTree = "<group>"; };
+		F81000000000000000000001 /* ReaderPreferences.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ReaderPreferences.swift"; path = "Sources/ReaderPreferences.swift"; sourceTree = "<group>"; };
+		F82000000000000000000001 /* PreferenceCenter.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PreferenceCenter.swift"; path = "Sources/PreferenceCenter.swift"; sourceTree = "<group>"; };
+		F83000000000000000000001 /* AppProtection.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppProtection.swift"; path = "Sources/AppProtection.swift"; sourceTree = "<group>"; };
+		F84000000000000000000001 /* LibraryTransfer.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LibraryTransfer.swift"; path = "Sources/LibraryTransfer.swift"; sourceTree = "<group>"; };
+		F85000000000000000000001 /* MigrationSettings.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MigrationSettings.swift"; path = "Sources/MigrationSettings.swift"; sourceTree = "<group>"; };
 		A00000000000000000000007 /* HomeSession.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeSession.swift"; sourceTree = "<group>"; };
 		A00000000000000000000008 /* HomeUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HomeUITests.swift"; sourceTree = "<group>"; };
 		D10000000000000000000008 /* ReaderUITests.swift */ = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ReaderUITests.swift"; sourceTree = "<group>"; };
@@ -195,6 +205,11 @@
 				F66000000000000000000001 /* SavedPictures.swift */,
 				F67000000000000000000001 /* SavedUpdates.swift */,
 				F68000000000000000000001 /* SavedExchange.swift */,
+				F81000000000000000000001 /* ReaderPreferences.swift */,
+				F82000000000000000000001 /* PreferenceCenter.swift */,
+				F83000000000000000000001 /* AppProtection.swift */,
+				F84000000000000000000001 /* LibraryTransfer.swift */,
+				F85000000000000000000001 /* MigrationSettings.swift */,
 				A00000000000000000000007 /* HomeSession.swift */,
 			);
 			path = Shared;
@@ -369,6 +384,11 @@
 				F66000000000000000000000 /* SavedPictures.swift in Sources */,
 				F67000000000000000000000 /* SavedUpdates.swift in Sources */,
 				F68000000000000000000000 /* SavedExchange.swift in Sources */,
+				F81000000000000000000000 /* ReaderPreferences.swift in Sources */,
+				F82000000000000000000000 /* PreferenceCenter.swift in Sources */,
+				F83000000000000000000000 /* AppProtection.swift in Sources */,
+				F84000000000000000000000 /* LibraryTransfer.swift in Sources */,
+				F85000000000000000000000 /* MigrationSettings.swift in Sources */,
 				A0000000000000000000001B /* HomeSession.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

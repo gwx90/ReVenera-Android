@@ -278,6 +278,7 @@ struct ShelfScreen: View {
                 }
                 if !library.isDemo {
                     Section("收藏") { FavoriteSettings() }
+                    PreferenceLinks(library: library)
                 }
             }
         case .sources:
@@ -413,7 +414,7 @@ struct WorkScreen: View {
                 Button(book.file == nil ? "预览封面" : action, action: read)
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .accessibilityIdentifier("work.open")
-                if book.file != nil { FavoriteMenu(book: book.savedBook) }
+                if book.file != nil { FavoriteMenu(book: book.savedBook); WorkReadingButton(book: book.savedBook) }
                 BookManagement(book: book, library: library)
             }
             .multilineTextAlignment(.center)
@@ -544,6 +545,10 @@ private final class PDFPosition: NSObject, ObservableObject {
         view.ready = { [weak self] in
             guard let self else { return }
             go(to: index)
+            let scope = PreferenceScope.work(book.savedBook.identity.preferenceID)
+            if PreferenceCenter.shared.model.options(scope).fitWidth == true, let page = view.currentPage {
+                view.scaleFactor = view.bounds.width / max(1, page.bounds(for: .mediaBox).width)
+            }
             restored = true
             library.record(book.id)
             changed()

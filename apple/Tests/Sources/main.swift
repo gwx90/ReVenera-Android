@@ -237,3 +237,22 @@ precondition(!copyBook.matches("冒险", origin: "本地漫画"))
 let remove = try JSONSerialization.jsonObject(with: Data(marks[0].removal.json().utf8)) as! [String: Any]
 precondition((remove["chapter"] as? [String: String])?["group"] == one.group)
 print("Saved library: distinct source and volume identities, search, progress, queue and picture markers passed.")
+func digest32(_ bytes: Data) -> Data {
+    var result = Data(repeating: 0, count: 32)
+    for (index, byte) in bytes.enumerated() { result[index % 32] &+= byte }
+    return result
+}
+var oldClient = BrowsePreferences(digest: digest32)
+oldClient.record(sampleBook.identity, chapter: two, page: 1)
+let legacy = BrowsePreferences(saved: oldClient.encoded, digest: digest32)
+let portable = legacy.positions
+precondition(portable.count == 1 && portable[0].page == 2 && portable[0].book.count == 64)
+var receiver = BrowsePreferences(digest: digest32)
+receiver.record(copyBook.identity, chapter: one, page: 3)
+receiver.record(sampleBook.identity, chapter: two, page: 0)
+receiver.merge(positions: portable)
+let afterSync = BrowsePreferences(saved: receiver.encoded, digest: digest32)
+precondition(afterSync.page(sampleBook.identity, chapter: two) == 1)
+precondition(afterSync.page(copyBook.identity, chapter: one) == 3)
+precondition(afterSync.page(sampleBook.identity, chapter: one) == 0)
+print("Portable progress: prior Apple archive, one-based backup and merged source/group/chapter positions passed.")

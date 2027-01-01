@@ -7,6 +7,7 @@ struct SavedActions: View {
     var body: some View {
         Section {
             FavoriteMenu(book: detail.book, chapters: detail.chapters, updateTime: detail.updateTime)
+            WorkReadingButton(book: detail.book)
             if detail.remote == true {
                 NavigationLink {
                     RemoteMembership(book: detail.book)
@@ -336,7 +337,8 @@ struct SavedFavorites: View {
             guard let copy = local.book(book.localID) else { unavailable = true; return }
             if read { readLocal(copy) } else { showLocal(copy) }
         } else if read {
-            let preferOffline = sources.state?.item(book.key)?.enabled != true && store.value?.offline(book) != nil
+            let preferOffline = (PreferenceCenter.shared.model.offline || sources.state?.item(book.key)?.enabled != true) &&
+                store.value?.offline(book) != nil
             reading = SavedLaunch(book: book, offline: preferOffline)
         } else { detail = book.identity }
     }

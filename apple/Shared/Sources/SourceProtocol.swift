@@ -51,6 +51,13 @@ struct SourceRequest: Encodable {
     var content: String?
     var limit: Int?
     var books: [SavedBookID]?
+    var host: BackupHost?
+    var exclude: [String]?
+    var localMap: [String: String]?
+    var revision: Int?
+    var etag: String?
+    var offline: Bool?
+    var timeout: Int?
 
     enum SettingValue: Encodable, ExpressibleByBooleanLiteral {
         case flag(Bool)
@@ -127,6 +134,7 @@ struct SourceFailure: Error, Equatable {
         case "login_expired": return "登录已过期，请重新登录。"
         case "denied": return "尚未允许排行榜使用这个漫画源。"
         case "no_ranking": return "这个漫画源不提供对应的排行榜，请切换漫画源或周期。"
+        case "network": return "网络请求失败，请检查地址、权限和连接后重试。"
         case "offline": return "无法连接漫画源，请检查网络后重试。"
         case "cancelled": return "请求已取消。"
         case "timeout": return "请求超时，请稍后重试。"

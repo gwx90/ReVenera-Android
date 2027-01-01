@@ -75,7 +75,8 @@ private struct BrowseDetailContent: View {
     @Binding var reading: BrowseStart?
     @ObservedObject private var history = BrowseHistory.shared
     @State private var group: String?
-    @State private var reverse = false
+    @State private var reverse = PreferenceCenter.shared.model.reverse
+    @ObservedObject private var settings = PreferenceCenter.shared
     @Environment(\.dynamicTypeSize) private var type
 
     private var book: BrowseBook { detail.book }
@@ -106,10 +107,11 @@ private struct BrowseDetailContent: View {
             SavedActions(detail: detail)
             if detail.chapters.count > 1 { chapters(last: last?.index) }
             if !detail.thumbnails.isEmpty { thumbnails }
-            if !detail.comments.isEmpty {
+            let comments = detail.comments.filter { !settings.model.excludes($0, comments: true) }
+            if !comments.isEmpty {
                 Section("评论") {
-                    ForEach(detail.comments.indices, id: \.self) { index in
-                        Text(detail.comments[index]).textSelection(.enabled)
+                    ForEach(comments.indices, id: \.self) { index in
+                        Text(comments[index]).textSelection(.enabled)
                     }
                 }
             }

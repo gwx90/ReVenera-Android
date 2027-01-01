@@ -23,6 +23,9 @@ final class SourceStore: ObservableObject {
                 let profile: URL? = nil
                 #endif
                 let client = try await Task.detached { try SourceClient.open(reviewDirectory: profile) }.value
+                let preferences = PreferenceCenter.shared.model
+                let _: NetworkPolicy = try client.perform(SourceRequest(op: "networkOptions", offline: preferences.offline,
+                                                                         timeout: preferences.timeout))
                 let loaded: SourceState = try client.perform(SourceRequest(op: "state"))
                 self.client = client
                 state = loaded

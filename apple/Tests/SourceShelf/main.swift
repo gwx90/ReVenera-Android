@@ -344,3 +344,37 @@ do {
     precondition(checked.favorites.map { $0.book.identity } == read.favorites.map { $0.book.identity })
 }
 print("Collection actions: capped sync, conflict, multiselect transfer, JSON round trip, insertion and marking read passed.")
+
+do {
+    let source = try SourceClient(directory: directory.appendingPathComponent("backupFrom"), external: true, vaultKey: key)
+    let receiver = try SourceClient(directory: directory.appendingPathComponent("backupTo"), external: true, vaultKey: key)
+    let unavailable: NetworkPolicy = try receiver.perform(SourceRequest(op: "networkOptions", offline: true, timeout: 5))
+    precondition(unavailable.offline && unavailable.timeout == 5)
+    let local = BrowseBook(key: "@local", id: "分卷.cbz", title: "本地漫画", subtitle: "", cover: "", tags: [], details: false)
+    let _: SavedLibrary = try source.perform(SourceRequest(op: "favorite", book: local, chapters: [], folder: "默认收藏"))
+    let preview: SourcePreview = try source.perform(SourceRequest.read(fixtures.appendingPathComponent("browse.js")))
+    let _: SourceState = try source.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+    let detail: BrowseDetail = try source.perform(SourceRequest(op: "detail", key: cloud, id: "007"))
+    let _: SavedLibrary = try source.perform(SourceRequest(op: "enqueue", book: detail.book, chapters: [detail.chapters[1]]))
+    let point = LocalPosition(id: local.id, page: 3, total: 4, pageKey: "卷二/第10话/1.png", mode: "rtl")
+    let mark = OnlinePosition(book: String(repeating: "a", count: 64), chapter: String(repeating: "1", count: 64), page: 2)
+    let data = BackupHost(local: [point], pictures: [point], online: [mark], preferences: ReaderPreferences().portable)
+    let saved: BackupText = try source.perform(SourceRequest(op: "backupExport", host: data, exclude: []))
+    let noHistory: BackupPreview = try receiver.perform(
+        SourceRequest(op: "backupInspect", content: saved.content, exclude: ["history", "preferences", "pictures"]))
+    precondition(noHistory.host.local == nil && noHistory.host.online == nil && noHistory.host.pictures == nil)
+    precondition(noHistory.host.preferences == nil && noHistory.localFavorites == [local.id])
+    let inspect = SourceRequest(op: "backupInspect", content: saved.content)
+    let plan: BackupPreview = try receiver.perform(inspect)
+    precondition(plan.host.local == [point] && plan.host.online == [mark] && plan.host.pictures == [point])
+    let _: SavedLibrary = try receiver.perform(SourceRequest(op: "folder", folder: "已修改"))
+    try expect("conflict", SourceRequest(op: "backupApply", content: saved.content, revision: plan.revision), on: receiver)
+    let fresh: BackupPreview = try receiver.perform(inspect)
+    let restored: SavedLibrary = try receiver.perform(SourceRequest(op: "backupApply", content: saved.content,
+                                                     localMap: [local.id: "改名.cbz"], revision: fresh.revision))
+    precondition(restored.favorites.first?.book.id == "改名.cbz" && restored.folders.contains("已修改"))
+    precondition(restored.downloads.count == 1 && restored.downloads.first?.status == "paused")
+    let registry: SourceState = try receiver.perform(SourceRequest(op: "state"))
+    precondition(registry.items.isEmpty)
+}
+print("Backups: isolated profiles, file mapping, exclusions, revision guard and paused plans without source grants passed.")

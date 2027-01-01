@@ -281,7 +281,7 @@ private struct SourceAdd: View {
     @StateObject private var job = SourceJob()
     @State private var server = ""
     @State private var address = ""
-    @State private var catalog = ""
+    @State private var catalog = PreferenceCenter.shared.model.catalog
     @State private var picking = false
     @State private var script = false
     @State private var preview: SourcePreview?

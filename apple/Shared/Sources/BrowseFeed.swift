@@ -61,7 +61,8 @@ struct BrowseFeed: View {
     @ObservedObject private var store = SourceStore.shared
     @StateObject private var job = SourceJob()
     @State private var selections = [Int: String]()
-    @State private var language = ""
+    @State private var language = PreferenceCenter.shared.model.filterLanguage
+    @ObservedObject private var settings = PreferenceCenter.shared
     @State private var listing = BrowseListing()
     @State private var lane = UUID().uuidString
 
@@ -106,7 +107,9 @@ struct BrowseFeed: View {
 
             if listing.query == current {
                 ForEach(Array(listing.books.enumerated()), id: \.element.identity) { index, book in
-                    BrowseBookRow(book: book, revision: revision, rank: kind == .rank ? index + 1 : nil)
+                    if !settings.model.excludes(([book.title, book.subtitle] + book.tags).joined(separator: " ")) {
+                        BrowseBookRow(book: book, revision: revision, rank: kind == .rank ? index + 1 : nil)
+                    }
                 }
                 if let problem = job.problem {
                     BrowseProblem(key: source.key, problem: problem) { load(current) }
@@ -140,6 +143,9 @@ struct BrowseBookRow: View {
     let book: BrowseBook
     let revision: Int
     var rank: Int?
+    @ObservedObject private var settings = PreferenceCenter.shared
+    @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var history = BrowseHistory.shared
 
     var body: some View {
         if book.details {
@@ -165,8 +171,14 @@ struct BrowseBookRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Space.tight) {
                 Text(book.title).font(ReadingFont.title)
-                if !book.subtitle.isEmpty { Text(book.subtitle).font(ReadingFont.metadata) }
-                if !book.tags.isEmpty {
+                if settings.model.showFavorites && saved.value?.containing(book).isEmpty == false {
+                    Label("已收藏", systemImage: "star.fill").font(ReadingFont.note)
+                }
+                if settings.model.showHistory && history.value.hasRead(book.identity) {
+                    Label("已阅读", systemImage: "book").font(ReadingFont.note)
+                }
+                if !settings.model.compact && !book.subtitle.isEmpty { Text(book.subtitle).font(ReadingFont.metadata) }
+                if !settings.model.compact && !book.tags.isEmpty {
                     Text(book.tags.prefix(4).joined(separator: " · "))
                         .font(ReadingFont.metadata).foregroundStyle(.secondary)
                 }

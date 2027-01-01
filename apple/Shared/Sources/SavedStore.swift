@@ -20,11 +20,11 @@ final class SavedStore: ObservableObject {
     static let shared = SavedStore()
     @Published private(set) var value: SavedLibrary?
     @Published private(set) var problem: SourceFailure?
-    @Published private(set) var running: String?
+    @Published private(set) var running = Set<String>()
     @Published private(set) var checking = false
     @Published private(set) var failures: Int?
     private weak var library: ReaderLibrary?
-    private var worker: Task<Void, Never>?
+    private var stalled = Set<String>()
     private var suspended = false
     #if os(iOS)
     private var allowance: UIBackgroundTaskIdentifier = .invalid
@@ -102,13 +102,15 @@ final class SavedStore: ObservableObject {
             if request.op == "syncFolder" { send(SourceRequest(op: "library")) }
             throw error
         }
+        if request.op == "library" { stalled.removeAll() }
+        if request.op == "resume" || request.op == "cancelDownload", let job = request.job { stalled.remove(job) }
         if request.op == "clearCache" || request.op == "cancelDownload" || request.op == "removePicture" {
             BrowseImages.shared.clear()
         }
         // An import can reference a local book already present on this device.
         // Reflect only local IDs, never file paths or remote titles.
         let current = value.flatMap { $0.revision > fresh.revision ? $0 : nil } ?? fresh
-        if let library, ["favorite", "unfavorite", "importFolder"].contains(request.op) {
+        if let library, ["favorite", "unfavorite", "importFolder", "backupApply"].contains(request.op) {
             let starred = Set(current.favorites.filter { $0.book.local }.map { $0.book.localID })
             for id in starred where library.book(id) != nil { library.setFavorite(id, to: true) }
             if request.key == "@local", request.op == "unfavorite", let id = request.id {
@@ -161,25 +163,27 @@ final class SavedStore: ObservableObject {
         }
     }
 
+    func reschedule() { schedule() }
+
     private func schedule() {
-        guard !suspended, worker == nil, value?.queued != nil else { return }
-        worker = Task {
-            defer {
-                running = nil
-                worker = nil
-                endAllowance()
-            }
-            while !suspended, let next = value?.queued {
-                running = next.job
-                do {
-                    try await apply(next.command("step"))
-                } catch {
-                    // Pause/removal races can invalidate this page without
-                    // affecting any other queued chapter.
-                    if value?.queued?.job != next.job { continue }
-                    report(error)
-                    break
+        let policy = PreferenceCenter.shared.model
+        guard !suspended, !policy.offline, let value else { return }
+        let capacity = min(4, max(1, policy.parallel))
+        // Reconsider ordering after every page. Never schedule two writers
+        // for one job, or retry an uncommitted storage failure in a hot loop.
+        for item in value.downloads where running.count < capacity && item.status == "queued" {
+            guard !stalled.contains(item.job), running.insert(item.job).inserted else { continue }
+            Task {
+                do { try await apply(item.command("step")) }
+                catch {
+                    if self.value?.downloads.first(where: { $0.job == item.job })?.status == "queued" {
+                        stalled.insert(item.job)
+                        report(error)
+                    }
                 }
+                running.remove(item.job)
+                schedule()
+                if running.isEmpty { endAllowance() }
             }
         }
     }
@@ -193,7 +197,7 @@ final class SavedStore: ObservableObject {
 
     func background() {
         #if os(iOS)
-        guard running != nil, allowance == .invalid else { return }
+        guard !running.isEmpty, allowance == .invalid else { return }
         allowance = UIApplication.shared.beginBackgroundTask(withName: "保存漫画章节") { [weak self] in
             self?.suspended = true
             self?.endAllowance()

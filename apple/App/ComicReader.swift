@@ -59,7 +59,10 @@ private struct ComicPages: View {
     @State private var centered: Int?
     @GestureState private var magnification: CGFloat = 1
     private var scale: CGFloat { min(3, max(1, zoom * magnification)) }
-    @AppStorage("comic.paired") private var paired = false
+    @ObservedObject private var settings = PreferenceCenter.shared
+    private var scope: PreferenceScope { .work(book.savedBook.identity.preferenceID) }
+    private var options: ReadingOption { settings.model.options(scope) }
+    private var paired: Bool { options.paired == true }
     private var showsPair: Bool { paired && !flow.strip && !flow.vertical }
     private var visiblePages: [Int] {
         showsPair ? catalog.spread(at: page, mirrored: flow.mirrored) : [page]
@@ -70,7 +73,7 @@ private struct ComicPages: View {
         return forward ? page + visiblePages.count : catalog.previousSpread(before: page, chapters: chapters)
     }
 
-    @AppStorage("comic.readingFlow") private var flow = ReadingFlow.forward
+    private var flow: ReadingFlow { ReadingFlow(rawValue: options.flow ?? "") ?? .forward }
     @Environment(\.opaqueControls) private var opaque
 
     init(book: ShelfTitle, file: URL, library: ReaderLibrary, catalog: ComicIndex) {
@@ -124,6 +127,15 @@ private struct ComicPages: View {
             let delta = flow.swipe(x: value.translation.width, y: value.translation.height)
             if delta != 0 { seek(targetPage(forward: delta > 0), scroll) }
         })
+        .onTapGesture(count: 2) { if options.doubleZoom == true { zoom = zoom == 1 ? 2 : 1 } }
+        .onTapGesture { point in
+            guard options.turnOnTap == true, scale == 1 else { return }
+            let ratio = flow.vertical ? point.y / max(1, size.height) : point.x / max(1, size.width)
+            if ratio < 0.3 || ratio > 0.7 {
+                let forward = ((ratio > 0.7) != flow.mirrored) != (options.reverseTap == true)
+                seek(targetPage(forward: forward), scroll)
+            }
+        }
         .onPreferenceChange(PageCenters.self) { centers in
             displayedPair = Set(visiblePages.filter { centers[$0]?.loaded == true })
             if centers[page]?.loaded == true { remember(page) }
@@ -203,7 +215,7 @@ private struct ComicPages: View {
         let bar = HStack(spacing: Space.related) {
             arrow(left: true, scroll: scroll)
             Button { jumping = true } label: {
-                Text(catalog.position(at: page, chapters: chapters))
+                Text(options.showNumber == false ? "章节和页码" : catalog.position(at: page, chapters: chapters))
                     .monospacedDigit().lineLimit(2).multilineTextAlignment(.center)
             }
             .accessibilityIdentifier("comic.position")
@@ -216,17 +228,18 @@ private struct ComicPages: View {
                     PageStar(library: library, mark: point, showPage: showsPair)
                         .disabled(showsPair ? !displayedPair.contains(index) : lastDisplayed != page)
                 }
-                Picker("阅读方向", selection: $flow) {
-                    ForEach(ReadingFlow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                Picker("阅读方向", selection: settings.field(scope, \.flow, fallback: ReadingFlow.forward.rawValue)) {
+                    ForEach(ReadingFlow.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0.rawValue) }
                 }
                 if !flow.strip && !flow.vertical {
-                    Toggle("双页显示", isOn: $paired)
+                    Toggle("双页显示", isOn: settings.field(scope, \.paired, fallback: false))
                 }
                 Section("缩放 \(Int(zoom * 100))%") {
                     Button("放大") { zoom = min(3, zoom + 0.25) }.disabled(zoom == 3)
                     Button("缩小") { zoom = max(1, zoom - 0.25) }.disabled(zoom == 1)
                     Button("还原大小") { zoom = 1 }
                 }
+                Button("重置单本设置") { settings.model.clear(scope) }
                 Button("章节和页码") { jumping = true }
             } label: { Label("阅读设置", systemImage: "textformat.size") }
             .accessibilityIdentifier("comic.settings")

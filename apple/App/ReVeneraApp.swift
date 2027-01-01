@@ -51,10 +51,10 @@ struct ReVeneraApp: App {
                 if ProcessInfo.processInfo.arguments.contains("-homeSamples") {
                     HomeWindow()
                 } else {
-                    ReaderWindow(demo: library.isDemo).environmentObject(library).modifier(SavedSession(local: library))
+                    ReaderWindow(demo: library.isDemo).environmentObject(library).modifier(SavedSession(local: library)).modifier(ProtectedWindow())
                 }
                 #else
-                ReaderWindow(demo: false).environmentObject(library).modifier(SavedSession(local: library))
+                ReaderWindow(demo: false).environmentObject(library).modifier(SavedSession(local: library)).modifier(ProtectedWindow())
                 #endif
             }
                 #if DEBUG

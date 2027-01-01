@@ -184,6 +184,30 @@ struct BrowsePreferences {
     var encoded: Data? { try? JSONEncoder().encode(storage) }
     var searches: [String] { storage.searches }
 
+    var positions: [OnlinePosition] {
+        storage.progress.map { OnlinePosition(book: $0.book.lowercaseHex, chapter: $0.chapter.lowercaseHex,
+                                              page: $0.page + 1, total: 0) }
+    }
+
+    mutating func merge(positions: [OnlinePosition]) {
+        var incoming = [Position]()
+        var seen = Set<Data>()
+        for entry in positions.prefix(Self.limit) {
+            guard entry.page > 0, let book = Data(positionHex: entry.book),
+                  let chapter = Data(positionHex: entry.chapter), seen.insert(book + chapter).inserted else { continue }
+            incoming.append(Position(book: book, chapter: chapter, page: entry.page - 1))
+        }
+        for old in storage.progress where incoming.count < Self.limit && seen.insert(old.book + old.chapter).inserted {
+            incoming.append(old)
+        }
+        storage.progress = incoming
+    }
+
+    func hasRead(_ identity: BrowseIdentity) -> Bool {
+        let digest = key(identity.source, identity.comic)
+        return storage.progress.contains { $0.book == digest }
+    }
+
     mutating func remember(_ text: String) {
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty, term.count <= 256, !term.contains("://") else { return }

@@ -217,7 +217,7 @@ struct SavedDownloads: View {
                     .accessibilityIdentifier("download.read." + job.book.key + "." + job.book.id + "." + job.chapter.id)
                 } else if job.status == "queued" {
                     Button("暂停") { store.send(job.command("pause")) }
-                    if store.running != job.job {
+                    if !store.running.contains(job.job) {
                         Button("优先下载") { store.send(job.command("prioritize")) }
                     }
                 } else {
@@ -237,7 +237,7 @@ struct SavedDownloads: View {
         switch job.status {
         case "paused": return "已暂停" + suffix
         case "failed": return SourceFailure(job.error).message + suffix
-        default: return (store.running == job.job ? "下载中" : "等待下载") + suffix
+        default: return (store.running.contains(job.job) ? "下载中" : "等待下载") + suffix
         }
     }
 }

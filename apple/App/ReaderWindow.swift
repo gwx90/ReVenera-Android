@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ReaderWindow: View {
     @EnvironmentObject private var library: ReaderLibrary
+    @ObservedObject private var preferences = PreferenceCenter.shared
     @Environment(\.horizontalSizeClass) private var size
     @Environment(\.readingColors) private var colors
     @Environment(\.readingReducedMotion) private var reducedMotion
@@ -25,8 +26,14 @@ struct ReaderWindow: View {
         Group {
             if !restored {
                 ProgressView().onAppear {
-                    if !ProcessInfo.processInfo.arguments.contains("-freshScene") {
+                    if saved != nil, !ProcessInfo.processInfo.arguments.contains("-freshScene") {
                         navigation = ReaderNavigation.restore(saved, valid: library.ids)
+                    } else {
+                        let start = preferences.model.start
+                        if let tab = ReaderTab(rawValue: start) { navigation.active = tab }
+                        else if start == "library" { navigation.activePath = [.shelf(.local)] }
+                        else if start == "follow" { navigation.activePath = [.shelf(.updates)] }
+                        else if start == "history" { navigation.activePath = [.shelf(.history)] }
                     }
                     restored = true
                 }
@@ -44,7 +51,7 @@ struct ReaderWindow: View {
                 tabs
             }
         }
-        .tint(colors.accent)
+        .tint(preferences.tint ?? colors.accent)
         .transaction { if reducedMotion { $0.disablesAnimations = true } }
         .onChange(of: navigation) { state in
             if restored { saved = try? JSONEncoder().encode(state) }
@@ -107,14 +114,14 @@ struct ReaderWindow: View {
         if #available(iOS 18, *) {
             TabView(selection: $navigation.active) {
                 ForEach(ReaderTab.allCases.dropLast()) { tab in
-                    Tab(tab.title, systemImage: tab.icon, value: tab) { stack(tab) }
+                    Tab(LocalizedStringKey(tab.title), systemImage: tab.icon, value: tab) { stack(tab) }
                 }
                 Tab("搜索", systemImage: "magnifyingglass", value: ReaderTab.search, role: .search) { stack(.search) }
             }
         } else {
             TabView(selection: $navigation.active) {
                 ForEach(ReaderTab.allCases) { tab in
-                    stack(tab).tabItem { Label(tab.title, systemImage: tab.icon) }.tag(tab)
+                    stack(tab).tabItem { Label(LocalizedStringKey(tab.title), systemImage: tab.icon) }.tag(tab)
                 }
             }
         }
@@ -130,7 +137,7 @@ struct ReaderWindow: View {
                     if selected { navigation.activePath = [] }
                     else { navigation.active = tab }
                 } label: {
-                    Label(tab.title, systemImage: tab.icon)
+                    Label(LocalizedStringKey(tab.title), systemImage: tab.icon)
                         .fontWeight(selected ? .semibold : .regular)
                         .symbolVariant(selected ? .fill : .none)
                 }
@@ -143,7 +150,7 @@ struct ReaderWindow: View {
                     Button {
                         navigation.active = .home
                         navigation.activePath = [.shelf(link)]
-                    } label: { Label(link.title, systemImage: link.icon) }
+                    } label: { Label(LocalizedStringKey(link.title), systemImage: link.icon) }
                     .accessibilityIdentifier("sidebar." + link.rawValue)
                 }
             }

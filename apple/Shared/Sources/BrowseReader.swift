@@ -38,7 +38,10 @@ struct BrowseReader: View {
     }
 
     private var scale: CGFloat { min(6, max(1, zoom * magnification)) }
+    @ObservedObject private var preferences = PreferenceCenter.shared
     private var book: BrowseBook { detail.book }
+    private var options: ReadingOption { preferences.model.options(.work(book.identity.preferenceID)) }
+    private var flow: ReadingFlow { ReadingFlow(rawValue: options.flow ?? "") ?? .forward }
     private var heading: String {
         guard let chapter else { return "预览" }
         let label = detail.chapters[chapter].label
@@ -120,10 +123,19 @@ struct BrowseReader: View {
                 .updating($magnification) { value, state, _ in state = value }
                 .onEnded { zoom = min(6, max(1, zoom * $0)) })
             .simultaneousGesture(DragGesture(minimumDistance: 48).onEnded { gesture in
-                guard scale == 1, abs(gesture.translation.width) > abs(gesture.translation.height) else { return }
-                move(gesture.translation.width < 0 ? 1 : -1)
+                guard scale == 1 else { return }
+                let delta = flow.vertical ? gesture.translation.height : gesture.translation.width
+                let other = flow.vertical ? gesture.translation.width : gesture.translation.height
+                guard abs(delta) > abs(other) else { return }
+                move((delta < 0) != flow.mirrored ? 1 : -1)
             })
-            .onTapGesture { hidden.toggle() }
+            .onTapGesture(count: 2) { if options.doubleZoom == true { zoom = zoom == 1 ? 2 : 1 } }
+            .onTapGesture { point in
+                let ratio = flow.vertical ? point.y / max(1, size.size.height) : point.x / max(1, size.size.width)
+                if options.turnOnTap == true, scale == 1, ratio < 0.3 || ratio > 0.7 {
+                    move(((ratio > 0.7) != flow.mirrored) != (options.reverseTap == true) ? 1 : -1)
+                } else { hidden.toggle() }
+            }
         }
     }
 
@@ -138,7 +150,7 @@ struct BrowseReader: View {
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .accessibilityIdentifier("browse.previous")
             Button { jumpTarget = page; jumping = true } label: {
-                Text("\(page + 1) / \(references.count)").monospacedDigit()
+                Text(options.showNumber == false ? "章节" : "\(page + 1) / \(references.count)").monospacedDigit()
                     .frame(minWidth: Metric.target, minHeight: Metric.target)
                     .contentShape(Rectangle())
             }

@@ -66,7 +66,12 @@ final class BrowseImages {
 
     private init() {
         cache.countLimit = 72
-        cache.totalCostLimit = 48 * 1024 * 1024
+        resize(to: PreferenceCenter.shared.model.cache)
+    }
+
+    func resize(to mib: Int) {
+        cache.totalCostLimit = min(128, max(8, mib)) * 1024 * 1024
+        clear()
     }
 
     func clear() { cache.removeAllObjects() }

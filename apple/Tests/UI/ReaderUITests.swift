@@ -69,6 +69,81 @@ final class ReaderUITests: XCTestCase {
         seePage(2)
     }
 
+    func testRequireUnlockBeforePresentingLibrary() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-freshScene", "-reviewLocked"]
+        app.launchEnvironment["REVENERA_ARCHIVE_TEST"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["privacy.unlock"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["home.settings"].exists)
+        XCTAssertFalse(app.buttons["home.import"].exists)
+        capture(app, "Locked")
+    }
+
+    func testRestoreBackupIntoSecondLibrary() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let sample = try XCTUnwrap(Bundle(for: ReaderUITests.self).url(forResource: "chapters", withExtension: "cbz"))
+        app.launchArguments = ["-freshScene"]
+        app.launchEnvironment["REVENERA_ARCHIVE_DATA"] = try Data(contentsOf: sample).base64EncodedString()
+        app.launchEnvironment["REVENERA_TRANSFER_TEST"] = UUID().uuidString
+
+        func tap(_ id: String) {
+            let item = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            for _ in 0..<3 {
+                if item.waitForExistence(timeout: 3) && item.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(item.waitForExistence(timeout: 8), id)
+            item.tap()
+        }
+        func wait(_ id: String) {
+            XCTAssertTrue(app.descendants(matching: .any).matching(identifier: id).firstMatch
+                .waitForExistence(timeout: 12), id)
+        }
+        func start() {
+            app.launch()
+            wait("home.settings")
+        }
+        app.launchEnvironment["REVENERA_ARCHIVE_TEST"] = UUID().uuidString
+        start()
+        tap("work.local.分卷.cbz")
+        tap("work.open")
+        wait("comic.page.1")
+        tap("comic.next")
+        wait("comic.page.2")
+        tap("comic.next")
+        wait("comic.page.3")
+        tap("reader.close")
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "REVENERA_ARCHIVE_DATA")
+        start()
+        tap("home.settings")
+        tap("preferences.backup")
+        tap("backup.test.save")
+        wait("backup.notice")
+        app.terminate()
+        app.launchEnvironment["REVENERA_ARCHIVE_TEST"] = UUID().uuidString
+        app.launchEnvironment["REVENERA_ARCHIVE_DATA"] = try Data(contentsOf: sample).base64EncodedString()
+        start()
+        XCTAssertFalse(app.buttons["home.resume"].exists)
+        tap("home.settings")
+        tap("preferences.backup")
+        tap("backup.test.load")
+        wait("backup.apply")
+        capture(app, "BackupPreview")
+        tap("backup.apply")
+        wait("backup.notice")
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "REVENERA_ARCHIVE_DATA")
+        start()
+        tap("home.resume")
+        let page = app.images["comic.page.3"].firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 12))
+        XCTAssertEqual(page.label, "卷二 · 第10话 · 第 1 / 2 页")
+        capture(app, "RestoredBackup")
+    }
+
     func testResumeLocalPDFPageAfterProcessRestart() {
         continueAfterFailure = false
         let app = XCUIApplication()

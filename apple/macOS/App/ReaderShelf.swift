@@ -47,6 +47,10 @@ struct ReaderShelf: View {
         .onAppear {
             guard !restored else { return }
             restored = true
+            if snapshot == nil {
+                let page = PreferenceCenter.shared.model.start
+                reader.select(page == "library" ? .local : page == "follow" ? .updates : MacSection(rawValue: page) ?? .home)
+            }
             guard reader.defaults === UserDefaults.standard, let snapshot,
                   var saved = try? JSONDecoder().decode(MacLocation.self, from: snapshot) else { return }
             if let id = saved.title, library.book(id) == nil { saved.title = nil }
@@ -81,7 +85,7 @@ struct ReaderShelf: View {
 
     private func entries(_ sections: [MacSection]) -> some View {
         ForEach(sections, id: \.self) { section in
-            Label(section.label.0, systemImage: section.label.1)
+            Label(LocalizedStringKey(section.label.0), systemImage: section.label.1)
                 .tag(section)
                 .accessibilityIdentifier("sidebar." + section.rawValue)
         }
@@ -169,7 +173,7 @@ struct ReaderShelf: View {
                         star(book)
                     }
                     .controlSize(.large)
-                    if book.file != nil { FavoriteMenu(book: book.savedBook) }
+                    if book.file != nil { FavoriteMenu(book: book.savedBook); WorkReadingButton(book: book.savedBook) }
                     BookManagement(book: book, library: library)
                 }
                 .frame(maxWidth: .infinity)
@@ -416,7 +420,11 @@ private struct ShelfAction: NSViewRepresentable {
 private struct MacPages: NSViewRepresentable {
     let document: PDFDocument
     let reader: MacReader
-    @AppStorage("pdf.fitWidth") private var fitWidth = false
+    @ObservedObject private var settings = PreferenceCenter.shared
+    private var fitWidth: Bool {
+        guard let book = reader.current else { return false }
+        return settings.model.options(.work(book.savedBook.identity.preferenceID)).fitWidth == true
+    }
 
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()

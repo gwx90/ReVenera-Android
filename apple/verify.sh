@@ -14,8 +14,10 @@ swiftc -swift-version 5 -warnings-as-errors Shared/ReadingLayout.swift Tests/Lay
 build/Layout
 swiftc -swift-version 5 -warnings-as-errors App/ReaderNavigation.swift Tests/Navigation/main.swift -o build/Navigation
 build/Navigation
-swiftc -swift-version 5 -warnings-as-errors Shared/Sources/SourceProtocol.swift Shared/Sources/BrowseModels.swift Shared/Sources/SavedModels.swift Tests/Sources/main.swift -o build/Sources
+swiftc -swift-version 5 -warnings-as-errors Shared/Sources/ReaderPreferences.swift Shared/Sources/SourceProtocol.swift Shared/Sources/BrowseModels.swift Shared/Sources/SavedModels.swift Tests/Sources/main.swift -o build/Sources
 build/Sources
+swiftc -swift-version 5 -warnings-as-errors Shared/Sources/ReaderPreferences.swift Tests/Preference/main.swift -o build/Preference
+build/Preference
 ../ReVenera-Core/verify-swift.sh
 target="${REVENERA_CORE_TARGET:-../ReVenera-Core/target}"
 host="$(cd "$target/bindings/host" && pwd)"
@@ -35,7 +37,7 @@ with ZipFile("../protocol/reading/chapters.cbz") as original, ZipFile("build/ins
         changed.writestr(item.filename, original.read(item))
 PYTHON
 if [[ "$(uname -s)" == Darwin ]]; then
-    compile ReaderLibrary -parse-as-library App/ReaderNavigation.swift App/ReaderLibrary.swift App/ReadingStyle.swift App/CoverArt.swift
+    compile ReaderLibrary -parse-as-library Shared/Sources/ReaderPreferences.swift App/ReaderNavigation.swift App/ReaderLibrary.swift App/ReadingStyle.swift App/CoverArt.swift
     build/ReaderLibrary
 fi
 compile LocalContent

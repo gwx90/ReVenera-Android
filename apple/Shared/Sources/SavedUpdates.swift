@@ -69,8 +69,9 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
             $0.book.identity == item.book.identity && $0.latest == item.latest
         }) {
             let content = UNMutableNotificationContent()
-            content.title = item.book.title
-            content.body = item.latest.isEmpty ? "关注的漫画有更新" : item.latest
+            let hide = AppProtection.shared.enabled || AppProtection.shared.conceal
+            content.title = hide ? "ReVenera" : item.book.title
+            content.body = hide || item.latest.isEmpty ? "关注的漫画有更新" : item.latest
             let request = UNNotificationRequest(identifier: identifier(item.book), content: content, trigger: nil)
             UNUserNotificationCenter.current().add(request) { _ in }
         }

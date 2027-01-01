@@ -248,6 +248,21 @@ enum ReaderReview {
         try require(reader.page == 1 && reader.document?.pageCount == 2, "Read page two")
         try await MacReview.shortcut("[", code: 33, in: window)
         try require(reader.document == nil && reader.current == a, "Back to details")
+        // Commit a conflicting library change after preview. Neither the PDF
+        // position nor the unrelated folder may be lost on failed apply.
+        let transfer = LibraryTransfer.shared
+        let backup = try await transfer.export(library, excluding: [])
+        library.clearProgress([a.id])
+        let stale = try await transfer.prepare(backup, for: library, excluding: [])
+        try await SavedStore.shared.apply(SourceRequest(op: "folder", folder: "预览后新增"))
+        do {
+            try await transfer.apply(stale, to: library)
+            throw Failure(step: "Stale backup applied")
+        } catch let error as SourceFailure where error.code == "conflict" {}
+        try require(library.lastPage(a) == 0 && library.recent.isEmpty, "Reject stale backup and roll back PDF history")
+        let fresh = try await transfer.prepare(backup, for: library, excluding: [])
+        try await transfer.apply(fresh, to: library)
+        try require(library.lastPage(a) == 1 && library.recent.first == a, "Restore second PDF page and history")
         library.toggleFavorite(a.id)
         reader.select(.home)
         try await MacReview.capture("LibraryHome", window)

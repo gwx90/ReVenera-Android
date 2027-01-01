@@ -57,12 +57,12 @@ struct ReVeneraMac: App {
             ShelfCommands()
         }
         Settings {
-            MacSettings(layout: layout, library: library)
+            MacSettings(layout: layout, library: library).modifier(ProtectedWindow())
         }
     }
 
     private var reader: some View {
-        ReaderShelf(library: library, layout: layout, defaults: defaults).modifier(SavedSession(local: library))
+        ReaderShelf(library: library, layout: layout, defaults: defaults).modifier(SavedSession(local: library)).modifier(ProtectedWindow())
     }
 }
 
@@ -133,9 +133,9 @@ private struct MacSettings: View {
     let layout: PersonalLayout
     @ObservedObject var library: ReaderLibrary
     @State private var editing: PersonalEditor?
-    @AppStorage("pdf.fitWidth") private var fitWidth = false
     var body: some View {
-        Form {
+        NavigationStack {
+            Form {
             Section("首页") {
                 ForEach(layout.store.current.modules.slots) { slot in
                     LabeledContent(slot.heading, value: slot.enabled ? "显示" : "已隐藏")
@@ -149,16 +149,15 @@ private struct MacSettings: View {
             }
             Section("本地书库") {
                 LabeledContent("已导入的漫画", value: "\(library.visible.count) 本")
-                Text("打开漫画会在本机保存副本。收藏、历史和页码仅保存在这台 Mac 上。")
+                Text("打开漫画会在本机保存副本。可在备份与同步中交换收藏、历史与页码。")
                     .foregroundStyle(.secondary)
             }
             Section("收藏") { FavoriteSettings() }
-            Section("阅读") {
-                Toggle("打开漫画时适应页宽", isOn: $fitWidth)
+            PreferenceLinks(library: library)
             }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        .frame(width: 448, height: 400)
+        .frame(width: 560, height: 580)
         .sheet(isPresented: Binding(get: { editing?.draft != nil }, set: { if !$0 { editing = nil } })) {
             if let editing { LayoutEditor(shelf: editing, names: PersonalLayout.names) }
         }

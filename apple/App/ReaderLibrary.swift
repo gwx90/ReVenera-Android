@@ -252,6 +252,67 @@ final class ReaderLibrary: ObservableObject {
         preferences = updated
     }
 
+    // All keys are derived from already-open local books. A backup never
+    // supplies a path, a user-defaults key or a URL to open.
+    var localPositions: [LocalPosition] {
+        recent.filter { $0.file != nil }.map { book in
+            LocalPosition(id: book.id.comic, title: book.name, page: lastPage(book) + 1,
+                          pageKey: lastKey(book))
+        }
+    }
+
+    var localPictures: [LocalPosition] {
+        bookmarks.map { LocalPosition(id: $0.book.comic, title: book($0.book)?.name,
+                                      page: $0.page + 1, pageKey: $0.key) }
+    }
+
+    func mergePositions(_ positions: [LocalPosition], marks: [LocalPosition]) throws -> () -> Void {
+        guard let defaults else { throw CocoaError(.fileWriteNoPermission) }
+        let before = preferences
+        var keys = Set<String>()
+        var old = [String: Any]()
+        var changed = preferences
+        var incoming = [TitleID]()
+        var seen = Set<TitleID>()
+        for entry in positions {
+            let id = TitleID(source: "local", comic: entry.id)
+            guard let title = book(id), let file = title.file, entry.page > 0,
+                  seen.insert(id).inserted else { continue }
+            for prefix in ["pdf.page.", "comic.key.", "comic.label."] {
+                let key = prefix + file.lastPathComponent
+                keys.insert(key)
+                old[key] = defaults.object(forKey: key)
+            }
+            incoming.append(id)
+            let heading = [entry.group, entry.chapter].compactMap { $0 }.filter { !$0.isEmpty }
+            let caption = (heading + ["第 \(entry.page) 页"]).joined(separator: " · ")
+            defaults.set(entry.page - 1, forKey: "pdf.page." + id.comic)
+            if title.isArchive {
+                defaults.set(entry.pageKey ?? "", forKey: "comic.key." + id.comic)
+                defaults.set(caption, forKey: "comic.label." + id.comic)
+            }
+        }
+        changed.history = incoming + changed.history.filter { !seen.contains($0) }
+        if !marks.isEmpty {
+            var included = Set<String>()
+            var result = [PageMark]()
+            for point in marks {
+                let id = TitleID(source: "local", comic: point.id)
+                guard let title = book(id), title.file != nil, point.page > 0 else { continue }
+                result.append(mark(title, page: point.page - 1, key: point.pageKey ?? ""))
+            }
+            changed.bookmarks = (result + (preferences.bookmarks ?? [])).filter { mark in
+                let key = mark.key.isEmpty ? String(mark.page) : mark.key
+                return included.insert("\(mark.book.comic.utf8.count):" + mark.book.comic + key).inserted
+            }
+        }
+        preferences = changed
+        return { [weak self] in
+            for key in keys { defaults.set(old[key], forKey: key) }
+            self?.preferences = before
+        }
+    }
+
     func removeCopy(_ title: ShelfTitle) throws {
         guard let directory = directory?.resolvingSymlinksInPath(), let file = title.file,
               book(title.id) == title, file.path == directory.appendingPathComponent(title.id.comic).path,
