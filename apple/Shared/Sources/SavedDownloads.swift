@@ -152,6 +152,7 @@ struct DownloadSelection: View {
 
 struct SavedDownloads: View {
     @ObservedObject private var store = SavedStore.shared
+    @ObservedObject private var sources = SourceStore.shared
     @State private var reading: SavedLaunch?
     @State private var removing: SavedDownload?
 
@@ -177,11 +178,12 @@ struct SavedDownloads: View {
                         store.send(SourceRequest(op: "clearCache"))
                     }.accessibilityIdentifier("download.clearCache")
                 } footer: {
-                    Text("清除缓存会释放临时文件和内存中的图片，保留下载、书库与图片收藏。")
+                    Text("清除内存中的图片缓存，保留下载、书库与图片收藏。")
                 }
             }
         }
         .navigationTitle("下载管理")
+        .onAppear { if store.value != nil { store.send(SourceRequest(op: "library")) } }
         .savedReader($reading)
         .alert(item: $removing) { job in
             let title = job.complete ? "删除离线章节" : "取消下载"
@@ -198,7 +200,7 @@ struct SavedDownloads: View {
     private func row(_ job: SavedDownload) -> some View {
         VStack(alignment: .leading, spacing: Space.related) {
             Text(job.book.title).font(ReadingFont.title)
-            Text(job.chapter.label + " · " + job.book.key).font(ReadingFont.metadata).foregroundStyle(.secondary)
+            Text(job.chapter.label + " · " + (sources.state?.item(job.book.key)?.name ?? job.book.key)).font(ReadingFont.metadata).foregroundStyle(.secondary)
             if !job.complete {
                 if job.total > 0 {
                     ProgressView(value: Double(job.done), total: Double(job.total))

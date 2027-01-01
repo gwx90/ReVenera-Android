@@ -54,12 +54,13 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
     }
 
     func foreground() {
-        guard automatic, let favorites = SavedStore.shared.value?.favorites,
-              favorites.contains(where: { $0.following }), !SavedStore.shared.checking,
+        let store = SavedStore.shared
+        guard automatic, let library = store.value,
+              !library.following(in: store.followFolder).isEmpty, !store.checking,
               checked.map({ Date().timeIntervalSince($0) >= 3600 }) ?? true else { return }
         checked = Date()
         UserDefaults.standard.set(checked, forKey: "saved.checked")
-        SavedStore.shared.checkUpdates()
+        store.checkUpdates()
     }
 
     func notify(new items: [SavedFavorite], previous: [SavedFavorite]) {
@@ -130,8 +131,19 @@ struct SavedSession: ViewModifier {
     }
 }
 
+struct FollowFolderPicker: View {
+    let folders: [String]
+    @ObservedObject private var store = SavedStore.shared
+
+    var body: some View {
+        Picker("追更收藏夹", selection: Binding(get: { store.followFolder }, set: store.follow)) {
+            Text("全部收藏").tag("")
+            ForEach(folders, id: \.self) { Text($0).tag($0) }
+        }.pickerStyle(.menu).disabled(store.checking)
+    }
+}
+
 struct SavedUpdates: View {
-    @State private var selection = ""
     @ObservedObject private var store = SavedStore.shared
     @ObservedObject private var sources = SourceStore.shared
     @ObservedObject private var alerts = SavedAlerts.shared
@@ -142,7 +154,7 @@ struct SavedUpdates: View {
             Section {
                 if store.checking { ProgressView("正在检查更新") }
                 else {
-                    Button(action: { store.checkUpdates(folder: store.value?.folders.contains(selection) == true ? selection : "") }) {
+                    Button(action: store.checkUpdates) {
                         Label("检查更新", systemImage: "arrow.clockwise")
                     }.disabled(store.value == nil).accessibilityIdentifier("updates.check")
                 }
@@ -157,15 +169,10 @@ struct SavedUpdates: View {
                 Text("开启自动检查后，应用运行时每小时最多检查一次。通知会显示书名和最新章节。")
             }
             if let library = store.value {
-                let folder = library.folders.contains(selection) ? selection : ""
-                let books = library.inFolder(folder).filter { $0.following }
+                let folder = store.followFolder
+                let books = library.following(in: folder)
                 let updates = books.filter { $0.updated }
-                if library.folders.count > 1 {
-                    Picker("文件夹", selection: Binding(get: { folder }, set: { selection = $0 })) {
-                        Text("全部收藏").tag("")
-                        ForEach(library.folders, id: \.self) { Text($0).tag($0) }
-                    }.pickerStyle(.menu)
-                }
+                if library.folders.count > 1 { FollowFolderPicker(folders: library.folders) }
                 Section("有更新") {
                     if updates.isEmpty { Text("暂无更新").foregroundStyle(.secondary) }
                     else {

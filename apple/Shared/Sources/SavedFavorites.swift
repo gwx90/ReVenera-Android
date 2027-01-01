@@ -38,7 +38,8 @@ struct FavoriteMenu: View {
         if let library = store.value {
             let folders = library.containing(book)
             Menu {
-                ForEach(library.folders, id: \.self) { name in
+                let preferred = store.defaultFolder
+                ForEach([preferred] + library.folders.filter { $0 != preferred }, id: \.self) { name in
                     if folders.contains(name) {
                         Button(role: .destructive) {
                             store.send(SourceRequest(op: "unfavorite", key: book.key, id: book.id, folder: name))
@@ -61,9 +62,7 @@ struct FavoriteMenu: View {
                 TextField("文件夹名称", text: $folder)
                 Button("创建") {
                     let name = folder.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task {
-                        if (try? await store.apply(SourceRequest(op: "folder", folder: name))) != nil { add(name) }
-                    }
+                    store.send(SourceRequest(op: "folder", folder: name)) { add(name) }
                 }.disabled(folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("取消", role: .cancel) {}
             }
@@ -85,6 +84,7 @@ struct FavoriteSettings: View {
             Picker("默认收藏夹", selection: Binding(get: { store.defaultFolder }, set: store.prefer)) {
                 ForEach(library.folders, id: \.self) { Text($0).tag($0) }
             }.pickerStyle(.menu)
+            FollowFolderPicker(folders: library.folders)
             Picker("新收藏位置", selection: Binding(get: { library.insert ?? "last" }, set: {
                 store.send(SourceRequest(op: "insert", value: .position($0)))
             })) {
@@ -195,9 +195,7 @@ struct SavedFavorites: View {
         let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = SourceRequest(op: "folder", folder: original.isEmpty ? name : original,
                                     name: original.isEmpty ? nil : name)
-        Task {
-            if (try? await store.apply(request)) != nil { selected = name }
-        }
+        store.send(request) { selected = name }
     }
 
     private func filtered(_ library: SavedLibrary, _ folder: String) -> [SavedFavorite] {

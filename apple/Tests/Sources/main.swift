@@ -222,6 +222,12 @@ let collection = SavedLibrary(revision: 11, folders: ["航海", "副本"], order
                               downloads: [partial, ready], cacheBytes: 0)
 precondition(collection.inFolder("").count == 2 && collection.inFolder("副本").count == 1)
 precondition(collection.updates.count == 1 && collection.containing(sampleBook) == ["航海", "副本"])
+let previouslyRead = SavedFavorite(book: sampleBook, folder: "副本", updated: false, following: true, latest: "归途")
+let filtered = SavedLibrary(revision: 12, folders: ["航海", "副本"], order: "last",
+                            favorites: [previouslyRead, followed, localStar], pictures: [], downloads: [], cacheBytes: 0)
+precondition(filtered.following(in: "").count == 1 && filtered.updates.first?.folder == "航海")
+precondition(filtered.following(in: "副本").count == 1 && filtered.unread(in: "副本").isEmpty)
+precondition(filtered.unread(in: "航海").map { $0.book.identity } == [sampleBook.identity])
 precondition(collection.queued?.job == "b" && collection.offline(sampleBook, chapter: one) == nil)
 precondition(collection.offline(sampleBook, chapter: two)?.job == "a" && collection.offline(copyBook) == nil)
 precondition(collection.picture(sampleBook, chapter: one, page: 1)?.cover == "offline:mark")

@@ -32,6 +32,18 @@ final class SavedStore: ObservableObject {
 
     @Published private(set) var preferredFolder = UserDefaults.standard.string(forKey: "saved.folder") ?? ""
 
+    @Published private var selectedFollowFolder = UserDefaults.standard.string(forKey: "saved.follow.folder") ?? ""
+
+    var followFolder: String {
+        value?.folders.contains(selectedFollowFolder) == true ? selectedFollowFolder : ""
+    }
+
+    func follow(_ folder: String) {
+        selectedFollowFolder = folder
+        UserDefaults.standard.set(folder, forKey: "saved.follow.folder")
+        failures = nil
+    }
+
     var defaultFolder: String {
         if let value, value.folders.contains(preferredFolder) { return preferredFolder }
         return value?.folders.first ?? "默认收藏"
@@ -82,7 +94,14 @@ final class SavedStore: ObservableObject {
 
     @discardableResult
     func apply(_ request: SourceRequest) async throws -> SavedLibrary {
-        let fresh: SavedLibrary = try await SourceStore.shared.perform(request)
+        let fresh: SavedLibrary
+        do { fresh = try await SourceStore.shared.perform(request) }
+        catch {
+            // Sync commits each page. A failure on a later page must not
+            // conceal books already added or the link to their source folder.
+            if request.op == "syncFolder" { send(SourceRequest(op: "library")) }
+            throw error
+        }
         if request.op == "clearCache" || request.op == "cancelDownload" || request.op == "removePicture" {
             BrowseImages.shared.clear()
         }
@@ -101,6 +120,10 @@ final class SavedStore: ObservableObject {
             if request.op == "folder", let name = request.name { prefer(name) }
             if request.op == "removeFolder" { prefer("") }
         }
+        if request.folder == selectedFollowFolder {
+            if request.op == "folder", let name = request.name { follow(name) }
+            if request.op == "removeFolder" { follow("") }
+        }
         if current.revision > fresh.revision { return fresh }
         problem = nil
         value = fresh
@@ -108,9 +131,12 @@ final class SavedStore: ObservableObject {
         return fresh
     }
 
-    func send(_ request: SourceRequest) {
+    func send(_ request: SourceRequest, success: @escaping () -> Void = {}) {
         Task {
-            do { try await apply(request) }
+            do {
+                try await apply(request)
+                success()
+            }
             catch { report(error) }
         }
     }
@@ -119,16 +145,18 @@ final class SavedStore: ObservableObject {
         problem = error as? SourceFailure ?? SourceFailure("storage")
     }
 
-    func checkUpdates(folder: String = "") {
+    func checkUpdates() {
         guard !checking, let value else { return }
+        let folder = followFolder
         checking = true
         failures = nil
         Task {
             defer { checking = false }
             do {
                 let fresh = try await apply(SourceRequest(op: "checkUpdates", folder: folder))
+                guard followFolder == folder, let current = self.value else { return }
                 failures = fresh.failures ?? 0
-                SavedAlerts.shared.notify(new: fresh.updates, previous: value.updates)
+                SavedAlerts.shared.notify(new: current.unread(in: folder), previous: value.unread(in: folder))
             } catch { report(error) }
         }
     }
@@ -185,7 +213,7 @@ final class SavedStore: ObservableObject {
 
     func count(_ link: ShelfLink, in local: ReaderLibrary) -> Int {
         switch link {
-        case .updates: return value?.updates.count ?? 0
+        case .updates: return value?.unread(in: followFolder).count ?? 0
         case .pictures: return (value?.pictures.count ?? 0) + local.bookmarks.count
         case .downloads: return value?.downloads.count ?? 0
         default: return local.count(for: link)

@@ -40,7 +40,20 @@ struct SavedLibrary: Decodable {
         pictures.first { $0.book.identity == book.identity && $0.chapter.matches(chapter) && $0.page == page }
     }
 
-    var updates: [SavedFavorite] { inFolder("").filter { $0.updated && $0.following } }
+    // A folder-scoped check can flag one copy while another is read or
+    // isn't being followed. Do not drop that update when combining folders.
+    func following(in folder: String) -> [SavedFavorite] {
+        let entries = favorites.filter { $0.following && (folder.isEmpty || $0.folder == folder) }
+        guard folder.isEmpty else { return entries }
+        var seen = Set<BrowseIdentity>()
+        return [true, false].flatMap { unread in
+            entries.filter { $0.updated == unread && seen.insert($0.book.identity).inserted }
+        }
+    }
+
+    func unread(in folder: String) -> [SavedFavorite] { following(in: folder).filter(\.updated) }
+
+    var updates: [SavedFavorite] { unread(in: "") }
 
     var queued: SavedDownload? { downloads.first { $0.status == "queued" } }
 }
