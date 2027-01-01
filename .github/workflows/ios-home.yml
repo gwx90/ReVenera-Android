@@ -12,6 +12,11 @@ on:
       - '.github/workflows/ios-home.yml'
   workflow_dispatch:
     inputs:
+      client:
+        description: Which Apple clients to verify
+        type: choice
+        default: all
+        options: [all, macOS, iOS]
       runner:
         description: macOS simulator host
         type: choice
@@ -26,6 +31,7 @@ permissions:
 
 jobs:
   home:
+    if: inputs.client != 'macOS'
     runs-on: ${{ inputs.runner || 'macos-26' }}
     strategy:
       fail-fast: false
@@ -76,6 +82,7 @@ jobs:
             apple/build/Tests.*/
 
   mac:
+    if: inputs.client != 'iOS'
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 30
     steps:
