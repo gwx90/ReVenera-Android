@@ -47,10 +47,16 @@ class SearchInputTest {
     }
 
     private fun await(ready: () -> Boolean) {
-        val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
-        while (!ready() && System.nanoTime() < deadline) frames()
-        assertTrue(ready())
-        frames()
+        // Robolectric's virtual time can advance before the IO collector starts.
+        repeat(250) {
+            frames()
+            if (ready()) {
+                frames()
+                return
+            }
+            Thread.sleep(10)
+        }
+        assertTrue("Search state did not reach the expected value", ready())
     }
 
     @Test fun firstTapOpensEditorAndImeSubmitsBeforeClearingDraft() {
