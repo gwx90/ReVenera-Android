@@ -178,6 +178,7 @@ F1–F3 使用本机真实书目，F4–F7 逐步接入在线数据。F8 里的�
 
 - [x] **F5 找书与详情。** [操作与测试步骤](./docs/browse.md)和[分平台记录](./docs/client-coverage.md#f5-验证记录)涵盖发现、分类、排行、单源与多源搜索、标签跳转、筛选、分页、详情、分卷阅读和进度恢复。
   - [x] Android 和[共享核心](./ReVenera-Core/src/shelf/browse.rs)读取[同一本漫画](./protocol/source/v1/browse.js)。检查两源同 ID、不同排序、页码和游标、分组与图片内容。用延迟响应检查查询被替换和并行请求。
+  - [x] [原生界面复查](./docs/browse.md#界面截图)覆盖 iPhone 和 iPad 模拟器跨卷翻页与重启续读、Mac 发现与详情窗口、Windows x64 与 ARM64 的筛选和选章、Linux 下的焦点恢复和重启续读。
   - [x] [xkcd](./ReVenera-Core/src/shelf/xkcd.js) 已在共享核心和 [Linux 实窗](./linux/README.md#验收)联网核对期号、详情和正文。[Komga](./ReVenera-Core/src/shelf/komga.js) 用模拟服务核对书库、搜索、系列、选书和受保护的图片。
   - [ ] **C6 联网复查。** 用拟发行客户端连接实际书库，验证登录过期后返回原处、长章节与慢网重试。另按渠道核对外部源和图像处理兼容性。
 

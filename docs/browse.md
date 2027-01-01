@@ -12,7 +12,7 @@
 
 ## 多源查找
 
-- 选择单个或多个来源，提交关键词。各来源独立显示结果、筛选项、错误和下一页。某一组失败时，可只重试该组。搜索历史可在本机清空。
+- 选择单个或多个来源，提交关键词。自选范围内的来源全部不可用时，需重新选择。各来源独立显示结果、筛选项、错误和下一页。某一组失败时，可只重试该组。搜索历史可在本机清空。
 - 分类带上原参数和排序。排行需要单独授权。支持搜索的来源可以从详情点击标签继续查找。语言选项沿用 [Android 的条件](../protocol/rules/v1/README.md)，手动指定 `language:` 时保留原查询。
 - 在详情里查看来源提供的标签、评分、预览、评论和相关推荐。选卷、调整章节顺序后打开正文。再进入同一部作品，可接着上次的章节和页码读。不同来源即使使用相同编号，也各自记录。
 - 详情、章节和榜单入口取决于源的能力。评分和评论目前只读，标签按当前源检索。需要自定义图片处理、特殊请求或任意脚本回调的来源还需适配。首页的个人推荐仍来自本地书库。在线收藏与追更、下载与离线重开分别见 [F6 和 F7](../TODO.md#客户端功能与验收)。
@@ -21,6 +21,10 @@
 
 截图使用同一套离线书目。封面和正文用纯色与条纹区分作品和页码，便于核对选章和续读。
 
+- **iPhone**　[《风眼》详情](./images/apple-iphone-online-detail.png)显示上次读到下卷「归途」第 2 页。点「继续阅读」可回到[蓝紫色的末页](./images/apple-iphone-online-reader.png)。
+- **iPad**　[作品详情](./images/apple-ipad-online-detail.png)保留侧栏，右侧显示分卷目录、预览、评论和相关推荐。进入[阅读器](./images/apple-ipad-online-reader.png)后，正文占满可用高度。
+- **Mac**　[发现页](./images/apple-mac-online-discover.png)保留侧栏。用内容选择器切换发现和排行榜，各窗口独立选择栏目。
+- **Windows**　[多源搜索](./images/windows-online-search.png)按来源分组。进入[作品详情](./images/windows-online-detail.png)切换章节顺序，选择下卷「归途」打开[正文第 1 页](./images/windows-online-reader.png)。
 - **Linux**　查看[发现与排行授权](./images/linux-online-discover.png)、[多源检索](./images/linux-online-search.png)和[窄窗口的详情与选章](./images/linux-online-detail.png)。在 [GNOME 和 KDE](../linux/README.md#f5-找书与详情) 上均使用 GTK 4 和 Libadwaita。
 
 ## 离线复查

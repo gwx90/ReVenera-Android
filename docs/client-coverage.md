@@ -31,7 +31,8 @@
 |---|---|---|---|---|---|
 | 初次打开 | 首页、收藏、发现、分类，宽屏另有追更 | 五个标签含搜索，iPad 宽屏侧栏另列书库和设置 | 原生侧栏含五个常用页面和书库，工具栏搜索，系统设置 | 导航窗格含五个页面、书库和设置，搜索在内容上方 | 宽窗侧栏含五个常用页面、书库和管理入口，窄窗用 F9 展开，标题栏搜索 |
 | 管理首页 | 可安装包、添加副本和分开授权 | 设置 → 模块，支持列表、网格和横向书架 | 系统设置与窗口编辑器共用个人布局，保留冲突检查 | 设置里可选来源、调序并切换列表、网格和轮播 | 在原生偏好设置中启停、排序、添加和配置，取消时放弃草稿 |
-| 找书与阅读 | 本地导入、真实源、详情和选章 | 系统文件面板导入、分卷选章、滚动、翻页和缩放 | ⌘O 选书，工具栏搜索，方向键翻页 | Ctrl+O 选书，按书名搜索、上下文菜单收藏，支持双页 | Ctrl+O 选书，右键或 Shift+F10 打开书目菜单，F11 全屏阅读，工具栏常显或自动隐藏 |
+| 本地找书与阅读 | 导入、详情和选章 | 系统文件面板导入、分卷选章、滚动、翻页和缩放 | ⌘O 选书，工具栏搜索，方向键翻页 | Ctrl+O 选书，按书名搜索、上下文菜单收藏，支持双页 | Ctrl+O 选书，右键或 Shift+F10 打开书目菜单，F11 全屏阅读，工具栏常显或自动隐藏 |
+| [在线找书与阅读](./browse.md) | 推荐、排行、分类、搜索、标签、详情与选章 | 发现与排行、在线分类和多源搜索，分卷、轻扫与缩放 | 工具栏打开在线搜索和分类，方向键翻页，Esc 关闭 | 导航窗格进入在线搜索，按来源重试，章节菜单和页码框定位 | Ctrl+3 发现，Ctrl+4 分类，Ctrl+F 选搜索范围，按 Esc 回到原封面 |
 | 关闭后再打开 | 保存章节、收藏与下载 | 保存星标、最近阅读、布局、页码和归档页键 | 共享书库和历史，各窗口独立保存选择 | 恢复书库、星标、历史、页键、布局和窗口位置 | 恢复书库、星标、历史、页键、布局、窗口尺寸和分区 |
 
 ### F1–F3 本地功能
@@ -91,11 +92,13 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 
 | 范围 | 已核对的行为 |
 |---|---|
-| Android | [QuickJS 对照](../feature/details/src/test/kotlin/com/github/gwx90/revenera/feature/details/DetailsContractTest.kt)检查发现游标、分类参数、搜索排序、日榜、详情与上下卷，解码下卷第 1 页并与原 CBZ 字节比对。发现、搜索、详情、阅读器共 249 项在单线程复跑通过 |
-| 共享核心 | [接口](../ReVenera-Core/tests/shelf.rs)和[模拟传输](../ReVenera-Core/src/shelf/tests.rs)验证重复游标、旧版分类链接、选项、同源并发、迟到响应、图片引用跨源与重装失效。动态分类故障不影响发现和搜索。35 项离线测试通过，另有 xkcd 联网测试 |
+| Android | [QuickJS 对照](../feature/details/src/test/kotlin/com/github/gwx90/revenera/feature/details/DetailsContractTest.kt)检查发现游标、分类参数、搜索排序、日榜、详情与上下卷，解码下卷第 1 页并与原 CBZ 字节比对。发现、搜索、详情、阅读器共 249 项在单个 Gradle 工作进程中复跑通过。[Android CI](https://github.com/gwx90/ReVenera-Android/actions/runs/53154157096/job/164599875900)通过 A3 迁移、JNI 回归、双架构编译及 FOSS 调试包构建 |
+| 共享核心 | [接口](../ReVenera-Core/tests/shelf.rs)和[模拟传输](../ReVenera-Core/src/shelf/tests.rs)验证重复游标、旧版分类链接、选项、同源并发、迟到响应、图片引用跨源与重装失效。动态分类故障不影响发现和搜索。35 项离线测试通过，另有 xkcd 联网测试。[兼容性检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53154157096)通过 Linux、Windows 和 Swift 绑定验证 |
 | iPhone、iPad 和 Mac | [Swift 模型](../apple/Tests/Sources/main.swift)与[实际绑定](../apple/Tests/SourceShelf/main.swift)验证筛选、过期响应、分页重试、跨源隔离、选章与四张 PNG |
-| Windows | [C# 与 Rust 互调](../windows/Checks/BrowseChecks.cs)验证两源搜索、筛选、取消、排行、分卷、页图字节、进度重开与清空历史 |
-| Linux | [Wayland 实窗](../linux/tests/wayland.py)通过 20 项 F5 离线检查，覆盖分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点。重启前后下卷第 2 页截图一致。[KWin](../linux/tests/kwin.py) 的 Wayland 和 X11 各通过 7 项 |
+| iPhone 和 iPad 模拟器 | [iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53154157082/job/164599875858) 和 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53154157082/job/164599875880) 各通过 14 项界面测试。分开正文和按钮的触控范围，修复点「下一页」误收起工具栏的问题。[跨卷测试](../apple/Tests/UI/ReaderUITests.swift)核对翻页按钮至少为 44 × 44 点，从上卷第 1 页翻到下卷第 2 页。终止应用后重开同一本书，两端的[正文区域](./browse.md#界面截图)均与各自退出前的截图逐像素一致 |
+| Mac 窗口 | [Debug、Release 和实窗检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53154157082/job/164599875606)通过。先在[发现页](./images/apple-mac-online-discover.png)的辅助功能树中定位《风眼》，再用搜索得到的作品标识呈现详情，核对「开始阅读」按钮。单独的测试窗口显式启用辅助功能环境。实际 VoiceOver 朗读另验 |
+| Windows | [C# 与 Rust 互调](../windows/Checks/BrowseChecks.cs)验证两源搜索、筛选、取消、排行、分卷、页图字节、进度重开与清空历史。[x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53153550837/job/164597954317) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53153550837/job/164597954624) 的 WinUI 实窗验证自选范围、取消、切换章节顺序、下卷第 2 页续读和返回两页搜索结果。两者均通过高对比度、安装和升级检查 |
+| Linux | [Wayland 实窗](../linux/tests/wayland.py)共通过 120 项，其中 20 项 F5 离线检查覆盖分类、同 ID 作品、标签与相关推荐、跨卷和返回焦点。重启前后下卷第 2 页截图一致。[KWin](../linux/tests/kwin.py) 的 Wayland 和 X11 各通过 7 项 |
 
 共享核心已联网读取 xkcd 第 614 期、详情和 PNG。[Linux Release](../linux/README.md#验收) 从添加来源、输入期号到实际显示正文、工具栏自动隐藏和返回后焦点恢复，5 项联网检查通过。Komga 使用受控响应核对书库、搜索、分册和图片请求。未连接真实私人服务器。在线收藏、下载和离线重开分别见 F6、F7。实际发行包和各渠道联网能力留在 C6。
 

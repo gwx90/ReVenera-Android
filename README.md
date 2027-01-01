@@ -123,7 +123,7 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
   用同一本四页漫画对照 [iPhone](./docs/images/apple-iphone-comic-resume.png)、[iPad](./docs/images/apple-ipad-comic-resume.png) 和 [Windows](./docs/images/windows-comic-resume.png) 的卷二第 10 话。在 [Linux 双页模式](./docs/images/linux-comic-spread.png)下从右向左读，绿页在右，蓝紫页在左。[Mac 首页](./docs/images/apple-mac-local-home.png)展示从个人书库续读 PDF 的入口。详见[各端实测范围和已知差异](./docs/client-coverage.md#f1f3-本地功能)。
 
 - [x] **F4**　[管理漫画源与账号](./docs/sources.md)，按源启停、登录、退出、更新和授权。Apple、Windows 和 Linux 可用 xkcd 测试连接，或接入自己的 Komga 服务器，在「发现」查看最近入库和更新。外部脚本入口取决于分发渠道。查看[各端截图](./docs/sources.md#操作截图)和[实测记录](./docs/client-coverage.md#f4-验证记录)。
-- [x] **F5**　[在线找书与阅读](./docs/browse.md)。从发现、分类、排行、搜索结果或标签打开作品。支持多源搜索、各源独立筛选和翻页、按卷选章、返回原列表和重开续读。添加 xkcd 后可搜索期号 `614` 试读。查看[各端验证范围](./docs/client-coverage.md#f5-验证记录)。
+- [x] **F5**　[在线找书与阅读](./docs/browse.md)。从发现、分类、排行、搜索结果或标签打开作品。支持多源搜索、各源独立筛选和翻页、按卷选章、返回原列表和重开续读。添加 xkcd 后可搜索期号 `614` 试读。查看[各端界面](./docs/browse.md#界面截图)和[实测记录](./docs/client-coverage.md#f5-验证记录)。
 - [ ] **F6–F7**　接入在线收藏与追更、下载与离线阅读。
 - [ ] **F8**　随各页面完善偏好设置、隐私保护、备份与同步，核对恢复后的章节和页码。
 - [ ] **C6**　各平台分别用实际安装包验收本地阅读和联网阅读，公布通过范围和已知差异。仅跑通示例的版本标为原型。
