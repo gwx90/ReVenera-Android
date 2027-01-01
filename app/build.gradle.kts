@@ -82,7 +82,10 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
 
     sourceSets {
-        getByName("androidTest").assets.srcDir(rootProject.file("protocol/home/v1/signed"))
+        getByName("androidTest") {
+            assets.srcDir(rootProject.file("protocol/home/v1/signed"))
+            assets.srcDir(rootProject.file("protocol/source/v1"))
+        }
         getByName("main") {
             val artwork = if (withDragonIcon) "src/dragonIcons" else "src/classicIcons"
             res.directories.add("src/classicIcons/shared")

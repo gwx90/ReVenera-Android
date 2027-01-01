@@ -106,3 +106,7 @@ jobs:
           ./gradlew --max-workers=2 -PreveneraRustRules=true \
             :core:rustbridge:testDebugUnitTest \
             :core:model:testDebugUnitTest --tests '*ContentRulesTest*'
+      - name: Build the emulator checks with Rust layout and content rules together
+        run: |
+          ./gradlew --max-workers=2 -PreveneraRustLayout=true -PreveneraRustRules=true \
+            :app:assembleFossDebug :app:assembleFossDebugAndroidTest

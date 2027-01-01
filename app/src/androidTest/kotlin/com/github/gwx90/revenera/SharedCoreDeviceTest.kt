@@ -1,0 +1,105 @@
+package com.github.gwx90.revenera
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.test.platform.app.InstrumentationRegistry
+import com.github.gwx90.revenera.core.jsengine.SourceHost
+import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.LanguageFilter
+import com.github.gwx90.revenera.core.model.RuleBookKey
+import com.github.gwx90.revenera.core.model.RuleChapter
+import com.github.gwx90.revenera.core.model.ruleKey
+import com.github.gwx90.revenera.core.model.withContentRules
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/** Opt in with compatibility/emulator.sh on a new, offline emulator only. */
+class SharedCoreDeviceTest {
+    private val instrument = InstrumentationRegistry.getInstrumentation()
+
+    @Test fun packagedRulesAndSources() {
+        val backend = InstrumentationRegistry.getArguments().getString("expectedRules")
+        assumeTrue(backend != null)
+        verifyRules()
+        // Check after the calls. A broken binding could have silently used the Kotlin fallback.
+        assertEquals(backend, withContentRules { this.javaClass.simpleName })
+
+        val intent = Intent(instrument.targetContext, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val activity = instrument.startActivitySync(intent) as MainActivity
+        try {
+            runBlocking { verifySources(activity, restoring = backend == "KotlinContentRules") }
+        } finally {
+            instrument.runOnMainSync { activity.finish() }
+        }
+        instrument.sendStatus(0, Bundle().apply { putString("verifiedRules", backend) })
+    }
+
+    private fun verifyRules() {
+        val a = RuleBookKey("a", "1")
+        val b = RuleBookKey("b", "1")
+        val held = RuleBookKey("a", "keep")
+        val wave = listOf(
+            a, b, RuleBookKey("b", "2"), RuleBookKey("a", "2"),
+            a, RuleBookKey("a", "3"), held, RuleBookKey("off", "2"),
+        )
+        val allowed = listOf("a", "b")
+        val candidates = withContentRules { dailyCandidates(wave, listOf(held), allowed, 42) }
+        assertEquals(listOf(4, 3, 2, 5, 1), candidates)
+        val books = candidates.map { Comic(wave[it].id, "漫画", wave[it].sourceKey) }
+        val order = withContentRules { dailyEligible(books, allowed, emptyList(), listOf(a)) }
+        val keys = order.map { books[it].ruleKey }
+        val picks = withContentRules { dailyPicks(keys, listOf(wave[3]), listOf(wave[2])) }
+        assertEquals(listOf(wave[5], b, a), picks.map(keys::get))
+        assertEquals(listOf("b", "a"), withContentRules { searchSources(allowed, listOf("b", "a", "off", "a")) })
+        assertEquals(listOf("day"), withContentRules { searchSelection(listOf("day"), listOf("")) })
+        assertEquals("风 language:chinese", withContentRules { searchKeyword("nhentai", "风", LanguageFilter.CHINESE) })
+        check(!withContentRules { searchHasMore(true, null, 1, 3, true) })
+        val chapters = listOf(RuleChapter("007", 1, 1), RuleChapter("007", 1, 2))
+        assertEquals(1, withContentRules { locateChapter(chapters, "007", 1, 2) })
+    }
+
+    private suspend fun verifySources(activity: MainActivity, restoring: Boolean) {
+        val manager = activity.comicSourceManager
+        manager.initialize()
+
+        suspend fun source(key: String, file: String): SourceHost {
+            val script = instrument.context.assets.open(file).bufferedReader().use { it.readText() }
+            if (restoring) {
+                val saved = checkNotNull(manager.find(key))
+                check(saved.filePath.readText() == script)
+                return saved
+            }
+            check(manager.find(key) == null)
+            return manager.install(script, file)
+        }
+
+        suspend fun first(host: SourceHost): Map<*, *> {
+            val page = host.sourceRequest("search.load", listOf("风", emptyList<String>(), 1)) as Map<*, *>
+            return (page["comics"] as List<*>).first() as Map<*, *>
+        }
+
+        val a = source("b2_local", "source.js")
+        val b = source("b2_other", "second.js")
+        if (!restoring) {
+            check(a.sourceRequest("isLogged") == false)
+            check(a.sourceRequest("account.login", listOf("fixture", "accept")) == true)
+        }
+        // The second process must reopen both scripts and only the first source's login.
+        check(a.sourceRequest("isLogged") == true && b.sourceRequest("isLogged") == false)
+        val book = first(a)
+        val other = first(b)
+        check(book["id"] == "007" && other["id"] == "007" && book["title"] != other["title"])
+        val ranking = a.sourceRequest("categoryComics.ranking.load", listOf("day", 1)) as Map<*, *>
+        check((ranking["comics"] as List<*>).size == 1)
+        val chapter = a.sourceRequest("comic.loadEp", listOf("007", "e/2")) as Map<*, *>
+        check((chapter["images"] as List<*>).size == 2)
+        if (restoring) {
+            a.sourceRequest("account.logout")
+            check(a.sourceRequest("isLogged") == false)
+            check(manager.remove(b.key) && manager.remove(a.key))
+        }
+    }
+}

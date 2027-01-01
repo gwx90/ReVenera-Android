@@ -50,3 +50,18 @@ compatibility/android.sh --max-workers=2
 - Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。
 - macOS 在 Swift 消费端重放相同的漫画源请求，再构建并链接 iOS 设备和模拟器的框架。三个架构的链接检查不覆盖设备运行。
 - Android 先复查 A3 数据，再跑默认 Kotlin、QuickJS JNI、搜索、排行、详情、首页和阅读器用例。最后开启 `-PreveneraRustRules=true`，编译两种 ABI 并在 JVM 直接比较 Kotlin 与原生 Rust 返回值。
+
+## Android 模拟器切换测试
+
+在 Android 开发工具链中安装 [Rust 和两个 Android 目标](../ReVenera-Core/README.md#kotlin-和-android)。启动专用的空白 Android 模拟器，关闭 Wi-Fi 和移动数据。用 `adb devices` 确认模拟器序列号，从仓库根目录运行以下命令。依赖已缓存时可以追加 `--offline`。
+
+```sh
+compatibility/emulator.sh emulator-5554 --max-workers=2
+```
+
+[切换脚本](./emulator.sh)检查模拟器、网络与安装状态。若设备已有 FOSS 调试版或其测试包，脚本在安装前退出。每次安装后核对应用与测试包的 SHA-256。覆盖前再次核对，确保只替换本次安装的包。
+
+1. 同时开启 Rust 布局和规则，在设备运行[八项内容规则](../app/src/androidTest/kotlin/com/github/gwx90/revenera/SharedCoreDeviceTest.kt)。检查实际生效的实现，绑定失败后即使 Kotlin 返回相同结果也会报错。只给第一个模拟源登录，用两个源搜索同为 `007` 的作品，分别核对书名、账号状态、排行和章节图片。
+2. 关闭两个开关，覆盖安装同版本的 Kotlin 构建。冷启动后先从磁盘恢复模拟源和登录状态，重跑规则与源请求，最后退出模拟账号并移除两个测试源。脚本保留调试版应用与测试包，方便排查。
+
+CI 只编译这组设备测试。实际运行需要空白模拟器。此项覆盖同版本的实现切换，针对历史发布版的数据升级和降级仍需另行验收。
