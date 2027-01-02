@@ -11,6 +11,7 @@ import com.github.gwx90.revenera.core.rustbridge.resetSlots
 import com.github.gwx90.revenera.core.rustbridge.resolveLayout
 
 /** One immutable projection per draft. Drawing a card never re-enters the native bridge. */
+@ConsistentCopyVisibility
 internal data class HomeLayoutDraft private constructor(private val slots: LayoutSlots) {
     private val choices = layoutChoices(slots, HomeLayoutConfig.DEFAULT_ORDER)
     val order get() = slots.order
@@ -62,7 +63,7 @@ internal data class HomeLayoutDraft private constructor(private val slots: Layou
             return HomeLayoutDraft(LayoutSlots(
                 result.order.map(slot), result.hidden.map(slot).sorted(), result.canSave,
                 entries.map { slot(it.id) }, entries.filter { it.hiddenByDefault }.map { slot(it.id) },
-                saved.copies, installed.toList(), (installed - saved.orderedIds.toSet()).toList(),
+                saved.copies.toMap(), installed.toList(), (installed - saved.orderedIds.toSet()).toList(),
             ))
         }
     }

@@ -162,16 +162,20 @@ class HomeModuleRegistryTest {
     }
 
     @Test fun draftsKeepSnapshotsAndReopenOpaqueSlotsWithoutEnablingFutureEdits() {
-        val source = (listOf("曾经安装的模块") + defaults).toMutableList()
+        val copy = HomeLayoutConfig.newCopySlot(2)
+        val bindings = mutableMapOf(copy to "community.weekly")
+        val source = (listOf("曾经安装的模块") + defaults + copy).toMutableList()
         val hidden = mutableSetOf(defaults[1])
-        val saved = HomeLayoutConfig(orderedIds = source, hiddenIds = hidden, isCustomized = true)
+        val saved = HomeLayoutConfig(orderedIds = source, hiddenIds = hidden, isCustomized = true, copies = bindings)
         val draft = registry.resolveInstances(saved)
+        bindings.clear()
         source.clear()
         hidden.clear()
         assertEquals(listOf(defaults[0], defaults[2]), draft.visibleIds)
         val edited = draft.move(defaults[2], defaults[0])
         val reopened = registry.resolveInstances(edited.toConfig())
-        assertEquals(listOf("曾经安装的模块", defaults[2], defaults[1], defaults[0]), reopened.order)
+        assertEquals(listOf("曾经安装的模块", defaults[2], defaults[1], defaults[0], copy), reopened.order)
+        assertEquals(mapOf(copy to "community.weekly"), reopened.copies)
         assertEquals(edited, reopened)
         val future = registry.resolveInstances(saved.copy(schemaVersion = 2))
         assertFalse(future.canSave)

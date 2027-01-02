@@ -133,3 +133,50 @@ fn package_picker_counts_only_placed_instances_and_retains_independent_copies() 
     assert_eq!(reset.placement.hidden_ids, ["已卸载"]);
     assert_eq!(reset.visible_ids, ["core.one"]);
 }
+
+#[test]
+fn duplicate_trusted_implementations_are_ambiguous_and_invalid_candidates_never_win() {
+    let candidate = |id: &str, api_version, built_in| LayoutCandidate {
+        id: id.into(),
+        api_version,
+        default_order: None,
+        built_in,
+    };
+    let registry = register_layout(vec![
+        candidate("one.item", 1, true),
+        candidate("one.item", 1, true),
+        candidate("one.item", 1, false),
+        candidate("two.item", 1, false),
+        candidate("two.item", 3, true),
+        candidate("bad id", 1, true),
+        candidate("three.item", 1, false),
+        candidate("three.item", 1, true),
+    ]);
+    assert_eq!(registry.registered, [7, 3]);
+    use LayoutRejection::*;
+    for index in [0, 1, 2, 6] {
+        assert_eq!(registry.rejected[&index], DuplicateId);
+    }
+    assert_eq!(registry.rejected[&4], IncompatibleVersion);
+    assert_eq!(registry.rejected[&5], InvalidId);
+}
+
+#[test]
+fn display_numbers_preserve_the_v2_storage_grammar() {
+    let token = "b".repeat(32);
+    for number in ["2", "10", "128"] {
+        assert_eq!(
+            layout_copy_number(format!("@local.copy_{number}_{token}")),
+            number.parse().ok()
+        );
+    }
+    for bad in ["1", "129", "02", "+2", "", "-2"] {
+        assert_eq!(
+            layout_copy_number(format!("@local.copy_{bad}_{token}")),
+            None
+        );
+    }
+    for bad in [token.to_uppercase(), token[1..].to_string(), "z".repeat(32)] {
+        assert_eq!(layout_copy_number(format!("@local.copy_2_{bad}")), None);
+    }
+}
