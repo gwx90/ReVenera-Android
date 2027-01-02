@@ -7,6 +7,7 @@ import com.github.gwx90.revenera.core.jsengine.SourceHost
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.LanguageFilter
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.RuleBookKey
 import com.github.gwx90.revenera.core.model.RuleChapter
 import com.github.gwx90.revenera.core.model.ruleKey
@@ -23,7 +24,7 @@ class SharedCoreDeviceTest {
         val phase = InstrumentationRegistry.getArguments().getString("rulesPhase")
         assumeTrue(phase != null)
         require(phase == "install" || phase == "restore")
-        // Exercise every UniFFI call before the activity or layout can load the bridge.
+        // Exercise content and resume rules before the activity can load the layout bridge.
         verifyRules()
 
         val intent = Intent(instrument.targetContext, MainActivity::class.java)
@@ -70,6 +71,9 @@ class SharedCoreDeviceTest {
         val chapters = listOf(RuleChapter("007", 1, 1), RuleChapter("007", 1, 2))
         assertEquals(1, ContentRules.locateChapter(chapters, "007", 1, 2))
         check(ContentRules.locateChapter(chapters, "removed", 1, 2) == null)
+        val grouped = listOf("A" to "007", "B" to "007")
+        check(ReaderRules.portableChapter(grouped, ReaderRules.identity("", "007")) == null)
+        assertEquals(1, ReaderRules.portableChapter(grouped, ReaderRules.identity("B", "007")))
     }
 
     private suspend fun verifySources(activity: MainActivity, restoring: Boolean) {
