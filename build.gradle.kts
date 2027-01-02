@@ -7,11 +7,11 @@ plugins {
     alias(libs.plugins.hilt.android) apply false
 }
 
-// The APK uses JNA's Android AAR. JVM and Robolectric callers of ContentRules
+// The APK uses JNA's Android AAR. JVM and Robolectric callers of shared rules
 // load the host dispatcher and the library generated with the same bindings.
 val hostJna = libs.jna
 subprojects {
-    if (path == ":app" || path == ":core:model" || path.startsWith(":feature:")) {
+    if (path == ":app" || path.startsWith(":feature:") || (path.startsWith(":core:") && path != ":core:rustbridge")) {
         val host = rootProject.file("core/rustbridge/build/generated/uniffi/host")
         pluginManager.withPlugin(if (path == ":app") "com.android.application" else "com.android.library") {
             dependencies.add("testRuntimeOnly", hostJna)

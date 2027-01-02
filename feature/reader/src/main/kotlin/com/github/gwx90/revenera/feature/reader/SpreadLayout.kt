@@ -1,5 +1,7 @@
 package com.github.gwx90.revenera.feature.reader
 
+import com.github.gwx90.revenera.core.model.ReaderRules
+
 /** Only the viewport sees screen numbers. History, downloads and selections use original pages. */
 internal data class SpreadLayout(
     val count: Int,
@@ -8,17 +10,12 @@ internal data class SpreadLayout(
     val rtl: Boolean = false,
     val comments: Boolean = false,
 ) {
-    private val lead = if (firstSingle) 1 else 0
-    fun screenFor(page: Int) = if (page <= lead) 1 else lead + 1 + (page - lead - 1) / columns
+    fun screenFor(page: Int) = ReaderRules.screenFor(page, columns, firstSingle)
     val imageScreens = screenFor(count)
     val screens = imageScreens + if (comments) 1 else 0
 
-    fun images(screen: Int): IntRange {
-        if (screen !in 1..imageScreens) return IntRange.EMPTY
-        if (screen <= lead) return 1..1
-        val start = lead + 1 + (screen - lead - 1) * columns
-        return start..minOf(count, start + columns - 1)
-    }
+    fun images(screen: Int): IntRange =
+        if (screen in 1..imageScreens) ReaderRules.images(screen, count, columns, firstSingle) else IntRange.EMPTY
 
     fun at(screen: Int, x: Float): Int? {
         val row = images(screen)

@@ -8,12 +8,11 @@ import com.github.gwx90.revenera.core.model.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
-import okio.ByteString.Companion.encodeUtf8
 
 internal const val PORTABLE = "revenera.portable"
 internal const val LOCAL = "@local"
 internal fun identity(first: String, second: String): String =
-    ("${first.toByteArray().size}:$first$second").encodeUtf8().sha256().hex()
+    ReaderRules.identity(first, second)
 
 internal fun JsonObject.rows(key: String): List<JsonObject> = this[key]?.jsonArray?.map { it.jsonObject }.orEmpty()
 internal fun JsonObject.str(key: String): String = this[key]?.jsonPrimitive?.also { require(it.isString) }?.content.orEmpty()
@@ -134,18 +133,13 @@ private fun findPortableChapter(details: ComicDetails, chapter: String): Triple<
         is ComicChapters.Flat -> mapOf("" to chapters.chapters)
         null -> mapOf("" to mapOf("" to ""))
     }
-    var fallback: Triple<Int, Int, String>? = null
-    var duplicates = false
-    for ((index, entry) in groups.entries.withIndex()) {
-        for ((ep, eid) in entry.value.keys.withIndex()) {
-            if (entry.key.isNotEmpty() && identity(entry.key, eid) == chapter) return Triple(index + 1, ep + 1, eid)
-            if (identity("", eid) == chapter) {
-                if (fallback != null) duplicates = true
-                fallback = Triple(index + 1, ep + 1, eid)
-            }
-        }
+    val directory = groups.flatMap { (group, entries) -> entries.keys.map { group to it } }
+    var offset = ReaderRules.portableChapter(directory, chapter) ?: return null
+    groups.values.forEachIndexed { index, entries ->
+        if (offset < entries.size) return Triple(index + 1, offset + 1, entries.keys.elementAt(offset))
+        offset -= entries.size
     }
-    return fallback.takeUnless { duplicates }
+    return null
 }
 
 // A foreign digest has no ordinal. Only resolve against the full directory.

@@ -1,5 +1,6 @@
 package com.github.gwx90.revenera.feature.reader
 
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.HistoryRecord
@@ -41,10 +42,8 @@ internal data class Chapter(
 
     fun isRead(history: HistoryRecord) = history.isRead(id, ep, group, repeated)
 
-    fun markRead(marks: Set<String>): Set<String> {
-        val key = ReadEpisodesCodec.idKey(id, group.takeIf { repeated }) ?: return marks + readKey
-        return marks - readKey + key
-    }
+    fun markRead(marks: Set<String>): Set<String> =
+        ReaderRules.markRead(marks, RuleChapter(id, ep, group), repeated)
 }
 
 // A single-volume download has no eid. Never use chapter 1 of an old grouped book in its place.
@@ -81,31 +80,29 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
 
     /** A missing shelf chapter must not donate its page number to a different download. */
     fun shelfTarget(saved: HistoryRecord?, local: LocalComic): Target {
-        if (saved != null) {
-            val id = saved.eid
-            val chapter = when {
-                !id.isNullOrBlank() -> byId(id, saved.chapterGroup)
-                saved.chapterGroup == null -> chapters.getOrNull(saved.ep - 1)
-                else -> chapters.firstOrNull { it.group == saved.chapterGroup && it.ep == saved.ep }
-            }
-            if (chapter != null && local.hasDownload(chapter.id)) return Target(chapter, saved.page)
+        val point = checkNotNull(ReaderRules.shelf(directory, chapters.map { local.hasDownload(it.id) }, saved)) {
+            "没有已下载的章节"
         }
-        return Target(checkNotNull(chapters.firstOrNull { local.hasDownload(it.id) }) { "没有已下载的章节" })
+        return Target(chapters[point.index], point.page)
     }
+
+    private val groups = this.chapters.map { it.group }
 
     /** Only an explicit directory selection can cross into another chapter group. */
     fun adjacent(chapter: Chapter, delta: Int): Target? =
-        chapters.getOrNull(chapters.indexOf(chapter) + delta)
-            ?.takeIf { it.group == chapter.group }
-            ?.let { Target(it, last = delta < 0) }
+        ReaderRules.adjacent(groups, chapters.indexOf(chapter), delta)?.let { Target(chapters[it], last = delta < 0) }
 
     data class Target(val chapter: Chapter, val page: Int = 1, val last: Boolean = false) {
-        fun pageIn(count: Int): Int = if (last) count else page.coerceIn(1, count)
+        fun pageIn(count: Int): Int = if (last) count else ReaderRules.pageIn(page, count)
     }
 
     fun step(chapter: Chapter, page: Int, count: Int, delta: Int, auto: Boolean = false): Target? {
-        if (page + delta in 1..count) return Target(chapter, page + delta)
-        return if (auto) null else adjacent(chapter, delta)
+        val next = ReaderRules.step(page, count, delta, auto) ?: return null
+        return when {
+            next == 0 -> adjacent(chapter, -1)
+            next > count -> adjacent(chapter, 1)
+            else -> Target(chapter, next)
+        }
     }
 
     companion object {

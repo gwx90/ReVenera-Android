@@ -52,17 +52,16 @@ data class ImageFavoriteItem(
         val id = eid.ifBlank {
             if (sourceKey == SourceKeys.LOCAL) ep.toString() else chapters.chapterIds.getOrNull(ep - 1) ?: return null
         }
+        val index = ReaderRules.bookmark(chapters.chapterIds, id) ?: return null
         if (chapters is ComicChapters.Grouped) {
-            var before = 0
+            var offset = index
             chapters.groups.values.forEachIndexed { group, entries ->
-                val index = entries.keys.indexOf(id)
-                if (index >= 0) return FavoritePosition(id, before + index + 1, group + 1, index + 1)
-                before += entries.size
+                if (offset < entries.size) return FavoritePosition(id, index + 1, group + 1, offset + 1)
+                offset -= entries.size
             }
             return null
         }
-        val index = chapters.chapterIds.indexOf(id)
-        return if (index >= 0) FavoritePosition(id, index + 1, null, index + 1) else null
+        return FavoritePosition(id, index + 1, null, index + 1)
     }
 
     companion object {

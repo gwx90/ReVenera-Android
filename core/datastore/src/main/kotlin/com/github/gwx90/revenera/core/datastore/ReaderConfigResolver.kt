@@ -1,5 +1,6 @@
 package com.github.gwx90.revenera.core.datastore
 
+import com.github.gwx90.revenera.core.model.ReaderRules
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.JsonElement
@@ -36,16 +37,13 @@ class ReaderConfigResolver @Inject constructor() {
         key: String,
         global: JsonElement,
     ): JsonElement {
-        comicKey(comicId, sourceKey)
-            ?.let { settings.comicSpecificSettings[it] }
-            ?.takeIf { it.isEnabledLayer() }
-            ?.get(key)
-            ?.let { return it }
-        settings.deviceSpecificSettings[settings.deviceId]
-            ?.takeIf { it.isEnabledLayer() }
-            ?.get(key)
-            ?.let { return it }
-        return global
+        val comic = comicKey(comicId, sourceKey)?.let { settings.comicSpecificSettings[it] }
+        val device = settings.deviceSpecificSettings[settings.deviceId]
+        return ReaderRules.preference(
+            global,
+            device?.takeIf { it.isEnabledLayer() }?.get(key),
+            comic?.takeIf { it.isEnabledLayer() }?.get(key),
+        )
     }
 
     fun resolveBoolean(

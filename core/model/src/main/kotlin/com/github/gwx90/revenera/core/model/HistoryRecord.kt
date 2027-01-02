@@ -1,7 +1,5 @@
 package com.github.gwx90.revenera.core.model
 
-import java.util.Base64
-
 /**
  * Reading history row, mirrors `History` with the cross-source fix:
  * identity is (comicId, sourceKey), never the numeric ComicType hash.
@@ -30,19 +28,13 @@ data class HistoryRecord(
     /** Only the saved position has a known ID in an ordinal-only history row. */
     fun isRead(id: String?, episode: Int, group: Int?, repeated: Boolean): Boolean {
         val key = ReadEpisodesCodec.idKey(id, group.takeIf { repeated })
-        if (key != null && key in readEpisodes) return true
-        val position = ReadEpisodesCodec.position(episode, group)
-        if (eid.isNullOrBlank() || currentPosition !in readEpisodes) return position in readEpisodes
-        if (id == eid && (!repeated || group == chapterGroup)) return true
-        return position != currentPosition && position in readEpisodes
+        return ReaderRules.isRead(this, RuleChapter(id, episode, group), repeated,
+            key != null && key in readEpisodes, currentPosition in readEpisodes)
     }
 
     /** Preserve the known legacy mark before opening another chapter overwrites eid. */
-    fun readMarks(repeatedIds: Set<String>): Set<String> {
-        if (currentPosition !in readEpisodes) return readEpisodes
-        val key = ReadEpisodesCodec.idKey(eid, chapterGroup.takeIf { eid in repeatedIds }) ?: return readEpisodes
-        return readEpisodes - currentPosition + key
-    }
+    fun readMarks(repeatedIds: Set<String>): Set<String> =
+        ReaderRules.markRead(readEpisodes, RuleChapter(eid, ep, chapterGroup), eid in repeatedIds, preserveOnly = true)
 }
 
 /**
@@ -63,11 +55,7 @@ object ReadEpisodesCodec {
     fun position(ep: Int, group: Int?) = if (group == null) "$ep" else "$group-$ep"
 
     // Opaque IDs may contain commas, whitespace or look like legacy positions.
-    fun idKey(id: String?, duplicateGroup: Int? = null): String? {
-        if (id.isNullOrBlank()) return null
-        val encoded = Base64.getEncoder().withoutPadding().encodeToString(id.encodeToByteArray())
-        return "eid:${duplicateGroup ?: ""}:$encoded"
-    }
+    fun idKey(id: String?, duplicateGroup: Int? = null): String? = ReaderRules.markId(id, duplicateGroup)
 
     private val EPISODE_ORDER: Comparator<String> = Comparator { a, b ->
         val left = a.split('-')
