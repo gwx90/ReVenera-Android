@@ -118,7 +118,7 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 
 [完整计划与验收条件](./TODO.md#rust-712-迁移计划)按业务列出六端的接入范围。下一步是统一漫画源、账号与找书。
 
-- [x] **Rust 7**　[历史与分章续读](./TODO.md#rust-7-验收记录)。历史中每本书只显示一次，另存每卷每章读到的页码。修复 Android 恢复和 Linux 写回时只保留一章的问题。用[同书两章样本](./protocol/library/v1/multi-chapter.json)可以检查上下卷编号相同时能否分别续读。
+- [x] **Rust 7**　[历史与分章续读](./TODO.md#rust-7-验收记录)。历史中每本书只显示一次，另存每卷每章读到的页码。修复 Android 恢复和 Linux 写回时只保留一章的问题。[同书两章样本](./protocol/library/v1/multi-chapter.json)经 Android → Windows → Android 往返，上卷第 1 页、下卷第 2 页都能恢复。[Android 模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53310281415/job/165095664716)已验证升级、重启和带书库副本回退。
 - [ ] **Rust 8**　统一漫画源宿主、账号、内容解析、搜索、分类、排行和标签。
 - [ ] **Rust 9**　统一详情、评论、评分、收藏、图片统计和追更订阅。
 - [ ] **Rust 10**　补齐高级阅读模式、图片处理和首页模块的安装、升级与授权管理。

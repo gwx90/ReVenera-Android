@@ -62,7 +62,7 @@ Rust 1–7 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
 
 - [x] **Rust 7 · P0　历史、阅读进度与恢复。** 同书各卷各章独立保存页码，历史与首页按每书最近一次阅读展示。统一已读合并、目录匹配、私密阅读和删除规则。[验收记录](#rust-7-验收记录) · [复跑方法](#复跑-rust-7)
   - 旧备份只恢复书名的反馈仍待确认文件格式。无法用跨平台 JSON 的双章缺陷解释所有旧备份。
-  - 设备上的覆盖安装、权限与断网组合继续在 C6 和 Rust 12 验收。
+  - Android 模拟器与 Windows 已验证升级和带书库副本回退。真机、系统权限和其他安装包组合继续在 C6 和 Rust 12 验收。
 - [ ] **Rust 8 · P0　漫画源、账号与找书。** 统一脚本接口和能力检测、语言与动态设置、账号切换和登录过期、内容解析、链接与作品编号识别、聚合搜索、分类、排行榜、搜索历史、屏蔽和标签翻译。由宿主处理 WebView、凭据与系统网络。
   - 用同一离线源核对中英文、账号切换、同名标签、分页和不支持的调用。搜索记录上限当前分别为 Android 与 Apple 50、Windows 30、Linux 24。迁移前先确定共同策略，验证清空、去重、重启和旧记录保留。
 - [ ] **Rust 9 · P1　详情、互动、收藏与追更。** 按来源能力统一评论、回复、章末评论、点赞、投票、评分、网络收藏、图片收藏统计与筛选、追更订阅和推送去重。客户端保留编辑器、通知授权、系统调度和推送服务。
@@ -91,9 +91,22 @@ Rust 1–7 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
 - 共享核心在 Rust 1.89 下，Android 精简构建 88 项通过，完整构建 180 项通过。两种构建均通过 Clippy。公网 xkcd 和大归档内存测试需单独启用，本轮未运行。
 - Android 运行完整单测任务，按各模块最新的 XML 汇总 1,335 项，无失败和跳过。检查 291 个文件无违规。[阅读器](./feature/reader/src/test/kotlin/com/github/gwx90/revenera/feature/reader/ReaderProgressTest.kt)覆盖分卷重排、离线同号章节、私密选章、晚到的翻页和书库重开。首页图标与阅读器画布测试曾因虚拟时钟快于后台读写而超时，改为等待设置就绪并让解码线程在两帧之间运行，原断言均通过。
 - [跨端往返](./compatibility/library-exchange.sh)通过。Android 导出，Windows 数据层导入并再导出，最后在全新的 Android Room 库恢复。上下卷进度分别回到第 1、2 页，改名的本地漫画仍指向原归档第 4 页。两条收藏与一个暂停的下载计划一并保留。
-- Android 两种架构的 FOSS Debug APK 和测试 APK 已构建。签名与包名、16 KiB 对齐、arm64-v8a 和 x86_64 原生库及 [Rust 桥接](./scripts/android_bridge.py)检查通过。[调试包回退](./compatibility/library-emulator.sh)要求旧版与升级前的停机副本配对，已用临时目录核对数据库、SQLite 日志和设置切换。设备覆盖安装另验。
+- Android 两种架构的 FOSS Debug APK 和测试 APK 已构建。签名与包名、16 KiB 对齐、arm64-v8a 和 x86_64 原生库及 [Rust 桥接](./scripts/android_bridge.py)检查通过。[调试包回退](./compatibility/library-emulator.sh)要求旧版与升级前的停机副本配对。
 - Linux 通过 56 项单测、13 项首页协议检查、格式检查和 Clippy。独立 Sway 会话中的 [GTK 实窗脚本](./linux/tests/wayland.py)通过 12 项历史、5 项缺章与 12 项备份检查。移除来源后重启，已下载的下卷仍从第 2 页打开。
-- 在 Linux 上运行 Apple 的 Swift 数据层和 Windows 的 .NET 检查程序，验证两章导入、重启、重新导出、离线定位、私密模式和清除历史。Windows 原生桥接 9 项通过。SwiftUI 完成语法检查，WinUI 的 C# 界面代码完成 Debug、Release 交叉编译。原生界面运行与安装包验收单独跟踪。
+- 在 Linux 上运行 Apple 的 Swift 数据层和 Windows 的 .NET 检查程序，验证两章导入、重启、重新导出、离线定位、私密模式和清除历史。Windows 原生桥接 9 项通过。WinUI 的 C# 界面代码完成 Debug、Release 交叉编译。
+
+**[主分支 3780b20](https://github.com/gwx90/ReVenera-Android/commit/3780b202181467aef4efa8a7d0872593aee413f4) 的平台验收**
+
+- [共享核心兼容性](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231196)通过 Ubuntu、Windows、Linux 原生客户端及 Apple 设备和模拟器框架检查。[Android 构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231196/job/165095509289)另通过 28 项 A3 兼容检查、完整单测任务及双架构打包验证。
+- [Android 13 模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53310281415/job/165095664716)通过正式版覆盖检查。另用独立调试包从 `b2a8baa` 升级，合并前保持第一话第 1 页，恢复并重启后由首页打开第二话第 2 页。带升级前停机副本回退到旧版，再切回新版副本，分别回到各自的页码。五次检查使用不同应用进程。
+- [iPhone 模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231111/job/165095509435)通过 19 项界面测试。覆盖退出重启后从首页和历史续读、手选另一卷、移除来源后离线重开、备份恢复到第二个书库及 PDF 进度。
+- iPad 在 Xcode 27.3 的全新模拟器上通过全部 19 项。[跨卷续读用例](./apple/Tests/UI/ReaderUITests.swift)重启后从首页回到下卷第 2 页，手动切回上卷后仍在该卷第 2 页，再从历史和详情打开都回到上卷。[托管环境首轮](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231111/job/165095509500)有 7 项在 XCTest 启动应用时获取后台断言超时。同一提交[复跑](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231111/job/165118923658)通过 19 项。
+- [macOS](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231111/job/165095509145)通过两种构建配置和原生窗口检查，重开书库后核对阅读页与星标。
+- Windows [x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231146/job/165095509822) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53310231146/job/165095509463) 通过原生窗口、安装、升级与带副本回退检查。安装版从收藏和本地书架断网重开，联网后核对图像摘要相同。卸载保留原 PDF 和阅读记录。
+
+**待复查的兼容性问题**
+
+- [ ] 在 Intel Mac 和 Xcode 16.4 上复查模拟器启动。额外的两项检查均在 35 分钟后超时。[iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53315830117/job/165113081355) 停在系统启动阶段的 `Waiting on System App`，尚未运行用例。[iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53315830117/job/165113081064) 录屏显示白屏后返回系统桌面，跨卷用例未进入阅读器。需先查明应用启动失败原因，再核对页码。
 
 #### 复跑 Rust 7
 
