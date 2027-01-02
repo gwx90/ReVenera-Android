@@ -8,6 +8,7 @@ import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.feature.details.data.CategoryPartType
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
 import com.github.gwx90.revenera.feature.details.data.call
+import com.github.gwx90.revenera.feature.details.data.clickTagTarget
 import com.github.gwx90.revenera.feature.details.data.categoryComics
 import com.github.gwx90.revenera.feature.details.data.categoryComicsOptionGroups
 import com.github.gwx90.revenera.feature.details.data.categoryData
@@ -101,6 +102,9 @@ class DetailsContractTest {
         assertEquals(first, source.categoryComics("冒险", "genre", listOf("reverse"), 2).comics.single())
         val details = source.loadDetails(first.id)
         assertEquals(listOf("冒险", "海洋"), details.tags["题材"])
+        assertEquals(TagJump(TagJump.Kind.CATEGORY, "冒险", "genre", listOf("reverse")),
+            source.clickTagTarget("题材", "冒险"))
+        assertEquals(TagJump(TagJump.Kind.SEARCH, "海洋"), source.clickTagTarget("题材", "海洋"))
         assertEquals("风向", details.recommend.single().title)
         val chapters = details.chapters as ComicChapters.Grouped
         assertEquals(listOf("上卷", "下卷"), chapters.groupNames)

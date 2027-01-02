@@ -6,6 +6,7 @@ import com.github.gwx90.revenera.core.common.text.TagSuggestion
 import com.github.gwx90.revenera.core.common.text.TagVariant
 import com.github.gwx90.revenera.core.network.CloudflareChallengeHandler
 import com.github.gwx90.revenera.core.network.CloudflareException
+import com.github.gwx90.revenera.feature.details.data.BrowseProgress
 import com.github.gwx90.revenera.feature.details.data.call
 import com.github.gwx90.revenera.feature.details.data.tagVariantFor
 import kotlinx.coroutines.Dispatchers
@@ -88,12 +89,14 @@ data class SearchUiState(
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val page: Int = 0,
-    val next: String? = null,
-    val maxPage: Int? = null,
+    val progress: BrowseProgress = BrowseProgress(),
     val error: String? = null,
     val submitted: Boolean = false,
-    val hasMore: Boolean = false,
-)
+) {
+    val hasMore get() = progress.more
+    val next get() = progress.next
+    val maxPage get() = progress.maxPage
+}
 
 /** Draft input and submitted results have independent lifetimes. */
 @HiltViewModel
@@ -190,15 +193,13 @@ class SearchViewModel @Inject constructor(
         _state.update {
             it.copy(
                 sections = emptyList(), direct = emptyList(), suggestions = emptyList(),
-                hasMore = false,
+                progress = BrowseProgress(),
                 sourceKey = sourceKey,
                 optionSource = source,
                 groups = groups,
                 selection = selection,
                 results = emptyList(),
                 page = 0,
-                next = null,
-                maxPage = null,
                 error = null,
                 submitted = false,
                 loading = false,
@@ -379,7 +380,7 @@ class SearchViewModel @Inject constructor(
             if (first) {
                 it.copy(
                     loading = true, loadingMore = false, submitted = true, results = emptyList(),
-                    error = null, page = 0, next = null, maxPage = null, hasMore = false,
+                    error = null, page = 0, progress = BrowseProgress(),
                 )
             } else {
                 it.copy(loadingMore = true, error = null)
@@ -390,24 +391,18 @@ class SearchViewModel @Inject constructor(
                 val source = manager.find(search.sourceKey) ?: error("源不存在")
                 val cursorPaged = source.searchUsesLoadNext()
                 val result = if (cursorPaged) {
-                    source.searchNextPage(search.keyword, search.selection, cursor)
+                    source.searchNextPage(search.keyword, search.selection, cursor, page)
                 } else {
                     source.searchPage(search.keyword, search.selection, page)
                 }
                 if (request != requestNumber || search.sourceKey != _state.value.sourceKey) return@launch
-                val next = result.next?.takeIf { it.isNotBlank() }
                 _state.update {
-                    val maxPage = result.maxPage ?: it.maxPage
                     it.copy(
                         loading = false,
                         loadingMore = false,
                         results = if (first) result.comics else it.results + result.comics,
                         page = page,
-                        next = next,
-                        maxPage = maxPage,
-                        hasMore = ContentRules.searchHasMore(
-                            cursorPaged, next, page, maxPage, result.comics.isNotEmpty(),
-                        ),
+                        progress = it.progress.accept(page, cursorPaged, result),
                     )
                 }
             } catch (error: CancellationException) {

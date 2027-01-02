@@ -6,6 +6,7 @@ import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.feature.details.data.BrowseProgress
 import com.github.gwx90.revenera.feature.details.data.RankingSpec
 import com.github.gwx90.revenera.feature.details.data.rankingPage
 import com.github.gwx90.revenera.feature.details.data.rankingSpec
@@ -69,13 +70,12 @@ internal data class RankingFeed(
     val query: RankingQuery,
     val items: List<Comic> = emptyList(),
     val page: Int = 0,
-    val maxPage: Int? = null,
-    val next: String? = null,
-    val cursors: Set<String> = emptySet(),
-    val hasMore: Boolean = true,
+    val progress: BrowseProgress = BrowseProgress(more = true),
     val loading: Boolean = false,
     val failure: RankingFailure? = null,
 ) {
+    val next get() = progress.next
+    val hasMore get() = progress.more
     val failed: Boolean get() = failure != null
 }
 
@@ -208,16 +208,9 @@ internal class HomePackageRuntime(
                 ensureActive()
                 val all = before.items + data.comics
                 val books = rankedBooks(all, source.key)
-                val next = data.next?.takeUnless { it in before.cursors }
-                val limit = data.maxPage ?: before.maxPage
-                val more = when {
-                    query.origin.spec.cursorPaging -> next != null
-                    data.comics.isEmpty() -> false
-                    limit != null -> page < limit
-                    else -> books.size > before.items.size
-                }
-                before.copy(items = books, page = page, maxPage = limit, next = next, hasMore = more,
-                    cursors = if (next == null) before.cursors else before.cursors + next, failure = null)
+                val progress = before.progress.accept(page, query.origin.spec.cursorPaging, data,
+                    hasItems = books.size > before.items.size)
+                before.copy(items = books, page = page, progress = progress, failure = null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -3,6 +3,7 @@ package com.github.gwx90.revenera.feature.details.data
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.JsValues
 import com.github.gwx90.revenera.core.model.ComicDetails
+import com.github.gwx90.revenera.core.rustbridge.browseRequest
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -60,22 +61,26 @@ fun ComicSource.translatesTags(): Boolean = member("comic")?.get("enableTagsTran
 suspend fun ComicSource.loadDetails(comicId: String): ComicDetails =
     ComicMapping.details(invokeSourceData("comic.loadInfo", listOf(comicId)), key, comicId)
 
+internal fun browseOperation(
+    kind: String, channel: String, page: Int, cursorPaging: Boolean = false, cursor: String? = null,
+): String = requireNotNull(browseRequest(kind, channel, cursorPaging, page, cursor)) { "漫画源页码或游标无效" }
+
 fun ComicSource.exploreUsesLoadNext(index: Int): Boolean {
     val entry = (metadata["explore"] as? List<*>)?.getOrNull(index) as? Map<*, *> ?: return false
     return entry["loadNext"] != null
 }
 
 suspend fun ComicSource.exploreBlocks(index: Int): List<ExploreBlock> =
-    call("explore[" + index + "].load") { ComicMapping.blocks(it, key) }
+    call(browseOperation("discover", index.toString(), 1)) { ComicMapping.blocks(it, key) }
 
 suspend fun ComicSource.explorePage(index: Int, page: Int): PageResult =
-    call("explore[" + index + "].load", listOf(page)) { ComicMapping.page(it, key) }
+    call(browseOperation("discover", index.toString(), page), listOf(page)) { ComicMapping.page(it, key) }
 
-suspend fun ComicSource.exploreNext(index: Int, next: String?): PageResult =
-    call("explore[" + index + "].loadNext", listOf(next)) { ComicMapping.page(it, key) }
+suspend fun ComicSource.exploreNext(index: Int, next: String?, page: Int = if (next == null) 1 else 2): PageResult =
+    call(browseOperation("discover", index.toString(), page, true, next), listOf(next)) { ComicMapping.page(it, key) }
 
 suspend fun ComicSource.exploreMixed(index: Int, page: Int): PageResult =
-    call("explore[" + index + "].load", listOf(page)) { ComicMapping.mixed(it, key) }
+    call(browseOperation("discover", index.toString(), page), listOf(page)) { ComicMapping.mixed(it, key) }
 
 /** Dynamic category loader; keeps each item label together with its jump target. */
 suspend fun ComicSource.categoryItems(partIndex: Int): List<CategoryItem> =
@@ -95,7 +100,7 @@ suspend fun ComicSource.categoryComics(
     param: String?,
     options: List<String>,
     page: Int,
-): PageResult = call("categoryComics.load", listOf(category, param, options, page)) {
+): PageResult = call(browseOperation("category", category, page), listOf(category, param, options, page)) {
     ComicMapping.page(it, key)
 }
 
@@ -103,10 +108,14 @@ suspend fun ComicSource.categoryComicsOptions(category: String, param: String?):
     call("categoryComics.optionLoader", listOf(category, param)) { ComicMapping.optionGroups(it) }
 
 suspend fun ComicSource.searchPage(keyword: String, options: List<String>, page: Int): PageResult =
-    ComicMapping.page(invokeSourceData("search.load", listOf(keyword, options, page)), key)
+    ComicMapping.page(invokeSourceData(browseOperation("search", "", page), listOf(keyword, options, page)), key)
 
-suspend fun ComicSource.searchNextPage(keyword: String, options: List<String>, next: String?): PageResult =
-    ComicMapping.page(invokeSourceData("search.loadNext", listOf(keyword, options, next)), key)
+suspend fun ComicSource.searchNextPage(
+    keyword: String, options: List<String>, next: String?, page: Int = if (next == null) 1 else 2,
+): PageResult {
+    val operation = browseOperation("search", "", page, true, next)
+    return ComicMapping.page(invokeSourceData(operation, listOf(keyword, options, next)), key)
+}
 
 suspend fun ComicSource.likeComic(comicId: String, liked: Boolean): Boolean =
     call("comic.likeComic", listOf(comicId, liked)) { it != false }

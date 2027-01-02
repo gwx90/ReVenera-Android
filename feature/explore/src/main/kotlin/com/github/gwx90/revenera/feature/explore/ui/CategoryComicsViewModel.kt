@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.feature.details.data.BrowseProgress
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
 import com.github.gwx90.revenera.feature.details.data.OptionGroup
 import com.github.gwx90.revenera.feature.details.data.categoryComics
@@ -26,7 +27,7 @@ import kotlinx.coroutines.launch
 
 data class CategoryComicsUiState(
     val periods: Map<String, String> = emptyMap(),
-    val next: String? = null,
+    val progress: BrowseProgress = BrowseProgress(),
     val cursorPaging: Boolean = false,
     val loading: Boolean = true,
     val error: String? = null,
@@ -34,11 +35,12 @@ data class CategoryComicsUiState(
     val selection: List<String> = emptyList(),
     val comics: List<Comic> = emptyList(),
     val page: Int = 1,
-    val maxPage: Int? = null,
     val loadingMore: Boolean = false,
     val message: String? = null,
 ) {
-    val hasMore: Boolean get() = if (cursorPaging) next != null else maxPage == null || page < maxPage
+    val hasMore get() = progress.more
+    val next get() = progress.next
+    val maxPage get() = progress.maxPage
 }
 
 /** Comics of one category with its option chips and paging. */
@@ -140,7 +142,7 @@ class CategoryComicsViewModel @Inject constructor(
         job?.cancel()
         val request = ++requestNumber
         job = viewModelScope.launch {
-            _state.update { it.copy(loading = true, loadingMore = false, comics = emptyList(), page = 1, next = null, maxPage = null, error = null) }
+            _state.update { it.copy(loading = true, loadingMore = false, comics = emptyList(), page = 1, progress = BrowseProgress(), error = null) }
             try {
                 fetch(page = 1, append = false, request = request)
             } catch (error: CancellationException) {
@@ -190,8 +192,7 @@ class CategoryComicsViewModel @Inject constructor(
                 error = null,
                 comics = if (append) it.comics + result.comics else result.comics,
                 page = page,
-                next = result.next?.takeIf { cursor -> cursor.isNotBlank() && cursor != current.next },
-                maxPage = result.maxPage ?: it.maxPage ?: page.takeIf { result.comics.isEmpty() },
+                progress = current.progress.accept(page, current.cursorPaging, result),
             )
         }
     }

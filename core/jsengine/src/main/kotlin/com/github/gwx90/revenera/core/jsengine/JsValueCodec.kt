@@ -18,6 +18,9 @@ class JsCallbackRef internal constructor(val id: Long, internal val owner: Quick
 }
 
 object JsValues {
+    /** Data only. Never make native handles accessible through a script-supplied target. */
+    fun toSourceJson(value: Any?): String = JsValueCodec.plainJson(value.sourceData())
+
     /** Call in finally for results of eval, source calls and callback invocations. */
     suspend fun releaseAll(value: Any?) {
         val handles = mutableMapOf<QuickJsRuntime, MutableList<JsCallbackRef>>()
@@ -25,6 +28,18 @@ object JsValues {
         // Native callbacks are pushed at the head of a per-VM list.
         handles.forEach { (owner, refs) -> owner.releaseCallbacks(refs.asReversed()) }
     }
+}
+
+// The richer Android API below still supports callbacks. Portable calls expose only data.
+internal fun Any?.sourceData(): Any? = when (this) {
+    is JsCallbackRef, is ByteArray -> null
+    is List<*> -> map { it.sourceData() }
+    is Map<*, *> -> buildMap {
+        for ((field, member) in this@sourceData) {
+            if (member !is JsCallbackRef && member !is ByteArray) put(field, member.sourceData())
+        }
+    }
+    else -> this
 }
 
 internal fun Any?.forEachCallback(action: (JsCallbackRef) -> Unit) {

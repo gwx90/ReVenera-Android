@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.feature.details.data.BrowseProgress
+import com.github.gwx90.revenera.feature.details.data.PageResult
 import com.github.gwx90.revenera.feature.details.data.ExploreBlock
 import com.github.gwx90.revenera.feature.details.data.ExploreKind
 import com.github.gwx90.revenera.feature.details.data.exploreBlocks
@@ -31,10 +33,11 @@ data class ExploreTabState(
     val error: String? = null,
     val blocks: List<ExploreBlock> = emptyList(),
     val page: Int = 0,
-    val next: String? = null,
+    val progress: BrowseProgress = BrowseProgress(),
     val loadingMore: Boolean = false,
-    val hasMore: Boolean = true,
+    val hasMore: Boolean = progress.more,
 ) {
+    val next get() = progress.next
     val comics: List<Comic> get() = blocks.flatMap { it.comics }
 }
 
@@ -109,18 +112,14 @@ class ExploreViewModel @Inject constructor(
             try {
                 val result = when {
                     entry.kind == ExploreKind.MIXED -> source.exploreMixed(entry.index, tab.page + 1)
-                    cursorPaged -> source.exploreNext(entry.index, tab.next)
+                    cursorPaged -> source.exploreNext(entry.index, tab.next, tab.page + 1)
                     else -> source.explorePage(entry.index, tab.page + 1)
                 }
                 val pageBlocks = result.blocks.ifEmpty {
                     if (result.comics.isEmpty()) emptyList() else listOf(ExploreBlock("", result.comics))
                 }
-                val next = result.next?.takeIf { it.isNotBlank() }
                 val nextPage = tab.page + 1
-                val hasMore = when {
-                    cursorPaged -> next != null
-                    else -> result.maxPage?.let { nextPage < it } ?: pageBlocks.isNotEmpty()
-                }
+                val progress = tab.progress.accept(nextPage, cursorPaged, result)
                 val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
                 _state.update {
                     it.copy(
@@ -129,8 +128,8 @@ class ExploreViewModel @Inject constructor(
                                 loadingMore = false,
                                 blocks = current.blocks + pageBlocks,
                                 page = nextPage,
-                                next = if (cursorPaged) next else null,
-                                hasMore = hasMore,
+                                progress = progress,
+                                hasMore = progress.more,
                             )
                         },
                     )
@@ -204,31 +203,16 @@ class ExploreViewModel @Inject constructor(
                 val cursorPaged = entry.kind == ExploreKind.MULTI_PAGE_LIST && source.exploreUsesLoadNext(entry.index)
                 val result = when (entry.kind) {
                     ExploreKind.MULTI_PART_PAGE, ExploreKind.SINGLE_PAGE_MULTI_PART ->
-                        PageResultHolder(source.exploreBlocks(entry.index), 0, null, null, terminal = true)
-                    ExploreKind.MULTI_PAGE_LIST -> {
-                        val page = if (cursorPaged) {
-                            source.exploreNext(entry.index, null)
-                        } else {
-                            source.explorePage(entry.index, 1)
-                        }
-                        PageResultHolder(
-                            blocks = page.blocks.ifEmpty { listOf(ExploreBlock("", page.comics)) },
-                            page = 1,
-                            next = page.next?.takeIf { it.isNotBlank() },
-                            maxPage = page.maxPage,
-                            terminal = false,
-                        )
-                    }
-                    ExploreKind.MIXED -> {
-                        val mixed = source.exploreMixed(entry.index, 1)
-                        PageResultHolder(mixed.blocks, 1, null, mixed.maxPage, terminal = false)
-                    }
+                        PageResult(blocks = source.exploreBlocks(entry.index), maxPage = 1)
+                    ExploreKind.MULTI_PAGE_LIST ->
+                        if (cursorPaged) source.exploreNext(entry.index, null) else source.explorePage(entry.index, 1)
+                    ExploreKind.MIXED -> source.exploreMixed(entry.index, 1)
                 }
-                val hasMore = when {
-                    result.terminal -> false
-                    cursorPaged -> result.next != null
-                    else -> result.maxPage?.let { result.page < it } ?: result.blocks.any { it.comics.isNotEmpty() }
-                }
+                val blocks = if (entry.kind == ExploreKind.MULTI_PAGE_LIST && result.blocks.isEmpty()) {
+                    listOf(ExploreBlock("", result.comics))
+                } else result.blocks
+                val terminal = entry.kind == ExploreKind.MULTI_PART_PAGE || entry.kind == ExploreKind.SINGLE_PAGE_MULTI_PART
+                val progress = BrowseProgress().accept(1, cursorPaged, result)
                 val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
                 _state.update {
                     it.copy(
@@ -238,10 +222,10 @@ class ExploreViewModel @Inject constructor(
                                 refreshing = false,
                                 loaded = true,
                                 error = null,
-                                blocks = result.blocks,
-                                page = result.page,
-                                next = result.next,
-                                hasMore = hasMore,
+                                blocks = blocks,
+                                page = if (terminal) 0 else 1,
+                                progress = progress,
+                                hasMore = progress.more,
                             )
                         },
                     )
@@ -269,14 +253,6 @@ class ExploreViewModel @Inject constructor(
     }
 
     private fun notify(text: String) = _state.update { it.copy(message = text) }
-
-    private data class PageResultHolder(
-        val blocks: List<ExploreBlock>,
-        val page: Int,
-        val next: String?,
-        val maxPage: Int?,
-        val terminal: Boolean,
-    )
 
     private fun List<ExploreTabState>.replace(index: Int, transform: (ExploreTabState) -> ExploreTabState): List<ExploreTabState> =
         mapIndexed { position, tab -> if (position == index) transform(tab) else tab }

@@ -257,6 +257,39 @@ class SearchViewModelTest {
         assertFalse(viewModel.state.value.hasMore)
     }
 
+    @Test fun retryUsesTheCommittedCursorAndStopsOnAThreePageCycle() = runBlocking {
+        environment.manager.install("""
+            class Cycle extends ComicSource {
+                key='cycle'; name='Cycle'; version='1.0.0';
+                search={loadNext(q, filters, cursor) {
+                    if (cursor==='A' && !globalThis.failOnce) {
+                        globalThis.failOnce=true;
+                        throw new Error('temporary');
+                    }
+                    return {comics:[{id:q+cursor,title:q+cursor}],next:cursor==='A'?'B':'A'};
+                }};
+            }
+        """.trimIndent(), "cycle.js")
+        val vm = newViewModel()
+        vm.start("cycle", "old")
+        awaitUntil { vm.state.value.page == 1 }
+        vm.setQuery("draft")
+        vm.loadMore()
+        awaitUntil { vm.state.value.error != null && !vm.state.value.loadingMore }
+        assertEquals(1, vm.state.value.page)
+        assertEquals("A", vm.state.value.next)
+        vm.loadMore()
+        awaitUntil { vm.state.value.page == 2 }
+        assertEquals("B", vm.state.value.next)
+        vm.loadMore()
+        awaitUntil { vm.state.value.page == 3 }
+        assertEquals(listOf("oldnull", "oldA", "oldB"), vm.state.value.results.map { it.id })
+        assertFalse(vm.state.value.hasMore)
+        vm.submit()
+        awaitUntil { vm.state.value.page == 1 && vm.state.value.results.singleOrNull()?.id == "draftnull" }
+        assertEquals("A", vm.state.value.next)
+    }
+
     @Test
     fun historyCanBeUsedDeletedAndCleared() {
         val viewModel = newViewModel()
