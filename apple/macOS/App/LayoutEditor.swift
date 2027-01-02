@@ -60,7 +60,8 @@ struct LayoutEditor: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let personal = shelf as? PersonalEditor {
                 ModuleForm(layout: Binding(get: { personal.draft?.modules ?? personal.store.current.modules },
-                                           set: { personal.draft?.configure($0) }))
+                                           set: { personal.draft?.configure($0) }),
+                           current: { personal.store.current.modules })
                     .frame(height: 372)
             } else if let draft = shelf.draft {
                 VStack(spacing: Space.item) {

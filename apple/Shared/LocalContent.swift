@@ -79,6 +79,7 @@ struct LocalModule: Identifiable, Codable, Hashable {
     private var grantRevision: UUID?
     private(set) var sourceKey: String?
     private(set) var period: String?
+    private(set) var channel: String?
     private var approvedScript: String?
 
     init(_ kind: Kind, enabled: Bool = true) {
@@ -105,7 +106,14 @@ struct LocalModule: Identifiable, Codable, Hashable {
     mutating func chooseSource(_ key: String?, period: String?) {
         guard kind.online, key != sourceKey || period != self.period else { return }
         sourceKey = key
+        channel = nil
         self.period = kind == .sourceRanking ? period : nil
+        approveScript(nil)
+    }
+
+    mutating func chooseChannel(_ id: String?) {
+        guard kind == .sourceDaily, sourceKey != nil, channel != id else { return }
+        channel = id
         approveScript(nil)
     }
 
@@ -124,7 +132,7 @@ struct LocalModule: Identifiable, Codable, Hashable {
         if kind == .daily || kind.online { actions.append("refresh") }
         if kind == .sourceRanking { actions.append("query-ranking") }
         let revision = [grantRevision?.uuidString ?? "v1", style.rawValue, String(limit), String(unreadOnly),
-                        approvedScript ?? "", period ?? ""]
+                        approvedScript ?? "", period ?? "", channel.map { "id:" + $0 } ?? "first"]
         return ModuleAccess(instance: id, revision: revision.joined(separator: "/"), capability: kind.moduleID,
                             scope: kind.online ? sourceKey ?? "" : collection.scope,
                             actions: actions, enabled: enabled, granted: authorized)
@@ -246,6 +254,7 @@ struct LocalLayout: Codable, Equatable {
         // Copies inherit presentation and scope, never consent.
         var copy = LocalModule(source.kind)
         copy.chooseSource(source.sourceKey, period: source.period)
+        copy.chooseChannel(source.channel)
         copy.collection = source.collection
         copy.style = source.style
         copy.limit = source.limit

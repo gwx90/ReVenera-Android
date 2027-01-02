@@ -41,7 +41,6 @@
 "从文件导入…" = "Import from file…";
 "从漫画源删除这个文件夹？" = "Delete this folder from the source?";
 "从脚本添加" = "Add script";
-"从首个发现频道推荐，排除已读、已下载和屏蔽的作品。更换漫画源或脚本后需重新授权。" = "Uses the first Discover channel and excludes read, downloaded and blocked titles. Changing the source or script requires new permission.";
 "优先下载" = "Download first";
 "作品详情" = "Book details";
 "使用 Cookie 登录" = "Sign in with cookies";
@@ -108,6 +107,7 @@
 "发现" = "Discover";
 "发现与外观" = "Discover and appearance";
 "发现页使用中" = "Active in Discover";
+"发现频道" = "Discover channel";
 "取消" = "Cancel";
 "取消图片收藏" = "Remove saved image";
 "取消收藏" = "Remove favorite";
@@ -213,6 +213,7 @@
 "排序" = "Sort";
 "排序和文件夹" = "Sort and folders";
 "排行榜" = "Charts";
+"排除已读、已下载和屏蔽的作品。更换漫画源、频道或脚本后需重新授权。" = "Excludes read, downloaded and blocked titles. Changing the source, channel or script requires new permission.";
 "接着读" = "Resume";
 "搜索" = "Search";
 "搜索 xkcd 可输入期号，例如 614。关键词仅匹配最新一期的标题与简介。" = "Enter an xkcd number such as 614. Keywords only match the latest title and description.";
@@ -448,6 +449,7 @@
 "还没有下载" = "No downloads";
 "还没有收藏" = "No favorites yet";
 "还没有阅读历史" = "No reading history yet";
+"这个发现频道已不可用，请在首页模块设置中重新选择。" = "This channel is no longer available. Choose a different one in Home module settings.";
 "这个漫画源已不可用。" = "Source unavailable.";
 "这个漫画源没有发现频道或排行榜。" = "This source has no Discover channels or charts.";
 "这个漫画源没有发现频道，请更换漫画源。" = "This source has no Discover channel. Choose a different source.";
@@ -504,9 +506,11 @@
 "验证身份以关闭应用锁" = "Authenticate to turn off App Lock";
 "验证身份以访问 ReVenera 书库" = "Authenticate to access your ReVenera library";
 "默认" = "Default";
+"默认使用首个频道。保存授权并在首页加载后，可在这里选择发现频道。" = "The first channel is the default. Save your permission and load Home to choose a Discover channel here.";
 "默认倒序显示章节" = "Reverse chapter order by default";
 "默认搜索语言" = "Default search language";
 "默认收藏夹" = "Default favorites folder";
+"默认（首个频道）" = "Default (first channel)";
 "加入%@" = "Add to %@";
 "移出%@" = "Remove from %@";
 "已收藏 · %@" = "Saved in %@";

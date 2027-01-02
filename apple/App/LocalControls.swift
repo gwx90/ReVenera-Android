@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ModuleForm: View {
     @Binding var layout: LocalLayout
+    let current: () -> LocalLayout
 
     var body: some View {
         let canCopy = layout.canAdd(.ranking)
@@ -25,7 +26,7 @@ struct ModuleForm: View {
                     Toggle(slot.heading, isOn: Binding(get: { slot.enabled }, set: { layout.setEnabled($0, for: slot.id) }))
                         .accessibilityIdentifier("edit." + slot.kind.rawValue)
                     if slot.kind.online {
-                        HomeSourceSettings(slot: $slot)
+                        HomeSourceSettings(slot: $slot, current: current)
                     } else if slot.kind == .ranking || slot.kind == .daily {
                         Picker("来源", selection: $slot.collection) {
                             ForEach(LocalModule.Collection.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }

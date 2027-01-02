@@ -5,6 +5,7 @@ final class SourceStore: ObservableObject {
     static let shared = SourceStore()
 
     @Published private(set) var state: SourceState?
+    @Published var homeMenus = HomeSourceMenus()
     @Published private(set) var unavailable = false
     @Published private(set) var expired = Set<String>()
     @Published private(set) var revisions = [String: Int]()

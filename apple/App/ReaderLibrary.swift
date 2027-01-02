@@ -159,7 +159,7 @@ final class ReaderLibrary: ObservableObject {
     func titles(in slot: LocalModule, current: LocalLayout, day: Int32, batch: Int32) -> HomeTitles {
         guard !slot.kind.online, current.permits("read", for: slot) else { return HomeTitles() }
         let items = visible
-        let history = Set(preferences.history)
+        let history = slot.collection == .history || slot.unreadOnly ? Set(preferences.history) : []
         let candidates = items.map {
             HomeBook(source: $0.id.source, id: $0.id.comic,
                      favorite: slot.collection == .favorites && isFavorite($0.id),

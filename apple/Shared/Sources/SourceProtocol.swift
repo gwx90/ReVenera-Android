@@ -129,6 +129,7 @@ struct SourceFailure: Error, Equatable {
     var message: String {
         switch code {
         case "no_source": return "暂无漫画源"
+        case "missing_channel": return NSLocalizedString("这个发现频道已不可用，请在首页模块设置中重新选择。", comment: "")
         case "no_discovery": return NSLocalizedString("这个漫画源没有发现频道，请更换漫画源。", comment: "")
         case "disabled": return "漫画源已停用，请先启用。"
         case "login_required": return "需要登录漫画源才能继续。"

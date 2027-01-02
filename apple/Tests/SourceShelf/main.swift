@@ -264,6 +264,42 @@ do {
     precondition(chart.rows.first?.id == book.identity && chart.rows.first?.rank == 1)
     let discoveryQuery = try panels[0].query(discover: menu.discover)
     precondition(discoveryQuery.key == source && discoveryQuery.channel == menu.discover[0].id)
+    // Menus are only a projection of authorized Home responses. The editor
+    // cannot make a request to populate an unapproved or copied instance.
+    var menus = HomeSourceMenus()
+    var menuLayout = home
+    func choices(_ revision: Int = 2) -> [BrowseChoice] {
+        menus.choices(menuLayout.slots[0], in: menuLayout, source: active, revision: revision, day: 20_000)
+    }
+    let nextChannel = BrowseChoice(id: "custom/2", title: "本月精选")
+    let channels = menu.discover + [nextChannel]
+    menus.remember(channels + [nextChannel], for: panels[0], in: menuLayout)
+    precondition(choices() == channels && choices(3).isEmpty)
+    menuLayout.slots[0].chooseChannel(nextChannel.id)
+    precondition(choices().isEmpty && !menuLayout.slots[0].authorized)
+    precondition(!menuLayout.permits("open-details", for: panels[0].slot))
+    menuLayout.slots[0].approveScript(active.scriptDigest)
+    let chosen = HomeSourceFeed(slot: menuLayout.slots[0], revision: 2, day: 20_000)
+    let channelQuery = try chosen.query(discover: channels)
+    precondition(channelQuery.channel == nextChannel.id && choices().isEmpty)
+    do {
+        _ = try chosen.query(discover: menu.discover)
+        preconditionFailure("The selected channel disappeared, so no other channel can be loaded")
+    } catch let error as SourceFailure {
+        precondition(error.code == "missing_channel")
+    }
+    let restoredMenu = try JSONDecoder().decode(LocalLayout.self, from: JSONEncoder().encode(menuLayout))
+    precondition(restoredMenu.slots[0] == chosen.slot)
+    var clone = restoredMenu
+    clone.duplicate(chosen.slot.id)
+    precondition(clone.slots.contains { $0.id != chosen.slot.id && $0.channel == nextChannel.id && !$0.authorized })
+    menuLayout.slots[0].chooseSource("other", period: nil)
+    precondition(menuLayout.slots[0].channel == nil && !menuLayout.slots[0].authorized)
+    menuLayout = restoredMenu
+    menuLayout.slots[0].chooseChannel(nil)
+    precondition(!menuLayout.slots[0].authorized)
+    print("Home channels: approved menus, pinned channels, revocation, duplicates, restart and removal passed.")
+
     func picks(_ batch: Int32, blocked: String = "", read: BrowsePreferences = BrowsePreferences(),
                downloads: [SavedDownload] = []) -> HomeSourceFeed.Result {
         panels[0].select(listing.books + [alternate], blocked: blocked, progress: read, downloads: downloads, batch: batch)

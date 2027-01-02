@@ -4,6 +4,7 @@ import SwiftUI
 /// permission changes are made before the user saves the layout.
 struct HomeSourceSettings: View {
     @Binding var slot: LocalModule
+    let current: () -> LocalLayout
     @ObservedObject private var store = SourceStore.shared
 
     var body: some View {
@@ -27,6 +28,8 @@ struct HomeSourceSettings: View {
                     }
                     ForEach(source.periods) { Text($0.name).tag($0.id) }
                 }
+            } else {
+                channelPicker(source)
             }
             Toggle("允许这份模块使用\(source.name)", isOn: Binding(get: {
                 slot.approves(source.scriptDigest)
@@ -34,13 +37,31 @@ struct HomeSourceSettings: View {
                 .disabled(source.scriptDigest == nil || (ranking && source.periods.allSatisfy { $0.id != slot.period }))
             let note: LocalizedStringKey = ranking ?
                 "变更漫画源、脚本或周期后需重新授权。漫画源的排行权限由源管理单独控制。" :
-                "从首个发现频道推荐，排除已读、已下载和屏蔽的作品。更换漫画源或脚本后需重新授权。"
+                "排除已读、已下载和屏蔽的作品。更换漫画源、频道或脚本后需重新授权。"
             Text(note).font(.footnote).foregroundStyle(.secondary)
         } else if slot.sourceKey != nil {
             Button("清除不可用的来源和授权") { slot.chooseSource(nil, period: nil) }
         } else if choices.isEmpty {
             let note: LocalizedStringKey = ranking ? "请先启用提供排行的漫画源。" : "请先启用提供发现频道的漫画源。"
             Text(note).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func channelPicker(_ source: ManagedSource) -> some View {
+        let channels = store.homeMenus.choices(slot, in: current(), source: source, revision: store.revision(source.key))
+        if !channels.isEmpty || slot.channel != nil {
+            Picker("发现频道", selection: Binding(get: { slot.channel }, set: { slot.chooseChannel($0) })) {
+                Text("默认（首个频道）").tag(String?.none)
+                if let selected = slot.channel, !channels.contains(where: { $0.id == selected }) {
+                    Text(selected).tag(Optional(selected))
+                }
+                ForEach(channels) { Text($0.title).tag(Optional($0.id)) }
+            }
+            .pickerStyle(.menu)
+        }
+        if channels.isEmpty {
+            Text("默认使用首个频道。保存授权并在首页加载后，可在这里选择发现频道。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -57,8 +78,14 @@ struct HomeSourcePanel: View {
 
     var body: some View {
         let source = slot.sourceKey.flatMap { store.state?.item($0) }
+        let section = source.flatMap { item -> String? in
+            if let period = slot.period { return item.periods.first { $0.id == period }?.name }
+            guard let channel = slot.channel else { return nil }
+            return store.homeMenus.choices(slot, in: current(), source: item, revision: store.revision(item.key))
+                .first { $0.id == channel }?.title
+        }
         VStack(alignment: .leading, spacing: Space.item) {
-            Text([slot.heading, source?.name, source?.periods.first { $0.id == slot.period }?.name]
+            Text([slot.heading, source?.name, section]
                 .compactMap { $0 }.joined(separator: " · "))
                 .font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
             if let source, source.enabled, slot.approves(source.scriptDigest),
@@ -89,7 +116,7 @@ struct HomeSourcePanel: View {
             SourceActivity(job: job)
         } else {
             let feed = HomeSourceFeed(slot: slot, revision: store.revision(source.key), day: day)
-            HomeSourceCards(feed: feed, key: source.key, current: current, editing: editing)
+            HomeSourceCards(feed: feed, key: source.key, current: current, editing: editing, edit: edit)
                 .id(feed)
         }
     }
@@ -100,6 +127,7 @@ private struct HomeSourceCards: View {
     let key: String
     let current: () -> LocalLayout
     let editing: () -> Bool
+    let edit: () -> Void
     @ObservedObject private var store = SourceStore.shared
     @ObservedObject private var saved = SavedStore.shared
     @ObservedObject private var history = BrowseHistory.shared
@@ -121,8 +149,17 @@ private struct HomeSourceCards: View {
                      revision: store.revision(key), day: LocalModule.day(Date()))
     }
 
+    // Another window may have learned that the current channel disappeared.
+    private var channelAvailable: Bool {
+        guard !ranking, let query = listing.query else { return true }
+        guard let source = store.state?.item(key) else { return false }
+        let channels = store.homeMenus.choices(feed.slot, in: current(), source: source, revision: store.revision(key))
+        return (try? feed.query(discover: channels)) == query
+    }
+
     private var result: HomeSourceFeed.Result {
-        feed.select(listing.books, blocked: settings.model.blocked, progress: history.value,
+        guard channelAvailable else { return HomeSourceFeed.Result(rows: [], more: false) }
+        return feed.select(listing.books, blocked: settings.model.blocked, progress: history.value,
                     downloads: saved.value?.downloads ?? [], batch: batch)
     }
 
@@ -133,9 +170,17 @@ private struct HomeSourceCards: View {
                 ModuleBooks(style: feed.slot.style, books: items.rows) { card($0) }
             }
             if let issue {
-                BrowseProblem(key: key, problem: issue) { retry(appending: append) }
+                if issue.code == "missing_channel" || issue.code == "no_discovery" {
+                    Text(issue.message).foregroundStyle(.secondary)
+                    Button("修改来源", action: edit)
+                } else {
+                    BrowseProblem(key: key, problem: issue) { retry(appending: append) }
+                }
             } else if loading {
                 ProgressView("正在加载")
+            } else if !channelAvailable {
+                Text(SourceFailure("missing_channel").message).foregroundStyle(.secondary)
+                Button("修改来源", action: edit)
             } else if listing.page > 0 && items.rows.isEmpty {
                 Text("暂无符合条件的作品。").foregroundStyle(.secondary)
             }
@@ -146,7 +191,7 @@ private struct HomeSourceCards: View {
                         batch = batch == .max ? 0 : batch + 1
                     }
                 }
-                if listing.more && (!ranking || !items.more) {
+                if channelAvailable && listing.more && (!ranking || !items.more) {
                     Button("加载更多") { retry(appending: true) }
                 }
                 Spacer()
@@ -191,7 +236,7 @@ private struct HomeSourceCards: View {
     }
 
     private func retry(appending: Bool) {
-        guard permits("refresh") else { return }
+        guard permits("refresh"), !appending || channelAvailable else { return }
         append = appending
         request = UUID()
     }
@@ -206,12 +251,15 @@ private struct HomeSourceCards: View {
         do {
             let query: BrowseQuery
             if append, let previous = listing.query {
+                guard channelAvailable else { return }
                 query = previous
             } else if ranking {
                 query = try feed.query()
             } else {
                 let metadata = SourceRequest(op: "browseInfo", key: key, kind: "discover", lane: lane)
                 let info: BrowseInfo = try await store.browse(metadata, revision: feed.revision)
+                guard generation == request, permits(action), !Task.isCancelled else { return }
+                store.homeMenus.remember(info.discover, for: feed, in: current())
                 query = try feed.query(discover: info.discover)
             }
             guard generation == request, permits(action), !Task.isCancelled else { return }

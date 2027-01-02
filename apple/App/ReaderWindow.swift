@@ -222,7 +222,7 @@ private struct HomeOptions: View {
                 if !library.canEditLayout {
                     Text("无法读取已存布局，暂用默认布局。原布局已保留。")
                 }
-                ModuleForm(layout: $draft).disabled(!library.canEditLayout)
+                ModuleForm(layout: $draft, current: { library.layout }).disabled(!library.canEditLayout)
             }
             .navigationTitle("首页模块")
             .navigationBarTitleDisplayMode(.inline)
