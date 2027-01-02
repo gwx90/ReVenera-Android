@@ -317,6 +317,7 @@ class ComicSourceParser @Inject constructor(
         js: String,
         fileName: String,
         entry: SourceCatalogEntry? = null,
+        installed: Map<String, ComicSource> = emptyMap(),
     ): ComicSource = parseMutex.withLock {
         val directory = sourceDirectory()
         val normalizedName = if (fileName.endsWith(".js")) fileName else "$fileName.js"
@@ -327,7 +328,7 @@ class ComicSourceParser @Inject constructor(
         while (destination.exists() || Files.isSymbolicLink(destination.toPath())) {
             destination = directory.resolve("$stem(${index++}).js")
         }
-        parseLocked(js, destination, null, entry)
+        parseLocked(js, destination, null, entry, installed)
     }
 
     internal fun isSourceFile(file: File): Boolean =
@@ -368,10 +369,12 @@ class ComicSourceParser @Inject constructor(
 
     private suspend fun parseLocked(
         sourceText: String,
-        filePath: File,
-        replacing: ComicSource?,
+        destination: File,
+        previousSource: ComicSource?,
         entry: SourceCatalogEntry?,
+        installed: Map<String, ComicSource> = emptyMap(),
     ): ComicSource {
+        var replacing = previousSource
         val normalized = sourceText.replace("\r\n", "\n")
         val className = sourceClassPattern.find(normalized)?.groupValues?.get(1)
             ?: throw ComicSourceParseException("未找到有效的漫画源脚本")
@@ -393,7 +396,7 @@ class ComicSourceParser @Inject constructor(
                         hadExisting: Object.prototype.hasOwnProperty.call(ComicSource.sources, key)};
                 })()
                 """.trimIndent(),
-                filePath.name,
+                destination.name,
             ) as? Map<*, *> ?: throw ComicSourceParseException("漫画源基本信息无效")
             metadata.putAll(header.mapKeys { it.key.toString() })
             fun required(field: String) = (metadata[field] as? String)?.takeIf { it.isNotBlank() }
@@ -403,6 +406,16 @@ class ComicSourceParser @Inject constructor(
             val version = required("version")
             val minimum = metadata["minAppVersion"] as? String ?: ""
             val url = metadata["url"] as? String ?: ""
+            // A script can disappear from the JS registry while the manager
+            // still owns it. Repair that file in place under the manager lock.
+            val missing = installed[key]?.takeIf { metadata["hadExisting"] != true }
+            if (missing != null) {
+                check(isSourceFile(missing.filePath) && missing.filePath.isFile &&
+                    missing.filePath.readText() == missing.sourceText
+                ) { "更新期间漫画源文件已变更，请重新加载" }
+                replacing = missing
+            }
+            val filePath = missing?.filePath ?: destination
             when (sourceInstall(key, version, minimum, replacing?.key, replacing?.version, entry?.key, entry?.version)) {
                 null -> Unit
                 "wrong_source" -> throw ComicSourceParseException("漫画源标识无效或不匹配：$key")
@@ -495,7 +508,7 @@ class ComicSourceParser @Inject constructor(
         } finally {
             withContext(NonCancellable) {
                 runCatching { runtime.eval("delete this.temp; delete this.__revenera_previous", "<source-cleanup>") }
-                if (committed && replacing != null) runtime.releaseCallbacks(replacing.metadata)
+                if (committed) replacing?.let { runtime.releaseCallbacks(it.metadata) }
             }
         }
     }

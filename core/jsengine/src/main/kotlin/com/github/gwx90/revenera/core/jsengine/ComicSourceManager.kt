@@ -137,7 +137,7 @@ class ComicSourceManager @Inject constructor(
         entry: SourceCatalogEntry? = null,
     ): ComicSource = updateSources {
         if (!initialized) reloadLocked()
-        val source = parser.createAndParse(js, fileName, entry)
+        val source = parser.createAndParse(js, fileName, entry, sources)
         sources = sources + (source.key to source)
         source
     }

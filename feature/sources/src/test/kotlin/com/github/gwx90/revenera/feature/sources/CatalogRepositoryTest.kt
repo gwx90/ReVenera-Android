@@ -226,7 +226,7 @@ class CatalogRepositoryTest {
     @Test
     fun duplicateRejectionIsSilentAndSuccessfulReimportDoesNotGrantAgain() = runBlocking {
         val repository = environment.repository
-        environment.manager.install(SCRIPT_V1, "demo.js")
+        val original = environment.manager.install(SCRIPT_V1, "demo.js")
         try {
             repository.installScript("demo.js", SCRIPT_V2)
             error("mounted duplicate should be rejected")
@@ -236,7 +236,11 @@ class CatalogRepositoryTest {
         assertTrue(installs.isEmpty())
         // Simulate a lost JS mount while the manager still owns the installed key.
         assertEquals(true, environment.manager.evaluateDebugJs("delete ComicSource.sources.demo"))
-        assertEquals("1.1.0", repository.installScript("demo.js", SCRIPT_V2).value.version)
+        val repaired = repository.installScript("demo.js", SCRIPT_V2).value
+        assertEquals("1.1.0", repaired.version)
+        assertEquals(original.filePath, repaired.filePath)
+        assertTrue(runCatching { original.isLogged() }.isFailure)
+        assertEquals("1.1.0", environment.manager.reload().single().version)
         assertEquals(listOf("demo" to false), installs)
     }
 
