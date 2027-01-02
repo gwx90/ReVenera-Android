@@ -18,7 +18,7 @@ internal static class NetworkReview
             var plan = await shelf.Run<InstallPreview>(new { op = "prepare", builtin = key }, default);
             var catalog = await shelf.Run<ShelfState>(new { op = "commit", plan.Ticket }, default);
             if (catalog.Items.Single().Key != key) throw new InvalidDataException("Unexpected source");
-            var feed = new OnlineFeed(key) { Kind = "search" };
+            var feed = new OnlineFeed(key, catalog.Items.Single().ScriptDigest) { Kind = "search" };
             feed.Append(await shelf.Browse<OnlinePage>(feed.NextRequest(id), default));
             if (feed.Books.Single() is not { Id: id, Details: true }) throw new InvalidDataException("Unexpected search result");
             detail = await shelf.Browse<OnlineDetails>(new { op = "detail", key, id }, default);

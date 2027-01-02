@@ -330,6 +330,12 @@ internal sealed partial class ReaderWindow
         await Ready("online.read");
         Require(here.Online?.Detail is { Author: "林舟", Chapters.Length: 2, Related.Length: 1, Thumbnails.Length: 2 },
             "Source-specific details and chapters");
+        await Invoke(await Ready("online.tag.0"));
+        await Ready(first);
+        Require(here.Section == Section.Categories && here.Browse!.Feeds["f5_a"].Feed.Books.Single().Title == "风向",
+            "A source tag opens its category and keeps the reverse sort");
+        Back();
+        await Ready("online.read");
         var order = (ToggleSwitch)await Ready("online.reverse");
         Require(order.OffContent as string == "正序" && order.OnContent as string == "倒序",
             "Chapter ordering uses localized switch labels");

@@ -122,13 +122,13 @@ impl Ui {
         slot.append(&loading);
         let source = s.clone();
         let kind = match self.nav.borrow().page {
-            Page::List(Section::Categories) => "category",
+            Page::List(Section::Categories) | Page::TagCategory { .. } => "category",
             Page::List(Section::Explore) => "discover",
             Page::Online(_) => "detail",
             _ => "search",
         };
         self.request(
-            json!({"op":"browseInfo","key":s.key,"channel":channel,"kind":kind}),
+            json!({"op":"browseInfo","key":s.key,"channel":channel,"kind":kind,"scriptDigest":s.script_digest}),
             move |ui, result: Result<Info, String>| {
                 slot.remove(&loading);
                 match result {
@@ -145,6 +145,35 @@ impl Ui {
                 }
             },
         );
+    }
+
+    pub(super) fn initial_feed(&self, key: &str, kind: Kind) -> Feed {
+        let mut feed = Feed::default();
+        if kind == Kind::Search && matches!(key, "nhentai" | "ehentai") {
+            feed.language = self.library.borrow().state.profile.search_language.clone();
+        }
+        feed
+    }
+
+    pub(in crate::ui) fn tag_category(self: &Rc<Self>, body: &gtk::Box, key: &str, script: &str) {
+        let Some(state) = self.source_state(body) else {
+            return;
+        };
+        let Some(source) = state
+            .items
+            .iter()
+            .find(|s| s.enabled && s.key == key && s.script_digest == script)
+        else {
+            group(body, "").add(&row(message("stale"), ""));
+            return;
+        };
+        let channel = self.view_state().borrow().feeds[&(source.key.clone(), Kind::Category)]
+            .channel
+            .clone();
+        body.append(&label(&source.name, "heading"));
+        self.with_info(body, source, &channel, move |ui, slot, s, info| {
+            ui.feed_section(slot, s, info, Kind::Category, "");
+        });
     }
 
     pub(super) fn feed_section(
@@ -179,6 +208,7 @@ impl Ui {
         }
         let choices = match kind {
             Kind::Discover => info.discover.clone(),
+            Kind::Category if matches!(self.nav.borrow().page, Page::TagCategory { .. }) => vec![],
             Kind::Category => info.categories.clone(),
             Kind::Rank => s
                 .periods()
@@ -192,13 +222,10 @@ impl Ui {
         let channel = {
             let view = self.view_state();
             let mut view = view.borrow_mut();
-            let feed = view.feeds.entry((s.key.clone(), kind)).or_insert_with(|| {
-                let mut feed = Feed::default();
-                if kind == Kind::Search && matches!(s.key.as_str(), "nhentai" | "ehentai") {
-                    feed.language = self.library.borrow().state.profile.search_language.clone();
-                }
-                feed
-            });
+            let feed = view
+                .feeds
+                .entry((s.key.clone(), kind))
+                .or_insert_with(|| self.initial_feed(&s.key, kind));
             if let Some(first) = choices
                 .first()
                 .filter(|_| !choices.iter().any(|choice| choice.id == feed.channel))
@@ -278,11 +305,12 @@ impl Ui {
         let view = self.view_state();
         let mut view = view.borrow_mut();
         let feed = view.feeds.entry((s.key.clone(), kind)).or_default();
-        if feed.options.len() != filters.len() {
-            feed.options = filters.iter().map(|f| f.value.clone()).collect();
+        if !filters.is_empty() {
+            feed.options.resize(filters.len(), String::new());
         }
         for (i, filter) in filters.iter().enumerate() {
-            if !filter.options.iter().any(|o| o.id == feed.options[i]) {
+            if feed.options[i].is_empty() || !filter.options.iter().any(|o| o.id == feed.options[i])
+            {
                 feed.options[i] = filter.value.clone();
             }
             let key = s.key.clone();
@@ -347,7 +375,7 @@ impl Ui {
         let mut state = view.borrow_mut();
         let feed = state.feeds.entry((s.key.clone(), kind)).or_default();
         let load = (feed.page == 0 && feed.error.is_none()) || feed.request_next;
-        let data = load.then(|| feed.request(&s.key, kind, keyword));
+        let data = load.then(|| feed.request(&s.key, &s.script_digest, kind, keyword));
         drop(state);
         self.feed_results(&results, s, kind, load);
         if let Some(request) = data {
@@ -387,7 +415,7 @@ impl Ui {
                 }
             }
             if s.search && kind != Kind::Remote {
-                self.tags(slot, &s.key, &tags);
+                self.tags(slot, &s.key, &tags, None);
             }
         }
         if loading {

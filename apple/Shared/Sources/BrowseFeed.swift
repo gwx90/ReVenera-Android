@@ -58,6 +58,7 @@ struct BrowseFeed: View {
     var keyword = ""
     var channel = ""
     var filters = [BrowseFilter]()
+    var initialOptions = [String]()
     @ObservedObject private var store = SourceStore.shared
     @StateObject private var job = SourceJob()
     @State private var selections = [Int: String]()
@@ -66,8 +67,13 @@ struct BrowseFeed: View {
     @State private var listing = BrowseListing()
     @State private var lane = UUID().uuidString
 
+    private func option(_ index: Int) -> String {
+        let initial = initialOptions.indices.contains(index) && !initialOptions[index].isEmpty ? initialOptions[index] : nil
+        return filters[index].selected(selections[index] ?? initial)
+    }
+
     private var query: BrowseQuery {
-        let options = filters.indices.map { filters[$0].selected(selections[$0]) }
+        let options = filters.isEmpty ? initialOptions : filters.indices.map(option)
         return BrowseQuery(key: source.key, revision: revision, kind: kind, keyword: keyword,
                            channel: channel, options: options, language: language)
     }
@@ -78,7 +84,7 @@ struct BrowseFeed: View {
             ForEach(filters.indices, id: \.self) { index in
                 let filter = filters[index]
                 if !filter.options.isEmpty {
-                    Picker(filter.title, selection: Binding(get: { filter.selected(selections[index]) },
+                    Picker(filter.title, selection: Binding(get: { option(index) },
                                                             set: { selections[index] = $0 })) {
                         ForEach(filter.options) { Text($0.title).tag($0.id) }
                     }.pickerStyle(.menu)
@@ -190,20 +196,46 @@ struct BrowseBookRow: View {
 struct BrowseTagResults: View {
     let key: String
     let tag: String
+    let request: SourceRequest
+    let scriptDigest: String?
     @ObservedObject private var store = SourceStore.shared
     @ObservedObject private var history = BrowseHistory.shared
+    @State private var target: BrowseTagTarget?
+    @State private var problem: SourceFailure?
+    @State private var completed: Int?
 
     var body: some View {
+        let revision = store.revision(key)
         List {
-            if let source = store.state?.item(key), source.enabled && source.search {
-                BrowseCapabilities(source: source) { info, revision in
-                    BrowseFeed(source: source, revision: revision, kind: .search, keyword: tag, filters: info.filters)
+            if let source = store.state?.item(key), source.enabled && source.scriptDigest == scriptDigest {
+                if completed == revision, let target {
+                    BrowseCapabilities(source: source, kind: target.kind, channel: target.channel) { info, version in
+                        BrowseFeed(source: source, revision: version, kind: target.kind,
+                                   keyword: target.keyword, channel: target.channel,
+                                   filters: target.kind == .category ? info.categoryFilters : info.filters,
+                                   initialOptions: target.options)
+                    }
+                } else if completed == revision, let problem {
+                    BrowseProblem(key: key, problem: problem) { completed = nil }
+                } else {
+                    ProgressView("正在读取" + source.name).task(id: revision) {
+                        do {
+                            let result: BrowseTagTarget = try await store.browse(request, revision: revision)
+                            try Task.checkCancellation()
+                            target = result
+                            if result.kind == .search { history.value.remember(result.keyword) }
+                        } catch {
+                            guard !Task.isCancelled else { return }
+                            target = nil
+                            problem = error as? SourceFailure ?? SourceFailure("source_error")
+                        }
+                        completed = revision
+                    }
                 }
             } else {
                 Text("这个漫画源已不可用。")
             }
         }
         .navigationTitle(tag)
-        .onAppear { history.value.remember(tag) }
     }
 }

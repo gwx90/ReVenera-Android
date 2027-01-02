@@ -243,7 +243,7 @@ internal sealed partial class ReaderWindow : Window
     private void Select(Section section)
     {
         if (nav.DisplayMode != NavigationViewDisplayMode.Expanded) nav.IsPaneOpen = false;
-        if (here with { Browse = null } != new Location(section)) Navigate(new(section));
+        if (here.Browse?.Tag != null || (here with { Browse = null }) != new Location(section)) Navigate(new(section));
     }
 
     private void Remember(string? focus = null) => trail.Push((here, scroll.VerticalOffset, focus));

@@ -41,8 +41,9 @@ internal static class BrowseChecks
         Check(info.Tags.Contains("冒险") && info.Discover[0].Title == "编辑推荐");
         Check((await Request<Suggestions>(new { op = "suggest", key, keyword = "海" })).Tags.Single() == "海洋");
 
-        var search = new OnlineFeed(key) { Kind = "search", Options = [info.Filters[0].Value] };
-        var second = new OnlineFeed(other) { Kind = "search" };
+        var scripts = (await Request<ShelfState>(new { op = "state" })).Items.ToDictionary(s => s.Key, s => s.ScriptDigest);
+        var search = new OnlineFeed(key, scripts[key]) { Kind = "search", Options = [info.Filters[0].Value] };
+        var second = new OnlineFeed(other, scripts[other]) { Kind = "search" };
         var both = await Task.WhenAll(Request<OnlinePage>(search.NextRequest("风")), Request<OnlinePage>(second.NextRequest("风")));
         search.Append(both[0]);
         second.Append(both[1]);
@@ -58,6 +59,7 @@ internal static class BrowseChecks
         Check(search.Books.Count == 3 && search.Books[0].Title == "风眼" && search.Books[2].Title == "新书");
         search.Append(new([duplicate], true, "after2", 7));
         var retry = JsonSerializer.SerializeToElement(search.NextRequest("风"));
+        Check(retry.GetProperty("scriptDigest").GetString() == scripts[key]);
         Check(retry.GetProperty("knownCursors")[1].GetString() == "after2" && retry.GetProperty("lastPage").GetInt32() == 7);
         Check(search.Books.Count == 3 && search.Page == 4 && search.Cursor == "after2" && search.More);
         search.Reset();
@@ -67,20 +69,20 @@ internal static class BrowseChecks
         search.Language = "zh";
         search.Append(await Request<OnlinePage>(search.NextRequest("风")));
         Check(search.Page == 1 && search.Books.Single().Title == "风向");
-        await Reject("source_error", () => Request<OnlinePage>(new OnlineFeed(key) { Kind = "search" }.NextRequest("error")));
+        await Reject("source_error", () => Request<OnlinePage>(new OnlineFeed(key, scripts[key]) { Kind = "search" }.NextRequest("error")));
 
-        var explore = new OnlineFeed(key) { Kind = "discover", Channel = info.Discover[0].Id };
+        var explore = new OnlineFeed(key, scripts[key]) { Kind = "discover", Channel = info.Discover[0].Id };
         explore.Append(await Request<OnlinePage>(explore.NextRequest("")));
         Check(explore.Cursor == "2:+/风" && explore.More);
         explore.Append(await Request<OnlinePage>(explore.NextRequest("")));
         Check(!explore.More && explore.Books[1].Title == "风向");
         var channel = info.Categories[0].Id;
         var config = await Request<BrowseInfo>(new { op = "browseInfo", key, channel });
-        var category = new OnlineFeed(key) { Kind = "category", Channel = channel,
+        var category = new OnlineFeed(key, scripts[key]) { Kind = "category", Channel = channel,
             Options = [config.CategoryFilters[0].Options[1].Id] };
         category.Append(await Request<OnlinePage>(category.NextRequest("")));
         Check(category.Books.Single().Title == "风向");
-        var rank = new OnlineFeed(key) { Kind = "rank", Channel = "day" };
+        var rank = new OnlineFeed(key, scripts[key]) { Kind = "rank", Channel = "day" };
         await Reject("denied", () => Request<OnlinePage>(rank.NextRequest("")));
         await Request<ShelfState>(new { op = "grant", key, value = true });
         rank.Append(await Request<OnlinePage>(rank.NextRequest("")));
@@ -123,6 +125,15 @@ internal static class BrowseChecks
         var detail = await Request<OnlineDetails>(new { op = "detail", key, id = "007" });
         Check(detail is { Author: "林舟", Rating: "4.5", Related.Length: 1, Comments.Length: 1, Thumbnails.Length: 2 });
         Check(detail.Book.Tags[0] == "冒险" && detail.Chapters[1] is { Id: "e/2", Group: "下卷", Title: "归途" });
+        Check(detail.TagTarget && detail.TagNamespaces?["冒险"] == "题材");
+        var tag = await Request<TagDestination>(detail.TagRequest("冒险", source.ScriptDigest));
+        Check(tag.Kind == "category" && tag.Options.SequenceEqual(["reverse"]));
+        var tagged = new OnlineFeed(key, scripts[key]) { Kind = tag.Kind, Channel = tag.Channel, Options = tag.Options };
+        tagged.BindFilters(config.CategoryFilters);
+        tagged.Append(await Request<OnlinePage>(tagged.NextRequest(tag.Keyword)));
+        Check(tagged.Books.Single().Title == "风向");
+        Check(await Request<TagDestination>(detail.TagRequest("海洋", source.ScriptDigest))
+            is { Kind: "search", Keyword: "海洋" });
         var pages = await Request<OnlinePages>(new { op = "pages", key, id = "007", chapter = "e/2", group = "下卷" });
         var images = await Task.WhenAll(pages.Images.Select(url => Request<OnlineImage>(new { op = "image", key, url })));
         Check(images.Length == 2 && !images[0].Bytes.SequenceEqual(images[1].Bytes));
@@ -182,12 +193,12 @@ internal static class BrowseChecks
         }
         catch (InvalidDataException) { }
         Check(new Library(directory).State.SearchScope.Target == SearchScope.All);
-        var legacy = new OnlineFeed("b2_local") { Kind = "rank", Channel = "day" };
+        var legacy = new OnlineFeed("b2_local", installed.Single(s => s.Key == "b2_local").ScriptDigest) { Kind = "rank", Channel = "day" };
         await Request<ShelfState>(new { op = "grant", key = legacy.Key, value = true });
         await Reject("login_required", () => Request<OnlinePage>(legacy.NextRequest("")));
         await Request<ShelfState>(new { op = "login", key = legacy.Key, username = "fixture", password = "accept" });
         Check((await Request<OnlinePage>(legacy.NextRequest(""))).Comics[0].Title == "风向");
-        var rapid = new OnlineFeed("b2_local") { Kind = "search" };
+        var rapid = new OnlineFeed("b2_local", installed.Single(s => s.Key == "b2_local").ScriptDigest) { Kind = "search" };
         var pending = Request<OnlinePage>(rapid.NextRequest("cancel"));
         await Task.Delay(150);
         var fresh = Request<OnlinePage>(rapid.NextRequest("风"));

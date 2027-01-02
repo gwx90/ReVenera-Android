@@ -11,7 +11,7 @@ internal sealed partial class ReaderWindow
     private (double Offset, string? Focus)? restoreOnline;
     private bool OnlineSearch => here is { Section: Section.Search, Browse: not null, Online: null, Book: null };
 
-    private readonly record struct SourceStamp(int Revision, string Version, bool Logged, bool Granted);
+    private readonly record struct SourceStamp(int Revision, string ScriptDigest, bool Logged, bool Granted);
 
     private sealed class BrowseView
     {
@@ -20,6 +20,8 @@ internal sealed partial class ReaderWindow
         internal string[]? Included;
         internal string Draft = "";
         internal string Keyword = "";
+        internal TagDestination? Tag;
+        internal string? TagScript;
         internal readonly Dictionary<string, (SourceStamp Revision, OnlineFeed Feed)> Feeds = [];
     }
 
@@ -60,17 +62,23 @@ internal sealed partial class ReaderWindow
         private readonly string suggestionsLane = Guid.NewGuid().ToString("N");
         private CancellationTokenSource? typing;
         private SourceStamp Revision(SourceItem item) =>
-            new(owner.sourceRevision.GetValueOrDefault(item.Key), item.Version, item.Logged, item.Granted);
+            new(owner.sourceRevision.GetValueOrDefault(item.Key), item.ScriptDigest, item.Logged, item.Granted);
 
         private OnlineFeed Feed(SourceItem item)
         {
             var version = Revision(item);
             if (!View.Feeds.TryGetValue(item.Key, out var entry) || entry.Revision != version)
-                View.Feeds[item.Key] = entry = (version, new(item.Key)
+            {
+                var tag = View.Source == item.Key && item.ScriptDigest == View.TagScript ? View.Tag : null;
+                View.Feeds[item.Key] = entry = (version, new(item.Key, item.ScriptDigest)
                 {
+                    Kind = tag?.Kind ?? "",
+                    Channel = tag?.Channel ?? "",
+                    Options = tag?.Options ?? [],
                     Language = owner.OnlineSearch && item.Key is "nhentai" or "ehentai"
                         ? owner.library.State.FilterLanguage : ""
                 });
+            }
             return entry.Feed;
         }
 
@@ -79,6 +87,7 @@ internal sealed partial class ReaderWindow
             if (token.IsCancellationRequested || !owner.OnlineSearch) return;
             string query = text.Trim();
             typing?.Cancel();
+            View.Tag = null;
             View.Draft = View.Keyword = query;
             owner.SaveSearch(query);
             foreach (var (_, feed) in View.Feeds.Values) feed.Reset();
@@ -104,7 +113,7 @@ internal sealed partial class ReaderWindow
             {
                 await Task.Delay(240, current.Token);
                 var hints = await shelf.Browse<Suggestions>(
-                    new { op = "suggest", key = item.Key, keyword, lane = suggestionsLane }, current.Token);
+                    new { op = "suggest", key = item.Key, item.ScriptDigest, keyword, lane = suggestionsLane }, current.Token);
                 if (!current.IsCancellationRequested && View.Draft == draft)
                     owner.search.ItemsSource = hints.Tags.Concat(local).Distinct().Take(12).ToArray();
             }
@@ -122,6 +131,7 @@ internal sealed partial class ReaderWindow
                 owner.Warn(L("无法保存搜索范围，已保留原来的选择。", "Cannot save this search scope. Previous selection kept."));
                 return;
             }
+            View.Tag = null;
             View.Source = scope.Target;
             View.Included = scope.Keys;
             View.Feeds.Clear();
@@ -161,6 +171,24 @@ internal sealed partial class ReaderWindow
         {
             sourceState = state;
             bool search = owner.OnlineSearch;
+            if (View.Tag is { } target)
+            {
+                // A detail can belong to a secondary search source. This tag
+                // page must not select or query the default Discover source.
+                var item = state.Items.FirstOrDefault(i => i.Key == View.Source);
+                if (item == null || !item.Enabled || item.ScriptDigest != View.TagScript)
+                {
+                    body.Children.Add(Text(SourceMessage(new SourceFailure("stale"))));
+                    return;
+                }
+                if (!search)
+                {
+                    body.Children.Add(Heading(item.Name + " · " + target.Keyword, true));
+                    FeedSection(body, item, active);
+                    owner.RestoreOnline();
+                    return;
+                }
+            }
             SourceItem[] items = search ? state.Items.Where(i => i.Enabled && i.Search).ToArray() : state.Items;
             var top = new Grid { RowSpacing = 8, ColumnSpacing = 12 };
             body.Children.Add(top);

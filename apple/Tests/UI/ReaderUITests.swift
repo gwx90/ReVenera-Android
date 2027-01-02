@@ -295,6 +295,26 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["browse.read"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
     }
 
+    func testDetailTagOpensTheSourcesCategoryWithItsSortOrder() {
+        let app = launch(["-browseReview"], isolated: true)
+        tab(app, "explore", "发现")
+        func control(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(identifier: id).firstMatch
+        }
+        let book = control("browse.book.f5_a.007")
+        XCTAssertTrue(book.waitForExistence(timeout: 12), app.debugDescription)
+        if !book.isHittable { app.swipeUp() }
+        book.tap()
+        let tag = control("browse.detail.tag.0")
+        XCTAssertTrue(tag.waitForExistence(timeout: 12), app.debugDescription)
+        if !tag.isHittable { app.swipeUp() }
+        tag.tap()
+        // A plain search for 冒险 starts with 风眼. The source requests reverse category order.
+        let next = control("browse.book.f5_a.卷/二")
+        XCTAssertTrue(next.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(control("browse.more.f5_a").waitForExistence(timeout: 5))
+    }
+
     func testBrowseAndResumeAcrossVolumes() {
         let app = launch(["-browseReview"], isolated: true)
         func tap(_ id: String) {

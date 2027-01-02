@@ -157,12 +157,14 @@ private struct BrowseDetailContent: View {
             HStack(spacing: Space.related) {
                 ForEach(book.tags.indices, id: \.self) { index in
                     let tag = book.tags[index]
-                    if source.search {
+                    if source.search || detail.tagTarget == true {
                         NavigationLink {
-                            BrowseTagResults(key: source.key, tag: tag)
+                            BrowseTagResults(key: source.key, tag: tag, request: detail.target(for: tag),
+                                             scriptDigest: source.scriptDigest)
                         } label: { Text(tag) }
                             .buttonStyle(.bordered)
                             .accessibilityLabel("搜索标签 " + tag)
+                            .accessibilityIdentifier("browse.detail.tag." + String(index))
                     } else {
                         Text(tag).foregroundStyle(.secondary)
                     }

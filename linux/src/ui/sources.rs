@@ -204,6 +204,7 @@ impl Ui {
                             | Section::Updates
                             | Section::Downloads
                     ) | Page::Online(_)
+                        | Page::TagCategory { .. }
                         | Page::Search(_)
                         | Page::Source(_)
                         | Page::SourceSettings(_)

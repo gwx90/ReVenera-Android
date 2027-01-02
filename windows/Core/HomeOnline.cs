@@ -53,7 +53,7 @@ internal sealed partial class Library
 // lane and rendered snapshot. Access to a ranking also needs the source grant.
 internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed feed, HomeRotation? resume = null)
 {
-    private readonly OnlineFeed list = new(feed.Online!.Key)
+    private readonly OnlineFeed list = new(feed.Online!.Key, feed.Online!.ScriptDigest)
     {
         Kind = feed.IsRanking ? "rank" : "discover", Channel = feed.Online.Channel
     };
@@ -115,7 +115,7 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
     {
         if (list.Page == 0 && !feed.IsRanking)
         {
-            var info = await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key = list.Key, kind = "discover" }, token);
+            var info = await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key = list.Key, scriptDigest = feed.Online!.ScriptDigest, kind = "discover" }, token);
             if (!info.Discover.Any(choice => choice.Id == list.Channel)) throw new SourceFailure("missing_channel");
         }
         // Do not prefetch an entire chart. A second daily page lets small

@@ -53,6 +53,12 @@ pub enum Page {
     SourceSettings(String),
     Reading(String, u32),
     Online(Work),
+    // A tag can lead to a category outside the source's regular picker.
+    TagCategory {
+        key: String,
+        script: String,
+        title: String,
+    },
     OnlineRead(Reading),
 }
 

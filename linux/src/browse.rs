@@ -62,6 +62,10 @@ impl Book {
 
 #[derive(Deserialize)]
 pub struct Detail {
+    #[serde(default, rename = "tagTarget")]
+    pub tag_target: bool,
+    #[serde(default, rename = "tagNamespaces")]
+    pub tag_namespaces: HashMap<String, String>,
     #[serde(rename = "updateTime", default)]
     pub update_time: String,
     #[serde(default)]
@@ -253,6 +257,21 @@ impl Kind {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TagKind {
+    Search,
+    Category,
+}
+
+#[derive(Deserialize)]
+pub struct TagDestination {
+    pub kind: TagKind,
+    pub keyword: String,
+    pub channel: String,
+    pub options: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct Feed {
     pub channel: String,
@@ -277,11 +296,11 @@ impl Feed {
             ..Self::default()
         };
     }
-    pub fn request(&self, key: &str, kind: Kind, term: &str) -> Value {
+    pub fn request(&self, key: &str, digest: &str, kind: Kind, term: &str) -> Value {
         if kind == Kind::Remote {
-            return json!({"op":"remoteList","key":key,"folder":self.channel,"page":self.page+1,"cursor":self.cursor});
+            return json!({"op":"remoteList","key":key,"scriptDigest":digest,"folder":self.channel,"page":self.page+1,"cursor":self.cursor});
         }
-        json!({"op":"feed","key":key,"kind":kind.name(),"channel":self.channel,"keyword":term,
+        json!({"op":"feed","key":key,"scriptDigest":digest,"kind":kind.name(),"channel":self.channel,"keyword":term,
         "page":self.page+1,"cursor":self.cursor,"knownCursors":self.known_cursors,
         "lastPage":self.last_page,"options":self.options,"language":self.language})
     }
@@ -417,7 +436,8 @@ mod tests {
         feed.accept("A", Ok(page("A", "007")));
         feed.accept("A", Err("offline".into()));
         feed.accept("A", Ok(page("B", "007")));
-        let retry = feed.request("A", Kind::Search, "风");
+        let retry = feed.request("A", "script", Kind::Search, "风");
+        assert_eq!(retry["scriptDigest"], "script");
         assert_eq!(retry["page"], 2);
         assert_eq!(retry["cursor"], "二:+/风");
         assert_eq!(retry["knownCursors"], json!(["二:+/风"]));

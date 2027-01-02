@@ -318,6 +318,14 @@ do {
 
     let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: source, id: book.id))
     precondition(detail.author == "林舟" && detail.book.tags.contains("冒险"))
+    precondition(detail.tagTarget == true && detail.tagNamespaces?["冒险"] == "题材")
+    let tag: BrowseTagTarget = try shelf.perform(detail.target(for: "冒险"))
+    precondition(tag.kind == .category && tag.channel == category.id && tag.options == ["reverse"])
+    let taggedBooks: BrowsePage = try shelf.perform(SourceRequest(op: "feed", key: source,
+        kind: tag.kind.rawValue, keyword: tag.keyword, channel: tag.channel, options: tag.options))
+    precondition(taggedBooks.comics.first?.title == "风向")
+    let plainTag: BrowseTagTarget = try shelf.perform(detail.target(for: "海洋"))
+    precondition(plainTag.kind == .search && plainTag.keyword == "海洋")
     precondition(detail.groups == ["上卷", "下卷"] && detail.rating == "4.5")
     precondition(detail.comments.count == 1 && detail.related.first?.title == "风向" && detail.thumbnails.count == 2)
     var seen = Set<Data>()

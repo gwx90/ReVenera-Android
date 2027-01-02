@@ -34,7 +34,7 @@ impl Ui {
         }
         true
     }
-    fn run_keyword(self: &Rc<Self>, scope: Scope, term: &str) {
+    fn run_keyword(self: &Rc<Self>, scope: Scope, term: &str, options: Vec<String>) {
         let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
         self.nav
             .borrow_mut()
@@ -43,13 +43,54 @@ impl Ui {
         {
             let view = self.view_state();
             let mut view = view.borrow_mut();
+            if let Scope::One(key) = &scope {
+                let mut feed = self.initial_feed(key, Kind::Search);
+                feed.options = options;
+                view.feeds.insert((key.clone(), Kind::Search), feed);
+            }
             view.scope = Some(scope);
             view.submitted = true;
         }
         self.remember_query(term);
         self.refresh();
     }
-    pub(super) fn tags(self: &Rc<Self>, body: &gtk::Box, key: &str, tags: &[String]) {
+    fn open_tag(self: &Rc<Self>, key: String, script: String, target: browse::TagDestination) {
+        match target.kind {
+            browse::TagKind::Search => {
+                self.run_keyword(Scope::One(key), &target.keyword, target.options)
+            }
+            browse::TagKind::Category => {
+                let offset = self.scroll.borrow().as_ref().map_or(0., |a| a.value());
+                self.nav.borrow_mut().open(
+                    Page::TagCategory {
+                        key: key.clone(),
+                        script,
+                        title: target.keyword,
+                    },
+                    offset,
+                    None,
+                );
+                let feed = Feed {
+                    channel: target.channel,
+                    options: target.options,
+                    ..Feed::default()
+                };
+                self.view_state()
+                    .borrow_mut()
+                    .feeds
+                    .insert((key, Kind::Category), feed);
+                self.refresh();
+            }
+        }
+    }
+
+    pub(super) fn tags(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        key: &str,
+        tags: &[String],
+        detail: Option<(&Source, &Detail)>,
+    ) {
         if tags.is_empty() {
             return;
         }
@@ -71,10 +112,20 @@ impl Ui {
                 &tr_format!("搜索标签 {term}", "搜尋標籤 {term}", "Search Tag {term}"),
             );
             let weak = Rc::downgrade(self);
+            let target =
+                detail.map(|(s, d)| (s.script_digest.clone(), d.tag_namespaces.get(tag).cloned()));
             chip.connect_clicked(move |_| {
-                if let Some(ui) = weak.upgrade() {
-                    ui.run_keyword(Scope::One(key.clone()), &term);
-                }
+                let Some(ui) = weak.upgrade() else { return };
+                let Some((script, namespace)) = target.clone() else {
+                    ui.run_keyword(Scope::One(key.clone()), &term, vec![]);
+                    return;
+                };
+                let key = key.clone();
+                let request = json!({"op":"tagTarget", "key":key, "keyword":term, "namespace":namespace, "scriptDigest":script});
+                ui.request(request, move |ui, result| match result {
+                    Ok(target) => ui.open_tag(key, script, target),
+                    Err(code) => ui.toast(message(&code)),
+                });
             });
             books::append_card(&flow, &chip);
         }
@@ -101,7 +152,7 @@ impl Ui {
             let query = term.clone();
             recent.add(
                 &self.action(term, "", "document-open-recent-symbolic", move |ui| {
-                    ui.run_keyword(ui.scope(), &query)
+                    ui.run_keyword(ui.scope(), &query, vec![])
                 }),
             );
         }
@@ -290,7 +341,7 @@ impl Ui {
                     }
                     if !info.tags.is_empty() || info.suggest {
                         slot.append(&label(&s.name, "heading"));
-                        ui.tags(slot, &s.key, &info.tags);
+                        ui.tags(slot, &s.key, &info.tags, None);
                     }
                     if info.suggest && !query.is_empty() {
                         ui.suggest(slot, s, &query, &info.tags);
@@ -312,7 +363,8 @@ impl Ui {
         let key = s.key.clone();
         let slot = slot.clone();
         let shown = shown.to_vec();
-        let query = json!({"op":"suggest","key":s.key,"keyword":term});
+        let query =
+            json!({"op":"suggest","key":s.key,"scriptDigest":s.script_digest,"keyword":term});
         let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
             let Some(ui) = weak
@@ -324,7 +376,7 @@ impl Ui {
             ui.request(query, move |ui, result: Result<Suggest, String>| {
                 if let Ok(mut data) = result {
                     data.tags.retain(|tag| !shown.contains(tag));
-                    ui.tags(&slot, &key, &data.tags);
+                    ui.tags(&slot, &key, &data.tags, None);
                 }
             });
         });

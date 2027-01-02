@@ -28,6 +28,7 @@ struct SourceRequest: Encodable {
     var input: String?
     var kind: String?
     var keyword: String?
+    var namespace: String?
     var channel: String?
     var options: [String]?
     var language: String?

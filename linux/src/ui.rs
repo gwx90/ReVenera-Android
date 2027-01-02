@@ -597,6 +597,7 @@ impl Ui {
             Page::SourceSettings(_) => tr("源设置"),
             Page::Search(_) => tr("搜索"),
             Page::Online(_) => tr("漫画详情"),
+            Page::TagCategory { title, .. } => title,
             Page::OnlineRead(reading) => &reading.book.title,
             Page::Details(book) | Page::Reading(book, _) => lib.display_name(book),
         });
@@ -637,6 +638,7 @@ impl Ui {
         match &nav.page {
             Page::Search(term) => self.search_page(&body, term),
             Page::Online(work) => self.online_detail(&body, work),
+            Page::TagCategory { key, script, .. } => self.tag_category(&body, key, script),
             Page::Details(book) => self.detail_page(&body, book),
             Page::List(section) => self.list(&body, *section),
             Page::Source(key) => self.source_page(&body, Some(key)),

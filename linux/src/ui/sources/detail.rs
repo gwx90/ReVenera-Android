@@ -189,7 +189,7 @@ impl Ui {
             let loading = label(tr("正在打开漫画…"), "dim-label");
             slot.append(&loading);
             ui.request(
-                json!({"op":"detail","key":work.key,"id":work.id}),
+                json!({"op":"detail","key":work.key,"id":work.id,"scriptDigest":s.script_digest}),
                 move |ui, result: Result<Detail, String>| {
                     slot.remove(&loading);
                     match result {
@@ -234,8 +234,8 @@ impl Ui {
         if !d.description.is_empty() {
             body.append(&paragraph(&d.description, ""));
         }
-        if info.search {
-            self.tags(body, &s.key, &d.book.tags);
+        if info.search || d.tag_target {
+            self.tags(body, &s.key, &d.book.tags, Some((s, d)));
         } else if !d.book.tags.is_empty() {
             body.append(&paragraph(&d.book.tags.join(" · "), "dim-label"));
         }

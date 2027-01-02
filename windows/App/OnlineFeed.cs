@@ -43,8 +43,7 @@ internal sealed partial class ReaderWindow
                             Load(focus: "sources.period");
                         }));
                 }
-                if (feed.Options.Length != filters.Length)
-                    feed.Options = filters.Select(f => f.Value).ToArray();
+                feed.BindFilters(filters);
                 for (int i = 0; i < filters.Length; i++)
                 {
                     int field = i;
@@ -98,14 +97,17 @@ internal sealed partial class ReaderWindow
                 try
                 {
                     var kind = category ? "category" : search ? "search" : "discover";
-                    feed.Info ??= await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key, kind }, request);
+                    bool direct = category && View.Tag != null;
+                    feed.Info ??= await shelf.Browse<BrowseInfo>(
+                        new { op = "browseInfo", key, item.ScriptDigest, kind, channel = direct ? feed.Channel : "" }, request);
                     request.ThrowIfCancellationRequested();
                     var info = feed.Info;
-                    Channel[] channels = search ? [] : category
+                    Channel[] channels = search || direct ? [] : category
                         ? info.Categories.Select(c => new Channel("category", c.Id, c.Title)).ToArray()
                         : [.. info.Discover.Select(c => new Channel("discover", c.Id, c.Title)),
                            .. item.Ranking.Select(p => p.Split('-', 2)).Select(p => new Channel("rank", p[0], L("排行 · ", "Ranking · ") + p[^1]))];
-                    if (search) feed.Kind = "search";
+                    if (direct) feed.CategoryFilters = info.CategoryFilters;
+                    else if (search) feed.Kind = "search";
                     else if (channels.Length == 0)
                     {
                         if (!category) throw new SourceFailure("no_ranking");
@@ -123,7 +125,7 @@ internal sealed partial class ReaderWindow
                     {
                         RenderForm(info, [], channels);
                         var config = await shelf.Browse<BrowseInfo>(
-                            new { op = "browseInfo", key, channel = feed.Channel }, request);
+                            new { op = "browseInfo", key, item.ScriptDigest, channel = feed.Channel }, request);
                         request.ThrowIfCancellationRequested();
                         feed.CategoryFilters = config.CategoryFilters;
                     }

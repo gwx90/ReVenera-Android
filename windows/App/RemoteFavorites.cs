@@ -104,12 +104,12 @@ internal sealed partial class ReaderWindow
                         owner.remoteFolder = folders[i].Id;
                         owner.Show(owner.here);
                     }));
-                var feed = new OnlineFeed(key) { Channel = folders[index].Id };
+                var feed = new OnlineFeed(key, source.ScriptDigest) { Channel = folders[index].Id };
                 var list = new StackPanel { Spacing = 12 };
                 body.Children.Add(list);
                 async Task Next()
                 {
-                    var results = await shelf.Browse<OnlinePage>(new { op = "remoteList", key, folder = feed.Channel,
+                    var results = await shelf.Browse<OnlinePage>(new { op = "remoteList", key, source.ScriptDigest, folder = feed.Channel,
                         page = feed.Page + 1, cursor = feed.Cursor }, active);
                     feed.Append(results);
                     list.Children.Clear();

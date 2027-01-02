@@ -57,7 +57,13 @@ struct BrowsePage: Decodable {
     var lastPage: Int32?
 }
 
-enum BrowseKind: String { case search, discover, category, rank }
+enum BrowseKind: String, Decodable { case search, discover, category, rank }
+
+struct BrowseTagTarget: Decodable {
+    let kind: BrowseKind
+    let keyword, channel: String
+    let options: [String]
+}
 
 struct BrowseQuery: Equatable {
     let key: String
@@ -142,6 +148,12 @@ struct BrowseDetail: Decodable {
     let thumbnails, comments: [String]
     var remote: Bool?
     var updateTime: String?
+    var tagTarget: Bool?
+    var tagNamespaces: [String: String]?
+
+    func target(for tag: String) -> SourceRequest {
+        SourceRequest(op: "tagTarget", key: book.key, keyword: tag, namespace: tagNamespaces?[tag])
+    }
 
     // A saved image or download supplies the complete chapter identity. Never
     // use a missing volume as a wildcard, or guess between duplicate entries.

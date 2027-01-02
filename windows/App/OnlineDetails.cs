@@ -69,7 +69,21 @@ internal sealed partial class ReaderWindow
             return frame;
         }
 
-        private void Tags(StackPanel area, string key, string[] tags, string prefix)
+        private async Task OpenTag(SourceItem source, OnlineDetails detail, string tag, string focus)
+        {
+            var target = await shelf.Browse<TagDestination>(detail.TagRequest(tag, source.ScriptDigest), token);
+            token.ThrowIfCancellationRequested();
+            bool search = target.Kind == "search";
+            if (search) owner.SaveSearch(target.Keyword);
+            owner.Navigate(new(search ? Section.Search : Section.Categories, Browse: new()
+            {
+                Keyword = target.Keyword, Draft = target.Keyword, Source = source.Key,
+                Tag = target, TagScript = source.ScriptDigest
+            }), focus);
+        }
+
+        private void Tags(StackPanel area, string key, string[] tags, string prefix,
+                          SourceItem? source = null, OnlineDetails? detail = null)
         {
             if (tags.Length == 0) return;
             var grid = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
@@ -78,7 +92,11 @@ internal sealed partial class ReaderWindow
             {
                 string id = prefix + "." + index++;
                 grid.Children.Add(owner.ButtonFor(Text(tag, "CaptionTextBlockStyle"), L("搜索标签 ", "Search tag ") + tag,
-                    () => owner.OpenSearch(tag, key, id), id));
+                    () =>
+                    {
+                        if (source != null && detail != null) Run(() => OpenTag(source, detail, tag, id), id);
+                        else owner.OpenSearch(tag, key, id);
+                    }, id));
             }
             Arrange(grid, 120, 6);
             area.Children.Add(grid);
@@ -165,7 +183,7 @@ internal sealed partial class ReaderWindow
                 if (work.Detail == null || work.Revision != Revision(item))
                 {
                     body.Children.Add(Identify(new ProgressBar { IsIndeterminate = true }, "online.loading", L("正在读取漫画详情", "Loading comic details")));
-                    var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, id = work.Book.Id }, active);
+                    var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, item.ScriptDigest, id = work.Book.Id }, active);
                     active.ThrowIfCancellationRequested();
                     if (result.Book.Key != key || result.Book.Id != work.Book.Id) throw new SourceFailure("wrong_source");
                     work.Detail = result;
@@ -199,7 +217,8 @@ internal sealed partial class ReaderWindow
                 metadata.Children.Add(summary);
                 body.Children.Add(metadata);
                 AddBookActions(body, detail);
-                if (item.Search) Tags(body, key, detail.Book.Tags, "online.tag");
+                if (item.Search || detail.TagTarget)
+                    Tags(body, key, detail.Book.Tags, "online.tag", item, detail);
                 if (detail.Chapters.Length != 0) Chapters(body, work, detail);
                 if (detail.Thumbnails.Length != 0)
                 {

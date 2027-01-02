@@ -21,14 +21,23 @@ internal sealed record OnlineChapter(string Id, string Title, string Group)
     internal string Label => string.IsNullOrWhiteSpace(Title) ? "单话" : Group.Length == 0 ? Title : $"{Group} · {Title}";
 }
 internal sealed record OnlineDetails(OnlineBook Book, string Author, string Description, string Rating,
-    OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments, bool Remote = false, string UpdateTime = "");
+    OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments, bool Remote = false, string UpdateTime = "",
+    bool TagTarget = false, Dictionary<string, string>? TagNamespaces = null)
+{
+    internal object TagRequest(string keyword, string scriptDigest) => new
+    {
+        op = "tagTarget", Book.Key, scriptDigest, keyword,
+        @namespace = TagNamespaces?.GetValueOrDefault(keyword) ?? ""
+    };
+}
+internal sealed record TagDestination(string Kind, string Keyword, string Channel, string[] Options);
 internal sealed record OnlinePage(OnlineBook[] Comics, bool More, string Cursor, int? LastPage = null);
 internal sealed record OnlinePages(string[] Images);
 internal sealed record OnlineImage(byte[] Bytes);
 
 // Store one feed per source in the navigation entry, not in global source
 // preferences. A reader can then return to an aggregated search unchanged.
-internal sealed class OnlineFeed(string key)
+internal sealed class OnlineFeed(string key, string scriptDigest)
 {
     public string Key => key;
     public BrowseInfo? Info { get; set; }
@@ -48,9 +57,18 @@ internal sealed class OnlineFeed(string key)
 
     public object NextRequest(string keyword) => new
     {
-        op = "feed", key, kind = Kind, keyword, channel = Channel, options = Options, language = Language,
+        op = "feed", key, scriptDigest, kind = Kind, keyword, channel = Channel, options = Options, language = Language,
         page = Page + 1, cursor = Cursor, knownCursors = cursors.ToArray(), lastPage, lane = Lane
     };
+
+    public void BindFilters(BrowseFilter[] filters)
+    {
+        if (filters.Length == 0) return;
+        var previous = Options;
+        Options = filters.Select((filter, index) =>
+            index < previous.Length && previous[index].Length > 0 && filter.Options.Any(o => o.Id == previous[index]) ?
+                previous[index] : filter.Value).ToArray();
+    }
 
     public void Reset()
     {

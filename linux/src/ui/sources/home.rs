@@ -134,7 +134,7 @@ impl Ui {
                 json!({"op":"homeDaily","lane":access.instance,"origins":origins,
                     "tags":online.tags,"day":day,"seed":0,"batch":batch})
             } else {
-                feed.request(&access.scope, kind, "")
+                feed.request(&access.scope, &online.digest, kind, "")
             }
         });
         let allowed = entry.keys.clone();
@@ -255,7 +255,7 @@ impl Ui {
                 return;
             }
             self.request(
-                json!({"op":"browseInfo","key":access.scope,"kind":"discover","channel":""}),
+                json!({"op":"browseInfo","key":access.scope,"scriptDigest":request["scriptDigest"],"kind":"discover","channel":""}),
                 move |ui, result: Result<Info, String>| {
                     if !ui.home_permits(&access, "read") {
                         return;
