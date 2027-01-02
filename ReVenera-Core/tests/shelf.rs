@@ -365,6 +365,49 @@ fn browse_fixture() -> (tempfile::TempDir, Arc<SourceShelf>) {
 }
 
 #[test]
+fn source_probe_and_feeds_agree_when_both_loaders_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![]);
+    let script = r#"class Dual extends ComicSource {
+        name='Dual'
+        key='dual'
+        version='1.0.0'
+        search={
+            load() { throw Error('wrong search loader') },
+            loadNext(q,opts,cursor) {
+                if (cursor!==null) throw Error('expected a null cursor');
+                return {comics:[{id:'s',title:'search'}]};
+            }
+        }
+        categoryComics={ranking:{
+            options:['week-Week'],
+            loadWithNext() { throw Error('wrong rank loader') },
+            load(period,page) {
+                if (page!==1) throw Error('expected page one');
+                return {comics:[{id:'r',title:period}]};
+            }
+        }}
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    let search = ok(
+        &s,
+        json!({"op":"feed","kind":"search","key":"dual","lastPage":null,"knownCursors":[]}),
+    );
+    assert_eq!(search["comics"][0]["id"], "s");
+    assert_eq!(ok(&s, json!({"op":"probe","key":"dual"}))["id"], "s");
+    ok(&s, json!({"op":"grant","key":"dual","value":true}));
+    let rank = ok(
+        &s,
+        json!({"op":"feed","kind":"rank","key":"dual","channel":"week"}),
+    );
+    assert_eq!(rank["comics"][0]["id"], "r");
+    assert_eq!(
+        ok(&s, json!({"op":"rank","key":"dual"}))["comics"][0]["id"],
+        "r"
+    );
+}
+
+#[test]
 fn browse_tag_actions_keep_namespace_category_options_and_raw_search() {
     let (_dir, s) = browse_fixture();
     let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));

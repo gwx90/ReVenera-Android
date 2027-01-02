@@ -200,11 +200,7 @@ impl Browser<'_> {
             .transpose()?;
         let kind = target.as_ref().map_or(requested, BrowseJump::kind);
         let cursor_paged = match kind {
-            "search" => self.capabilities["searchNext"] == true,
-            "rank" => {
-                self.capabilities["ranking"] != true && self.capabilities["rankingNext"] == true
-            }
-            "category" => false,
+            "search" | "category" | "rank" => super::cursor_loader(self.capabilities, kind),
             "discover" => {
                 let menu = self.menu("basic", None)?;
                 let entry = menu["discover"]

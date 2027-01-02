@@ -662,13 +662,8 @@ impl SourceShelf {
                 let meta: Value =
                     serde_json::from_str(&vm.metadata()).map_err(|_| "invalid_source")?;
                 let caps = &meta["capabilities"];
-                let reply = if op == "probe" && item.search {
-                    let keyword = if item.builtin.is_empty() { "风" } else { "" };
-                    if caps["search"] == true {
-                        invoke("search.load", json!([keyword, [], 1]))?
-                    } else {
-                        invoke("search.loadNext", json!([keyword, [], null]))?
-                    }
+                let (kind, channel) = if op == "probe" && item.search {
+                    ("search", String::new())
                 } else {
                     let period = |s: &String| s.split('-').next().unwrap_or_default().to_owned();
                     let mut selected = text(req, "period").to_owned();
@@ -678,14 +673,18 @@ impl SourceShelf {
                     if !item.ranking.iter().any(|s| period(s) == selected) {
                         return Err("no_ranking");
                     }
-                    if caps["ranking"] == true {
-                        invoke("categoryComics.ranking.load", json!([selected, 1]))?
-                    } else {
-                        invoke(
-                            "categoryComics.ranking.loadWithNext",
-                            json!([selected, null]),
-                        )?
-                    }
+                    ("rank", selected)
+                };
+                let by_cursor = browse::cursor_loader(caps, kind);
+                let operation =
+                    crate::browse_request(kind.into(), channel.clone(), by_cursor, 1, None)
+                        .ok_or("invalid_arguments")?;
+                let first = if by_cursor { Value::Null } else { json!(1) };
+                let reply = if kind == "search" {
+                    let keyword = if item.builtin.is_empty() { "风" } else { "" };
+                    invoke(&operation, json!([keyword, [], first]))?
+                } else {
+                    invoke(&operation, json!([channel, first]))?
                 };
                 let comics: Vec<_> = reply["comics"]
                     .as_array()

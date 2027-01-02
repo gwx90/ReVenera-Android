@@ -8,6 +8,16 @@ use std::sync::{Arc, MutexGuard};
 
 mod feed;
 
+// When a script declares both variants Android uses cursors for search
+// and page numbers for rankings. The account probe must test the same path.
+pub(super) fn cursor_loader(caps: &Value, kind: &str) -> bool {
+    match kind {
+        "search" => caps["searchNext"] == true,
+        "rank" => caps["ranking"] != true && caps["rankingNext"] == true,
+        _ => false,
+    }
+}
+
 type Invoke<'a> = dyn Fn(&str, Value) -> Result<Value> + 'a;
 
 fn scalar(v: &Value) -> String {
