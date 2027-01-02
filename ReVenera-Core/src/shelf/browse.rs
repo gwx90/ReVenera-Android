@@ -56,15 +56,17 @@ fn update_time(info: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn strings(v: &Value) -> Vec<String> {
+fn text_values(v: &Value) -> impl Iterator<Item = &str> {
     v.as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .filter(|s| !s.trim().is_empty() && s.len() <= 1024)
         .take(256)
-        .map(String::from)
-        .collect()
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    text_values(v).map(String::from).collect()
 }
 
 fn tags(v: &Value) -> Vec<String> {
@@ -76,6 +78,48 @@ fn tags(v: &Value) -> Vec<String> {
     let mut seen = HashSet::new();
     result.retain(|tag| seen.insert(tag.clone()));
     result
+}
+
+// Keep the flat book labels and the first namespace for older clients. Only
+// detail actions distinguish equal keywords from different source groups.
+fn detail_tags(raw: &Value) -> (Value, Vec<Value>) {
+    let mut namespaces = serde_json::Map::new();
+    let mut repeated = HashSet::new();
+    let mut seen = HashSet::new();
+    let pairs: Vec<_> = raw
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(group, tags)| {
+            let namespace = if group.len() <= 4096 {
+                group.as_str()
+            } else {
+                ""
+            };
+            text_values(tags).map(move |tag| (namespace, tag))
+        })
+        .take(256)
+        .filter(|pair| seen.insert(*pair))
+        .collect();
+    for &(namespace, tag) in &pairs {
+        if namespaces.contains_key(tag) {
+            repeated.insert(tag);
+        } else {
+            namespaces.insert(tag.into(), json!(namespace));
+        }
+    }
+    let entries = pairs
+        .into_iter()
+        .map(|(namespace, tag)| {
+            let label = if repeated.contains(tag) && !namespace.is_empty() {
+                format!("{namespace} · {tag}")
+            } else {
+                tag.to_owned()
+            };
+            json!({"keyword":tag,"namespace":namespace,"label":label})
+        })
+        .collect();
+    (Value::Object(namespaces), entries)
 }
 
 fn field<'a>(req: &'a Value, name: &str) -> Result<&'a str> {
@@ -283,32 +327,9 @@ impl Browser<'_> {
         if chapters.len() > 65536 {
             return Err("limit");
         }
-        let mut namespaces = serde_json::Map::new();
-        if let Some(groups) = info["tags"].as_object() {
-            let visible: HashSet<_> = book["tags"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            for (namespace, values) in groups {
-                if namespace.len() > 4096 {
-                    continue;
-                }
-                for tag in values
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                {
-                    if visible.contains(tag) {
-                        namespaces.entry(tag).or_insert_with(|| json!(namespace));
-                    }
-                }
-            }
-        }
+        let (namespaces, entries) = detail_tags(&info["tags"]);
         Ok(
-            json!({"book":book,"tagNamespaces":namespaces,"tagTarget":self.capabilities["tagTarget"],"author":author,"description":text(&info,"description"),"rating":rating,
+            json!({"book":book,"tagNamespaces":namespaces,"tagEntries":entries,"tagTarget":self.capabilities["tagTarget"],"author":author,"description":text(&info,"description"),"rating":rating,
             "remote":self.capabilities["remote"],"updateTime":update_time(&info),"chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
         )
     }

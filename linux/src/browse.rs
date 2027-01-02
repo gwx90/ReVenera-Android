@@ -60,12 +60,21 @@ impl Book {
     }
 }
 
+#[derive(Clone, Deserialize)]
+pub struct DetailTag {
+    pub keyword: String,
+    pub namespace: String,
+    pub label: String,
+}
+
 #[derive(Deserialize)]
 pub struct Detail {
     #[serde(default, rename = "tagTarget")]
     pub tag_target: bool,
     #[serde(default, rename = "tagNamespaces")]
-    pub tag_namespaces: HashMap<String, String>,
+    tag_namespaces: HashMap<String, String>,
+    #[serde(default, rename = "tagEntries")]
+    tag_entries: Vec<DetailTag>,
     #[serde(rename = "updateTime", default)]
     pub update_time: String,
     #[serde(default)]
@@ -78,6 +87,22 @@ pub struct Detail {
     pub related: Vec<Book>,
     pub thumbnails: Vec<String>,
     pub comments: Vec<String>,
+}
+
+pub fn display_tags(tags: &[String], detail: Option<&Detail>) -> Vec<DetailTag> {
+    if let Some(d) = detail.filter(|d| !d.tag_entries.is_empty()) {
+        return d.tag_entries.clone();
+    }
+    tags.iter()
+        .map(|tag| DetailTag {
+            keyword: tag.clone(),
+            namespace: detail
+                .and_then(|d| d.tag_namespaces.get(tag))
+                .cloned()
+                .unwrap_or_default(),
+            label: tag.clone(),
+        })
+        .collect()
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -430,6 +455,29 @@ mod tests {
     fn page(key: &str, id: &str) -> ResultPage {
         serde_json::from_value(json!({"comics":[{"key":key,"id":id,"title":"风","subtitle":"","tags":[],"details":true,"cover":""}],"more":true,"cursor":"二:+/风","lastPage":3})).unwrap()
     }
+    #[test]
+    fn detail_tags_keep_namespaces_and_read_legacy_labels() {
+        let mut data = json!({
+            "book":Book { tags:vec!["海洋".into()], ..Book::default() },
+            "author":"","description":"","rating":"","chapters":[],"related":[],"thumbnails":[],"comments":[],
+            "tagNamespaces":{"海洋":"题材"}
+        });
+        let old: Detail = serde_json::from_value(data.clone()).unwrap();
+        let flat = display_tags(&old.book.tags, Some(&old));
+        assert_eq!(flat[0].keyword, "海洋");
+        assert_eq!(flat[0].namespace, "题材");
+        data["tagEntries"] = json!([
+            {"keyword":"海洋","namespace":"题材","label":"题材 · 海洋"},
+            {"keyword":"海洋","namespace":"风格","label":"风格 · 海洋"}
+        ]);
+        let grouped: Detail = serde_json::from_value(data).unwrap();
+        let entries = display_tags(&grouped.book.tags, Some(&grouped));
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].keyword, entries[1].keyword);
+        assert_ne!(entries[0].label, entries[1].label);
+        assert_eq!(entries[1].namespace, "风格");
+    }
+
     #[test]
     fn retry_keeps_cursor_and_never_merges_wrong_source_or_duplicate() {
         let mut feed = Feed::default();

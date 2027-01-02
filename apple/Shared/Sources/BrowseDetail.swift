@@ -153,20 +153,21 @@ private struct BrowseDetailContent: View {
     }
 
     private var tags: some View {
-        ScrollView(.horizontal) {
+        let entries = detail.displayTags
+        return ScrollView(.horizontal) {
             HStack(spacing: Space.related) {
-                ForEach(book.tags.indices, id: \.self) { index in
-                    let tag = book.tags[index]
+                ForEach(entries.indices, id: \.self) { index in
+                    let tag = entries[index]
                     if source.search || detail.tagTarget == true {
                         NavigationLink {
-                            BrowseTagResults(key: source.key, tag: tag, request: detail.target(for: tag),
+                            BrowseTagResults(key: source.key, tag: tag.label, request: detail.target(for: tag),
                                              scriptDigest: source.scriptDigest)
-                        } label: { Text(tag) }
+                        } label: { Text(tag.label) }
                             .buttonStyle(.bordered)
-                            .accessibilityLabel("搜索标签 " + tag)
+                            .accessibilityLabel("搜索标签 " + tag.label)
                             .accessibilityIdentifier("browse.detail.tag." + String(index))
                     } else {
-                        Text(tag).foregroundStyle(.secondary)
+                        Text(tag.label).foregroundStyle(.secondary)
                     }
                 }
             }

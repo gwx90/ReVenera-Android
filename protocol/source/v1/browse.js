@@ -83,7 +83,8 @@ class BrowseShelf extends ComicSource {
         }
     }
     comic = {
-        onClickTag: (namespace, tag) => namespace === '题材' && tag === '冒险'
+        onClickTag: (namespace, tag) => (namespace === '题材' && tag === '冒险') ||
+            (namespace === '风格' && tag === '海洋')
             ? { page: 'category', attributes: { category: tag, param: 'genre', options: ['reverse'] } }
             : 'search:' + tag,
         loadInfo: id => {
@@ -91,7 +92,8 @@ class BrowseShelf extends ComicSource {
             if (!book) throw new Error('No book')
             return {
                 ...book, author: '林舟', description: '灯塔旁的航海故事。', stars: 4.5,
-                tags: { 题材: book.tags }, recommend: this.books.filter(b => b.id !== id),
+                tags: { 题材: book.tags, 风格: book.tags.filter(tag => tag === '海洋') },
+                recommend: this.books.filter(b => b.id !== id),
                 thumbnails: [this.pages[1], this.pages[2]],
                 comments: [{ userName: '读者', content: '期待下次出航。' }],
                 chapters: id === '007' ? { 上卷: { '01': '启程' }, 下卷: { 'e/2': '归途' } } : null

@@ -126,13 +126,20 @@ internal static class BrowseChecks
         Check(detail is { Author: "林舟", Rating: "4.5", Related.Length: 1, Comments.Length: 1, Thumbnails.Length: 2 });
         Check(detail.Book.Tags[0] == "冒险" && detail.Chapters[1] is { Id: "e/2", Group: "下卷", Title: "归途" });
         Check(detail.TagTarget && detail.TagNamespaces?["冒险"] == "题材");
-        var tag = await Request<TagDestination>(detail.TagRequest("冒险", source.ScriptDigest));
+        var entries = detail.DisplayTags;
+        Check(entries.Select(e => e.Label).SequenceEqual(["冒险", "题材 · 海洋", "风格 · 海洋"]));
+        var oldDetail = detail with { TagEntries = null };
+        Check(oldDetail.DisplayTags.Select(e => e.Label).SequenceEqual(detail.Book.Tags));
+        Check(oldDetail.DisplayTags[1].Namespace == "题材");
+        var tag = await Request<TagDestination>(detail.TagRequest(entries[0], source.ScriptDigest));
         Check(tag.Kind == "category" && tag.Options.SequenceEqual(["reverse"]));
         var tagged = new OnlineFeed(key, scripts[key]) { Kind = tag.Kind, Channel = tag.Channel, Options = tag.Options };
         tagged.BindFilters(config.CategoryFilters);
         tagged.Append(await Request<OnlinePage>(tagged.NextRequest(tag.Keyword)));
         Check(tagged.Books.Single().Title == "风向");
-        Check(await Request<TagDestination>(detail.TagRequest("海洋", source.ScriptDigest))
+        Check(await Request<TagDestination>(detail.TagRequest(entries[2], source.ScriptDigest))
+            is { Kind: "category", Keyword: "海洋" });
+        Check(await Request<TagDestination>(detail.TagRequest(entries[1], source.ScriptDigest))
             is { Kind: "search", Keyword: "海洋" });
         var pages = await Request<OnlinePages>(new { op = "pages", key, id = "007", chapter = "e/2", group = "下卷" });
         var images = await Task.WhenAll(pages.Images.Select(url => Request<OnlineImage>(new { op = "image", key, url })));

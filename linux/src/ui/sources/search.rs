@@ -97,31 +97,31 @@ impl Ui {
         let flow = books::flow(7, 6);
         flow.set_homogeneous(false);
         flow.set_halign(gtk::Align::Start);
-        for tag in tags {
-            let text = label(tag, "");
+        for tag in browse::display_tags(tags, detail.map(|(_, d)| d)) {
+            let term = tag.label;
+            let text = label(&term, "");
             text.set_max_width_chars(16);
             let chip = gtk::Button::builder()
                 .child(&text)
-                .tooltip_text(tag)
+                .tooltip_text(&term)
                 .css_classes(["pill"])
                 .build();
-            let term = tag.clone();
+            let keyword = tag.keyword;
             let key = key.to_owned();
             name(
                 &chip,
                 &tr_format!("搜索标签 {term}", "搜尋標籤 {term}", "Search Tag {term}"),
             );
             let weak = Rc::downgrade(self);
-            let target =
-                detail.map(|(s, d)| (s.script_digest.clone(), d.tag_namespaces.get(tag).cloned()));
+            let target = detail.map(|(s, _)| (s.script_digest.clone(), tag.namespace));
             chip.connect_clicked(move |_| {
                 let Some(ui) = weak.upgrade() else { return };
                 let Some((script, namespace)) = target.clone() else {
-                    ui.run_keyword(Scope::One(key.clone()), &term, vec![]);
+                    ui.run_keyword(Scope::One(key.clone()), &keyword, vec![]);
                     return;
                 };
                 let key = key.clone();
-                let request = json!({"op":"tagTarget", "key":key, "keyword":term, "namespace":namespace, "scriptDigest":script});
+                let request = json!({"op":"tagTarget", "key":key, "keyword":keyword, "namespace":namespace, "scriptDigest":script});
                 ui.request(request, move |ui, result| match result {
                     Ok(target) => ui.open_tag(key, script, target),
                     Err(code) => ui.toast(message(&code)),

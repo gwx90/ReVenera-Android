@@ -413,6 +413,24 @@ fn browse_tag_actions_keep_namespace_category_options_and_raw_search() {
     let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
     assert_eq!(detail["tagTarget"], true);
     assert_eq!(detail["tagNamespaces"]["冒险"], "题材");
+    // Existing history and filters use the flat labels. The two detail chips
+    // must invoke the callback with the same raw keyword and different groups.
+    assert_eq!(detail["book"]["tags"], json!(["冒险", "海洋"]));
+    assert_eq!(detail["tagNamespaces"]["海洋"], "题材");
+    let entries = &detail["tagEntries"];
+    assert_eq!(entries[0]["label"], "冒险");
+    for (i, group, kind) in [(1, "题材", "search"), (2, "风格", "category")] {
+        let entry = &entries[i];
+        assert_eq!(entry["keyword"], "海洋");
+        assert_eq!(entry["label"], format!("{group} · 海洋"));
+        let target = ok(
+            &s,
+            json!({"op":"tagTarget","key":"f5_a",
+            "namespace":entry["namespace"],"keyword":entry["keyword"]}),
+        );
+        assert_eq!(target["kind"], kind);
+        assert_eq!(target["keyword"], "海洋");
+    }
     let target = ok(
         &s,
         json!({"op":"tagTarget","key":"f5_a","namespace":"题材","keyword":"冒险"}),

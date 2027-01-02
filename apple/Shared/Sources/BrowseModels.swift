@@ -140,6 +140,10 @@ struct BrowseChapter: Codable, Equatable, Hashable {
     }
 }
 
+struct BrowseDetailTag: Decodable {
+    let keyword, namespace, label: String
+}
+
 struct BrowseDetail: Decodable {
     let book: BrowseBook
     let author, description, rating: String
@@ -150,9 +154,15 @@ struct BrowseDetail: Decodable {
     var updateTime: String?
     var tagTarget: Bool?
     var tagNamespaces: [String: String]?
+    var tagEntries: [BrowseDetailTag]?
 
-    func target(for tag: String) -> SourceRequest {
-        SourceRequest(op: "tagTarget", key: book.key, keyword: tag, namespace: tagNamespaces?[tag])
+    var displayTags: [BrowseDetailTag] {
+        if let tagEntries, !tagEntries.isEmpty { return tagEntries }
+        return book.tags.map { BrowseDetailTag(keyword: $0, namespace: tagNamespaces?[$0] ?? "", label: $0) }
+    }
+
+    func target(for tag: BrowseDetailTag) -> SourceRequest {
+        SourceRequest(op: "tagTarget", key: book.key, keyword: tag.keyword, namespace: tag.namespace)
     }
 
     // A saved image or download supplies the complete chapter identity. Never

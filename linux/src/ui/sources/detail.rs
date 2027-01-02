@@ -237,7 +237,11 @@ impl Ui {
         if info.search || d.tag_target {
             self.tags(body, &s.key, &d.book.tags, Some((s, d)));
         } else if !d.book.tags.is_empty() {
-            body.append(&paragraph(&d.book.tags.join(" · "), "dim-label"));
+            let labels: Vec<_> = browse::display_tags(&d.book.tags, Some(d))
+                .into_iter()
+                .map(|tag| tag.label)
+                .collect();
+            body.append(&paragraph(&labels.join(" · "), "dim-label"));
         }
         self.detail_tools(body, d, info.read, info.remote || d.remote);
         if info.read && !d.chapters.is_empty() {

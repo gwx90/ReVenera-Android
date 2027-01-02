@@ -20,14 +20,17 @@ internal sealed record OnlineChapter(string Id, string Title, string Group)
     internal bool Same(OnlineChapter other) => (Group, Id) == (other.Group, other.Id);
     internal string Label => string.IsNullOrWhiteSpace(Title) ? "单话" : Group.Length == 0 ? Title : $"{Group} · {Title}";
 }
+internal sealed record OnlineTag(string Keyword, string Namespace, string Label);
 internal sealed record OnlineDetails(OnlineBook Book, string Author, string Description, string Rating,
     OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments, bool Remote = false, string UpdateTime = "",
-    bool TagTarget = false, Dictionary<string, string>? TagNamespaces = null)
+    bool TagTarget = false, Dictionary<string, string>? TagNamespaces = null, OnlineTag[]? TagEntries = null)
 {
-    internal object TagRequest(string keyword, string scriptDigest) => new
+    internal OnlineTag[] DisplayTags => TagEntries is { Length: > 0 } entries ? entries :
+        Book.Tags.Select(tag => new OnlineTag(tag, TagNamespaces?.GetValueOrDefault(tag) ?? "", tag)).ToArray();
+
+    internal object TagRequest(OnlineTag tag, string scriptDigest) => new
     {
-        op = "tagTarget", Book.Key, scriptDigest, keyword,
-        @namespace = TagNamespaces?.GetValueOrDefault(keyword) ?? ""
+        op = "tagTarget", Book.Key, scriptDigest, keyword = tag.Keyword, @namespace = tag.Namespace
     };
 }
 internal sealed record TagDestination(string Kind, string Keyword, string Channel, string[] Options);

@@ -69,7 +69,7 @@ internal sealed partial class ReaderWindow
             return frame;
         }
 
-        private async Task OpenTag(SourceItem source, OnlineDetails detail, string tag, string focus)
+        private async Task OpenTag(SourceItem source, OnlineDetails detail, OnlineTag tag, string focus)
         {
             var target = await shelf.Browse<TagDestination>(detail.TagRequest(tag, source.ScriptDigest), token);
             token.ThrowIfCancellationRequested();
@@ -88,14 +88,15 @@ internal sealed partial class ReaderWindow
             if (tags.Length == 0) return;
             var grid = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
             int index = 0;
-            foreach (var tag in tags.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct())
+            var entries = detail?.DisplayTags ?? tags.Select(t => new OnlineTag(t, "", t)).ToArray();
+            foreach (var tag in entries.Where(t => !string.IsNullOrWhiteSpace(t.Keyword)).Distinct())
             {
                 string id = prefix + "." + index++;
-                grid.Children.Add(owner.ButtonFor(Text(tag, "CaptionTextBlockStyle"), L("搜索标签 ", "Search tag ") + tag,
+                grid.Children.Add(owner.ButtonFor(Text(tag.Label, "CaptionTextBlockStyle"), L("搜索标签 ", "Search tag ") + tag.Label,
                     () =>
                     {
                         if (source != null && detail != null) Run(() => OpenTag(source, detail, tag, id), id);
-                        else owner.OpenSearch(tag, key, id);
+                        else owner.OpenSearch(tag.Keyword, key, id);
                     }, id));
             }
             Arrange(grid, 120, 6);
@@ -219,6 +220,8 @@ internal sealed partial class ReaderWindow
                 AddBookActions(body, detail);
                 if (item.Search || detail.TagTarget)
                     Tags(body, key, detail.Book.Tags, "online.tag", item, detail);
+                else if (detail.Book.Tags.Length > 0)
+                    body.Children.Add(Text(string.Join(" · ", detail.DisplayTags.Select(tag => tag.Label)), "CaptionTextBlockStyle"));
                 if (detail.Chapters.Length != 0) Chapters(body, work, detail);
                 if (detail.Thumbnails.Length != 0)
                 {

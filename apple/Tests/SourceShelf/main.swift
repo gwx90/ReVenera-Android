@@ -319,12 +319,20 @@ do {
     let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: source, id: book.id))
     precondition(detail.author == "林舟" && detail.book.tags.contains("冒险"))
     precondition(detail.tagTarget == true && detail.tagNamespaces?["冒险"] == "题材")
-    let tag: BrowseTagTarget = try shelf.perform(detail.target(for: "冒险"))
+    let entries = detail.displayTags
+    precondition(entries.map(\.label) == ["冒险", "题材 · 海洋", "风格 · 海洋"])
+    var oldDetail = detail
+    oldDetail.tagEntries = nil
+    precondition(oldDetail.displayTags.map(\.label) == detail.book.tags)
+    precondition(oldDetail.displayTags[1].namespace == "题材")
+    let tag: BrowseTagTarget = try shelf.perform(detail.target(for: entries[0]))
     precondition(tag.kind == .category && tag.channel == category.id && tag.options == ["reverse"])
     let taggedBooks: BrowsePage = try shelf.perform(SourceRequest(op: "feed", key: source,
         kind: tag.kind.rawValue, keyword: tag.keyword, channel: tag.channel, options: tag.options))
     precondition(taggedBooks.comics.first?.title == "风向")
-    let plainTag: BrowseTagTarget = try shelf.perform(detail.target(for: "海洋"))
+    let groupedTag: BrowseTagTarget = try shelf.perform(detail.target(for: entries[2]))
+    precondition(groupedTag.kind == .category && groupedTag.keyword == "海洋")
+    let plainTag: BrowseTagTarget = try shelf.perform(detail.target(for: entries[1]))
     precondition(plainTag.kind == .search && plainTag.keyword == "海洋")
     precondition(detail.groups == ["上卷", "下卷"] && detail.rating == "4.5")
     precondition(detail.comments.count == 1 && detail.related.first?.title == "风向" && detail.thumbnails.count == 2)
