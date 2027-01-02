@@ -52,11 +52,11 @@ compatibility/android.sh --max-workers=2
 - 兼容矩阵检查构建版本、协议声明、签名样例和离线结果。
 - Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。
 - macOS 在 Swift 消费端重放相同的漫画源请求，再构建并链接 iOS 设备和模拟器的框架。三个架构的链接检查不覆盖设备运行。
-- Android 先复查 A3 数据，再跑共享 Rust 规则、QuickJS JNI、搜索、排行、详情、首页、收藏、追更、下载和阅读器用例。JVM 直接调用原生绑定，对照迁移前的 1,000 轮输出。最后分别编译默认和 Rust 首页布局的 FOSS 调试包，检查两种 ABI 的动态库及绑定类。
+- Android 先复查 A3 数据，再跑共享 Rust 规则、QuickJS JNI、搜索、排行、详情、首页、收藏、追更、下载和阅读器用例。JVM 直接调用原生绑定，检查内容规则的 1,000 轮输出，另用 14 组固定样例和 10,000 组生成输入对照首页布局。最后编译 FOSS 调试包，检查两种 ABI 的动态库、原生导出和绑定类。
 
 ## Android 模拟器切换测试
 
-在 Android 开发工具链中安装 [Rust 和两个 Android 目标](../ReVenera-Core/README.md#kotlin-和-android)。启动专用的空白 Android 模拟器，关闭 Wi-Fi 和移动数据。用 `adb devices` 确认模拟器序列号，从仓库根目录运行以下命令。依赖已缓存时可以追加 `--offline`。
+在 Android 开发工具链中安装 [Rust 和两个 Android 目标](../ReVenera-Core/README.md#kotlin-和-android)。使用包含 [25871f7](https://github.com/gwx90/ReVenera-Android/commit/25871f772f67a1410107366c366c1f40932f4c3c) 的完整仓库。启动专用的空白 Android 模拟器，关闭 Wi-Fi 和移动数据。用 `adb devices` 确认模拟器序列号，从仓库根目录运行以下命令。依赖已缓存时可以追加 `--offline`。
 
 ```sh
 compatibility/emulator.sh emulator-5554 --max-workers=2
@@ -64,10 +64,11 @@ compatibility/emulator.sh emulator-5554 --max-workers=2
 
 [切换脚本](./emulator.sh)检查模拟器、网络与安装状态。若设备已有 FOSS 调试版或其测试包，脚本在安装前退出。每次安装后核对应用与测试包的 SHA-256。覆盖前再次核对，确保只替换本次安装的包。
 
-1. 安装默认 FOSS 调试包。在启动首页前运行[八项 Rust 内容规则](../app/src/androidTest/kotlin/com/github/gwx90/revenera/SharedCoreDeviceTest.kt)，再给第一个模拟源登录。用两个源搜索同为 `007` 的作品，分别核对书名、账号状态、排行和章节图片。
-2. 只开启 `-PreveneraRustLayout=true`，覆盖安装同版本调试包。重跑八项 Rust 规则并从磁盘恢复模拟源与登录状态，复查各源请求，最后退出模拟账号并移除两个测试源。脚本保留调试版应用与测试包，方便排查。
+1. 在临时工作树构建旧版 `25871f7` 的 FOSS 调试包和配套测试包。安装后通过[真实首页](../app/src/androidTest/kotlin/com/github/gwx90/revenera/HomeAcceptanceTest.kt)添加两份签名排行模块，为两份实例设置不同的源、组件和独立授权，调整顺序并隐藏其中一份。再运行八项内容规则，安装两个同编号作品的模拟源，只登录第一个源。
+2. 保留数据，覆盖安装当前 FOSS 调试包和测试包。[共享规则检查](../app/src/androidTest/kotlin/com/github/gwx90/revenera/SharedCoreDeviceTest.kt)复查八项内容规则、跨卷同编号章节的恢复，以及模拟源的搜索、登录、排行与章节图片。退出模拟账号并移除两个模拟源。
+3. 重新启动首页，核对排序、隐藏状态、组件、授权及模块包更新失败后的原始配置。卸载重装后保留位置、重新申请授权。测试结束后清理临时工作树与构建产物，保留模拟器上的调试版和测试包以供排查。
 
-两轮都会检查 ARM64 与 x86_64 APK 中的 Rust 和 JNA 库、实际定义的绑定类及选用的布局。日常 CI 编译并检查安装包。需要实际运行时，在 [Android library acceptance](../.github/workflows/android-acceptance.yml) 单独勾选 `rules`，或运行下方命令。跨版本安装用例另用空白模拟器。
+两轮都会检查 ARM64 与 x86_64 APK 中的 Rust 和 JNA 库及实际定义的绑定类。当前包还要求包含布局和阅读规则的原生导出。日常 CI 编译并检查安装包。需要实际运行时，在 [Android library acceptance](../.github/workflows/android-acceptance.yml) 单独勾选 `rules`，或运行下方命令。跨版本安装用例另用空白模拟器。
 
 ```sh
 gh workflow run android-acceptance.yml --ref main -f rules=true

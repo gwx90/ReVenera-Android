@@ -26,7 +26,7 @@
 
 ## 验证
 
-Android 通过 UniFFI 调用 Rust 的八项规则。Kotlin 只负责转换参数和接收结果。所有构建都依赖原生绑定，加载或调用失败时不会改用另一套算法。`reveneraRustLayout` 只控制首页布局。
+Android 通过 UniFFI 调用 Rust 的八项规则。Kotlin 只负责转换参数和接收结果。所有构建都依赖原生绑定，加载或调用失败时不会改用另一套算法。首页布局和[阅读规则](../../../ReVenera-Core/src/reader.rs)也通过同一份原生库执行。
 
 按[构建说明](../../../README.md#从源码构建)准备工具链，再从仓库根目录运行以下命令。
 
