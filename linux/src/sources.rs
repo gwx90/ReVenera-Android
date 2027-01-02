@@ -41,6 +41,22 @@ pub struct Source {
     pub origins: Vec<String>,
 }
 
+fn period(value: &str) -> (&str, &str) {
+    value.split_once('-').unwrap_or((value, value))
+}
+
+impl Source {
+    pub fn periods(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.ranking.iter().map(|value| period(value))
+    }
+}
+
+#[test]
+fn display_name_does_not_replace_period_key() {
+    assert_eq!(period("month-本月-热门"), ("month", "本月-热门"));
+    assert_eq!(period("day"), ("day", "day"));
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Listing {
     pub name: String,

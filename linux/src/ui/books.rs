@@ -960,14 +960,31 @@ impl Ui {
         let origin = if let Some(online) = &config.online {
             let source_name = source.map_or(&online.key, |s| &s.name);
             let period = source.and_then(|s| {
-                s.ranking
-                    .iter()
-                    .filter_map(|r| r.split_once('-'))
-                    .find(|(id, _)| *id == online.period)
+                if key == DAILY {
+                    let nav = self.nav.borrow();
+                    let view = nav.browse.borrow();
+                    let saved = view.home.get(key)?;
+                    if !lib
+                        .state
+                        .layout
+                        .permits(&saved.access, "read", false, Some(s))
+                    {
+                        return None;
+                    }
+                    saved
+                        .channels
+                        .iter()
+                        .find(|c| c.id == saved.feed.channel)
+                        .map(|c| c.title.clone())
+                } else {
+                    s.periods()
+                        .find(|(id, _)| *id == online.period)
+                        .map(|(_, title)| title.to_owned())
+                }
             });
             period.map_or_else(
                 || source_name.clone(),
-                |(_, title)| format!("{source_name} · {title}"),
+                |title| format!("{source_name} · {title}"),
             )
         } else {
             config.source.title().to_string()
@@ -1048,8 +1065,8 @@ impl Ui {
                 self,
                 #[strong]
                 access,
-                move |_| {
-                    if !ui.home_permits(&access, "refresh") {
+                move |button| {
+                    if button.root().is_none() || !ui.home_permits(&access, "refresh") {
                         return;
                     }
                     let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
@@ -1220,8 +1237,8 @@ impl Ui {
                             self,
                             #[strong]
                             access,
-                            move |_| {
-                                if !ui.home_permits(&access, "read") {
+                            move |button| {
+                                if button.root().is_none() || !ui.home_permits(&access, "read") {
                                     return;
                                 }
                                 let n = f64::from(carousel.n_pages());

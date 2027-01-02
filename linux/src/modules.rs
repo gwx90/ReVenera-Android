@@ -69,12 +69,7 @@ impl Online {
 
     fn available(&self, source: &Installed, daily: bool) -> bool {
         self.matches(source)
-            && (daily
-                || source.granted
-                    && source
-                        .ranking
-                        .iter()
-                        .any(|pair| pair.split('-').next() == Some(self.period.as_str())))
+            && (daily || source.granted && source.periods().any(|(id, _)| id == self.period))
     }
 }
 
@@ -210,7 +205,13 @@ impl Layout {
                             && online.key != "local"
                             && online.digest.len() == 64
                             && online.digest.bytes().all(|b| b.is_ascii_hexdigit())
-                            && online.period.is_empty() == (key == DAILY)
+                            && if key == DAILY {
+                                // Discover identifiers are source array indices. Empty selects
+                                // the first supported entry, which need not have index zero.
+                                online.period.bytes().all(|b| b.is_ascii_digit())
+                            } else {
+                                !online.period.is_empty()
+                            }
                     })
             })
             && self.modules.keys().all(|id| {
@@ -615,6 +616,16 @@ mod tests {
         assert!(!m.authorized());
         m.authorize(true);
         assert!(!layout.permits(&old, "open-details", false, Some(&source)));
+        assert!(layout.permits(&daily, "open-details", false, Some(&source)));
+        let week = layout.access(rank, Some(&source)).unwrap();
+        let module = layout.modules.get_mut(DAILY).unwrap();
+        module.select_online(&source, "2");
+        assert!(!module.authorized());
+        module.authorize(true);
+        assert!(layout.valid());
+        assert!(!layout.permits(&daily, "open-details", false, Some(&source)));
+        assert!(layout.permits(&week, "query-ranking", false, Some(&source)));
+        let daily = layout.access(DAILY, Some(&source)).unwrap();
         assert!(layout.permits(&daily, "open-details", false, Some(&source)));
         source.logged = true;
         assert!(!layout.permits(&daily, "open-details", false, Some(&source)));

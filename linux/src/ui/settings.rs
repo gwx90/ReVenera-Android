@@ -44,9 +44,21 @@ impl Ui {
         let profile = profile::Editor::add(self, &page);
         // The in-memory shelf catalog is safe to inspect while editing. Do not
         // run scripts or fetch an online preview until the saved home is visible.
+        let layout = self.library.borrow().state.layout.clone();
+        let installed = self.sources.state().map_or_else(Vec::new, |s| s.items);
+        // Only offer channels already loaded by this authorized instance.
+        let discover = self.nav.borrow().history.iter().rev().find_map(|place| {
+            let view = place.browse.borrow();
+            let saved = view.home.get(DAILY)?;
+            let source = installed.iter().find(|s| s.key == saved.access.scope)?;
+            (layout.permits(&saved.access, "read", false, Some(source))
+                && !saved.channels.is_empty())
+            .then(|| (source.key.clone(), saved.channels.clone()))
+        });
         let draft = Rc::new(ModuleDraft {
-            layout: RefCell::new(self.library.borrow().state.layout.clone()),
-            installed: self.sources.state().map_or_else(Vec::new, |s| s.items),
+            layout: RefCell::new(layout),
+            installed,
+            discover,
         });
         let group = adw::PreferencesGroup::builder()
             .title(tr("首页模块"))
@@ -234,6 +246,7 @@ impl Ui {
 struct ModuleDraft {
     layout: RefCell<Layout>,
     installed: Vec<crate::sources::Source>,
+    discover: Option<(String, Vec<crate::browse::Choice>)>,
 }
 type Draft = Rc<ModuleDraft>;
 
@@ -418,7 +431,9 @@ fn module_editor(
         .subtitle(match (&config.online, current) {
             (None, _) => tr("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。"),
             (Some(_), None) => tr("原漫画源不可用，请重新选择"),
-            _ if key == DAILY => tr("读取漫画源的首个发现栏目，排除已读、已下载和屏蔽的漫画。"),
+            _ if key == DAILY => tr(
+                "首次授权后首页显示首个发现栏目，可回到这里更换。排除已读、已下载和屏蔽的漫画。",
+            ),
             (_, Some(s)) if !s.granted => tr("还需在「发现」中允许此漫画源读取排行榜。"),
             _ => tr("允许此实例查询所选榜单并打开漫画详情。"),
         })
@@ -426,51 +441,68 @@ fn module_editor(
         .active(config.authorized())
         .build();
     editor.add_row(&source);
-    if let Some(installed) = current.filter(|_| key != DAILY) {
-        let periods: Vec<_> = installed
-            .ranking
-            .iter()
-            .map(|value| value.split_once('-').unwrap_or((value, value)))
-            .collect();
-        let row = adw::ComboRow::builder()
-            .use_markup(false)
-            .title(tr("榜单"))
-            .model(&gtk::StringList::new(
-                &periods.iter().map(|(_, name)| *name).collect::<Vec<_>>(),
-            ))
-            .selected(
-                periods
-                    .iter()
-                    .position(|(period, _)| {
-                        config.online.as_ref().is_some_and(|o| o.period == *period)
-                    })
-                    .unwrap_or(0) as u32,
-            )
-            .build();
-        let source_index = choices[selection - Source::ALL.len()];
-        row.connect_selected_notify(glib::clone!(
-            #[strong]
-            draft,
-            #[strong]
-            id,
-            #[weak]
-            grant,
-            move |row| {
-                let installed = &draft.installed[source_index];
-                if let Some(value) = installed.ranking.get(row.selected() as usize) {
-                    let period = value.split('-').next().unwrap_or_default();
-                    draft
-                        .layout
-                        .borrow_mut()
-                        .modules
-                        .get_mut(&id)
-                        .unwrap()
-                        .select_online(installed, period);
-                    grant.set_active(false);
+    if let Some(installed) = current {
+        let entries: Vec<_> = if key == DAILY {
+            draft
+                .discover
+                .iter()
+                .filter(|(source, _)| *source == installed.key)
+                .flat_map(|(_, choices)| choices)
+                .map(|c| (c.id.as_str(), c.title.as_str()))
+                .collect()
+        } else {
+            installed.periods().collect()
+        };
+        if !entries.is_empty() {
+            let selected = entries
+                .iter()
+                .position(|(period, _)| {
+                    config
+                        .online
+                        .as_ref()
+                        .is_some_and(|o| o.period.is_empty() || o.period == *period)
+                })
+                .map_or(gtk::INVALID_LIST_POSITION, |index| index as u32);
+            let row = adw::ComboRow::builder()
+                .use_markup(false)
+                .title(if key == DAILY {
+                    tr("栏目")
+                } else {
+                    tr("榜单")
+                })
+                .model(&gtk::StringList::new(
+                    &entries.iter().map(|(_, name)| *name).collect::<Vec<_>>(),
+                ))
+                .selected(selected)
+                .build();
+            let source_index = choices[selection - Source::ALL.len()];
+            let periods: Vec<_> = entries
+                .into_iter()
+                .map(|(period, _)| period.to_owned())
+                .collect();
+            row.connect_selected_notify(glib::clone!(
+                #[strong]
+                draft,
+                #[strong]
+                id,
+                #[weak]
+                grant,
+                move |row| {
+                    let installed = &draft.installed[source_index];
+                    if let Some(period) = periods.get(row.selected() as usize) {
+                        draft
+                            .layout
+                            .borrow_mut()
+                            .modules
+                            .get_mut(&id)
+                            .unwrap()
+                            .select_online(installed, period);
+                        grant.set_active(false);
+                    }
                 }
-            }
-        ));
-        editor.add_row(&row);
+            ));
+            editor.add_row(&row);
+        }
     }
     editor.add_row(&view);
     editor.add_row(&limit);
@@ -500,11 +532,7 @@ fn module_editor(
                     let period = if id == DAILY {
                         ""
                     } else {
-                        installed
-                            .ranking
-                            .first()
-                            .and_then(|p| p.split('-').next())
-                            .unwrap_or_default()
+                        installed.periods().next().map_or("", |(id, _)| id)
                     };
                     config.select_online(installed, period);
                     true

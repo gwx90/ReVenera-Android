@@ -110,7 +110,7 @@ pub fn tr(source:&'static str)->&'static str{
         "仅清除更新标记，保留阅读进度和收藏顺序。" => ("僅清除更新標記，保留閱讀進度和收藏順序。", "Clear update badges and keep progress and favorite order."),
         "可选本地书目或已启用的漫画源。选择漫画源后，保存并返回首页才会加载。更换来源需重新授权。" => ("可選本機書目或已啟用的漫畫來源。選擇漫畫來源後，儲存並返回首頁才會載入。更換來源需重新授權。", "Choose local books or an enabled source. Online content loads when you save and return home. Changing sources requires a new grant."),
         "原漫画源不可用，请重新选择" => ("原漫畫來源無法使用，請重新選擇", "Original source unavailable. Choose a source again."),
-        "读取漫画源的首个发现栏目，排除已读、已下载和屏蔽的漫画。" => ("讀取漫畫來源的首個探索欄目，排除已讀、已下載和已封鎖的漫畫。", "Read the first Discover channel. Exclude read, downloaded and blocked comics."),
+        "首次授权后首页显示首个发现栏目，可回到这里更换。排除已读、已下载和屏蔽的漫画。" => ("首次授權後首頁顯示首個探索欄目，可回到這裡更換。排除已讀、已下載和已封鎖的漫畫。", "After granting access, visit Home to load the first Discover channel. Return here to change it. Excludes read, downloaded and blocked comics."),
         "还需在「发现」中允许此漫画源读取排行榜。" => ("還需在「探索」中允許此漫畫來源讀取排行榜。", "Also allow rankings for this source in Discover."),
         "允许此实例查询所选榜单并打开漫画详情。" => ("允許此模組查詢所選榜單並開啟漫畫詳情。", "Allow this module to query the selected ranking and open comic details."),
         "仅限此漫画源，可随时撤销。" => ("僅限此漫畫來源，可隨時撤銷。", "Applies to this source only. Revoke at any time."),

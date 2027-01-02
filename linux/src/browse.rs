@@ -308,6 +308,7 @@ impl Feed {
 pub struct HomeFeed {
     pub access: revenera_core::ModuleAccess,
     pub day: i32,
+    pub channels: Vec<Choice>,
     pub feed: Feed,
 }
 

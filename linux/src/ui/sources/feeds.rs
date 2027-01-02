@@ -181,14 +181,10 @@ impl Ui {
             Kind::Discover => info.discover.clone(),
             Kind::Category => info.categories.clone(),
             Kind::Rank => s
-                .ranking
-                .iter()
-                .map(|v| {
-                    let (id, title) = discover::period(v);
-                    Choice {
-                        id: id.into(),
-                        title: title.into(),
-                    }
+                .periods()
+                .map(|(id, title)| Choice {
+                    id: id.into(),
+                    title: title.into(),
                 })
                 .collect(),
             Kind::Search | Kind::Remote => vec![],

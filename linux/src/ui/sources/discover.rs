@@ -1,9 +1,5 @@
 use super::*;
 
-pub(super) fn period(value: &str) -> (&str, &str) {
-    value.split_once('-').unwrap_or((value, value))
-}
-
 impl Ui {
     pub(in crate::ui) fn discover_sources(self: &Rc<Self>, body: &gtk::Box, categories: bool) {
         let Some(state) = self.source_state(body) else {
@@ -139,10 +135,4 @@ impl Ui {
             },
         );
     }
-}
-
-#[test]
-fn display_name_does_not_replace_period_key() {
-    assert_eq!(period("month-本月-热门"), ("month", "本月-热门"));
-    assert_eq!(period("day"), ("day", "day"));
 }

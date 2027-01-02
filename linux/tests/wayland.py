@@ -1068,6 +1068,22 @@ def online_module_controls():
     key("Escape")
     control("button", daily)
     press("自定义首页")
+    press("上移每日推荐")
+    source_focus("栏目", "combo box")
+    select_row("栏目", 1)
+    press("保存")
+    control("label", "每日推荐 未授权")
+    changed = library()["layout"]["modules"]["local.daily"]["online"]
+    check(changed["period"] == "1" and not changed["granted"] and not find("button", daily),
+          "switching Discover channel invalidates both access and cached recommendations")
+    press("自定义首页")
+    press("上移每日推荐")
+    press("授权每日推荐", "check box")
+    press("保存")
+    control("button", "每日推荐，风向")
+    check(control("label", "每日推荐 · 云帆 · 航海精选") and not find("button", daily),
+          "only the selected Discover channel loads after renewed consent")
+    press("自定义首页")
     press("恢复默认")
     press("保存")
     ctrl("3")
@@ -1088,7 +1104,15 @@ def browse_review():
     start()
     ctrl("3")
     press("管理漫画源")
-    source_file(fixtures / "browse.js")
+    # Add a second Discover channel to the existing offline F5 fixture.
+    FILES.mkdir(exist_ok=True)
+    source = FILES / "channels.js"
+    source.write_text((fixtures / "browse.js").read_text().replace("}]\n    category = {", """}, {
+        title: '航海精选', type: 'multiPageComicList',
+        loadNext: () => ({ comics: [this.books[1]], next: null })
+    }]
+    category = {""", 1))
+    source_file(source)
     respond("确认安装")
     ctrl("3")
     control("label", "编辑推荐")

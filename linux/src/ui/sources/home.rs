@@ -80,8 +80,13 @@ impl Ui {
         let new_feed = || HomeFeed {
             access: access.clone(),
             day,
+            channels: Vec::new(),
             feed: Feed {
-                channel: period.into(),
+                channel: if ranking {
+                    period.into()
+                } else {
+                    String::new()
+                },
                 ..Default::default()
             },
         };
@@ -96,7 +101,7 @@ impl Ui {
         feed.request_next = false;
         let books = feed.books.clone();
         let kind = if ranking { Kind::Rank } else { Kind::Discover };
-        let needs_info = !ranking && feed.channel.is_empty();
+        let discover = (!ranking && feed.channel.is_empty()).then(|| period.to_owned());
         let request = feed.request(&access.scope, kind, "");
         drop(state);
 
@@ -118,8 +123,8 @@ impl Ui {
                 body,
                 #[strong]
                 access,
-                move |_| {
-                    if !ui.home_permits(&access, "refresh") {
+                move |button| {
+                    if button.root().is_none() || !ui.home_permits(&access, "refresh") {
                         return;
                     }
                     ui.view_state().borrow_mut().home.remove(&access.instance);
@@ -173,8 +178,8 @@ impl Ui {
                     access,
                     #[weak]
                     body,
-                    move |_| {
-                        if !ui.home_permits(&access, "refresh") {
+                    move |button| {
+                        if button.root().is_none() || !ui.home_permits(&access, "refresh") {
                             return;
                         }
                         if let Some(saved) =
@@ -189,7 +194,7 @@ impl Ui {
             }
         }
         if loading {
-            self.request_home(body, access, needs_info, request);
+            self.request_home(body, access, discover, request);
         }
     }
 
@@ -197,29 +202,35 @@ impl Ui {
         self: &Rc<Self>,
         body: &gtk::Box,
         access: ModuleAccess,
-        needs_info: bool,
+        discover: Option<String>,
         request: Value,
     ) {
         let ranking = access.instance != DAILY;
         body.append(&label(tr("正在加载…"), "dim-label"));
         let body = body.clone();
-        if needs_info {
+        if let Some(selected) = discover {
+            if !self.home_permits(&access, "read") {
+                return;
+            }
             self.request(
                 json!({"op":"browseInfo","key":access.scope,"kind":"discover","channel":""}),
                 move |ui, result: Result<Info, String>| {
                     if !ui.home_permits(&access, "read") {
                         return;
                     }
-                    let channel = result.and_then(|info| {
-                        info.discover
-                            .into_iter()
-                            .next()
-                            .map(|c| c.id)
-                            .filter(|id| !id.is_empty())
-                            .ok_or("unsupported".into())
-                    });
                     if let Some(saved) = ui.view_state().borrow_mut().home.get_mut(&access.instance)
                     {
+                        let channel = result.and_then(|info| {
+                            saved.channels = info.discover;
+                            // A vanished selection must not silently grant a different channel.
+                            saved
+                                .channels
+                                .iter()
+                                .find(|c| selected.is_empty() || c.id == selected)
+                                .map(|c| c.id.clone())
+                                .filter(|id| !id.is_empty())
+                                .ok_or("unsupported".into())
+                        });
                         match channel {
                             Ok(channel) => saved.feed.channel = channel,
                             Err(err) => saved.feed.error = Some(err),
