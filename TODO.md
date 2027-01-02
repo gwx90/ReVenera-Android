@@ -48,6 +48,13 @@
 - **[多源和标签](./ReVenera-Core/src/shelf/daily.rs)**　Apple、Windows 和 Linux 的内置推荐可合并多个来源。按标签优先匹配分类，没有匹配时才搜索。两个来源返回同 ID、部分请求失败、筛选后为空、登录或脚本变化、并发换批和受限渠道可用[离线漫画源](./ReVenera-Core/tests/shelf.rs)与[模拟网络](./ReVenera-Core/src/shelf/tests.rs)复查。各端的设置和复查方法见[功能对照](./docs/client-coverage.md#首页推荐和排行)。
 - **[签名和权限](./ReVenera-Core/src/package.rs)**　Android 的 FOSS 与 FCM 均由共享核心校验 [RVP v1](./protocol/home/v1/README.md#android-签名安装包)、发布者指纹、升级版本、能力和权限。系统文件选择、指纹确认和原子保存留在 Android。执行动作前核对当前实例和授权，隐藏、撤权、替换来源或升级会阻止旧动作。其他渠道保留内置模块限制。
 
+#### 各端验证
+
+[实现版本 560c0ef](https://github.com/gwx90/ReVenera-Android/commit/560c0ef52b33772bcfb6fcd6804ba18705c5e2e8)使用离线漫画源复现两个来源都返回编号 `007` 的情况。相同编号的两本书分别过滤和打开。
+
+- **共享核心**　[精简构建与完整构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53256995129)分别通过 35 和 88 项测试。另有 1 项按需运行的 xkcd 联网测试未执行。Clippy、格式检查及 64 项脚本、协议与兼容性检查通过。
+- **[Linux](./linux/README.md#验收)**　47 项单元测试、13 个协议场景与 111 个实窗检查点通过。Sway 下本地、在线与双源推荐分别通过 49、28、8 项，KWin 的 Wayland 与 X11 各通过 13 项。复查时修正了旧脚本对快捷键跨卷的预期，改为验证卷末停止后手动选卷。使用 GTK 调试版与隔离桌面，完整 Plasma 会话下的文件门户和主题切换仍待验证。
+
 ### 复跑 Rust 3
 
 在仓库根目录运行以下命令。第一条只跑首页和签名协议，第二条使用离线漫画源，最后一条验证 Android 绑定、存储和首页运行时。
