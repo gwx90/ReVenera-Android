@@ -21,7 +21,7 @@
 
 ## 共享核心迁移
 
-Rust 1–6 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理回归测试，[Rust 7–12](#rust-712-迁移计划)继续迁移剩余业务。R1–R3 是早期布局验证。B1–B5、F1–F8 仍记录各项功能和兼容性验收。
+Rust 1–7 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理回归测试，[Rust 7–12](#rust-712-迁移计划)按业务跟踪下一轮迁移。R1–R3 是早期布局验证。B1–B5、F1–F8 仍记录各项功能和兼容性验收。
 
 | 层 | 职责和边界 |
 |---|---|
@@ -60,9 +60,9 @@ Rust 1–6 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
 
 以 [`b84399b`](https://github.com/gwx90/ReVenera-Android/tree/b84399b) 为核对起点。Android 使用精简 `ffi` 构建，仍有自己的脚本宿主、存储和归档读取路径。Apple 使用 `ffi,shelf`，Windows 与 Linux 使用 `shelf`。Linux 客户端里的独有规则也要迁入共享库。逐项对齐 Android 已验证的行为，其他端已有的多章节进度、PDF 等能力也要反向核对。
 
-- [ ] **Rust 7 · P0　历史、阅读进度与恢复。** 区分每本书的最近阅读位置和每个分卷、章节的独立进度。统一已读合并、缺章处理、私密模式、删除与续读目标。先验证导入预览、实际写入、重启和再次导出，再切换 Android Room 与 Linux JSON 等旧库的写入路径。
-  - 基线缺陷为同书两章备份在 Android 的恢复计划中只保留一条。Linux 预览显示两条、跳过零条，落库后再导出却只剩一条。Apple 与 Windows 数据层保留了两条。旧备份只恢复书名的用户反馈仍待确认格式，单独跟踪。
-  - 验收时两章均能独立恢复。首页、历史、详情和离线书架能够在切源、目录重排与重启后回到正确的卷、章、页。预览应明确列出无法恢复的内容，并阻止不完整结果覆盖远端。
+- [x] **Rust 7 · P0　历史、阅读进度与恢复。** 同书各卷各章独立保存页码，历史与首页按每书最近一次阅读展示。统一已读合并、目录匹配、私密阅读和删除规则。[验收记录](#rust-7-验收记录) · [复跑方法](#复跑-rust-7)
+  - 旧备份只恢复书名的反馈仍待确认文件格式。无法用跨平台 JSON 的双章缺陷解释所有旧备份。
+  - 设备上的覆盖安装、权限与断网组合继续在 C6 和 Rust 12 验收。
 - [ ] **Rust 8 · P0　漫画源、账号与找书。** 统一脚本接口和能力检测、语言与动态设置、账号切换和登录过期、内容解析、链接与作品编号识别、聚合搜索、分类、排行榜、搜索历史、屏蔽和标签翻译。由宿主处理 WebView、凭据与系统网络。
   - 用同一离线源核对中英文、账号切换、同名标签、分页和不支持的调用。搜索记录上限当前分别为 Android 与 Apple 50、Windows 30、Linux 24。迁移前先确定共同策略，验证清空、去重、重启和旧记录保留。
 - [ ] **Rust 9 · P1　详情、互动、收藏与追更。** 按来源能力统一评论、回复、章末评论、点赞、投票、评分、网络收藏、图片收藏统计与筛选、追更订阅和推送去重。客户端保留编辑器、通知授权、系统调度和推送服务。
@@ -76,11 +76,45 @@ Rust 1–6 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
 
 每阶段先补复现用例和可比较的结果，随后接通六端实际入口并验证旧数据，最后删除对应旧算法与临时对照。一次写入只由一个实现执行。界面布局、交互、渲染及系统权限继续由各端实现。
 
+### Rust 7 验收记录
+
+**复现与修复。** 在 [迁移前版本](https://github.com/gwx90/ReVenera-Android/tree/241a69f) 导入同书两章，Android 恢复计划只留下 1 条。Linux 预览 2 条、跳过 0 条，写入、重开后再导出只有 1 条。[公共样本](./protocol/library/v1/multi-chapter.json)让上卷和下卷都使用 `e/2`。修复后重新打开并导出仍有 2 条，最近位置是下卷第 2 页，选上卷则读第 1 页。
+
+- **共享核心**　[历史规则](./ReVenera-Core/src/history.rs)按来源、作品、卷章合并，返回每章进度和每书最近条目。设备校时后也优先保留本次写入的页码。私密阅读不移动原位置，删除阅读记录会清除同源同书各章进度。[目录匹配](./ReVenera-Core/src/reader.rs)优先使用卷名和章节 ID，旧版无分组标识只在完整目录中唯一命中时回退。缺章保留原位置，不能把页码借给另一卷。
+- **Android**　Room v4 保留 `history` 当前章，增加可选卷名和关联的 `chapter_progress` 表。旧库和原生备份仍能读取。跨平台导入遇到纯摘要时先保留，取得完整目录后再匹配。详见[数据库迁移](./core/database/src/test/kotlin/com/github/gwx90/revenera/core/database/MigrationSearchTest.kt)和[备份测试](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/PortableBackupTest.kt)。
+- **Linux**　[旧 JSON 的每书记录](./linux/src/browse.rs)继续保存最近阅读，其他章按序另存。旧编号转成通用标识时保留原阅读时间，避免把已导入的新页码换回旧值。[书库测试](./linux/src/library/backup.rs)覆盖提交、重开、手动选章、离线目录重排与再次导出。
+- **Apple 与 Windows**　[Swift 共用模型](./apple/Shared/Sources/BrowseModels.swift)和 [WinUI 数据层](./windows/Core/History.cs)把在线阅读加入最近列表。仅凭摘要不能反推作品编号，需从已知书目或对应来源的详情中匹配。打开私密阅读后，已有位置保留在本机。
+- **备份与同步**　[交换格式](./protocol/library/v1/README.md)继续使用 v1。跨平台备份中的独立文件仍按全书页序和页键恢复。漫画源及其离线章节按卷章恢复。缺少任一原章时，[WebDAV 测试](./ReVenera-Core/src/shelf/tests/dav.rs)要求发送请求前就拒绝覆盖。只存旧序号或额外已读标记时，接收端会提示无法完整移植的书目数。
+
+**本轮验证**
+
+- 共享核心在 Rust 1.89 下，Android 精简构建 88 项通过，完整构建 180 项通过。两种构建均通过 Clippy。公网 xkcd 和大归档内存测试需单独启用，本轮未运行。
+- Android 运行完整单测任务，按各模块最新的 XML 汇总 1,335 项，无失败和跳过。检查 291 个文件无违规。[阅读器](./feature/reader/src/test/kotlin/com/github/gwx90/revenera/feature/reader/ReaderProgressTest.kt)覆盖分卷重排、离线同号章节、私密选章、晚到的翻页和书库重开。首页图标与阅读器画布测试曾因虚拟时钟快于后台读写而超时，改为等待设置就绪并让解码线程在两帧之间运行，原断言均通过。
+- [跨端往返](./compatibility/library-exchange.sh)通过。Android 导出，Windows 数据层导入并再导出，最后在全新的 Android Room 库恢复。上下卷进度分别回到第 1、2 页，改名的本地漫画仍指向原归档第 4 页。两条收藏与一个暂停的下载计划一并保留。
+- Android 两种架构的 FOSS Debug APK 和测试 APK 已构建。签名与包名、16 KiB 对齐、arm64-v8a 和 x86_64 原生库及 [Rust 桥接](./scripts/android_bridge.py)检查通过。[调试包回退](./compatibility/library-emulator.sh)要求旧版与升级前的停机副本配对，已用临时目录核对数据库、SQLite 日志和设置切换。设备覆盖安装另验。
+- Linux 通过 56 项单测、13 项首页协议检查、格式检查和 Clippy。独立 Sway 会话中的 [GTK 实窗脚本](./linux/tests/wayland.py)通过 12 项历史、5 项缺章与 12 项备份检查。移除来源后重启，已下载的下卷仍从第 2 页打开。
+- 在 Linux 上运行 Apple 的 Swift 数据层和 Windows 的 .NET 检查程序，验证两章导入、重启、重新导出、离线定位、私密模式和清除历史。Windows 原生桥接 9 项通过。SwiftUI 完成语法检查，WinUI 的 C# 界面代码完成 Debug、Release 交叉编译。原生界面运行与安装包验收单独跟踪。
+
+#### 复跑 Rust 7
+
+先用同一份样本检查精简核心和完整书库，再按[跨端操作步骤](./docs/client-coverage.md#分章续读)核对客户端实际存储。以下命令从仓库根目录运行。往返脚本需要 Linux 下的 Android 构建环境和 .NET 10。
+
+```sh
+(cd ReVenera-Core && cargo test --locked --no-default-features --features ffi && cargo test --locked --features ffi,shelf)
+python3 -B -m unittest discover -s compatibility
+./gradlew :core:database:testDebugUnitTest :core:storage:testDebugUnitTest :feature:reader:testDebugUnitTest :feature:details:testDebugUnitTest
+cargo test --locked --manifest-path linux/Cargo.toml
+apple/verify.sh
+python3 -B ReVenera-Core/build_swift.py --shelf
+apple/test-sources.sh
+compatibility/library-exchange.sh --max-workers=2
+```
+
 ### Rust 6 验收记录
 
 - **选择与确认**　[共享计划](./ReVenera-Core/src/backup.rs)先校验整份文件，再选择阅读记录、收藏夹与收藏、图片、按章下载计划和偏好。预览列出跳过的项目，同一文件可以重复合并。确认时重新核对范围、内容、当前书库和对应的文件副本。各端使用 Material 3、SwiftUI、WinUI 3 和 Adwaita 原生设置与确认界面。
 - **定位原页**　[副本和页码测试](./ReVenera-Core/tests/backup_match.rs)覆盖同名异书、改名、多份相同副本、仅导入收藏、归档重排和缺页。只有唯一匹配的副本才能接收进度。Android 的独立 ZIP 和 CBZ 可单独迁移本地图片书签，保留原图所在章和页，不移动阅读进度。在线图片副本仍只在 Apple、Windows 和 Linux 间交换。
-- **旧备份与回滚**　[历史格式规则](./ReVenera-Core/src/legacy.rs)区分缺少进度与明确读到第一页。旧版只有书名时保留同源同书原进度，不向其他来源借用位置。[Android 恢复测试](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/LegacyRecoveryTest.kt)复查分组、页码越界、发布失败、重启和旧恢复日志。先在迁移前版本复现四项失败，再以同一组测试复测。当前沿用 Room v3、DataStore、原生备份与[书库交换 v1](./protocol/library/v1/README.md)，本阶段无需转换已有数据库。
+- **旧备份与回滚**　[历史格式规则](./ReVenera-Core/src/legacy.rs)区分缺少进度与明确读到第一页。旧版只有书名时保留同源同书原进度，不向其他来源借用位置。[Android 恢复测试](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/LegacyRecoveryTest.kt)复查分组、页码越界、发布失败、重启和旧恢复日志。先在迁移前版本复现四项失败，再以同一组测试复测。Rust 6 当时沿用 Room v3、DataStore、原生备份与[书库交换 v1](./protocol/library/v1/README.md)，本阶段无需转换已有数据库。
 - **手动同步**　[覆盖检查](./ReVenera-Core/src/sync.rs)核对实际导出是否仍包含刚合并的进度、图片、收藏和章节计划。首次上传只新建，替换已有文件需先完整合并，并使用强 ETag 尝试一次条件写入。[冲突测试](./ReVenera-Core/src/shelf/tests/dav.rs)覆盖改换目标、范围变化、记录丢失、取消、并发请求和远端版本改变。个人 WebDAV 服务与真机复查留在 C6。
 
 #### Rust 6 各端验证
@@ -115,7 +149,7 @@ REVENERA_POSITION_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/debug/revener
 
 ### Rust 5 验收记录
 
-- **收藏与追更**　[共享规则](./ReVenera-Core/src/favorites.rs)处理文件夹重名、批量去重、新增和阅读后的位置、章节定位及更新日期。翻页、换章、恢复同一次阅读都不重复移动。取消追更或删除后重新收藏，晚到的旧请求不能改动新记录。Android 保持 Room v3，沿用现有书库和备份格式。
+- **收藏与追更**　[共享规则](./ReVenera-Core/src/favorites.rs)处理文件夹重名、批量去重、新增和阅读后的位置、章节定位及更新日期。翻页、换章、恢复同一次阅读都不重复移动。取消追更或删除后重新收藏，晚到的旧请求不能改动新记录。Rust 5 当时保持 Room v3，沿用原书库和备份格式。
 - **图片收藏**　两卷可以各有编号为 `1` 的第 7 页。Android 在原有图片收藏中保留分卷信息，旧记录缺少分组时按唯一编号或已有序号定位。其他端同时验证在线图片引用、来源、作品、分组、章节与页码。[回归用例](./ReVenera-Core/src/shelf/tests/favorites.rs)覆盖错页、错卷和重复阅读。
 - **队列**　[优先级与状态转换](./ReVenera-Core/src/downloads.rs)区分排队、暂停、失败和完成。重试先校验已提交的页和图片列表。暂停、取消及重新开始后，旧请求无权发布。队列调序不改变离线目录。[断点测试](./ReVenera-Core/tests/downloads.rs)包含同长度损坏、运行中缺页和重启。
 - **分章与整包**　[目录规则](./ReVenera-Core/src/archive.rs)按自然顺序排列页，保留封面、分章边界与原始路径。SwiftUI、WinUI 和 Adwaita 增加整包选择与字节进度。[整包测试](./ReVenera-Core/src/shelf/tests/archives.rs)用本地响应覆盖强 ETag 续传、版本变化、错误偏移、截断、撤销、修复单章和移除源后离线重开。所有页面通过验证后才发布。实际第三方整包地址与真机后台时限留在 C6。

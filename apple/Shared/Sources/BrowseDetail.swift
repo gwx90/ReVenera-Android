@@ -58,6 +58,8 @@ struct BrowseDetailPage: View {
             let request = SourceRequest(op: "detail", key: identity.source, id: identity.comic, lane: lane)
             let result: BrowseDetail = try await store.browse(request, revision: revision)
             guard result.book.identity == identity else { throw SourceFailure("wrong_source") }
+            let history = BrowseHistory.shared
+            if !history.value.privateReading { history.value.link(result.book) }
             detail = result
             issue = nil
         } catch {
@@ -177,6 +179,7 @@ private struct BrowseDetailContent: View {
     private func chapters(last: Int?) -> some View {
         let current = group ?? last.map { detail.chapters[$0].group } ?? detail.groups.first ?? ""
         let indices = detail.chapters.indices.filter { detail.chapters[$0].group == current }
+        let pages = history.value.chapterPages(in: detail)
         return Section("章节") {
             if detail.groups.count > 1 {
                 Picker("分组", selection: Binding(get: { current }, set: { group = $0 })) {
@@ -189,12 +192,7 @@ private struct BrowseDetailContent: View {
             ForEach(reverse ? Array(indices.reversed()) : indices, id: \.self) { index in
                 let chapter = detail.chapters[index]
                 Button { read(index) } label: {
-                    HStack(spacing: Space.item) {
-                        Text(chapter.title.isEmpty ? "第 \(index + 1) 话" : chapter.title)
-                        if last == index {
-                            Label("上次阅读", systemImage: "bookmark.fill").font(ReadingFont.metadata)
-                        }
-                    }
+                    ChapterPositionLabel(title: chapter.title, index: index, page: pages[index], latest: last == index)
                 }.accessibilityIdentifier("browse.chapter.\(index)")
             }
         }
@@ -221,5 +219,24 @@ private struct BrowseDetailContent: View {
         let point = history.value.target(in: detail, selected: index)
         guard point.kind == .manual else { return }
         reading = BrowseStart(chapter: Int(point.index), page: Int(point.page))
+    }
+}
+
+struct ChapterPositionLabel: View {
+    let title: String
+    let index: Int
+    let page: Int?
+    var latest = false
+
+    var body: some View {
+        HStack(spacing: Space.item) {
+            if title.isEmpty { Text("第 \(index + 1) 话") }
+            else { Text(title) }
+            if let page {
+                Spacer()
+                if latest { Image(systemName: "bookmark.fill").accessibilityLabel("上次阅读") }
+                Text("第 \(ReaderPage.number(page)) 页").font(ReadingFont.metadata).foregroundStyle(.secondary)
+            }
+        }
     }
 }

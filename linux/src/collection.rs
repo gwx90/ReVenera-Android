@@ -5,7 +5,10 @@ use crate::sources::perform;
 use revenera_core::SourceShelf;
 use serde::Deserialize;
 use serde_json::json;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub const LOCAL: &str = "@local";
 pub const DEFAULT: &str = "默认收藏";
@@ -125,6 +128,41 @@ impl Collection {
             .find(|entry| entry.book.work() == *work)
     }
 
+    pub fn favorite_history(&self, mut local: BTreeSet<String>) -> BTreeSet<String> {
+        for item in &self.favorites {
+            if item.book.key == LOCAL {
+                local.insert(item.book.id.clone());
+            } else {
+                let work = item.book.work();
+                local.extend([work.identity(), work.legacy()]);
+            }
+        }
+        local
+    }
+
+    /// A digest-only backup can become actionable when a matching
+    /// favorite, saved picture, or downloaded chapter is available.
+    pub fn history_book(&self, digest: &str) -> Option<&Book> {
+        self.favorites
+            .iter()
+            .map(|item| &item.book)
+            .chain(self.downloads.iter().map(|item| &item.book))
+            .chain(self.pictures.iter().map(|item| &item.book))
+            .filter(|book| book.key != LOCAL)
+            .find(|book| {
+                let work = book.work();
+                work.identity() == digest || work.legacy() == digest
+            })
+    }
+
+    pub fn can_resume_offline(&self, work: &Work, progress: Option<&Progress>) -> bool {
+        self.downloads.iter().any(|job| {
+            job.readable()
+                && job.book.work() == *work
+                && progress.is_none_or(|p| job.chapter.matches_id(&p.chapter))
+        })
+    }
+
     pub fn available(&self, work: &Work, chapter: &Chapter) -> bool {
         self.downloads.iter().any(|job| {
             job.readable()
@@ -206,7 +244,7 @@ impl Reading {
     /// Honor a stored page only within its own volume and chapter.
     pub fn resolve(
         detail: Detail,
-        progress: Option<&Progress>,
+        progress: &[&Progress],
         target: Option<(&Chapter, Option<u32>)>,
         offline: bool,
     ) -> Result<Self, String> {
@@ -220,12 +258,7 @@ impl Reading {
                     .map(|i| i as i32)
             })
             .transpose()?;
-        let point = Chapter::target(
-            &detail.chapters,
-            progress.map(|p| (p.chapter.as_str(), p.page)),
-            !offline,
-            selected,
-        );
+        let point = Chapter::target(&detail.chapters, progress, !offline, selected);
         let chapter = usize::try_from(point.index).map_err(|_| "unresolved_chapter")?;
         let page = target.and_then(|(_, p)| p).unwrap_or(point.page as u32);
         Ok(Self {
@@ -267,6 +300,34 @@ mod tests {
     }
 
     #[test]
+    fn unstarred_filter_protects_all_folders_and_legacy_digests_only_on_the_same_source() {
+        let book = Book {
+            key: "f5_a".into(),
+            id: "007".into(),
+            title: "风眼".into(),
+            ..Book::default()
+        };
+        let favorite = |book: &Book, folder: &str| {
+            json!({
+                "book":book,"folder":folder,"updated":false,"following":false,"latest":""
+            })
+        };
+        let state: Collection = serde_json::from_value(json!({
+            "revision":1,"folders":["A","B"],"order":"default","pictures":[],"cacheBytes":0,"downloads":[],
+            "favorites":[favorite(&local("Journey.cbz", "旅程"), "A"),favorite(&book,"B")]
+        })).unwrap();
+        let keep = state.favorite_history(BTreeSet::from(["Existing.pdf".into()]));
+        assert!(keep.contains("Journey.cbz") && keep.contains("Existing.pdf"));
+        let work = book.work();
+        assert!(keep.contains(&work.identity()) && keep.contains(&work.legacy()));
+        let other = Work {
+            key: "f5_b".into(),
+            ..work
+        };
+        assert!(!keep.contains(&other.identity()) && !keep.contains(&other.legacy()));
+    }
+
+    #[test]
     fn selected_picture_and_partial_download_never_open_the_wrong_chapter() {
         let detail = || {
             serde_json::from_value::<Detail>(json!({
@@ -280,21 +341,21 @@ mod tests {
             chapter: ch.identity(),
             page: 9,
             total: 10,
+            order: 0,
         };
-        let target =
-            Reading::resolve(detail(), Some(&progress), Some((&ch, Some(2))), true).unwrap();
+        let target = Reading::resolve(detail(), &[&progress], Some((&ch, Some(2))), true).unwrap();
         assert_eq!((target.chapter, target.page), (1, 2));
         assert!(target.offline);
         assert_eq!(target.adjacent(-1), None);
         ch.group = "一".into();
         assert_eq!(
-            Reading::resolve(detail(), Some(&progress), Some((&ch, None)), false)
+            Reading::resolve(detail(), &[&progress], Some((&ch, None)), false)
                 .unwrap()
                 .page,
             0
         );
         ch.group = "三".into();
-        assert!(Reading::resolve(detail(), None, Some((&ch, None)), true).is_err());
+        assert!(Reading::resolve(detail(), &[], Some((&ch, None)), true).is_err());
     }
 
     #[test]
@@ -312,8 +373,9 @@ mod tests {
             chapter: chapter.identity(),
             page: 3,
             total: 8,
+            order: 0,
         };
-        let check = |catalog, offline| Reading::resolve(catalog, Some(&saved), None, offline);
+        let check = |catalog, offline| Reading::resolve(catalog, &[&saved], None, offline);
         assert_eq!(
             check(detail(), false).err().as_deref(),
             Some("unresolved_chapter")
@@ -329,7 +391,7 @@ mod tests {
         let resolved = check(unique, false).unwrap();
         assert_eq!((resolved.chapter, resolved.page), (1, 3));
         assert_eq!(
-            Reading::resolve(detail(), None, None, false)
+            Reading::resolve(detail(), &[], None, false)
                 .unwrap()
                 .chapter,
             0

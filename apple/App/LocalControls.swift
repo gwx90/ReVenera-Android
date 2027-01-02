@@ -240,21 +240,143 @@ struct LocalPanel: View {
     }
 }
 
+/// The sheet belongs to the enclosing shelf. Reordering history when the
+/// first image loads must not dismiss the reader or switch to another book.
+struct OnlineHistoryCard: View {
+    let item: HistoryItem
+    @Binding var reading: SavedLaunch?
+    var prominent = false
+    @ObservedObject private var sources = SourceStore.shared
+    @ObservedObject private var saved = SavedStore.shared
+    @State private var searching = false
+    @State private var details = false
+
+    @Environment(\.locale) private var locale
+
+    private var action: String {
+        if item.row.book == nil { return String(localized: "查找作品", locale: locale) }
+        return item.row.offline ? String(localized: "离线阅读", locale: locale) :
+            String(localized: "继续阅读", locale: locale)
+    }
+
+    var body: some View {
+        HStack(spacing: Space.inset) {
+            Image(systemName: item.row.offline ? "arrow.down.circle.fill" : "book.closed.fill")
+                .font(prominent ? .largeTitle : .title2).foregroundStyle(.tint)
+                .frame(width: Metric.thumbnail).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Space.related) {
+                if let book = item.row.book {
+                    Text(book.title).font(prominent ? ReadingFont.heading : ReadingFont.title)
+                    Text(sources.state?.item(book.key)?.name ?? book.key)
+                        .font(ReadingFont.metadata).foregroundStyle(.secondary)
+                } else {
+                    Text("待匹配的在线漫画 · \(String(item.id.prefix(8)))").font(ReadingFont.title)
+                    Text("搜索并打开对应作品的详情，即可匹配保存的进度。")
+                        .font(ReadingFont.metadata).foregroundStyle(.secondary)
+                }
+                Text("第 \(ReaderPage.number(item.row.page)) 页").font(ReadingFont.metadata)
+                // Wait for the local download index before choosing a route on a cold launch.
+                if !sources.unavailable && saved.value == nil && saved.problem == nil {
+                    ProgressView()
+                } else if prominent {
+                    SourcePrimary(title: action, symbol: item.row.book == nil ? "magnifyingglass" : "book", action: open)
+                        #if os(iOS)
+                        .accessibilityIdentifier("home.resume")
+                        #else
+                        .accessibilityIdentifier("reader.resume")
+                        #endif
+                } else {
+                    Button(action: open) { Text(action) }
+                        .accessibilityIdentifier("history." + item.id)
+                }
+            }
+            Spacer(minLength: 0)
+            if let book = item.row.book {
+                Button { details = true } label: {
+                    Label("查看详情", systemImage: "info.circle")
+                        .frame(minWidth: Metric.target, minHeight: Metric.target)
+                }
+                .labelStyle(.iconOnly).buttonStyle(.borderless)
+                .sheet(isPresented: $details) {
+                    SourceSheet(title: "作品详情") { BrowseDetailPage(identity: book.identity) }
+                }
+            }
+        }
+        .padding(prominent ? Space.inset : Space.related)
+        .sheet(isPresented: $searching) {
+            SourceSheet(title: "在线搜索") { BrowseSearch(keyword: "") }
+        }
+    }
+
+    private func open() {
+        if let launch = item.launch { reading = launch }
+        else { searching = true }
+    }
+}
+
+struct HistoryList: View {
+    let items: [HistoryItem]
+    @ObservedObject var library: ReaderLibrary
+    let open: (ShelfTitle) -> Void
+    @State private var reading: SavedLaunch?
+
+    var body: some View {
+        List(items) { item in
+            if let book = item.local {
+                Button { open(book) } label: {
+                    HStack(spacing: Space.inset) {
+                        LocalCover(book: book).frame(width: Metric.thumbnail)
+                        VStack(alignment: .leading, spacing: Space.related) {
+                            Text(book.name).font(ReadingFont.title)
+                            Text(book.origin).font(ReadingFont.metadata).foregroundStyle(.secondary)
+                            Text(library.progress(book)).font(ReadingFont.metadata)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.forward").foregroundStyle(.secondary)
+                    }
+                    .padding(Space.related).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("title." + book.id.comic)
+            } else {
+                OnlineHistoryCard(item: item, reading: $reading)
+            }
+        }
+        .savedReader($reading)
+    }
+}
+
 /// Selection is staged locally. Cancelling or dismissing the sheet cannot change the library.
 struct HistoryCleaner: View {
     @ObservedObject var library: ReaderLibrary
     @Environment(\.dismiss) private var dismiss
-    @State private var selected = Set<TitleID>()
+    @ObservedObject private var history = BrowseHistory.shared
+    @ObservedObject private var saved = SavedStore.shared
+    @State private var selected = Set<String>()
     @State private var confirming = false
 
     var body: some View {
+        let items = saved.history(in: library)
         NavigationStack {
             List {
-                Button("全选") { selected = Set(library.recent.map(\.id)) }
-                ForEach(library.recent) { book in
-                    Toggle(book.name, isOn: Binding(get: { selected.contains(book.id) }, set: {
-                        if $0 { selected.insert(book.id) } else { selected.remove(book.id) }
-                    }))
+                Button("全选") { selected = Set(items.map(\.id)) }
+                Button("选中未收藏的作品") {
+                    let favorites = Set((saved.value?.favorites ?? []).map { $0.book.identity.preferenceID })
+                    selected = Set(items.compactMap { item in
+                        if let book = item.local { return library.isFavorite(book.id) ? nil : item.id }
+                        guard saved.value != nil, !favorites.contains(item.id) else { return nil }
+                        return item.id
+                    })
+                }
+                .disabled(saved.value == nil && items.contains { $0.local == nil })
+                ForEach(items) { item in
+                    Toggle(isOn: Binding(get: { selected.contains(item.id) }, set: {
+                        if $0 { selected.insert(item.id) } else { selected.remove(item.id) }
+                    })) {
+                        if let book = item.local { Text(book.name) }
+                        else if let book = item.row.book { Text(book.title + " · " + book.key) }
+                        else { Text("待匹配的在线漫画 · \(String(item.id.prefix(8)))") }
+                    }
                 }
             }
             .navigationTitle("管理阅读历史")
@@ -265,7 +387,11 @@ struct HistoryCleaner: View {
                         .confirmationDialog("清除 \(selected.count) 本漫画的历史、阅读次数和进度？书库文件与收藏都会保留。",
                                             isPresented: $confirming, titleVisibility: .visible) {
                             Button("清除记录", role: .destructive) {
-                                library.clearProgress(selected)
+                                let choices = items.filter { selected.contains($0.id) }
+                                let local = Set(choices.compactMap { $0.local?.id })
+                                if !local.isEmpty { library.clearProgress(local) }
+                                let online = choices.filter { $0.local == nil }.map(\.id)
+                                if !online.isEmpty { history.value.clear(online) }
                                 dismiss()
                             }
                         }

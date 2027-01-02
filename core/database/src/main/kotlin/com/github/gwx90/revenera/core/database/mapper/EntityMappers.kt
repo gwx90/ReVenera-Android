@@ -37,6 +37,7 @@ fun HistoryEntity.toModel(): HistoryRecord = HistoryRecord(
     readEpisodes = ReadEpisodesCodec.decode(readEpisodes),
     maxPage = maxPage,
     eid = eid,
+    groupName = groupName,
 )
 
 fun HistoryRecord.toEntity(): HistoryEntity = HistoryEntity(
@@ -52,6 +53,7 @@ fun HistoryRecord.toEntity(): HistoryEntity = HistoryEntity(
     readEpisodes = ReadEpisodesCodec.encode(readEpisodes),
     maxPage = maxPage,
     eid = eid,
+    groupName = groupName,
 )
 
 fun ImageFavoriteComicEntity.toModel(): ImageFavoriteComic = ImageFavoriteComic(

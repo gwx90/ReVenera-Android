@@ -15,8 +15,8 @@ import com.github.gwx90.revenera.core.model.ThemeMode
 import kotlinx.serialization.json.JsonElement
 
 /**
- * The 70 settings in `settings.preferences_pb` mirror the `settings` object in
- * Flutter's `appdata.json`. Fields follow the order of [AppSettingsKeys.ALL].
+ * Includes the 70 Flutter settings and device-only reading privacy.
+ * Fields follow the order of [AppSettingsKeys.ALL].
  */
 data class AppSettings(
     // appearance and navigation
@@ -88,6 +88,7 @@ data class AppSettings(
     val language: String = "system",
     val cacheSize: Int = 2048,
     val checkUpdateOnStart: Boolean = false,
+    val privateReading: Boolean = false,
     val authorizationRequired: Boolean = false,
     val deviceId: String = "",
     // sync

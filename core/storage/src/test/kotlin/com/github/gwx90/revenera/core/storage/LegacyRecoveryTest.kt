@@ -82,6 +82,54 @@ class LegacyRecoveryTest {
         assertEquals(current, db.historyDao().find("007", "jm"))
     }
 
+    @Test fun titleOnlyPreservesTheCurrentVolumeAndOtherChaptersAcrossRepeatedRestore() = runBlocking {
+        val input = legacy("id,type,title", "('007',769844263,'新标题')")
+        val other = saved.copy(groupName = "上卷", chapterGroup = 1, page = 2)
+        db.historyDao().upsert(other)
+        db.historyDao().upsert(saved.copy(groupName = "下卷"))
+        repeat(2) { service().import(input.inputStream(), false) }
+        val rows = db.historyDao().positions("007", "jm")
+        assertEquals(listOf("下卷" to 4, "上卷" to 2), rows.map { it.groupName to it.page })
+        assertTrue(rows.all { it.title == "新标题" })
+    }
+
+    @Test fun tamperedChapterIdentityAbortsTheWholeNativeRestore() = runBlocking {
+        val dir = app.cacheDir.resolve("native-bad-key").apply { mkdirs() }
+        db.historyDao().upsert(saved.copy(groupName = "上卷", chapterGroup = 1, page = 2))
+        db.historyDao().upsert(saved.copy(groupName = "下卷"))
+        val before = db.historyDao().positions("007", "jm")
+        service().exportTo { BackupBudget {}.unpack(it, dir, false) }
+        stageRows(dir.resolve(NATIVE_DB)) { execSQL("UPDATE chapter_progress SET chapter_key='forged'") }
+        val file = dir.resolve("forged.venera")
+        BackupBudget {}.pack(dir, dir.resolve(SOURCES), false, file)
+        val error = runCatching { file.inputStream().use { service().import(it, false) } }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(before, db.historyDao().positions("007", "jm"))
+    }
+
+    @Test fun preV4NativeRestoreDropsOldChildrenAndFailureRestoresBothTables() = runBlocking {
+        val dir = app.cacheDir.resolve("native-v3").apply { mkdirs() }
+        db.historyDao().upsert(saved)
+        service().exportTo { BackupBudget {}.unpack(it, dir, false) }
+        stageRows(dir.resolve(NATIVE_DB)) {
+            execSQL("DROP TABLE chapter_progress")
+            execSQL("ALTER TABLE history RENAME TO old")
+            execSQL("CREATE TABLE history AS SELECT comic_id,source_key,title,subtitle,cover,updated_at," +
+                "ep,page,chapter_group,read_episodes,max_page,eid FROM old")
+            execSQL("DROP TABLE old")
+        }
+        val archive = dir.resolve("v3.venera")
+        BackupBudget {}.pack(dir, dir.resolve(SOURCES), false, archive)
+        db.historyDao().upsert(saved.copy(groupName = "上卷", chapterGroup = 1, page = 2))
+        val before = db.historyDao().positions("007", "jm")
+        assertEquals(2, before.size)
+        val broken = service { throw IOException("publish") }
+        assertTrue(runCatching { archive.inputStream().use { broken.import(it, false) } }.exceptionOrNull() is IOException)
+        assertEquals(before, db.historyDao().positions("007", "jm"))
+        archive.inputStream().use { service().import(it, false) }
+        assertEquals(listOf(saved), db.historyDao().positions("007", "jm"))
+    }
+
     @Test fun explicitPageOneWinsAndGroupedFieldsSurviveReimport() = runBlocking {
         val input = legacy("id,type,title,ep,page,chapterGroup,read_episodes,maxPage,eid",
             "('007',769844263,'书',1,1,0,'1',12,NULL), ('008',769844263,'书',3,7,2,'2-3',30,'g/3')")

@@ -5,8 +5,11 @@ import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.gwx90.revenera.core.jsengine.SourceHost
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ContentRules
+import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LanguageFilter
+import com.github.gwx90.revenera.core.model.ProgressDirectory
 import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.RuleBookKey
 import com.github.gwx90.revenera.core.model.RuleChapter
@@ -74,6 +77,12 @@ class SharedCoreDeviceTest {
         val grouped = listOf("A" to "007", "B" to "007")
         check(ReaderRules.portableChapter(grouped, ReaderRules.identity("", "007")) == null)
         assertEquals(1, ReaderRules.portableChapter(grouped, ReaderRules.identity("B", "007")))
+        val reordered = ComicChapters.Grouped(linkedMapOf(
+            "B" to linkedMapOf("007" to "Second"), "A" to linkedMapOf("007" to "First"),
+        ))
+        val upper = HistoryRecord("1", "Book", "", 1L, "source", page = 2, chapterGroup = 1, eid = "007", groupName = "A")
+        val lower = upper.copy(page = 3, chapterGroup = 2, groupName = "B")
+        assertEquals(mapOf((1 to 1) to 3, (2 to 1) to 2), ProgressDirectory(reordered).savedPages(listOf(lower, upper)))
     }
 
     private suspend fun verifySources(activity: MainActivity, restoring: Boolean) {

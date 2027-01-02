@@ -19,8 +19,12 @@ import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.ImageFavoriteComic
 import com.github.gwx90.revenera.core.model.ImageFavoriteItem
 import com.github.gwx90.revenera.core.model.ReaderMode
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.SourceKeys
 import com.github.gwx90.revenera.core.storage.ShelfFiles
+import com.github.gwx90.revenera.core.storage.hasPendingPosition
+import com.github.gwx90.revenera.core.storage.resolvePortableProgress
+import com.github.gwx90.revenera.core.storage.savedChapterPages
 import com.github.gwx90.revenera.feature.details.data.call
 import com.github.gwx90.revenera.feature.details.data.hasComicMethod
 import com.github.gwx90.revenera.feature.details.data.loadDetails
@@ -67,6 +71,8 @@ internal sealed interface ReaderState {
         val landscape: Boolean = false,
         val thread: ChapterThread? = null,
         val footer: Boolean = false,
+        // Restoring an entry does not rewrite its original Room identity.
+        val restoredPosition: HistoryRecord? = null,
     ) : ReaderState {
         val page get() = history.page
         val layout = SpreadLayout(
@@ -124,6 +130,10 @@ class ReaderViewModel @Inject internal constructor(
     internal val favoriteEvents = favorites.asSharedFlow()
     private var favoriteId = 0L
     private var landscape = false
+    // Once private, the current session must not leak its temporary marks
+    // if the preference changes in another window.
+    private var privateSession = false
+    private var completeDirectory = true
 
     internal fun start(
         key: String, id: String, ep: Int, page: Int, group: Int?,
@@ -132,8 +142,16 @@ class ReaderViewModel @Inject internal constructor(
     ) {
         if (loading != null) return
         load {
-            val previous = history.find(id, key)
             val row = local.find(id, key)?.toModel()
+            // The shelf may only contain part of the source directory.
+            // It can confirm a volume digest but cannot prove an ID unique.
+            val partial = if (row != null && key != SourceKeys.LOCAL &&
+                initialDetails == null && detailEid == null && favoriteEid == null
+            ) ComicDetails(id, key, row.title, row.cover, row.subtitle, chapters = row.chapters) else null
+            val matched = partial?.let { resolvePortableProgress(settings, history, it, complete = false) }
+            val stored = matched ?: history.find(id, key)
+            val unresolved = partial != null && matched == null && hasPendingPosition(settings, partial, stored)
+            val previous = stored.takeUnless { unresolved }
             // Navigation replays the original selection after process death, even after a chapter change.
             val restoring = previous != null && savedState.get<Boolean>(ENTRY_OPENED) == true
             val selectedEid = detailEid.takeUnless { restoring }
@@ -142,8 +160,9 @@ class ReaderViewModel @Inject internal constructor(
             val saved = previous?.takeIf { favorite == null && snapshot == null && selectedEid == null }
             // Only the shelf can substitute another download for a missing chapter.
             val requestedEid = selectedEid ?: saved?.eid?.takeUnless { it.isBlank() || (resume && row != null) }
-            val details = snapshot ?: if (row == null ||
+            val details = snapshot ?: if (row == null || (unresolved && !resume) ||
                 (requestedEid != null && !row.hasDownload(requestedEid)) ||
+                (requestedEid != null && saved?.groupName != null && ReaderRules.locate(row.chapters, saved) == null) ||
                 (favorite != null && favorite.positionIn(row.chapters) == null)
             ) {
                 check(key != SourceKeys.LOCAL) { "本地漫画或章节已删除" }
@@ -153,14 +172,15 @@ class ReaderViewModel @Inject internal constructor(
                 }
             } else null
             val imported = if (snapshot == null && favorite == null && selectedEid == null && details != null) {
-                com.github.gwx90.revenera.core.storage.resolvePortableProgress(settings, history, details, direct = true)
+                resolvePortableProgress(settings, history, details, direct = true)
             } else null
             val chapters = if (details != null) details.chapters else row?.chapters
             val book = ReaderStateMachine(chapters)
             val target = when {
                 imported != null -> Target(book.resolve(imported.ep, imported.chapterGroup), imported.page)
                 requestedEid != null -> {
-                    val selected = book.byId(requestedEid, if (selectedEid != null) group else saved?.chapterGroup)
+                    val selected = book.byId(requestedEid, if (selectedEid != null) group else saved?.chapterGroup,
+                        saved?.groupName)
                     Target(checkNotNull(selected) { "找不到选中的章节" }, saved?.page ?: page)
                 }
                 favorite != null -> {
@@ -192,16 +212,23 @@ class ReaderViewModel @Inject internal constructor(
             val chapter = target.chapter
             val position = when {
                 details != null -> chapter
-                saved?.eid != null && saved.eid == chapter.id -> chapter.copy(ep = saved.ep, group = saved.chapterGroup)
+                saved?.eid != null && saved.eid == chapter.id &&
+                    (saved.groupName == null || saved.groupName == chapter.groupName) ->
+                    chapter.copy(ep = saved.ep, group = saved.chapterGroup, groupName = saved.groupName)
                 selectedEid != null -> chapter.copy(ep = ep, group = group)
                 else -> chapter
             }
-            open(book, record, target, ImageFavoriteComic(id, record.title, key, record.subtitle, author, tags),
-                position = position, restoring = restoring)
-            if (!restoring) savedState[ENTRY_OPENED] = true
+            val initial = if (imported == null) record else record.copy(readEpisodes = imported.readMarks(book.repeatedIds))
+            completeDirectory = details != null || key == SourceKeys.LOCAL
+            open(book, initial, target, ImageFavoriteComic(id, record.title, key, record.subtitle, author, tags),
+                position = position, restored = (imported ?: previous).takeIf { restoring })
+            if (!restoring && !privateSession) savedState[ENTRY_OPENED] = true
         }
         viewModelScope.launch {
-            settings.settings.map { resolver.readerConfig(it, id, key) }.distinctUntilChanged().collect { config ->
+            settings.settings.map {
+                if (it.privateReading) privateSession = true
+                resolver.readerConfig(it, id, key)
+            }.distinctUntilChanged().collect { config ->
                 val s = reading ?: return@collect
                 if (config != s.config) configure(s, config)
             }
@@ -235,7 +262,7 @@ class ReaderViewModel @Inject internal constructor(
         val key = record.sourceKey
         val id = record.comicId
         val row = local.find(id, key)?.toModel()
-        if (row != null && row.hasDownload(chapter.id)) {
+        if (row != null && row.hasDownload(chapter)) {
             var pending: AutoCloseable? = null
             try {
                 val (book, ep) = withContext(Dispatchers.IO) {
@@ -261,15 +288,18 @@ class ReaderViewModel @Inject internal constructor(
     private suspend fun open(
         book: ReaderStateMachine, previous: HistoryRecord, target: Target,
         favoriteComic: ImageFavoriteComic, from: ReaderState.Reading? = null,
-        position: Chapter = target.chapter, restoring: Boolean = false,
+        position: Chapter = target.chapter, restored: HistoryRecord? = null,
     ) {
         val chapter = target.chapter
+        val restoring = restored != null
         val pages = pages(previous, chapter)
         try {
             val prefs = settings.current()
+            if (prefs.privateReading) privateSession = true
             val config = from?.config ?: resolver.readerConfig(prefs, previous.comicId, previous.sourceKey)
             val record = previous.copy(
                 eid = chapter.id, ep = position.ep, chapterGroup = position.group,
+                groupName = position.groupName?.takeIf { position.group != null },
                 page = target.pageIn(pages.count), maxPage = pages.count,
                 readEpisodes = if (restoring) previous.readEpisodes else position.markRead(previous.readEpisodes),
                 updatedAtEpochMs = System.currentTimeMillis(),
@@ -280,11 +310,22 @@ class ReaderViewModel @Inject internal constructor(
                 }
             }
             if (!restoring) writes.withLock {
-                history.recordVisit(record, prefs.moveFavoriteAfterRead, firstVisit = from == null)
+                history.recordVisit(record, prefs.moveFavoriteAfterRead, firstVisit = from == null,
+                    privateReading = privateSession)
             }
             currentCoroutineContext().ensureActive()
+            val original = restored?.takeIf {
+                // A shelf fallback belongs to another chapter, never to the old row.
+                when {
+                    it.eid == null -> it.ep == position.ep && it.chapterGroup == position.group
+                    it.eid != chapter.id -> false
+                    it.groupName != null -> it.groupName == chapter.groupName
+                    else -> !chapter.repeated || it.chapterGroup == chapter.group
+                }
+            }
             val state = ReaderState.Reading(book, record, favoriteComic, chapter, pages, config,
-                from?.canvas ?: ReaderCanvas.defaultFor(config.mode), landscape = landscape, thread = thread)
+                from?.canvas ?: ReaderCanvas.defaultFor(config.mode), landscape = landscape, thread = thread,
+                restoredPosition = original)
             configure(state, config)
         } catch (failure: Throwable) {
             pages.close()
@@ -337,19 +378,26 @@ class ReaderViewModel @Inject internal constructor(
         }
     }
 
-    internal fun select(target: Target) {
+    internal fun select(target: Target, resumeChapter: Boolean = true) {
         val s = reading ?: return
         if (s.chapter == target.chapter) {
-            seek(target.pageIn(s.pages.count))
-        } else {
-            load { open(s.book, s.history, target, s.favoriteComic, s) }
+            if (!resumeChapter || target.page != 1) seek(target.pageIn(s.pages.count))
+        } else load {
+            // A directory tap resumes that chapter. Crossing a page boundary
+            // explicitly requests the first or last page instead.
+            val chosen = if (resumeChapter && !target.last && target.page == 1) {
+                val pages = savedChapterPages(settings, history, s.book.progress, s.history.comicId,
+                    s.history.sourceKey, completeDirectory)
+                target.copy(page = pages[target.chapter.group to target.chapter.ep] ?: 1)
+            } else target
+            open(s.book, s.history, chosen, s.favoriteComic, s)
         }
     }
 
     internal fun turn(delta: Int) {
         val s = reading ?: return
         val target = s.book.step(s.chapter, s.screen, s.layout.screens, delta) ?: return
-        if (target.chapter != s.chapter) select(target)
+        if (target.chapter != s.chapter) select(target, resumeChapter = false)
         else {
             visible(s, target.page)
             s.pages.jumpTo(target.page)
@@ -388,14 +436,13 @@ class ReaderViewModel @Inject internal constructor(
         current.value = s.copy(history = record, footer = false)
         if (s.auto && s.layout.screenFor(page) == s.layout.imageScreens) stopAuto()
         pages.preload(page, s.config.preload)
+        if (privateSession) return
         // Enqueue in UI order. Only an already requested Room write may finish after exit.
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
                 writes.withLock {
-                    history.updateProgress(
-                        record.comicId, record.sourceKey, record.ep, page,
-                        record.chapterGroup, record.readEpisodes, record.updatedAtEpochMs, eid = record.eid,
-                    )
+                    history.turnPage(s.restoredPosition?.copy(page = page, updatedAtEpochMs = record.updatedAtEpochMs)
+                        ?: record)
                 }
             }
         }

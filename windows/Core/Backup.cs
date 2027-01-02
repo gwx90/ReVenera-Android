@@ -8,10 +8,11 @@ namespace ReVenera;
 internal sealed record PortablePage(string Id, uint Page, string Digest = "", string Title = "", uint Total = 0,
     string PageKey = "", string Group = "", string Chapter = "", string Mode = "");
 internal sealed record PortableSettings(string? Start, string? Theme, string? Mode);
-internal sealed record HostData(PortablePage[]? Local, OnlineMark[]? Online, PortableSettings? Preferences, PortablePage[]? Pictures);
+internal sealed record PortableOnline(string Book, string Chapter, uint Page, uint Total = 0, HistoryTitle? Android = null);
+internal sealed record HostData(PortablePage[]? Local, PortableOnline[]? Online, PortableSettings? Preferences, PortablePage[]? Pictures);
 internal sealed record BackupCounts(int Local, int Online, int Folders, int Favorites, int Downloads, int Pictures = 0);
 internal sealed record Inspection(HostData Host, long Revision, BackupCounts Summary, string[]? LocalFavorites,
-    bool OmitsData, Dictionary<string, string>? FileHints = null, int Skipped = 0);
+    bool OmitsData, Dictionary<string, string>? FileHints = null, int Skipped = 0, int AndroidOnly = 0);
 internal sealed record RestorePlan(Inspection Data, string Content, Preferences Before, Preferences Next,
     Dictionary<string, string> LocalMap, int Missing, string[] Exclude, bool OmitsData)
 {
@@ -117,8 +118,10 @@ internal sealed partial class Library
                 bookmarks.Add(new(p.Book, Reading.Number(p.Page), await Fingerprint(p.Book), Title(p.Book), PageKey: p.Key));
             bookmarks.AddRange(snapshot.PendingImages);
         }
-        var online = history ? snapshot.OnlineMarks.Where(m => PortableHash(m.Book) && PortableHash(m.Chapter))
-            .Select(m => m with { Page = Reading.Number(m.Page) }).ToArray() : [];
+        if (history && snapshot.OnlineMarks.Any(m => !PortableHash(m.Book) || !PortableHash(m.Chapter)))
+            throw new SourceFailure("legacy_history");
+        var online = history ? snapshot.OnlineMarks
+            .Select(m => new { m.Book, m.Chapter, Page = Reading.Number(m.Page), m.Total }).ToArray() : [];
         var settings = new Dictionary<string, string>();
         if (prefs)
         {
@@ -203,7 +206,7 @@ internal sealed partial class Library
     }
 
     private static Preferences MergePages(Preferences before, PortablePage[] local, PortablePage[] pictures,
-        Dictionary<string, string> matches)
+        Dictionary<string, string> matches, long stamp)
     {
         var pages = new Dictionary<string, uint>(before.Pages);
         var keys = new Dictionary<string, string>(before.PageKeys);
@@ -211,6 +214,7 @@ internal sealed partial class Library
         var titles = new Dictionary<string, string>(before.Titles);
         var layers = new Dictionary<string, ReaderLayer>(before.PerBook);
         var order = new List<string>();
+        var times = new Dictionary<string, long>(before.LocalOrder);
         var restored = new List<LocalPicture>();
         foreach (var row in local)
         {
@@ -225,6 +229,7 @@ internal sealed partial class Library
                 string key = ReaderKey(name);
                 layers[key] = layers.GetValueOrDefault(key, new()) with { Mode = mode, Direction = direction };
             }
+            times[name] = stamp;
             order.Add(name);
         }
         foreach (var row in pictures)
@@ -233,7 +238,7 @@ internal sealed partial class Library
                     new[] { row.Group, row.Chapter }.Where(s => !string.IsNullOrWhiteSpace(s)))));
         return before with
         {
-            History = [.. order.Concat(before.History).Distinct()], Titles = titles, PerBook = layers,
+            LocalOrder = times, History = LocalHistory(order.Concat(before.History), times), Titles = titles, PerBook = layers,
             Pages = pages, PageKeys = keys, Chapters = labels,
             LocalPictures = [.. restored.Concat(before.LocalPictures).DistinctBy(p => p.Identity)],
             Pending = [.. local.Concat(before.Pending).Where(p => !matches.ContainsKey(p.Id)).DistinctBy(p => p.Id)],
@@ -252,7 +257,7 @@ internal sealed partial class Library
         var local = before.Pending.Where(p => map.ContainsKey(p.Id)).ToArray();
         var pictures = before.PendingImages.Where(p => map.ContainsKey(p.Id)).ToArray();
         await ResolvePages(local, pictures, map, token);
-        if (ReferenceEquals(state, before)) Save(MergePages(before, local, pictures, map));
+        if (ReferenceEquals(state, before)) Save(MergePages(before, local, pictures, map, DateTime.UtcNow.Ticks));
     }
 
     internal async Task<RestorePlan> Inspect(SourceShelf shelf, string content, CancellationToken token)
@@ -270,14 +275,20 @@ internal sealed partial class Library
         var (map, fingerprints) = await Match(all, favorites, data.FileHints, token);
         await ResolvePages(local, pictures, map, token);
         var missing = all.Select(p => p.Id).Union(favorites).Count(id => !map.ContainsKey(id));
-        var next = MergePages(before, local, pictures, map);
-        var online = (host.Online ?? []).Select(m => m with { Page = Reading.Index(m.Page) });
+        // v1 carries separate ordered lists without a shared clock.
+        long stamp = DateTime.UtcNow.Ticks;
+        var next = MergePages(before, local, pictures, map, stamp);
+        var online = (host.Online ?? []).Select(m =>
+            new OnlineMark(m.Book, m.Chapter, Reading.Index(m.Page), m.Total, stamp)).ToArray();
+        var titles = new Dictionary<string, HistoryTitle>(before.OnlineTitles);
+        foreach (var entry in host.Online ?? [])
+            if (entry.Android is { } hint) RememberTitle(titles, entry.Book, hint);
         var restored = favorites.Where(map.ContainsKey).Select(id => map[id]).Distinct().ToArray();
         next = next with
         {
             Favorites = [.. before.Favorites.Concat(restored).Distinct()],
             RemovedStars = [.. before.RemovedStars.Except(restored)],
-            OnlineMarks = [.. online.Concat(before.OnlineMarks).DistinctBy(m => (m.Book, m.Chapter)).Take(2048)]
+            OnlineTitles = titles, OnlineMarks = MergeOnline(before.OnlineMarks, online)
         };
         if (host.Preferences is { } settings)
         {

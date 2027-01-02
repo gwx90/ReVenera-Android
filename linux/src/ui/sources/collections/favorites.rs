@@ -184,14 +184,7 @@ impl Ui {
                 open.append(&self.online_cover(&book.key, &book.cover));
             } else {
                 // A source may not expose a cover that can be kept offline.
-                let avatar = adw::Avatar::new(56, Some(title), true);
-                avatar.set_valign(gtk::Align::Center);
-                let panel = gtk::Box::new(Vertical, 0);
-                panel.set_valign(gtk::Align::Fill);
-                avatar.set_vexpand(true);
-                panel.add_css_class("cover");
-                panel.append(&avatar);
-                open.append(&cover::Cover::new(panel.upcast_ref()));
+                open.append(&cover::Cover::initials(title));
             }
             let title_line = label(title, "heading");
             title_line.set_max_width_chars(10);
@@ -220,14 +213,8 @@ impl Ui {
             let weak = Rc::downgrade(self);
             let direct = lib.state.direct_read;
             let resume = book.clone();
-            let available = state
-                .downloads
-                .iter()
-                .filter(|j| j.readable() && j.book.work() == book.work());
-            let offline = lib.state.online.resume(&book.work()).map_or_else(
-                || available.clone().next().is_some(),
-                |p| available.clone().any(|j| j.chapter.matches_id(&p.chapter)),
-            );
+            let offline =
+                state.can_resume_offline(&book.work(), lib.state.online.resume(&book.work()));
             let open = move |ui: &Rc<Self>, read| {
                 if read {
                     ui.open_saved(&resume, None, None, offline);

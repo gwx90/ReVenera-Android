@@ -89,6 +89,8 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 
 主分支已加入[跨平台书库与手动同步](./docs/library-transfer.md)。Android 可在「设置 → 应用 → 跨平台传输范围」选择要合并的内容。用[测试书库与漫画样本](./docs/library-transfer.md#试一份不含个人数据的备份)可以核对改名后能否恢复到卷二第 10 话第 2 页。Android 已发布的 0.2.0 安装包早于这项改动。
 
+**升级前请保留原备份。** Android 会把原书库升级到 Room v4。新备份中的分卷记录带卷名，跨设备传输前请先更新接收端。旧文件中已经丢失的章节页码无法从书名推算。[查看分章续读和恢复说明](./docs/library-transfer.md#分章续读)。
+
 勾选表示代码已合入 `main`。安装包包含哪些功能，请以 [Releases](https://github.com/gwx90/ReVenera-Android/releases) 为准。各项的依赖、测试方法和验收条件见 [完整 TODO](./TODO.md)。
 
 ### 共享核心与原生界面
@@ -97,7 +99,7 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 
 Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Mac 使用 SwiftUI 与系统 Liquid Glass，Mac 按需使用 AppKit。Windows 使用 WinUI 3 与 Fluent，Linux 使用 GTK 4 与 Libadwaita。窗口、键盘、手势、动效和无障碍遵循各平台习惯。
 
-[共享核心迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 1–6 与早期布局验证 R1–R3 分开记录。[前两阶段的验收记录](./TODO.md#rust-1-与-rust-2-验收记录)包括 Android 旧版覆盖升级、各端分卷续读和安装包检查。
+[共享核心迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 迁移与早期布局验证 R1–R3 分开记录。[前两阶段的验收记录](./TODO.md#rust-1-与-rust-2-验收记录)包括 Android 旧版覆盖升级、各端分卷续读和安装包检查。
 
 - [x] **Rust 1**　[首页布局](./ReVenera-Core/src/layout_editor.rs)。统一注册、排序、隐藏、副本和保存条件。Android 的调试包和发布包使用同一实现。
 - [x] **Rust 2**　[书目与阅读](./ReVenera-Core/src/reader.rs)。统一续读定位、已读标记、书签、翻页和偏好继承。双页不混排两个章节。原章缺失或分卷不明时不把进度带到其他章节。
@@ -112,11 +114,11 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **T2**　首页、详情、发现、搜索共享隔离的 Android 测试环境。按功能拆分首页、追更、阅读器和导航测试。
 - [x] **T3**　共享业务规则在 Rust 中验证，各端保留桥接、存储升级和原生交互测试。首次参与开发可按[贡献指南](./CONTRIBUTING.md)选择最小验证范围。
 
-### 下一轮核心迁移
+### Rust 7–12 迁移进度
 
-Rust 1–6 已接入一批共享规则，部分业务决策仍分散在客户端。下一轮优先保护阅读进度，再逐项对齐六端。具体缺口和验收条件见 [Rust 7–12 计划](./TODO.md#rust-712-迁移计划)。
+[完整计划与验收条件](./TODO.md#rust-712-迁移计划)按业务列出六端的接入范围。下一步是统一漫画源、账号与找书。
 
-- [ ] **Rust 7**　统一历史、分卷与章节进度、续读和恢复。优先修复同书多章进度在 Android 恢复计划和 Linux 写回时丢失的问题。
+- [x] **Rust 7**　[历史与分章续读](./TODO.md#rust-7-验收记录)。历史中每本书只显示一次，另存每卷每章读到的页码。修复 Android 恢复和 Linux 写回时只保留一章的问题。用[同书两章样本](./protocol/library/v1/multi-chapter.json)可以检查上下卷编号相同时能否分别续读。
 - [ ] **Rust 8**　统一漫画源宿主、账号、内容解析、搜索、分类、排行和标签。
 - [ ] **Rust 9**　统一详情、评论、评分、收藏、图片统计和追更订阅。
 - [ ] **Rust 10**　补齐高级阅读模式、图片处理和首页模块的安装、升级与授权管理。

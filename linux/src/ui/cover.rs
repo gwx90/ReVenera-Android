@@ -53,6 +53,16 @@ glib::wrapper! {
 }
 
 impl Cover {
+    pub fn initials(title: &str) -> Self {
+        let avatar = adw::Avatar::new(56, Some(title), true);
+        avatar.set_valign(gtk::Align::Center);
+        avatar.set_vexpand(true);
+        let panel = gtk::Box::new(Vertical, 0);
+        panel.add_css_class("cover");
+        panel.append(&avatar);
+        Self::new(panel.upcast_ref())
+    }
+
     pub fn new(content: &gtk::Widget) -> Self {
         let cover: Self = glib::Object::new();
         content.set_parent(&cover);

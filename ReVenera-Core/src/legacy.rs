@@ -43,6 +43,14 @@ pub fn native_backup_plan(
     {
         return None;
     }
+    // The optional child table extends v1 without requiring a migration
+    // before restoring a pre-v4 archive. A child-only snapshot is unsafe.
+    if has("chapter_progress") {
+        if !has("history") {
+            return None;
+        }
+        tables.insert(1, "chapter_progress".into());
+    }
     if !remote && has("cookies") {
         tables.push("cookies".into());
     }

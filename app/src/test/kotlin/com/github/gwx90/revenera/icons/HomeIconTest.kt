@@ -27,10 +27,13 @@ import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.ThemeMode
 import java.time.Duration
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.*
@@ -73,6 +76,19 @@ class HomeIconTest {
     }
 
     @Before fun awaitHome() {
+        // The privacy deadline uses the main looper's virtual clock. Wait for
+        // the real DataStore first so pumping frames cannot outrun its I/O.
+        runBlocking {
+            withTimeout(5_000) {
+                val snapshot = async { activity.appSettingsStore.current() }
+                val main = shadowOf(Looper.getMainLooper())
+                while (!snapshot.isCompleted) {
+                    main.idle()
+                    delay(2)
+                }
+                snapshot.await()
+            }
+        }
         home.node("本地")
         advance(500)
     }

@@ -326,7 +326,7 @@ internal sealed partial class ReaderWindow
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 bool firstPage = !opened;
                 opened = true;
-                if (here.Visit == null && (online != null || library.Favorites.Contains(book)))
+                if (!library.State.PrivateReading && here.Visit == null && (online != null || library.Favorites.Contains(book)))
                 {
                     // Chapter changes use a copy of the current location.
                     // Only opening a new reader creates a fresh visit.
@@ -336,7 +336,7 @@ internal sealed partial class ReaderWindow
                 }
                 if (missing == requested)
                     Warn(L("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。", "The original chapter or page is missing. Using the saved page number until you turn the page."));
-                else if (!library.ReadOnly)
+                else if (!library.ReadOnly && !library.State.PrivateReading)
                 {
                     try
                     {

@@ -57,6 +57,7 @@ final class SavedStore: ObservableObject {
     func connect(_ local: ReaderLibrary) {
         guard !local.isDemo, library !== local else { return }
         library = local
+        local.privateReading = { BrowseHistory.shared.value.privateReading }
         local.onStar = { [weak self] book, starred in
             guard let self, self.value != nil else { return }
             if starred {
@@ -227,14 +228,31 @@ final class SavedStore: ObservableObject {
         #endif
     }
 
+    func history(in local: ReaderLibrary) -> [HistoryItem] {
+        let titles = local.recent
+        let preferences = local.isDemo ? BrowsePreferences() : BrowseHistory.shared.value
+        let recent = preferences.recent(local: local.historyRows(titles), saved: local.isDemo ? nil : value)
+        return recent.map { row in
+            HistoryItem(row: row, local: row.local.map { titles[$0] })
+        }
+    }
+
     func count(_ link: ShelfLink, in local: ReaderLibrary) -> Int {
         switch link {
+        case .history: return history(in: local).count
         case .updates: return value?.unread(in: followFolder).count ?? 0
         case .pictures: return (value?.pictures.count ?? 0) + local.bookmarks.count
         case .downloads: return value?.downloads.count ?? 0
         default: return local.count(for: link)
         }
     }
+}
+
+struct HistoryItem: Identifiable {
+    let row: RecentRead
+    let local: ShelfTitle?
+    var id: String { row.id }
+    var launch: SavedLaunch? { row.book.map { SavedLaunch(book: $0, offline: row.offline) } }
 }
 
 struct SavedStatus: View {

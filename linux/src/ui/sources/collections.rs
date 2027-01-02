@@ -89,15 +89,18 @@ impl Ui {
             Value::Null,
             Box::new(|ui, _| {
                 ui.check_if_enabled();
-                if ui.nav.borrow().page == Page::List(Section::Home)
-                    && ui
-                        .library
-                        .borrow()
-                        .state
-                        .layout
-                        .modules
-                        .values()
-                        .any(|m| m.online.is_some())
+                let page = ui.nav.borrow().page.clone();
+                let has_history = !ui.library.borrow().state.online.progress.is_empty();
+                if (matches!(page, Page::List(Section::Home | Section::History)) && has_history)
+                    || (page == Page::List(Section::Home)
+                        && ui
+                            .library
+                            .borrow()
+                            .state
+                            .layout
+                            .modules
+                            .values()
+                            .any(|m| m.online.is_some()))
                 {
                     ui.refresh();
                 }
@@ -454,6 +457,9 @@ impl Ui {
     }
 
     pub(in crate::ui) fn collection_read(self: &Rc<Self>, key: &str, id: &str, visit: &str) {
+        if self.library.borrow().state.profile.private_reading {
+            return;
+        }
         if key == LOCAL && !self.library.borrow().state.favorites.contains(id) {
             return;
         }
@@ -470,6 +476,98 @@ impl Ui {
 
     pub(in crate::ui) fn refresh_downloads(self: &Rc<Self>) {
         self.edit(json!({"op":"library"}));
+    }
+
+    pub(in crate::ui) fn favorite_history(&self) -> Option<std::collections::BTreeSet<String>> {
+        let library = self.library.borrow();
+        let local = library.state.favorites.clone();
+        if library.state.online.progress.is_empty() {
+            return Some(local);
+        }
+        // Never interpret a missing or stale favorites snapshot as empty.
+        if self.sources.failed.get()
+            || self.desk().error.get()
+            || self.desk().saving.get()
+            || !self.desk().edits.borrow().is_empty()
+        {
+            return None;
+        }
+        Some(self.snapshot()?.favorite_history(local))
+    }
+
+    fn history_book(&self, id: &str) -> Option<Book> {
+        self.library
+            .borrow()
+            .state
+            .online
+            .book(id)
+            .or_else(|| self.snapshot()?.history_book(id).cloned())
+    }
+
+    // Query the shared source catalog at most once per view and never
+    // for a list containing only local files.
+    pub(in crate::ui) fn history_captions(&self) -> impl Fn(&str) -> (String, String) + '_ {
+        let sources = std::cell::OnceCell::new();
+        move |id| {
+            let library = self.library.borrow();
+            if !library.state.online.progress.contains_key(id) {
+                return (library.display_name(id).to_owned(), id.to_owned());
+            }
+            let Some(book) = self.history_book(id) else {
+                return (tr("待匹配的在线漫画").into(), id.chars().take(8).collect());
+            };
+            let source = sources
+                .get_or_init(|| self.sources.state())
+                .as_ref()
+                .and_then(|state| state.items.iter().find(|s| s.key == book.key))
+                .map_or(book.key, |s| s.name.clone());
+            (book.title, source)
+        }
+    }
+
+    pub(in crate::ui) fn resume_history(self: &Rc<Self>, id: &str) {
+        if !self.library.borrow().state.online.progress.contains_key(id) {
+            if self.library.borrow().books.iter().any(|book| book == id) {
+                self.read(id, "resume");
+            }
+            return;
+        }
+        if self.snapshot().is_none() && !self.desk().error.get() && !self.sources.failed.get() {
+            let id = id.to_owned();
+            // Opening the shelf may refresh Home. Honor that first click
+            // unless the user navigated away or locked the application.
+            let page = self.nav.borrow().page.clone();
+            self.change_library(Value::Null, move |ui, _| {
+                if ui.nav.borrow().page == page && !ui.privacy.hidden() {
+                    ui.resume_history(&id);
+                }
+            });
+            return;
+        }
+        let Some(book) = self.history_book(id) else {
+            self.warn(
+                tr("进度已保留。请打开原漫画源中的作品详情以匹配章节。"),
+                false,
+            );
+            return;
+        };
+        let work = book.work();
+        let offline = self.snapshot().is_some_and(|state| {
+            state.can_resume_offline(&work, self.library.borrow().state.online.resume(&work))
+        });
+        if !offline
+            && !self.sources.state().is_some_and(|s| {
+                s.items
+                    .iter()
+                    .any(|item| item.enabled && item.key == work.key)
+            })
+        {
+            // The details page offers source management. Never switch to
+            // another source with a matching title or numeric work ID.
+            self.navigate(Page::Online(work), Some(id.to_owned()));
+            return;
+        }
+        self.open_saved(&book, None, None, offline);
     }
 
     fn open_saved(
@@ -491,7 +589,6 @@ impl Ui {
         let chapter = chapter.cloned();
         let op = if offline { "offlineDetail" } else { "detail" };
         let lane = "collection-open";
-        let progress = self.library.borrow().state.online.resume(&work).cloned();
         self.warn(tr("正在打开漫画…"), false);
         self.request(
             json!({"op":op,"key":work.key,"id":work.id,"lane":lane}),
@@ -502,13 +599,20 @@ impl Ui {
                     }
                     Reading::resolve(
                         d,
-                        progress.as_ref(),
+                        &ui.library.borrow().state.online.marks(&work),
                         chapter.as_ref().map(|ch| (ch, page)),
                         offline,
                     )
                 });
                 match result {
-                    Ok(reading) => ui.navigate(Page::OnlineRead(reading), Some(work.identity())),
+                    Ok(reading) => {
+                        let focus = if ui.nav.borrow().page == Page::List(Section::Home) {
+                            "resume".into()
+                        } else {
+                            work.identity()
+                        };
+                        ui.navigate(Page::OnlineRead(reading), Some(focus));
+                    }
                     Err(code) => {
                         if offline {
                             ui.change_library(json!({"op":"library"}), move |ui, _| {

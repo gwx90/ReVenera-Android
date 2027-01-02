@@ -129,8 +129,19 @@ fn shelf_fallback_starts_fresh_and_preserves_only_the_matching_rows_page() {
 #[test]
 fn read_marks_follow_reordered_ids_and_qualify_repetitions() {
     let ch = |g| entry("a,b", 1, Some(g));
-    let marks = reader_mark_read(vec!["2-1".into(), "2-2".into()], ch(2), true, true);
+    let marks = reader_mark_read(vec!["2-1".into(), "2-2".into()], ch(2), true, true, None);
     assert_eq!(marks, ["2-2", "eid:2:YSxi"]);
+    let promoted = reader_mark_read(marks, ch(2), true, true, Some("下卷".into()));
+    let stable = reader_mark_id(Some("a,b".into()), Some(1), Some("下卷".into())).unwrap();
+    assert_eq!(promoted, ["2-2", &stable]);
+    assert_eq!(
+        reader_mark_read(promoted.clone(), ch(1), true, false, Some("下卷".into())),
+        promoted
+    );
+    assert_ne!(
+        Some(stable),
+        reader_mark_id(Some("a,b".into()), Some(2), Some("上卷".into()))
+    );
     assert!(!reader_is_read(ch(2), ch(1), true, false, false, true));
     assert!(reader_is_read(
         ch(2),
@@ -156,7 +167,7 @@ fn read_marks_follow_reordered_ids_and_qualify_repetitions() {
         true,
         true
     ));
-    assert!(reader_mark_read(vec![], ch(1), false, true).is_empty());
+    assert!(reader_mark_read(vec![], ch(1), false, true, None).is_empty());
 }
 
 #[test]

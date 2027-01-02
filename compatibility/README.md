@@ -6,7 +6,7 @@
 | --- | --- |
 | 共享核心 | Cargo 声明与四份锁文件、Gradle 版本目录、UniFFI 版本、Rust 与 Kotlin 的布局输入版本。布局输入和首页实例布局分别版本化。 |
 | 协议与工具 | 首页清单、宿主 API、实例布局、RVP 和 C1 样本，B1 规则与 B2 漫画源的样本版本，QuickJS-NG 源码版本。独立模块 SDK 尚未发布，版本留空。工具清单指向 [v1 开发脚本](../protocol/home/v1/)。 |
-| 书库 | [书库交换 v1](../protocol/library/v1/README.md)、Android Room v3、四页分卷原件、旧版提交与 Linux 包版本。Android 和共享核心必须使用同一份文件。 |
+| 书库 | [书库交换 v1](../protocol/library/v1/README.md)、Android Room v4、[同书跨卷重号样例](../protocol/library/v1/multi-chapter.json)、四页分卷原件、旧版提交与 Linux 包版本。Android 和共享核心必须使用同一份文件。 |
 | 客户端 | Android 的 FOSS、FCM 和目标 ABI，iOS、iPadOS 和 macOS 的构建号、部署目标及本地测试签名方式，Windows 安装包默认版本和目标架构，Linux 的 GTK、Libadwaita 需求和 Debian 预览包版本。 |
 
 `sourceAppVersion` 单独记录漫画源脚本看到的兼容版本，同时核对 Android 的 `DEFAULT_APP_VERSION` 和 Rust 宿主注入的 `globalThis.appVersion`。它与客户端安装包版本独立。
@@ -94,7 +94,7 @@ rmdir "$work"
 ```
 
 - [发布包检查](./android-releases.sh)从本仓库下载 FOSS v0.1.0 和 v0.2.0，核对文件摘要与签名证书。安装后逐次核对设备上的 APK、版本号和 UID。此项只查官方包的覆盖安装，不启动账号、申请权限或降级正式版。
-- [调试包检查](./library-emulator.sh)使用独立包名。旧版从书库导入[分卷漫画](../protocol/reading/chapters.cbz)，当前版本在设置中预览[跨端备份](../protocol/library/v1/reading.json)，确认合并前查原位置，随后重启并由首页恢复至第二话第 2 页。再换回旧版和当前版本，分别从新进程核对页码。只替代系统文件选择器，书库、确认和阅读均使用应用原有流程。
+- [调试包检查](./library-emulator.sh)使用独立包名。旧版从书库导入[分卷漫画](../protocol/reading/chapters.cbz)，当前版本在设置中预览[跨端备份](../protocol/library/v1/reading.json)，确认合并前查原位置，随后重启并由首页恢复至第二话第 2 页。旧 APK 无法直接打开 Room v4。测试会强制停止调试应用，分别保留升级前后的数据库、关联文件及偏好。回退到 v3 副本时核对第一话第 1 页，切回 v4 副本再核对第二话第 2 页。只替代系统文件选择器，书库、确认和阅读均使用应用原有流程。
 - 两种测试都拒绝接管现有安装。调试包验收与上面的实现切换测试需要各自的空白模拟器。同版本号的调试包往返只验证仓库中指定的版本组合。不要在个人设备上强制降级或卸载有书库数据的客户端。
 
 ## Android 公开源与断网阅读

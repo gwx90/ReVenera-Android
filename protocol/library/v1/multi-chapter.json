@@ -1,0 +1,20 @@
+{
+  "format": "revenera.portable",
+  "version": 1,
+  "host": {
+    "online": [
+      {
+        "book": "70bca23d840ba932db71013fbe1235e3bf6ad127c5b150418af00e6aedff55f0",
+        "chapter": "27064a53a4442f57b4e424d75a29f763965a95e69b423fc147d81960b71752f8",
+        "page": 2,
+        "total": 2
+      },
+      {
+        "book": "70bca23d840ba932db71013fbe1235e3bf6ad127c5b150418af00e6aedff55f0",
+        "chapter": "848a5021b88c7432e7f4a33067695a02042d808e79666d1b50ecb718a59dd067",
+        "page": 1,
+        "total": 2
+      }
+    ]
+  }
+}

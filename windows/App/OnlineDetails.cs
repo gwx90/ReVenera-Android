@@ -145,6 +145,8 @@ internal sealed partial class ReaderWindow
                 {
                     var offline = await shelf.Browse<OnlineDetails>(new { op = "offlineDetail", key, id = work.Book.Id }, active);
                     if (!offline.Book.Same(work.Book)) throw new SourceFailure("wrong_source");
+                    active.ThrowIfCancellationRequested();
+                    owner.Saved(() => owner.library.LinkHistory(offline));
                     work.Detail = offline;
                     if (owner.here.Reading) OpenReader(body, work, null);
                     else
@@ -187,6 +189,7 @@ internal sealed partial class ReaderWindow
                     var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, item.ScriptDigest, id = work.Book.Id }, active);
                     active.ThrowIfCancellationRequested();
                     if (result.Book.Key != key || result.Book.Id != work.Book.Id) throw new SourceFailure("wrong_source");
+                    owner.Saved(() => owner.library.LinkHistory(result));
                     work.Detail = result;
                     work.Revision = Revision(item);
                     body.Children.Clear();
@@ -260,7 +263,7 @@ internal sealed partial class ReaderWindow
         {
             var detail = work.Detail!;
             int? selected = owner.here.Chapter is { } chapter
-                ? Array.FindIndex(detail.Chapters, c => c.Same(chapter)) : null;
+                ? Library.ChapterIndex(detail, chapter) : null;
             var target = owner.library.Target(detail, complete: !work.Offline, selected);
             int index = target.Index;
             if (index < 0 && owner.here.Chapter == null && detail.Chapters.Length > 0)
@@ -328,6 +331,7 @@ internal sealed partial class ReaderWindow
                 body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(missing ? 0 : target.Index, "online.read"),
                     "online.read", "AccentButtonStyle"));
             if (standalone) return;
+            var positions = owner.library.ChapterMarks(detail, complete: !work.Offline);
             var chapters = new StackPanel { Spacing = 12 };
             void ListChapters()
             {
@@ -342,7 +346,9 @@ internal sealed partial class ReaderWindow
                         var chapter = detail.Chapters[index];
                         string id = "online.chapter." + index;
                         var text = string.IsNullOrWhiteSpace(chapter.Title) ? L($"第 {index + 1} 话", $"Chapter {index + 1}") : chapter.Title;
-                        choices.Children.Add(owner.ButtonFor(Text(text), L("阅读 ", "Read ") + chapter.Label,
+                        string progress = positions[index] is { } mark
+                            ? L($" · 第 {Reading.Number(mark.Page)} 页", $" · Page {Reading.Number(mark.Page)}") : "";
+                        choices.Children.Add(owner.ButtonFor(Text(text + progress), L("阅读 ", "Read ") + chapter.Label + progress,
                             () => Open(index, id), id));
                     }
                     Arrange(choices, 168, 5);

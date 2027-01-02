@@ -50,6 +50,7 @@ impl Local {
             key: self.page_key.clone(),
             chapter: self.chapter.clone(),
             group: self.group.clone(),
+            order: 0,
         })
     }
 }
@@ -91,6 +92,8 @@ pub struct Inspection {
     pub omits_data: bool,
     #[serde(default)]
     pub skipped: usize,
+    #[serde(default)]
+    pub android_only: usize,
     host: Host,
     pub revision: u64,
     pub summary: Summary,
@@ -113,6 +116,7 @@ pub struct Plan {
     pub map: BTreeMap<String, String>,
     fingerprints: BTreeMap<String, String>,
     pub missing: usize,
+    pub android_only: usize,
     pub skipped: usize,
     pub summary: Summary,
 }
@@ -182,19 +186,13 @@ impl Library {
                     host.local.push(item);
                 }
             }
-            let mut seen = BTreeSet::new();
-            for id in s.online.recent.iter().chain(s.online.progress.keys()) {
-                if !seen.insert(id) {
-                    continue;
-                }
-                if let Some(p) = s.online.progress.get(id) {
-                    host.online.push(Online {
-                        book: id.clone(),
-                        chapter: p.chapter.clone(),
-                        page: p.page.checked_add(1).ok_or("invalid_arguments")?,
-                        total: p.total,
-                    });
-                }
+            for (book, p) in s.online.positions() {
+                host.online.push(Online {
+                    book,
+                    chapter: p.chapter,
+                    page: p.page.checked_add(1).ok_or("invalid_arguments")?,
+                    total: p.total,
+                });
             }
         }
         if includes("pictures") {
@@ -225,8 +223,9 @@ impl Library {
         let Inspection {
             mut host,
             revision,
-            summary,
+            mut summary,
             skipped,
+            android_only,
             local_favorites,
             file_hints,
             ..
@@ -283,6 +282,26 @@ impl Library {
                 missing.insert(row.id);
             }
         }
+        // The core knows the archive totals. Only the desktop knows which
+        // local copies were found and can actually receive their records.
+        summary.favorites = summary.favorites.saturating_sub(
+            local_favorites
+                .iter()
+                .filter(|id| !map.contains_key(*id))
+                .count(),
+        );
+        summary.pictures = summary.pictures.saturating_sub(
+            host.pictures
+                .iter()
+                .filter(|p| !map.contains_key(&p.id))
+                .count(),
+        );
+        summary.local = host
+            .local
+            .iter()
+            .filter_map(|p| map.get(&p.id))
+            .collect::<BTreeSet<_>>()
+            .len();
         for id in local_favorites
             .iter()
             .filter_map(|original| map.get(original))
@@ -314,11 +333,40 @@ impl Library {
                 entry.chapter = position.chapter;
             }
         }
+        // The two v1 arrays have independent newest-first orders. Assign
+        // local sequence numbers in reverse, retaining the existing local
+        // resume choice for a mixed archive with no cross-list timestamps.
+        let mut order = next.next_order(None);
+        let mut incoming = Vec::with_capacity(host.online.len());
+        for item in host.online.into_iter().rev() {
+            incoming.push((
+                item.book,
+                Progress {
+                    chapter: item.chapter,
+                    page: item.page.checked_sub(1).ok_or("invalid_arguments")?,
+                    total: item.total,
+                    order,
+                },
+            ));
+            order = order.saturating_add(1);
+        }
+        summary.online = incoming.len();
+        if !incoming.is_empty() {
+            incoming.reverse();
+            next.online.merge(incoming, false, vec![]);
+        }
         for item in host.local.into_iter().rev() {
             let Some(id) = map.get(&item.id) else {
                 continue;
             };
-            next.pages.insert(id.clone(), item.position()?);
+            next.pages.insert(
+                id.clone(),
+                Position {
+                    order,
+                    ..item.position()?
+                },
+            );
+            order = order.saturating_add(1);
             next.history.retain(|k| k != id);
             next.history.insert(0, id.clone());
             if valid_title(&item.title) {
@@ -338,16 +386,6 @@ impl Library {
             };
             next.pictures.retain(|other| !other.matches(&mark));
             next.pictures.insert(0, mark);
-        }
-        for item in host.online.into_iter().rev() {
-            let progress = Progress {
-                chapter: item.chapter,
-                page: item.page.checked_sub(1).ok_or("invalid_arguments")?,
-                total: item.total.max(item.page),
-            };
-            next.online.recent.retain(|k| k != &item.book);
-            next.online.recent.insert(0, item.book.clone());
-            next.online.progress.insert(item.book, progress);
         }
         let prefs = host.preferences;
         if let Some(mode) = mode(&prefs.mode) {
@@ -369,6 +407,7 @@ impl Library {
             revision,
             summary,
             skipped,
+            android_only,
             map,
             missing: missing.len(),
         })
@@ -431,6 +470,7 @@ mod tests {
                 key: "卷二/第10话/10.png".into(),
                 chapter: "第10话".into(),
                 group: "卷二".into(),
+                order: 0,
             },
             true,
         )
@@ -447,6 +487,7 @@ mod tests {
                     chapter: "b".repeat(64),
                     page: 1,
                     total: 2,
+                    order: 0,
                 },
             );
             s.pictures.push(LocalPicture {
@@ -466,6 +507,7 @@ mod tests {
             file_hints: BTreeMap::new(),
             omits_data: false,
             skipped: 0,
+            android_only: 0,
         }
     }
     #[test]
@@ -523,7 +565,24 @@ mod tests {
             page: 1,
             ..Local::default()
         });
-        assert_eq!(lib.plan(review).unwrap().missing, 1);
+        review.host.pictures.push(Local {
+            id: "missing.cbz".into(),
+            page: 1,
+            ..Local::default()
+        });
+        review.summary.local = 1;
+        review.summary.favorites = 2;
+        review.summary.pictures = 1;
+        let plan = lib.plan(review).unwrap();
+        assert_eq!(plan.missing, 1);
+        assert_eq!(
+            (
+                plan.summary.local,
+                plan.summary.favorites,
+                plan.summary.pictures
+            ),
+            (0, 1, 0)
+        );
     }
 
     #[test]
@@ -665,12 +724,198 @@ mod tests {
         }).to_string();
         let preview =
             perform::<Inspection>(&shelf, json!({"op":"backupInspect","content":content})).unwrap();
+        assert!(preview.omits_data);
         let plan = lib.plan(preview).unwrap();
+        assert_eq!((plan.android_only, plan.summary.online), (1, 1));
         let position = plan.next.online.resume(&work).unwrap();
         ch.group = "Vol 2".into();
         assert_eq!(Chapter::locate(&[ch], &position.chapter, true), Some(0));
         assert_eq!(position.page, 1);
         let serialized = serde_json::to_string(&plan.next).unwrap();
         assert!(!serialized.contains("Android fixture") && !serialized.contains("e/2"));
+    }
+    #[test]
+    fn two_volumes_survive_preview_write_restart_reentry_and_export() {
+        use crate::{
+            browse::{Chapter, Detail, Reading},
+            collection::Collection,
+            sources::perform,
+        };
+        use revenera_core::{sync_covers, sync_inventory, SourceShelf};
+        use serde_json::{json, Value};
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Library::open(dir.path().into()).unwrap();
+        let shelf = SourceShelf::new(
+            dir.path().join("Sources").to_str().unwrap().into(),
+            false,
+            vec![],
+        )
+        .unwrap();
+        let content = include_str!("../../../protocol/library/v1/multi-chapter.json");
+        let expected = serde_json::from_str::<Value>(content).unwrap();
+        let inventory = sync_inventory(content.to_owned(), Default::default(), vec![]).unwrap();
+        for _ in 0..2 {
+            let mut lib = open();
+            let before = fs::read(dir.path().join("Library.json")).ok();
+            let mut request = json!({"op":"backupInspect","content":content});
+            let plan = lib
+                .plan(perform::<Inspection>(&shelf, request.clone()).unwrap())
+                .unwrap();
+            assert_eq!((plan.summary.online, plan.skipped, plan.missing), (2, 0, 0));
+            assert_eq!(fs::read(dir.path().join("Library.json")).ok(), before);
+            request["op"] = json!("backupApply");
+            request["revision"] = json!(plan.revision);
+            request["localMap"] = json!(plan.map);
+            lib.commit_backup(plan, || perform::<Collection>(&shelf, request))
+                .unwrap();
+        }
+        let mut lib = open();
+        let export = |lib: &Library| {
+            let host = lib.backup_host(&[]).unwrap();
+            let result =
+                perform::<Value>(&shelf, json!({"op":"backupExport","host":host})).unwrap();
+            result["content"].as_str().unwrap().to_owned()
+        };
+        let copy = export(&lib);
+        assert_eq!(
+            serde_json::from_str::<Value>(&copy).unwrap()["host"]["online"],
+            expected["host"]["online"]
+        );
+        assert!(sync_covers(inventory.clone(), copy, vec![]));
+        let catalog = || {
+            serde_json::from_value::<Detail>(json!({
+            "book": crate::browse::Book { key:"f5_a".into(), id:"007".into(), title:"风眼".into(), ..Default::default() },
+            "author":"","description":"","rating":"","related":[],"thumbnails":[],"comments":[],
+            "chapters":[{"id":"e/2","group":"上卷","title":"启程"},{"id":"e/2","group":"下卷","title":"归途"}]
+        })).unwrap()
+        };
+        let work = catalog().book.work();
+        assert_eq!(lib.recent(), [work.identity()]);
+        assert!(lib.state.online.book(&work.identity()).is_none());
+        let marks = lib.state.online.marks(&work);
+        let chapters = catalog().chapters;
+        let saved = Chapter::saved(&chapters, &marks, true);
+        assert_eq!([saved[0].unwrap().page, saved[1].unwrap().page], [0, 1]);
+        let recent = Reading::resolve(catalog(), &marks, None, false).unwrap();
+        assert_eq!((recent.chapter, recent.page), (1, 1));
+        let first = Reading::resolve(catalog(), &marks, Some((&chapters[0], None)), false).unwrap();
+        assert_eq!((first.chapter, first.page), (0, 0));
+        lib.record_online(&first, 2).unwrap();
+        let mut lib = open();
+        let marks = lib.state.online.marks(&work);
+        assert_eq!(marks[0].chapter, chapters[0].identity());
+        let mut offline = catalog();
+        offline.chapters.reverse();
+        let second = Reading::resolve(offline, &marks, Some((&chapters[1], None)), true).unwrap();
+        assert_eq!((second.chapter, second.page), (0, 1));
+        assert_eq!(
+            lib.state.online.book(&work.identity()).unwrap().title,
+            "风眼"
+        );
+        assert!(!export(&lib).contains("风眼"));
+        assert!(sync_covers(inventory.clone(), export(&lib), vec![]));
+        lib.forget(|key| key == work.identity()).unwrap();
+        assert!(!sync_covers(inventory, export(&open()), vec![]));
+    }
+
+    #[test]
+    fn legacy_json_survives_other_chapters_private_reads_source_changes_and_deletion() {
+        use crate::browse::{Book, Chapter, Reading};
+        use serde_json::json;
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Library::open(dir.path().into()).unwrap();
+        let path = dir.path().join("Library.json");
+        let book = Book {
+            key: "f5_a".into(),
+            id: "007".into(),
+            title: "风眼".into(),
+            cover: "https://example.invalid/secret".into(),
+            ..Book::default()
+        };
+        let work = book.work();
+        let mut reading = Reading {
+            book: Arc::new(book),
+            work: work.clone(),
+            offline: false,
+            chapter: 1,
+            page: 0,
+            chapters: ["上卷", "下卷"]
+                .map(|group| Chapter {
+                    group: group.into(),
+                    id: "e/2".into(),
+                    title: "同号".into(),
+                })
+                .into(),
+        };
+        let mut state = serde_json::to_value(State::default()).unwrap();
+        state["online"] = json!({"scope":"Local","history":["search"],
+            "progress": { (work.legacy()): {
+                "chapter": reading.chapters[0].legacy(),
+                "page":1,"total":2
+            }}
+        });
+        state["profile"]["private_reading"] = json!(true);
+        fs::write(&path, state.to_string()).unwrap();
+        let mut lib = open();
+        assert_eq!(lib.state.online.resume(&work).unwrap().page, 1);
+        lib.record_online(&reading, 2).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), state.to_string());
+        lib.save(|s| s.profile.private_reading = false).unwrap();
+        lib.record_online(&reading, 2).unwrap();
+        let lib = open();
+        assert_eq!(lib.state.online.marks(&work).len(), 2);
+        assert_eq!(
+            lib.state.online.marks(&work)[1].chapter,
+            reading.chapters[0].identity()
+        );
+        let file = "local.pdf";
+        fs::write(lib.path(file), b"data").unwrap();
+        let mut lib = open();
+        let position = Position {
+            page: 0,
+            total: 2,
+            ..Default::default()
+        };
+        lib.record(file, position.clone(), true).unwrap();
+        assert_eq!(lib.recent(), [file, &work.identity()]);
+        lib.save(|s| s.profile.private_reading = true).unwrap();
+        let before = fs::read(&path).unwrap();
+        reading.page = 1;
+        lib.record_online(&reading, 2).unwrap();
+        lib.record(
+            file,
+            Position {
+                page: 1,
+                ..position
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        lib.save(|s| s.profile.private_reading = false).unwrap();
+        reading.work.key = "f5_b".into();
+        reading.book = Arc::new(Book {
+            key: "f5_b".into(),
+            ..(*reading.book).clone()
+        });
+        lib.record_online(&reading, 2).unwrap();
+        let mut lib = open();
+        assert_eq!(
+            lib.recent(),
+            [reading.work.identity(), file.into(), work.identity()]
+        );
+        assert_eq!(lib.state.online.resume(&work).unwrap().page, 0);
+        assert!(!fs::read_to_string(&path).unwrap().contains("https://"));
+        lib.forget(|id| id == work.identity()).unwrap();
+        let mut lib = open();
+        assert!(lib.state.online.marks(&work).is_empty());
+        assert!(lib.state.online.book(&work.identity()).is_none());
+        assert_eq!(lib.recent(), [reading.work.identity(), file.into()]);
+        lib.forget(|_| true).unwrap();
+        let lib = open();
+        assert!(lib.recent().is_empty() && lib.state.online.positions().is_empty());
+        assert_eq!(lib.state.online.history, ["search"]);
+        assert!(lib.path(file).exists());
     }
 }

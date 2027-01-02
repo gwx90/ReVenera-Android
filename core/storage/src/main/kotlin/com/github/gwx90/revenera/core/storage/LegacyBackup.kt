@@ -50,9 +50,15 @@ internal class LegacyBackup(
     // A title-only row can refresh metadata, but only the exact same source
     // and book may supply its position. A real (1, 1) is an explicit reset.
     private fun priorPosition(id: String, source: String) = library.query(
-        "SELECT ep,page,chapter_group,read_episodes,max_page,eid FROM history WHERE comic_id=? AND source_key=?",
+        "SELECT ep,page,chapter_group,read_episodes,max_page,eid,group_name FROM history WHERE comic_id=? AND source_key=?",
         arrayOf(id, source),
-    ).use { if (it.moveToFirst()) it.legacyMark(false) else null }
+    ).use { if (it.moveToFirst()) it.legacyMark(false) to it.field("group_name") else null }
+
+    private fun SQLiteDatabase.keepChapters(id: String, source: String) {
+        val columns = backupTables.getValue("chapter_progress")
+        library.query("SELECT $columns FROM chapter_progress WHERE comic_id=? AND source_key=?", arrayOf(id, source))
+            .copyRows(check) { insertOrThrow("chapter_progress", null, it) }
+    }
 
     fun convert(dir: File) = stageRows(dir.resolve(NATIVE_DB)) {
         val target = this
@@ -64,14 +70,17 @@ internal class LegacyBackup(
             require("history" in tables || "image_favorites" in tables)
             if ("history" in tables) {
                 createTable("history")
+                createTable("chapter_progress")
                 db.rawQuery("SELECT * FROM history", null).eachRow(check) {
                     val id = requireNotNull(field("id", "target")?.takeIf { it.isNotBlank() })
                     val source = keys.resolve(sourceNumber(pica), pica, true)
                     val point = legacyMark(pica)
-                    val mark = if (point.metadataOnly) priorPosition(id, source) ?: point else point
+                    val prior = if (point.metadataOnly) priorPosition(id, source) else null
+                    if (prior != null) target.keepChapters(id, source)
+                    val mark = prior?.first ?: point
                     row("history", id, source, field("title", "name").orEmpty(), field("subtitle", "sub_title").orEmpty(),
                         field("cover", "cover_path").orEmpty(), number("time") ?: 0,
-                        mark.ep, mark.page, mark.group, mark.read, mark.total, mark.eid)
+                        mark.ep, mark.page, mark.group, mark.read, mark.total, mark.eid, prior?.second)
                 }
             }
             if ("image_favorites" in tables) {

@@ -5,11 +5,13 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.github.gwx90.revenera.core.database.dao.newMembershipRevision
+import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import java.io.File
 
 // Explicit projection prevents future private tables and columns from silently joining backups.
 internal val backupTables = linkedMapOf(
-    "history" to "comic_id,source_key,title,subtitle,cover,updated_at,ep,page,chapter_group,read_episodes,max_page,eid",
+    "history" to "comic_id,source_key,title,subtitle,cover,updated_at,ep,page,chapter_group,read_episodes,max_page,eid,group_name",
+    "chapter_progress" to "comic_id,source_key,chapter_key,updated_at,ep,page,chapter_group,max_page,eid,group_name",
     "image_favorite_comics" to "comic_id,source_key,title,subtitle,author,tags_json,translated_tags_json,updated_at,max_page,other_json",
     "image_favorite_items" to "comic_id,source_key,eid,ep,ep_name,ep_max_page,page,image_key,is_auto_favorite",
     "favorite_folders" to "folder_name,order_value,sync_source_key,sync_source_folder",
@@ -41,7 +43,7 @@ internal fun Cursor.eachRow(check: () -> Unit, consume: Cursor.() -> Unit) = use
     }
 }
 
-private fun Cursor.copyRows(check: () -> Unit, nativeHistory: Boolean = false, insert: (ContentValues) -> Unit) {
+internal fun Cursor.copyRows(check: () -> Unit, nativeHistory: Boolean = false, insert: (ContentValues) -> Unit) {
     val names = columnNames
     eachRow(check) {
         val row = ContentValues(names.size)
@@ -59,6 +61,13 @@ private fun Cursor.copyRows(check: () -> Unit, nativeHistory: Boolean = false, i
             // external file before SQLite can narrow a 64-bit value in Room.
             val mark = legacyMark(false)
             require(mark.ep.toLong() == row.getAsLong("ep") && mark.page.toLong() == row.getAsLong("page"))
+            val name = row.getAsString("group_name")
+            require(name == null || mark.group != null)
+            if (row.containsKey("chapter_key")) {
+                require(row.getAsString("chapter_key") == HistoryEntity.chapterKey(mark.ep, mark.group, mark.eid, name)) {
+                    "备份中的分卷与章节编号不符"
+                }
+            }
         }
         insert(row)
     }
@@ -114,11 +123,26 @@ internal fun SupportSQLiteDatabase.replaceRows(
     file.readOnlyDb().use { source ->
         for (table in tables.reversed()) execSQL("DELETE FROM $table")
         for (table in tables) {
-            val rows = source.rawQuery("SELECT ${backupTables.getValue(table)} FROM $table", null)
-            rows.copyRows(check, nativeHistory = native && table == "history") {
+            var columns = backupTables.getValue(table)
+            if (table == "history") {
+                // Native v1 archives and pre-v4 undo journals do not have volume names.
+                source.rawQuery("SELECT * FROM history LIMIT 0", null).use {
+                    if (it.getColumnIndex("group_name") < 0) columns = columns.substringBeforeLast(',')
+                }
+            }
+            val rows = source.rawQuery("SELECT $columns FROM $table", null)
+            rows.copyRows(check, nativeHistory = native && (table == "history" || table == "chapter_progress")) {
                 if (table == "favorite_items") it.put("rowid", newMembershipRevision())
                 insert(table, SQLiteDatabase.CONFLICT_ABORT, it)
             }
+        }
+        if (native && "chapter_progress" in tables) {
+            query("""
+                SELECT 1 FROM chapter_progress c JOIN history h USING (comic_id, source_key)
+                WHERE c.eid IS h.eid AND c.group_name IS h.group_name
+                  AND (c.group_name IS NOT NULL OR c.chapter_group IS h.chapter_group)
+                  AND (c.eid IS NOT NULL OR c.ep = h.ep) LIMIT 1
+            """).use { require(!it.moveToFirst()) { "备份中的当前章节重复" } }
         }
     }
 }

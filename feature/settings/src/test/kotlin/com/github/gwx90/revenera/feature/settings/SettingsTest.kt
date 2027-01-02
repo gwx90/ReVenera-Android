@@ -52,7 +52,7 @@ class SettingsTest {
         val fields = Section.entries.flatMap { it.fields.keys }
         assertEquals(9, Section.entries.size)
         assertTrue(Section.fromId("modules")!!.fields.isEmpty())
-        assertEquals(70, fields.size)
+        assertEquals(71, fields.size)
         assertEquals(AppSettingsKeys.ALL.toSet(), fields.toSet())
         assertTrue(setOf("homeLayout", "disabledComicSources").intersect(syncChoices.keys).isEmpty())
         val defaults = AppSettings()

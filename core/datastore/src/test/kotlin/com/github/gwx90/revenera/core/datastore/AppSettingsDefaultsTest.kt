@@ -23,9 +23,9 @@ class AppSettingsDefaultsTest {
 
     @Test
     fun everyDocumentedKeyIsCovered() {
-        // Check all 70 Flutter preference names for missing or duplicate keys.
-        assertEquals(70, AppSettingsKeys.ALL.size)
-        assertEquals(70, AppSettingsKeys.ALL.toSet().size)
+        // The 70 Flutter preferences plus the local reading privacy switch.
+        assertEquals(71, AppSettingsKeys.ALL.size)
+        assertEquals(71, AppSettingsKeys.ALL.toSet().size)
         val expected = setOf(
             "theme_mode", "color", "manualColor", "floatingBar", "floatingBarSearch",
             "hapticFeedback", "comicDisplayMode", "comicTileScale", "comicListDisplayMode",
@@ -45,7 +45,7 @@ class AppSettingsDefaultsTest {
             "autoCloseFavoritePanel", "newFavoriteAddTo", "moveFavoriteAfterRead",
             "quickFavorite", "onClickFavorite", "followUpdatesFolder", "comicSourceListUrl",
             "customComicSourceListUrl", "language", "cacheSize", "checkUpdateOnStart",
-            "authorizationRequired", "deviceId", "webdav", "disableSyncFields", "dataVersion",
+            "privateReading", "authorizationRequired", "deviceId", "webdav", "disableSyncFields", "dataVersion",
             "proxy", "enableDnsOverrides", "dnsOverrides", "sni", "ignoreBadCertificate",
             "downloadThreads",
         )
@@ -110,6 +110,7 @@ class AppSettingsDefaultsTest {
         assertEquals("system", s.language)
         assertEquals(2048, s.cacheSize)
         assertEquals(false, s.checkUpdateOnStart)
+        assertEquals(false, s.privateReading)
         assertEquals(false, s.authorizationRequired)
         assertEquals("", s.deviceId)
         assertTrue(s.webdav.isEmpty())

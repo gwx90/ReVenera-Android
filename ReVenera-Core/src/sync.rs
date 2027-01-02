@@ -112,18 +112,10 @@ fn collect(
             }
         }
     }
-    // A single current position may advance to another chapter. A host
-    // that stores just one entry cannot replace a multi-chapter history.
-    let mut counts = HashMap::<&str, usize>::new();
+    // Advancing a page is fine. Opening a new chapter must no longer
+    // authorize the loss of the only position from the previous sync.
     for row in rows(host, "online") {
-        *counts.entry(row["book"].as_str()?).or_default() += 1;
-    }
-    for row in rows(host, "online") {
-        let book = row["book"].as_str()?;
-        add(&["online", book]);
-        if exporting || counts[book] > 1 {
-            add(&["online", book, row["chapter"].as_str()?]);
-        }
+        add(&["online", row["book"].as_str()?, row["chapter"].as_str()?]);
     }
     for name in &data.folders {
         add(&["folders", name]);

@@ -93,7 +93,9 @@ internal abstract class ReaderUiFixture : ReaderFixture() {
                 root.layout(0, 0, widthPx, 800)
                 root.allViews.filterIsInstance<RootForTest>().forEach { it.measureAndLayoutForTest() }
                 if (ready()) return
-                Thread.yield()
+                // Image decode, release and cache I/O run on real threads.
+                // Give them time between probes without skipping virtual frames.
+                Thread.sleep(8)
             }
             error("UI did not settle in " + vm.state.value)
         }

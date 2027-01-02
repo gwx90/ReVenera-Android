@@ -62,9 +62,17 @@ internal fun PortableConfirmation(vm: SettingsViewModel) {
             onDismissRequest = cancel,
             title = { Text("合并跨平台书库？") },
             text = { Text(buildString {
-                append("匹配本地漫画 ${plan.local} 本，在线记录 ${plan.online} 本，收藏 ${plan.favorites} 项，图片书签 ${plan.pictures} 张，下载计划 ${plan.downloads} 章。")
-                if (plan.skipped > 0) append("跳过 ${plan.skipped} 项未选中、未匹配、重复或不支持的内容。")
-                append("\n\n只合并所选内容，已有同书进度会按备份更新。新增下载保持暂停，现有任务和设备权限保留。")
+                append("匹配本地漫画 ${plan.local} 本，在线进度 ${plan.online} 章，收藏 ${plan.favorites} 项，图片书签 ${plan.pictures} 张，下载计划 ${plan.downloads} 章。")
+                if (plan.pendingChapters > 0) append("\n有 ${plan.pendingChapters} 章只有位置摘要，打开作品详情后将核对目录。")
+                if (plan.skipped > 0) {
+                    append("\n\n跳过 ${plan.skipped} 项，无法覆盖远端书库。")
+                    if (plan.unmatched > 0) append("\n未匹配到唯一本地副本的记录有 ${plan.unmatched} 项。")
+                    if (plan.unsupportedPictures > 0) append("\n此设备不支持导入 ${plan.unsupportedPictures} 张在线图片副本。")
+                    if (plan.skippedSettings > 0) append("\n排除或不支持的设置有 ${plan.skippedSettings} 项。")
+                    val other = plan.skipped - plan.unmatched - plan.unsupportedPictures - plan.skippedSettings
+                    if (other > 0) append("\n另有 $other 项未选中、重复或不支持。")
+                }
+                append("\n\n按备份更新同一章的页码，保留其他章节。新增下载保持暂停，现有任务和设备权限保留。")
             }, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = { vm.applyPortable(plan) }) { Text("合并") } },
             dismissButton = { TextButton(onClick = cancel) { Text("取消") } },

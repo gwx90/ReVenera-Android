@@ -500,7 +500,15 @@ internal sealed partial class ReaderWindow
         await Invoke(bookmark);
         Require(((NumberBox)await Ready("jump")).Value == 2 && here.Online?.Offline == true,
             "Saved picture returns to the exact offline page");
-        Review.Log("PASS Favorites, remote folders, manual update checks, offline reading without a source and picture bookmarks");
+        Select(Section.Home);
+        await Invoke(await Ready("resume"));
+        Require(((NumberBox)await Ready("jump")).Value == 2 && here.Online?.Offline == true,
+            "Home continues the most recent offline chapter");
+        Select(Section.History);
+        await Invoke(await Ready("history." + Library.ReaderKey(savedBook)));
+        Require(((NumberBox)await Ready("jump")).Value == 2 && here.Online?.Offline == true,
+            "History reopens the same chapter without the source");
+        Review.Log("PASS Favorites, remote folders, manual update checks, offline history and picture bookmarks");
     }
 
     private async Task ReviewData(string book)
@@ -687,7 +695,7 @@ internal sealed partial class ReaderWindow
         await ReviewCarousel(first);
         library.Configure(null);
         library.Remove(book);
-        Require(File.Exists(source) && !library.History.Contains(book), "Removed copy only");
+        Require(File.Exists(source) && !library.History.Any(h => h.Local == book), "Removed copy only");
         AppWindow.Resize(new(1120, 860));
     }
 

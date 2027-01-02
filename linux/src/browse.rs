@@ -21,6 +21,9 @@ impl Work {
     pub fn identity(&self) -> String {
         fingerprint(&self.key, &self.id)
     }
+    pub fn legacy(&self) -> String {
+        legacy(&self.key, &self.id)
+    }
 }
 
 fn fingerprint(first: &str, second: &str) -> String {
@@ -117,30 +120,38 @@ impl Chapter {
     pub fn identity(&self) -> String {
         fingerprint(&self.group, &self.id)
     }
+    pub fn legacy(&self) -> String {
+        legacy(&self.group, &self.id)
+    }
+
     pub fn matches_id(&self, key: &str) -> bool {
         Self::locate(std::slice::from_ref(self), key, false).is_some()
     }
 
+    fn catalog(chapters: &[Self]) -> Vec<revenera_core::ReaderChapter> {
+        chapters
+            .iter()
+            .map(|ch| revenera_core::ReaderChapter {
+                group: ch.group.clone(),
+                id: ch.id.clone(),
+                legacy: ch.legacy(),
+            })
+            .collect()
+    }
+
     pub fn target(
         chapters: &[Self],
-        progress: Option<(&str, u32)>,
+        marks: &[&Progress],
         complete: bool,
         selected: Option<i32>,
     ) -> revenera_core::ReaderTarget {
         revenera_core::reader_target(
-            chapters
+            Self::catalog(chapters),
+            marks
                 .iter()
-                .map(|ch| revenera_core::ReaderChapter {
-                    group: ch.group.clone(),
-                    id: ch.id.clone(),
-                    legacy: legacy(&ch.group, &ch.id),
-                })
-                .collect(),
-            progress
-                .into_iter()
-                .map(|(key, page)| revenera_core::ReaderMark {
-                    key: key.into(),
-                    page: i32::try_from(page).unwrap_or(i32::MAX),
+                .map(|p| revenera_core::ReaderMark {
+                    key: p.chapter.clone(),
+                    page: p.page as i32,
                 })
                 .collect(),
             complete,
@@ -149,8 +160,26 @@ impl Chapter {
     }
 
     pub fn locate(chapters: &[Self], key: &str, complete: bool) -> Option<usize> {
-        usize::try_from(Self::target(chapters, Some((key, 0)), complete, None).index).ok()
+        let index =
+            revenera_core::reader_positions(Self::catalog(chapters), vec![key.into()], complete);
+        usize::try_from(index[0]).ok()
     }
+
+    pub fn saved<'a>(
+        chapters: &[Self],
+        marks: &[&'a Progress],
+        complete: bool,
+    ) -> Vec<Option<&'a Progress>> {
+        revenera_core::reader_chapter_marks(
+            Self::catalog(chapters),
+            marks.iter().map(|p| p.chapter.clone()).collect(),
+            complete,
+        )
+        .into_iter()
+        .map(|i| marks.get(i as usize).copied())
+        .collect()
+    }
+
     pub fn label(&self) -> String {
         [&self.group[..], &self.title[..]]
             .into_iter()
@@ -181,16 +210,59 @@ pub enum Scope {
 pub struct Preferences {
     pub scope: Scope,
     pub history: Vec<String>,
+    // The old JSON map remains the latest position per work. "earlier"
+    // stores the remaining chapters, newest first. Old files default to an
+    // empty list and need no eager rewrite.
     pub progress: BTreeMap<String, Progress>,
     #[serde(default)]
     pub recent: Vec<String>,
+    #[serde(default)]
+    earlier: Vec<(String, Progress)>,
+    #[serde(default)]
+    origins: BTreeMap<String, Origin>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Progress {
     pub chapter: String,
     pub page: u32,
     pub total: u32,
+    #[serde(default)]
+    pub order: i64,
+}
+
+// Local history may reopen an unfavorited work. Never retain image handles,
+// chapter IDs, or URLs from a source. Portable exports carry only digests.
+#[derive(Serialize, Deserialize, Clone)]
+struct Origin {
+    key: String,
+    id: String,
+    title: String,
+}
+
+impl Origin {
+    fn new(work: &Work, title: &str) -> Option<Self> {
+        let title = revenera_core::reader_title(work.key.clone(), work.id.clone(), title.into())?;
+        Some(Self {
+            key: work.key.clone(),
+            id: work.id.clone(),
+            title,
+        })
+    }
+
+    fn book(&self) -> Book {
+        Book {
+            key: self.key.clone(),
+            id: self.id.clone(),
+            title: if self.title.is_empty() {
+                self.id.clone()
+            } else {
+                self.title.clone()
+            },
+            details: true,
+            ..Book::default()
+        }
+    }
 }
 
 impl Preferences {
@@ -207,23 +279,164 @@ impl Preferences {
     pub fn resume(&self, work: &Work) -> Option<&Progress> {
         self.progress
             .get(&work.identity())
-            .or_else(|| self.progress.get(&legacy(&work.key, &work.id)))
+            .or_else(|| self.progress.get(&work.legacy()))
     }
 
-    pub fn record(&mut self, reading: &Reading, total: u32) {
-        let old = legacy(&reading.work.key, &reading.work.id);
-        self.progress.remove(&old);
-        let key = reading.work.identity();
-        self.recent.retain(|id| *id != key && *id != old);
-        self.recent.insert(0, key.clone());
-        self.progress.insert(
-            key,
+    pub fn marks(&self, work: &Work) -> Vec<&Progress> {
+        let key = work.identity();
+        let old = work.legacy();
+        self.progress
+            .get(&key)
+            .into_iter()
+            .chain(self.progress.get(&old))
+            .chain(
+                self.earlier
+                    .iter()
+                    .filter(|(id, _)| id == &key || id == &old)
+                    .map(|(_, point)| point),
+            )
+            .collect()
+    }
+
+    pub fn book(&self, id: &str) -> Option<Book> {
+        self.origins.get(id).map(Origin::book)
+    }
+
+    pub fn valid(&self) -> bool {
+        fn digest(key: &str) -> bool {
+            key.len() == 64 && key.bytes().all(|c| c.is_ascii_hexdigit())
+        }
+        let valid = |id: &String, p: &Progress| {
+            digest(id)
+                && digest(&p.chapter)
+                && p.page < i32::MAX as u32
+                && p.total <= i32::MAX as u32
+                && (p.total == 0 || p.page < p.total)
+        };
+        self.progress.iter().all(|(id, p)| valid(id, p))
+            && self
+                .earlier
+                .iter()
+                .all(|(id, p)| self.progress.contains_key(id) && valid(id, p))
+            && self.origins.iter().all(|(id, entry)| {
+                let work = entry.book().work();
+                self.progress.contains_key(id)
+                    && work.identity() == *id
+                    && Origin::new(&work, &entry.title)
+                        .is_some_and(|item| item.title == entry.title)
+            })
+    }
+
+    // Old files have no order field and may predate recent. Append any
+    // unindexed records after the known list before asking the core to merge.
+    fn ordered(
+        &self,
+        mut rows: Vec<(String, Progress)>,
+        private: bool,
+        deleted: Vec<String>,
+    ) -> (Vec<(String, Progress)>, revenera_core::ReaderHistory) {
+        let incoming = rows.len() as i32;
+        let mut remaining = self.progress.clone();
+        for id in &self.recent {
+            if let Some(p) = remaining.remove(id) {
+                rows.push((id.clone(), p));
+            }
+        }
+        rows.extend(remaining);
+        rows.extend(self.earlier.iter().cloned());
+        let keys = rows
+            .iter()
+            .map(|(book, p)| revenera_core::ReaderEntry {
+                book: book.clone(),
+                chapter: p.chapter.clone(),
+                order: p.order,
+            })
+            .collect();
+        (
+            rows,
+            revenera_core::reader_history(keys, incoming, private, deleted),
+        )
+    }
+
+    pub fn positions(&self) -> Vec<(String, Progress)> {
+        let (rows, plan) = self.ordered(vec![], false, vec![]);
+        plan.positions
+            .into_iter()
+            .map(|i| rows[i as usize].clone())
+            .collect()
+    }
+
+    pub fn merge(
+        &mut self,
+        incoming: Vec<(String, Progress)>,
+        private: bool,
+        deleted: Vec<String>,
+    ) {
+        let (rows, plan) = self.ordered(incoming, private, deleted);
+        self.recent.clear();
+        self.progress.clear();
+        for i in plan.recent {
+            let (id, point) = &rows[i as usize];
+            self.recent.push(id.clone());
+            self.progress.insert(id.clone(), point.clone());
+        }
+        self.earlier = plan
+            .positions
+            .into_iter()
+            .map(|i| &rows[i as usize])
+            .filter(|(id, point)| self.progress[id].chapter != point.chapter)
+            .cloned()
+            .collect();
+        self.origins.retain(|id, _| self.progress.contains_key(id));
+    }
+
+    pub fn record(&mut self, reading: &Reading, total: u32, order: i64, private: bool) {
+        let work = &reading.work;
+        let old = work.legacy();
+        let key = work.identity();
+        let chapter = &reading.chapters[reading.chapter];
+        let rows = vec![(
+            key.clone(),
             Progress {
-                chapter: reading.chapters[reading.chapter].identity(),
+                chapter: chapter.identity(),
                 page: reading.page,
                 total,
+                order,
             },
-        );
+        )];
+        // A pre-portable digest needs the original directory to upgrade.
+        // Retain missing chapters under their original digest, even if the
+        // user has chosen a different chapter in the meantime.
+        if let Some(first) = self.progress.get(&old).filter(|_| !private) {
+            let previous: Vec<_> = std::iter::once(first)
+                .chain(
+                    self.earlier
+                        .iter()
+                        .filter(|(id, _)| id == &old)
+                        .map(|(_, p)| p),
+                )
+                .cloned()
+                .collect();
+            let indices = revenera_core::reader_positions(
+                Chapter::catalog(&reading.chapters),
+                previous.iter().map(|p| p.chapter.clone()).collect(),
+                false,
+            );
+            for (mut point, i) in previous.into_iter().zip(indices) {
+                if let Some(ch) = reading.chapters.get(i as usize) {
+                    point.chapter = ch.identity();
+                }
+                // Preserve the original reading time when upgrading a stored key.
+                // Only the page just opened belongs in the incoming stream.
+                self.earlier.push((key.clone(), point));
+            }
+        }
+        self.merge(rows, private, if private { vec![] } else { vec![old] });
+        if !private {
+            if let Some(origin) = Origin::new(work, &reading.book.title) {
+                self.origins.insert(key, origin);
+            }
+        }
     }
 }
 
@@ -542,6 +755,8 @@ mod tests {
                 page: 1,
             },
             2,
+            1,
+            false,
         );
         assert_ne!(state.progress[&work.identity()].chapter, other.identity());
         assert!(!state.progress.contains_key(
@@ -579,6 +794,7 @@ fn legacy_and_portable_online_progress_resolve_without_revealing_source_ids() {
             chapter: legacy(&chapter.group, &chapter.id),
             page: 2,
             total: 5,
+            order: 0,
         },
     );
     assert!(chapter.matches_id(&state.resume(&work).unwrap().chapter));
@@ -598,9 +814,65 @@ fn legacy_and_portable_online_progress_resolve_without_revealing_source_ids() {
             page: 3,
         },
         5,
+        1,
+        false,
     );
     assert!(!state.progress.contains_key(&old));
     assert_eq!(state.resume(&work).unwrap().page, 3);
+}
+
+#[test]
+fn rekeying_an_old_chapter_is_not_another_read_after_a_confirmed_import() {
+    let work = Work {
+        key: "f5_a".into(),
+        id: "007".into(),
+    };
+    let a = Chapter {
+        group: "上".into(),
+        id: "e/2".into(),
+        title: "A".into(),
+    };
+    let b = Chapter {
+        group: "下".into(),
+        ..a.clone()
+    };
+    let mut state = Preferences::default();
+    state.progress.insert(
+        work.legacy(),
+        Progress {
+            chapter: a.legacy(),
+            page: 0,
+            total: 5,
+            order: 0,
+        },
+    );
+    // The old and imported entries can only be associated after the first
+    // real catalog arrives. Opening B must not restore the stale A.
+    state.merge(
+        vec![(
+            work.identity(),
+            Progress {
+                chapter: a.identity(),
+                page: 3,
+                total: 5,
+                order: 1,
+            },
+        )],
+        false,
+        vec![],
+    );
+    let reading = Reading {
+        offline: false,
+        book: Arc::default(),
+        work: work.clone(),
+        chapters: Arc::from([a, b]),
+        chapter: 1,
+        page: 1,
+    };
+    state.record(&reading, 5, 2, false);
+    let marks = state.marks(&work);
+    assert_eq!(marks.len(), 2);
+    assert_eq!((marks[0].page, marks[1].page), (1, 3));
 }
 
 #[test]

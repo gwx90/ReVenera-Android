@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.room.withTransaction
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
 import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.database.mapper.toModel
@@ -59,7 +60,9 @@ object ShelfCleanup {
     private val active = mutableSetOf<File>()
 
     /** Rejoin the same undo stack after process death, keeping the original deadline. */
-    fun recover(context: Context, db: ReVeneraDatabase) {
+    fun recover(
+        context: Context, db: ReVeneraDatabase, progress: HistoryRepository = HistoryRepository(db.historyDao()),
+    ) {
         scope.launch {
             val pending = shelfMutations.withLock {
                 context.journals().listFiles().orEmpty().filter { it.extension == "json" && active.add(it) }
@@ -70,7 +73,7 @@ object ShelfCleanup {
                     val data = Json.parseToJsonElement(file.readText()).jsonObject
                     val remaining = data.getValue("due").jsonPrimitive.long - System.currentTimeMillis()
                     if (remaining <= 0) {
-                        finish(context, db, file)
+                        finish(context, db, file, progress)
                         continue
                     }
                     val keys = data.getValue("books").jsonArray.mapNotNullTo(mutableSetOf()) {
@@ -79,7 +82,7 @@ object ShelfCleanup {
                             book.getValue("source").jsonPrimitive.content)
                             ?.takeIf { row -> row.matches(book) }?.shelfKey
                     }
-                    schedule(context, db, file, keys, remaining)
+                    schedule(context, db, file, keys, remaining, progress)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -92,8 +95,9 @@ object ShelfCleanup {
 
     internal suspend fun schedule(
         context: Context, db: ReVeneraDatabase, file: File, keys: Set<String>, timeout: Long,
+        progress: HistoryRepository,
     ) {
-        val accepted = removals.stage(keys, timeout, undo = { undo(file) }) { finish(context, db, file) }
+        val accepted = removals.stage(keys, timeout, undo = { undo(file) }) { finish(context, db, file, progress) }
         // Another page may have claimed this book during the journal write.
         if (!accepted) undo(file)
     }
@@ -148,7 +152,10 @@ object ShelfCleanup {
         }
     }
 
-    internal suspend fun finish(context: Context, db: ReVeneraDatabase, file: File) = withContext(Dispatchers.IO) {
+    internal suspend fun finish(
+        context: Context, db: ReVeneraDatabase, file: File,
+        progress: HistoryRepository = HistoryRepository(db.historyDao()),
+    ) = withContext(Dispatchers.IO) {
         shelfMutations.withLock {
             try {
                 if (!file.exists()) return@withLock
@@ -157,7 +164,7 @@ object ShelfCleanup {
                 val books = data.getValue("books").jsonArray
                 try {
                     for ((index, book) in books.withIndex()) {
-                        applyBook(context, db, data, book.jsonObject, removed, "${file.nameWithoutExtension}-$index")
+                        applyBook(context, db, progress, data, book.jsonObject, removed, "${file.nameWithoutExtension}-$index")
                     }
                 } catch (error: Exception) {
                     // A reported, rolled-back failure must not silently delete the book on next launch.
@@ -173,7 +180,8 @@ object ShelfCleanup {
     }
 
     private suspend fun applyBook(
-        context: Context, db: ReVeneraDatabase, data: JsonObject, book: JsonObject, removed: Set<String>, token: String,
+        context: Context, db: ReVeneraDatabase, progress: HistoryRepository,
+        data: JsonObject, book: JsonObject, removed: Set<String>, token: String,
     ) {
         val dao = db.localComicDao()
         val root = context.filesDir.resolve("local")
@@ -232,7 +240,7 @@ object ShelfCleanup {
                     }
                     val history = book["history"]?.jsonPrimitive?.long
                     if (history != null && db.historyDao().find(id, source)?.updatedAt == history) {
-                        db.historyDao().delete(id, source)
+                        progress.delete(id, source)
                     }
                 } else {
                     val index = if (source == SourceKeys.LOCAL) {

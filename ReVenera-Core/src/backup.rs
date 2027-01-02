@@ -102,7 +102,27 @@ const MODES: &[&str] = &[
 // metadata allows an Android restore before the source is installed.
 fn android_metadata(row: &Value) -> Result<()> {
     let a = &row["android"];
-    only(a, &["key", "id", "title", "eid", "ep", "group", "read"])?;
+    only(
+        a,
+        &[
+            "key",
+            "id",
+            "title",
+            "eid",
+            "ep",
+            "group",
+            "groupName",
+            "read",
+        ],
+    )?;
+    // Older Room rows know the ordinal but not the volume name. Keep the
+    // ungrouped digest until the reader has seen a complete catalog.
+    if let Some(name) = a.get("groupName") {
+        let name = name.as_str().ok_or(INVALID)?;
+        if a.get("group").is_none() || name.len() > 8192 || name.contains('\0') {
+            return Err(INVALID);
+        }
+    }
     for field in ["key", "id", "title", "eid", "read"] {
         let s = a[field].as_str().ok_or(INVALID)?;
         if s.len() > if field == "read" { 262144 } else { 8192 } || s.contains('\0') {
@@ -116,7 +136,7 @@ fn android_metadata(row: &Value) -> Result<()> {
         || text(a, "id").trim().is_empty()
         || matches!(text(a, "key").trim(), "" | "@local" | "local")
         || pair(text(a, "key"), text(a, "id")) != text(row, "book")
-        || pair("", text(a, "eid")) != text(row, "chapter")
+        || pair(text(a, "groupName"), text(a, "eid")) != text(row, "chapter")
     {
         return Err(INVALID);
     }
@@ -284,7 +304,7 @@ impl Archive {
                     if section == "online" {
                         omit_nulls(row, &["total", "android"]);
                         if let Some(info) = row.get_mut("android") {
-                            omit_nulls(info, &["group"]);
+                            omit_nulls(info, &["group", "groupName"]);
                         }
                     } else {
                         omit_nulls(
@@ -432,9 +452,56 @@ impl Archive {
             .collect()
     }
 
+    /// Only Android stores legacy ordinals and packed read markers. Other
+    /// hosts can derive a read mark from each independent position but must
+    /// protect any extra history that a digest-only export would drop.
+    #[cfg(feature = "shelf")]
+    pub(crate) fn android_only(&self) -> usize {
+        let mut books = HashMap::<&str, Vec<&Value>>::new();
+        for row in self.host["online"].as_array().into_iter().flatten() {
+            if let Some(info) = row.get("android") {
+                books.entry(text(row, "book")).or_default().push(info);
+            }
+        }
+        books
+            .values()
+            .filter(|entries| {
+                let mut portable = HashSet::new();
+                for info in *entries {
+                    let id = text(info, "eid");
+                    let group = info["group"].as_i64().map(|n| n as i32);
+                    let ep = info["ep"].as_i64().unwrap_or(1);
+                    if (id.is_empty() && ep != 1)
+                        || (group.is_some() && text(info, "groupName").is_empty())
+                    {
+                        return true;
+                    }
+                    portable.insert(group.map_or_else(|| ep.to_string(), |g| format!("{g}-{ep}")));
+                    let volume = info["groupName"].as_str().map(str::to_owned);
+                    for mark in [
+                        crate::reader_mark_id(Some(id.into()), None, None),
+                        crate::reader_mark_id(Some(id.into()), group, None),
+                        crate::reader_mark_id(Some(id.into()), None, volume),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    {
+                        portable.insert(mark);
+                    }
+                }
+                entries.iter().any(|info| {
+                    text(info, "read")
+                        .split(',')
+                        .map(str::trim)
+                        .any(|key| !key.is_empty() && !portable.contains(key))
+                })
+            })
+            .count()
+    }
+
     #[cfg(feature = "shelf")]
     pub(crate) fn omits_data(&self) -> bool {
-        self.skipped != 0
+        self.skipped != 0 || self.android_only() > 0
     }
 
     pub(crate) fn select(&mut self, excluded: &HashSet<&str>) -> Result<()> {
@@ -475,13 +542,12 @@ impl Archive {
         }
         hints.retain(|name, _| needed.contains(name.as_str()));
         self.file_hints = hints;
-        self.deduplicate(false);
+        self.deduplicate();
         Ok(())
     }
 
-    fn deduplicate(&mut self, single_position: bool) {
-        // Source order is newest first. Multiple chapters are independent
-        // unless the destination can store only one position for a work.
+    fn deduplicate(&mut self) {
+        // The first row for each volume-qualified chapter is its latest page.
         for key in ["online", "local", "pictures"] {
             if let Some(rows) = self.host.get_mut(key).and_then(Value::as_array_mut) {
                 let mut seen = HashSet::new();
@@ -489,7 +555,7 @@ impl Archive {
                 rows.retain(|row| {
                     let name = if key == "online" { "book" } else { "id" };
                     let position = match key {
-                        "online" if !single_position => text(row, "chapter").to_owned(),
+                        "online" => text(row, "chapter").to_owned(),
                         "pictures" if text(row, "pageKey").is_empty() => row["page"].to_string(),
                         "pictures" => format!("path:{}", text(row, "pageKey")),
                         _ => String::new(),
@@ -565,6 +631,7 @@ pub struct BackupPlan {
     pub favorites: i32,
     pub downloads: i32,
     pub skipped: i32,
+    pub unsupported_pictures: i32,
     pub rollback: Vec<String>,
 }
 
@@ -577,11 +644,12 @@ pub fn backup_plan(
     let options = serde_json::json!({"exclude":exclude});
     let excluded = self::exclude(&options)?;
     let mut archive = Archive::parse(&content, &excluded)?;
+    let mut unsupported_pictures = 0;
     if android {
-        archive.deduplicate(true);
         // Android stores online references, not portable image payloads. Keep
         // local page bookmarks and never grant a replacement for omitted data.
-        archive.skipped += archive.pictures.len();
+        unsupported_pictures = archive.pictures.len();
+        archive.skipped += unsupported_pictures;
         archive.pictures.clear();
     }
     let count = |key: &str| archive.host[key].as_array().map_or(0, Vec::len) as i32;
@@ -591,6 +659,7 @@ pub fn backup_plan(
         favorites: archive.favorites.len() as i32,
         downloads: archive.downloads.len() as i32,
         skipped: archive.skipped as i32,
+        unsupported_pictures: unsupported_pictures as i32,
         rollback: archive.rollback(),
         content: archive.content()?,
         file_hints: archive.file_hints,

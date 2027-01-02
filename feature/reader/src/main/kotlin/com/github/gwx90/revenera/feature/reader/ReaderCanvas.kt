@@ -87,7 +87,9 @@ internal fun ReaderViewport(state: ReaderState.Reading, vm: ReaderViewModel, tog
                     config, native, motion,
                     tap = { if (it == 0) showControls() else vm.turn(it) },
                     longPress = { haptics.longPress() },
-                    cross = { delta -> state.book.adjacent(state.chapter, delta)?.let(vm::select) },
+                    cross = { delta ->
+                        state.book.adjacent(state.chapter, delta)?.let { vm.select(it, resumeChapter = false) }
+                    },
                     collect = { x, y ->
                         val current = latest
                         val target = if (mode.isGallery) current.layout.at(current.screen, x) else motion.hit?.invoke(x, y)

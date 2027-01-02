@@ -139,3 +139,35 @@ fn legacy_sources_require_an_unambiguous_match() {
     )
     .is_none());
 }
+
+#[test]
+fn native_v1_restores_history_before_optional_chapter_progress() {
+    let old = strings(&[
+        "history",
+        "image_favorite_comics",
+        "image_favorite_items",
+        "favorite_folders",
+        "favorite_items",
+    ]);
+    let plan = |tables| {
+        native_backup_plan(Some(1), tables, false, vec![], vec![])
+            .unwrap()
+            .tables
+    };
+    assert_eq!(plan(old.clone()), old);
+    let mut new = old;
+    new.push("chapter_progress".into());
+    assert_eq!(&plan(new)[..2], ["history", "chapter_progress"]);
+    assert!(
+        native_backup_plan(None, strings(&["chapter_progress"]), false, vec![], vec![]).is_none()
+    );
+    let rollback = native_backup_plan(
+        None,
+        strings(&["chapter_progress", "history"]),
+        false,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(rollback.tables, ["history", "chapter_progress"]);
+}

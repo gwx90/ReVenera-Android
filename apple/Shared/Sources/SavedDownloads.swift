@@ -32,11 +32,13 @@ private struct SavedReader: View {
     @State private var start: BrowseStart?
     @State private var error: SourceFailure?
     @State private var retry = 0
+    @State private var managing = false
 
     var body: some View {
         if let detail, let start {
             BrowseReader(detail: detail, start: start, offline: launch.offline)
         } else if let detail {
+            let pages = BrowseHistory.shared.value.chapterPages(in: detail, fullCatalog: !launch.offline)
             SourceSheet(title: "章节") {
                 List {
                     Text("当前目录中找不到上次阅读的章节。已保留原进度，请手动选章。")
@@ -48,8 +50,7 @@ private struct SavedReader: View {
                             guard point.kind == .manual else { return }
                             start = BrowseStart(chapter: Int(point.index), page: Int(point.page))
                         } label: {
-                            if chapter.label.isEmpty { Text("第 \(index + 1) 话") }
-                            else { Text(chapter.label) }
+                            ChapterPositionLabel(title: chapter.label, index: index, page: pages[index])
                         }.accessibilityIdentifier("saved.chapter.\(index)")
                     }
                 }
@@ -57,12 +58,20 @@ private struct SavedReader: View {
         } else {
             VStack(spacing: Space.item) {
                 if let error {
-                    BrowseProblem(key: launch.book.key, problem: error) { retry += 1 }
+                    if error.code == "no_source" || error.code == "disabled" {
+                        Text("漫画源已停用或删除。")
+                        Button("管理漫画源") { managing = true }
+                    } else {
+                        BrowseProblem(key: launch.book.key, problem: error) { retry += 1 }
+                    }
                 } else { ProgressView("正在打开" + launch.book.title) }
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(Space.inset)
             .task(id: retry) { await load() }
+            .sheet(isPresented: $managing, onDismiss: { retry += 1 }) {
+                SourceSheet(title: "管理漫画源") { SourceManager { EmptyView() } }
+            }
         }
     }
 

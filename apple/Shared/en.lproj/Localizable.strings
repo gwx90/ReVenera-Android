@@ -531,3 +531,13 @@
 "下载方式" = "Download format";
 "按章节下载" = "By chapter";
 "正在读取下载选项" = "Loading download options";
+"私密阅读" = "Private reading";
+"不记录本地或在线阅读进度、阅读次数，也不会调整收藏顺序。已有记录会保留。" = "Reading on this device won’t update positions, read counts or favorite order. Existing history stays available.";
+"查找作品" = "Find comic";
+"待匹配的在线漫画 · %@" = "Unmatched online comic · %@";
+"搜索并打开对应作品的详情，即可匹配保存的进度。" = "Find the comic and open its details to match this saved position.";
+"第 %lld 页" = "Page %lld";
+"在线搜索" = "Online search";
+"在线进度按分卷和章节合并。相同章节使用备份页码，其他章节保留。只有摘要的记录需打开作品详情后匹配目录。" = "Progress is merged by volume and chapter. Matching chapters take the backup page. Others stay unchanged. Open the comic’s details to match entries that only have identifiers.";
+"有 %lld 本书的 Android 旧版已读标记或章序号无法移植，请保留原备份。" = "Legacy Android read markers or chapter numbers cannot be transferred for %lld books. Keep the original backup.";
+"选中未收藏的作品" = "Select comics outside Favorites";

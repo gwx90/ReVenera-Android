@@ -355,7 +355,11 @@ private fun DetailPanel(
                         }
                     }
                     flag != null && !field.isString -> ToggleRow(label, flag,
-                        if (key == "ignoreBadCertificate") "仅用于排查漫画站连接问题。开启会降低安全性，不影响 WebDAV" else "",
+                        when (key) {
+                            "privateReading" -> "仅限本机。查看详情或阅读时不保存历史、页码和已读标记，也不移动收藏。"
+                            "ignoreBadCertificate" -> "仅用于排查漫画站连接问题。开启会降低安全性，不影响 WebDAV"
+                            else -> ""
+                        },
                         index, count,
                     ) { vm.set(key, JsonPrimitive(it), layer) }
                     else -> OptionRow(label, summary(key, field, sourceOptions), index, count) { edit = key }

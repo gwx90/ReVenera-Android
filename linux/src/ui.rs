@@ -655,12 +655,12 @@ impl Ui {
                 self.collection_page(body, section)
             }
             Section::History => {
-                if !lib.state.pages.is_empty() {
+                if !lib.state.pages.is_empty() || !lib.state.online.progress.is_empty() {
                     self.history_button(body);
                 }
                 self.books(
                     body,
-                    lib.history(),
+                    lib.recent(),
                     tr("开始阅读后会在这里留下记录。"),
                     false,
                 )

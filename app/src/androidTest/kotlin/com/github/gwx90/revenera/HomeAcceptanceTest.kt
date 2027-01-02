@@ -98,7 +98,7 @@ class HomeAcceptanceTest {
                         await("preview scoped positions") { nodes ->
                             nodes.any { node ->
                                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
-                                    it.text.contains("匹配本地漫画 $count 本，在线记录 $count 本")
+                                    it.text.contains("匹配本地漫画 $count 本，在线进度 $count 章")
                                 }
                             }
                         }
@@ -110,6 +110,12 @@ class HomeAcceptanceTest {
                     review(true)
                     tap("合并")
                     checkPosition(2, 2)
+                }
+                "afterRollback" -> {
+                    checkPosition(1, 1)
+                    tap("继续阅读")
+                    expect("第 1 页")
+                    checkPosition(1, 1)
                 }
                 "afterRestore" -> {
                     checkPosition(2, 2)

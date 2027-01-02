@@ -4,6 +4,10 @@ import ReVeneraCore
 /// The Apple views, PDFKit and their local position store are zero-based.
 /// Imported and exported positions and the numbers shown to readers start at one.
 enum ReaderPage {
+    // The two legacy stores keep their own entries. Timestamp new reads in
+    // both so the core can interleave them without a third history database.
+    static var stamp: Int64 { Int64(Date().timeIntervalSince1970 * 1_000_000) }
+
     static func number(_ index: Int) -> Int {
         Int(readerPageNumber(page: Int32(clamping: index), fromOne: false, toOne: true))
     }
@@ -175,9 +179,14 @@ struct LocalPosition: Codable, Equatable {
 }
 
 struct OnlinePosition: Codable, Equatable {
+    struct Hint: Codable, Equatable {
+        var key, id, title: String?
+    }
+
     let book, chapter: String
     let page: Int
     var total: Int?
+    var android: Hint?
 }
 
 struct BackupHost: Codable {
@@ -195,6 +204,7 @@ struct BackupPreview: Decodable {
     let summary: Summary
     let omitsData: Bool
     var skipped: Int?
+    var androidOnly: Int?
     var fileHints: [String: String]?
 
     func requiredCopies(mapping: [String: String]) -> Set<String> {
@@ -208,7 +218,7 @@ struct RemoteVersion: Decodable { let etag: String }
 struct NetworkPolicy: Decodable { let offline: Bool; let timeout: Int }
 
 extension Data {
-    // A reader request may carry up to 2048 existing chapter digests.
+    // Portable identifiers are lowercase hex. Older Apple stores use bytes.
     private static let digits = Array("0123456789abcdef".utf8)
     var lowercaseHex: String {
         var bytes = [UInt8]()

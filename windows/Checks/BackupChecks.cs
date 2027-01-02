@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace ReVenera;
@@ -160,7 +161,7 @@ internal static class BackupChecks
             var favoriteOnly = await unavailable.Inspect(empty, content, default);
             Check(favoriteOnly.Data.Summary.Local == 0 && favoriteOnly.Data.Summary.Favorites == 1 && favoriteOnly.Missing == 1);
             unavailable.SetExclude([]);
-            Check(!unavailable.Books.Any() && !unavailable.History.Any());
+            Check(!unavailable.Books.Any() && unavailable.History.Single().Position?.Page == 1);
             var late = await unavailable.ImportAsync(file, _ => Task.FromResult(false), default);
             Check(unavailable.Index(late, default).Resume == 3 && unavailable.State.LocalPictures.Single().Key == page.Key);
             var ready = await unavailable.Inspect(empty, content, default);
@@ -277,12 +278,17 @@ internal static class BackupChecks
             var state = await fresh.Restore(shelf, plan, default);
             var resumed = fresh.Index(original, default);
             Check(resumed.Resume == 3 && resumed.Pages[resumed.Resume] == page);
-            Check(fresh.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
+            var grouped = detail with { Chapters = [detail.Chapters[1] with { Group = "上卷" }, detail.Chapters[1]] };
+            Check(plan.Data.Summary.Online == 2 && fresh.State.OnlineMarks.Length == 2);
+            Check(fresh.Target(grouped, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
+            Check(fresh.Target(grouped, complete: true, selected: 0) is { Kind: ReaderTargetKind.Manual, Page: 0 });
+            Check(fresh.ChapterMarks(grouped, true) is [{ Page: 0 }, { Page: 1 }]);
             Check(state.Favorites.Length == 2 && state.Downloads.Single() is { Status: "paused", Chapter.Id: "e/2" });
             var output = await fresh.Export(shelf, [], default);
             using var stream = File.Open(Path.Combine(exchange, "returned.json"), FileMode.CreateNew);
             stream.Write(Encoding.UTF8.GetBytes(output));
         }
+        await MultiChapter(root, key, file);
         var android = new Library(Path.Combine(root, "来自 Android"));
         using (var shelf = new SourceShelf(android.SourceRoot, false, key))
         {
@@ -295,8 +301,13 @@ internal static class BackupChecks
                 ["eid"] = "e/2", ["ep"] = 2, ["group"] = 2, ["read"] = "1,2"
             };
             var plan = await android.Inspect(shelf, json.ToJsonString(), default);
+            Check(plan.Data.AndroidOnly == 1 && plan.OmitsData);
             await android.Restore(shelf, plan, default);
+            var review = new WebDavReview();
+            await review.Merge(new(plan.Content, "\"v1\""), _ => Task.FromResult<RestorePlan?>(plan));
+            Check(review.Tag == "");
             var reopened = new Library(Path.Combine(root, "来自 Android"));
+            Check(reopened.History.Single().Book!.Same(detail.Book));
             Check(reopened.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
             var other = detail.Chapters[1] with { Group = "另一卷" };
             var ambiguous = detail with { Chapters = [.. detail.Chapters, other] };
@@ -304,5 +315,125 @@ internal static class BackupChecks
                 reopened.Target(ambiguous, complete: true, selected: ambiguous.Chapters.Length - 1).Page == 0);
         }
         Console.WriteLine("Windows backup: merge, portable bookmarks, chapter bytes, stale revision rollback, device boundaries and late originals passed");
+    }
+
+    private static async Task MultiChapter(string root, byte[] key, string file)
+    {
+        string directory = Path.Combine(root, "跨卷重号");
+        string content = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "multi-chapter.json"));
+        var library = new Library(directory);
+        string copy = await library.ImportAsync(file, _ => Task.FromResult(false), default);
+        library.Record(copy, 1, opened: true);
+        using (var shelf = new SourceShelf(library.SourceRoot, true, key))
+        {
+            var plan = await library.Inspect(shelf, content, default);
+            Check(plan.Data.Summary.Online == 2 && plan.Data.Skipped == 0 && plan.Missing == 0);
+            Check(plan.Next.OnlineMarks.Length == 2 && library.State.OnlineMarks.Length == 0);
+            await library.Restore(shelf, plan, default);
+        }
+        library = new Library(directory);
+        Check(library.History is [{ Book: null, Position.Page: 1 }, { Local: not null }]);
+        using var reopened = new SourceShelf(library.SourceRoot, true, key);
+        var output = await library.Export(reopened, [], default);
+        var again = await library.Inspect(reopened, output, default);
+        Check(again.Data.Summary.Online == 2 && again.Data.Skipped == 0);
+        Check(JsonNode.DeepEquals(JsonNode.Parse(content)!["host"]!["online"], JsonNode.Parse(output)!["host"]!["online"]));
+
+        string script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "browse.js"))
+            .Replace("'01': '启程'", "'e/2': '启程'");
+        var preview = await reopened.Run<InstallPreview>(new { op = "prepare", script }, default);
+        await reopened.Run<ShelfState>(new { op = "commit", preview.Ticket }, default);
+        var detail = await reopened.Run<OnlineDetails>(new { op = "detail", key = "f5_a", id = "007" }, default);
+        var book = detail.Book;
+        var upper = detail.Chapters[0];
+        var lower = detail.Chapters[1];
+        Check(lower.Id == upper.Id && upper.Group != lower.Group);
+        Check(Library.ChapterIndex(detail, lower) == 1 && Library.ChapterIndex(detail, upper) == 0);
+        Check(Library.ChapterIndex(detail with { Chapters = [lower, lower] }, lower) == -1);
+        Check(library.ChapterMarks(detail, true) is [{ Page: 0 }, { Page: 1 }]);
+        library.LinkHistory(detail);
+        Check(library.History.First().Book!.Same(book));
+        Check(library.Target(detail, true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
+        Check(library.Target(detail with { Chapters = [lower, upper] }, true) is { Index: 0, Page: 1 });
+        Check(library.Target(detail, true, 0) is { Kind: ReaderTargetKind.Manual, Page: 0 });
+        Check(library.Target(detail with { Chapters = [upper] }, false).Kind == ReaderTargetKind.Missing);
+        Check(library.Target(detail with { Book = book with { Key = "f5_b" } }, true).Kind == ReaderTargetKind.Unread);
+        await reopened.Collection(new { op = "enqueue", book, detail.Chapters });
+        await reopened.Drain(default, _ => { });
+        await reopened.Run<ShelfState>(new { op = "remove", book.Key }, default);
+        var downloaded = await reopened.Collection(new { op = "library" });
+        Check(library.Recent(downloaded).First() is { Offline: true, Position.Page: 1 });
+        var offline = await reopened.Run<OnlineDetails>(new { op = "offlineDetail", book.Key, book.Id }, default);
+        foreach (var chapter in offline.Chapters)
+        {
+            int selected = Array.IndexOf(offline.Chapters, chapter);
+            uint index = library.Target(offline, false, selected).Page;
+            Check(index == (chapter.Same(lower) ? 1 : 0));
+            var pages = await reopened.Run<OnlinePages>(chapter.Pages(book, true), default);
+            var image = await reopened.Run<OnlineImage>(new { op = "image", book.Key, url = pages.Images[index] }, default);
+            Check(image.Bytes.Length > 0);
+        }
+        library.Record(copy, 2, opened: true);
+        Check(new Library(directory).History.First().Local == copy);
+        var other = book with { Key = "f5_b" };
+        library.RecordOnline(other, lower, 1, 2);
+        library.RecordOnline(book, upper, 1, 2);
+        library = new Library(directory);
+        Check(library.History.Length == 3 && library.History.First().Book!.Same(book));
+        Check(library.Target(detail, false) is { Index: 0, Page: 1 });
+        Check(library.Target(detail, false, 1).Page == 1);
+        library.SetPrivateReading(true);
+        library = new Library(directory);
+        var before = File.ReadAllBytes(Path.Combine(directory, "Library.json"));
+        library.Record(copy, 0, opened: true);
+        library.RecordOnline(book, lower, 0, 2);
+        Check(File.ReadAllBytes(Path.Combine(directory, "Library.json")).SequenceEqual(before));
+        library.ClearHistory([library.History.First()]);
+        library = new Library(directory);
+        Check(library.Target(detail, true).Kind == ReaderTargetKind.Unread && library.History.Length == 2);
+        Check(library.State.OnlineMarks.Single().Book == Library.ReaderKey(other));
+        library.ClearHistory();
+        Check(new Library(directory).History.Length == 0 && library.State.OnlineMarks.Length == 0 &&
+            library.State.OnlineTitles.Count == 0 && library.State.OpenCounts.Count == 0);
+        Check(File.Exists(library.FileFor(copy)) && downloaded.Downloads.Length == 2);
+        library.SetPrivateReading(false);
+        library.RecordOnline(book with { Id = "https://example.invalid/?token=private" }, upper, 0, 2);
+        Check(library.History.Single().Book == null && !File.ReadAllText(Path.Combine(directory, "Library.json")).Contains("private"));
+        library.ClearHistory();
+
+        // Older Windows versions hashed serialized ID tuples. Merely opening
+        // a matching directory makes both positions portable without a read.
+        static string Legacy(string a, string b) =>
+            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new[] { a, b })));
+        var legacy = Legacy(book.Key, book.Id);
+        var old = library.State with
+        {
+            OnlineMarks = [new(legacy, Legacy(lower.Group, lower.Id), 1, 2), new(legacy, Legacy(upper.Group, upper.Id), 0, 2)]
+        };
+        File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(old));
+        library = new Library(directory);
+        try { await library.Export(reopened, [], default); throw new InvalidOperationException("Dropped old Windows history"); }
+        catch (SourceFailure error) when (error.Code == "legacy_history") { }
+        library.LinkHistory(detail);
+        library = new Library(directory);
+        Check(library.History.Single().Book!.Same(book));
+        var upgraded = await library.Export(reopened, [], default);
+        Check(JsonNode.DeepEquals(JsonNode.Parse(content)!["host"]!["online"], JsonNode.Parse(upgraded)!["host"]!["online"]));
+
+        // The v1 limit applies to a document. Merging it may make the local
+        // history larger. Refuse the export to keep every local position.
+        var batch = new
+        {
+            format = "revenera.portable", version = 1,
+            host = new { online = Enumerable.Range(0, 2048).Select(i =>
+                new { book = Library.ReaderKey(other), chapter = Library.Identity("volume", i.ToString()), page = 1, total = 2 }) }
+        };
+        var batchPlan = await library.Inspect(reopened, JsonSerializer.Serialize(batch), default);
+        await library.Restore(reopened, batchPlan, default);
+        library = new Library(directory);
+        Check(library.State.OnlineMarks.Length == 2050 && library.ChapterMarks(detail, true) is [{ Page: 0 }, { Page: 1 }]);
+        try { await library.Export(reopened, [], default); throw new InvalidOperationException("Truncated online history"); }
+        catch (SourceFailure error) when (error.Code == "limit") { }
+        Console.WriteLine("History: two positions, one book, offline reads, mixed recency, private visits, deletion and legacy migration passed");
     }
 }

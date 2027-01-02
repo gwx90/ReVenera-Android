@@ -189,10 +189,34 @@ struct BrowseDetail: Decodable {
 struct BrowsePages: Decodable { let images: [String] }
 struct BrowseImage: Decodable { let bytes: String }
 
+/// An online entry can initially have only the digests from an old backup.
+/// Local rows refer to the supplied snapshot, never a path from the network.
+struct RecentRead: Identifiable {
+    let id: String
+    var local: Int?
+    var book: BrowseBook?
+    var page = 0
+    var offline = false
+}
+
 struct BrowsePreferences {
     private struct Position: Codable, Equatable {
         let book, chapter: Data
         let page: Int
+        var total: Int?
+        var order: Int64?
+
+        var row: ReaderEntry {
+            ReaderEntry(book: book.lowercaseHex, chapter: chapter.lowercaseHex, order: order ?? 0)
+        }
+    }
+
+    private struct Title: Codable {
+        let key, id, title: String
+
+        var book: BrowseBook {
+            BrowseBook(key: key, id: id, title: title.isEmpty ? id : title, subtitle: "", cover: "", tags: [], details: true)
+        }
     }
 
     private struct LegacyPosition: Codable {
@@ -205,9 +229,10 @@ struct BrowsePreferences {
         var searches = [String]()
         var targets: [String]?
         var progress = [Entry]()
+        var titles: [String: Title]?
+        var privateReading: Bool?
     }
 
-    private static let limit = 2048
     private var storage = Archive<Position>()
 
     init(saved: Data? = nil) {
@@ -215,13 +240,19 @@ struct BrowsePreferences {
         let decoder = JSONDecoder()
         if let archive = try? decoder.decode(Archive<Position>.self, from: saved) {
             storage = archive
-            storage.progress = archive.progress.prefix(Self.limit).filter { (0..<Int.max).contains($0.page) }
+            storage.progress = archive.progress.filter {
+                $0.book.count == 32 && $0.chapter.count == 32 && (0..<Int.max).contains($0.page)
+            }
         } else if let legacy = try? decoder.decode(Archive<LegacyPosition>.self, from: saved) {
             storage.searches = legacy.searches
             storage.targets = legacy.targets
-            for mark in legacy.progress.prefix(Self.limit).reversed() {
-                record(mark.book, chapter: BrowseChapter(id: mark.chapter, title: "", group: mark.group), page: mark.page)
+            let migrated = legacy.progress.map { mark in
+                Position(book: mark.book.digest,
+                         chapter: Data(positionHex: readerIdentity(first: mark.group, second: mark.chapter))!,
+                         page: ReaderPage.clamped(mark.page, count: Int(Int32.max)))
             }
+            apply(migrated)
+            for mark in legacy.progress { rememberTitle(mark.book, title: "") }
         } else {
             // An unreadable selection cannot authorize a different search target.
             storage.targets = []
@@ -230,24 +261,74 @@ struct BrowsePreferences {
 
     var encoded: Data? { try? JSONEncoder().encode(storage) }
     var searches: [String] { storage.searches }
+    var privateReading: Bool {
+        get { storage.privateReading ?? false }
+        set { storage.privateReading = newValue }
+    }
 
     var positions: [OnlinePosition] {
         storage.progress.map { OnlinePosition(book: $0.book.lowercaseHex, chapter: $0.chapter.lowercaseHex,
-                                              page: ReaderPage.number($0.page), total: 0) }
+                                              page: ReaderPage.number($0.page), total: $0.total ?? 0) }
     }
 
-    mutating func merge(positions: [OnlinePosition]) {
-        var incoming = [Position]()
-        var seen = Set<Data>()
-        for entry in positions.prefix(Self.limit) {
+    private mutating func apply(_ incoming: [Position], privateMode: Bool = false, deleted: [String] = []) {
+        let rows = incoming + storage.progress
+        let plan = readerHistory(rows: rows.map(\.row), incoming: Int32(clamping: incoming.count),
+                                 privateMode: privateMode, deleted: deleted)
+        storage.progress = plan.positions.map { rows[Int($0)] }
+        for key in deleted { storage.titles?.removeValue(forKey: key) }
+    }
+
+    mutating func merge(positions: [OnlinePosition], order: Int64 = ReaderPage.stamp) {
+        let rows = positions.compactMap { entry -> Position? in
             guard entry.page > 0, let book = Data(positionHex: entry.book),
-                  let chapter = Data(positionHex: entry.chapter), seen.insert(book + chapter).inserted else { continue }
-            incoming.append(Position(book: book, chapter: chapter, page: ReaderPage.index(entry.page)))
+                  let chapter = Data(positionHex: entry.chapter) else { return nil }
+            if let hint = entry.android, let key = hint.key, let id = hint.id,
+               readerIdentity(first: key, second: id) == entry.book {
+                rememberTitle(BrowseIdentity(source: key, comic: id), title: hint.title ?? "")
+            }
+            return Position(book: book, chapter: chapter, page: ReaderPage.index(entry.page),
+                            total: entry.total, order: order)
         }
-        for old in storage.progress where incoming.count < Self.limit && seen.insert(old.book + old.chapter).inserted {
-            incoming.append(old)
+        apply(rows)
+    }
+
+    mutating func clear(_ digests: [String]) { apply([], deleted: digests) }
+
+    private mutating func rememberTitle(_ identity: BrowseIdentity, title: String) {
+        guard let safe = readerTitle(source: identity.source, id: identity.comic, title: title) else { return }
+        if storage.titles == nil { storage.titles = [:] }
+        storage.titles?[identity.preferenceID] = Title(key: identity.source, id: identity.comic, title: safe)
+    }
+
+    mutating func link(_ book: BrowseBook) {
+        guard !privateReading, hasRead(book.identity), storage.titles?[book.identity.preferenceID] == nil else { return }
+        rememberTitle(book.identity, title: book.title)
+    }
+
+    func recent(local: [ReaderEntry] = [], saved: SavedLibrary? = nil) -> [RecentRead] {
+        let rows = local + storage.progress.map(\.row)
+        let plan = readerHistory(rows: rows, incoming: 0, privateMode: false, deleted: [])
+        var known = [String: BrowseBook]()
+        var downloads = [String: Set<String>]()
+        if let saved {
+            for item in saved.favorites where !item.book.local { known[item.book.identity.preferenceID] = item.book }
+            for item in saved.pictures where !item.book.local { known[item.book.identity.preferenceID] = item.book }
+            for job in saved.downloads {
+                let key = job.book.identity.preferenceID
+                known[key] = job.book
+                if job.complete { downloads[key, default: []].insert(job.chapter.positionKey) }
+            }
         }
-        storage.progress = incoming
+        return plan.recent.map { index in
+            let i = Int(index)
+            let row = rows[i]
+            if i < local.count { return RecentRead(id: row.book, local: i) }
+            let book = known[row.book] ?? storage.titles?[row.book]?.book
+            return RecentRead(id: row.book, book: book?.identity.preferenceID == row.book ? book : nil,
+                              page: storage.progress[i - local.count].page,
+                              offline: downloads[row.book]?.contains(row.chapter) == true)
+        }
     }
 
     func hasRead(_ identity: BrowseIdentity) -> Bool {
@@ -275,13 +356,21 @@ struct BrowsePreferences {
         return Array(keys.prefix(1))
     }
 
-    mutating func record(_ identity: BrowseIdentity, chapter: BrowseChapter, page: Int) {
+    mutating func record(_ identity: BrowseIdentity, chapter: BrowseChapter, page: Int,
+                         total: Int = 0, title: String = "") {
         let point = Position(book: identity.digest, chapter: Data(positionHex: chapter.positionKey)!,
-                             page: ReaderPage.clamped(page, count: Int(Int32.max)))
-        guard storage.progress.first != point else { return }
-        storage.progress.removeAll { $0.book == point.book && $0.chapter == point.chapter }
-        storage.progress.insert(point, at: 0)
-        if storage.progress.count > Self.limit { storage.progress.removeLast() }
+                             page: ReaderPage.clamped(page, count: Int(Int32.max)), total: total,
+                             order: ReaderPage.stamp)
+        apply([point], privateMode: privateReading)
+        if !privateReading { rememberTitle(identity, title: title) }
+    }
+
+    func chapterPages(in detail: BrowseDetail, fullCatalog: Bool = true) -> [Int?] {
+        let digest = detail.book.identity.digest
+        let marks = storage.progress.filter { $0.book == digest }
+        let indices = readerChapterMarks(chapters: detail.chapters.map(\.reader),
+                                         keys: marks.map { $0.chapter.lowercaseHex }, complete: fullCatalog)
+        return indices.map { $0 < 0 ? nil : marks[Int($0)].page }
     }
 
     func target(in detail: BrowseDetail, fullCatalog: Bool = true, selected: Int? = nil) -> ReaderTarget {

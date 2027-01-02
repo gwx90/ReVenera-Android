@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.util.Log
 import androidx.startup.Initializer
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.feature.library.ui.ShelfCleanup
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -129,6 +130,7 @@ class LibraryInitializer : Initializer<Unit>, Application.ActivityLifecycleCallb
     interface Access {
         fun queue(): DownloadQueue
         fun database(): ReVeneraDatabase
+        fun history(): HistoryRepository
     }
 
     override fun dependencies() = emptyList<Class<out Initializer<*>>>()
@@ -142,7 +144,7 @@ class LibraryInitializer : Initializer<Unit>, Application.ActivityLifecycleCallb
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val access = EntryPointAccessors.fromApplication(app, Access::class.java)
-                ShelfCleanup.recover(app, access.database())
+                ShelfCleanup.recover(app, access.database(), access.history())
                 access.queue().restore()
             } catch (e: Exception) {
                 Log.w("Library", "恢复任务失败，请打开下载队列重试", e)

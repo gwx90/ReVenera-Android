@@ -743,11 +743,7 @@ impl Reader {
                 ui.collection_read(&reading.work.key, &reading.work.id, &reader.visit);
             }
             ui.nav.borrow_mut().page = Page::OnlineRead(reading.clone());
-            if let Err(msg) = ui
-                .library
-                .borrow_mut()
-                .save(|s| s.online.record(&reading, total))
-            {
+            if let Err(msg) = ui.library.borrow_mut().record_online(&reading, total) {
                 reader.warn(msg, false);
             }
             return;
@@ -902,8 +898,11 @@ impl Reader {
     fn options(self: &Rc<Self>) {
         let Some(ui) = self.ui.upgrade() else { return };
         self.show_tools();
-        let (chapters, current) = if let Some(remote) = &self.remote {
+        let (chapters, current, saved_pages) = if let Some(remote) = &self.remote {
             let reading = remote.borrow();
+            let library = ui.library.borrow();
+            let marks = library.state.online.marks(&reading.work);
+            let saved = crate::browse::Chapter::saved(&reading.chapters, &marks, !reading.offline);
             let list: Vec<Chapter> = reading
                 .chapters
                 .iter()
@@ -914,15 +913,19 @@ impl Reader {
                     end: if i == reading.chapter {
                         self.total.get()
                     } else {
-                        1
+                        saved[i].map_or(1, |p| p.total.max(p.page + 1))
                     },
                 })
                 .collect();
-            (list, reading.chapter)
+            let pages: Vec<_> = saved
+                .iter()
+                .map(|mark| mark.map_or(0, |p| p.page))
+                .collect();
+            (list, reading.chapter, pages)
         } else if let Some(index) = self.index.borrow().as_ref() {
             let list = index.chapters(self.total.get());
             let selected = list.partition_point(|ch| ch.end <= self.page.get());
-            (list, selected)
+            (list, selected, vec![])
         } else {
             return;
         };
@@ -948,7 +951,13 @@ impl Reader {
             move |picker| {
                 if let Some(ch) = chapters.get(picker.selected() as usize) {
                     number.set_range(1., f64::from(ch.end - ch.start));
-                    number.set_value(1.);
+                    number.set_value(f64::from(
+                        saved_pages
+                            .get(picker.selected() as usize)
+                            .copied()
+                            .unwrap_or(0)
+                            + 1,
+                    ));
                 }
             }
         ));

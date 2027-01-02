@@ -129,7 +129,7 @@ internal sealed record SearchScope(string Target, string[] Keys)
         })).ToArray();
 }
 
-internal sealed record OnlineMark(string Book, string Chapter, uint Page, uint Total = 0);
+internal sealed record OnlineMark(string Book, string Chapter, uint Page, uint Total = 0, long Order = 0);
 
 [JsonConverter(typeof(JsonStringEnumConverter<ReaderTargetKind>))]
 internal enum ReaderTargetKind { Manual, Unread, Resumed, Missing }
@@ -151,30 +151,49 @@ internal sealed partial class Library
     internal static string ReaderKey(string file) => Identity("@local", file);
     internal static string NotificationId(OnlineBook book) => ReaderKey(book);
 
-    internal ReaderTarget Target(OnlineDetails detail, bool complete, int? selected = null)
+    private sealed record CatalogEntry(string Group, string Id, string Legacy);
+    private (CatalogEntry[] Chapters, OnlineMark[] Marks) Catalog(OnlineDetails detail)
     {
         var title = ReaderKey(detail.Book);
         var legacy = Legacy(detail.Book.Key, detail.Book.Id);
-        // Supply the source- and book-scoped history in storage order. Only
-        // old Windows saves need a second digest for each chapter.
+        // Older Windows marks used a second digest for each chapter.
         var history = state.OnlineMarks.Where(m => m.Book == title || m.Book == legacy).ToArray();
         bool old = history.Any(m => m.Book == legacy);
-        return SharedRules.Call<ReaderTarget>(new
-        {
-            op = "target", complete, selected,
-            chapters = detail.Chapters.Select(c => new { c.Group, c.Id, legacy = old ? Legacy(c.Group, c.Id) : "" }),
-            marks = history.Select(m => new { key = m.Chapter, m.Page })
-        });
+        var chapters = detail.Chapters.Select(c =>
+            new CatalogEntry(c.Group, c.Id, old ? Legacy(c.Group, c.Id) : "")).ToArray();
+        return (chapters, history);
     }
 
-    internal void RecordOnline(OnlineBook book, OnlineChapter chapter, uint page, uint total = 0)
+    internal static int ChapterIndex(OnlineDetails detail, OnlineChapter chapter) =>
+        SharedRules.Call<int>(new
+        {
+            op = "chapterIndex", key = Identity(chapter.Group, chapter.Id),
+            chapters = detail.Chapters.Select(c => new CatalogEntry(c.Group, c.Id, ""))
+        });
+
+    internal OnlineMark?[] ChapterMarks(OnlineDetails detail, bool complete)
     {
-        var mark = new OnlineMark(ReaderKey(book), Identity(chapter.Group, chapter.Id), page, total);
-        if (state.OnlineMarks.FirstOrDefault() == mark) return;
-        var legacy = Legacy(book.Key, book.Id);
-        var oldPart = Legacy(chapter.Group, chapter.Id);
-        Save(state with { OnlineMarks = [mark, .. state.OnlineMarks.Where(m =>
-            (m.Book != mark.Book || m.Chapter != mark.Chapter) && (m.Book != legacy || m.Chapter != oldPart)).Take(2047)] });
+        var (chapters, marks) = Catalog(detail);
+        return ChapterMarks(chapters, marks, complete);
+    }
+
+    private static OnlineMark?[] ChapterMarks(CatalogEntry[] chapters, OnlineMark[] marks, bool complete)
+    {
+        var indices = SharedRules.Call<int[]>(new
+        {
+            op = "chapterMarks", chapters, complete, keys = marks.Select(m => m.Chapter)
+        }, maximum: 2 << 20);
+        return indices.Select(index => index < 0 ? null : marks[index]).ToArray();
+    }
+
+    internal ReaderTarget Target(OnlineDetails detail, bool complete, int? selected = null)
+    {
+        var (chapters, history) = Catalog(detail);
+        return SharedRules.Call<ReaderTarget>(new
+        {
+            op = "target", complete, selected, chapters,
+            marks = history.Select(m => new { key = m.Chapter, m.Page })
+        });
     }
 
     internal void RememberSearch(string keyword)

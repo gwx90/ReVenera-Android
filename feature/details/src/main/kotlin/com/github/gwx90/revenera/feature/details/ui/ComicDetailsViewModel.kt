@@ -19,7 +19,11 @@ import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.FavoriteFolder
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.ProgressDirectory
 import com.github.gwx90.revenera.core.model.ReaderRules
+import com.github.gwx90.revenera.core.storage.hasPendingPosition
+import com.github.gwx90.revenera.core.storage.resolvePortableProgress
+import com.github.gwx90.revenera.core.storage.savedChapterPages
 import com.github.gwx90.revenera.feature.details.data.ChapterItem
 import com.github.gwx90.revenera.feature.details.data.TagGroup
 import com.github.gwx90.revenera.feature.details.data.TagJump
@@ -89,6 +93,8 @@ data class ComicDetailsUiState(
     val history: HistoryRecord? = null,
     /** True once the single-row history flow emitted, so continue never uses a guess. */
     val historyReady: Boolean = false,
+    val missingAt: Long? = null,
+    val privateProgress: HistoryRecord? = null,
     val folders: List<FavoriteFolder> = emptyList(),
     val favoriteFolders: Set<String> = emptySet(),
     val favoritesReady: Boolean = false,
@@ -107,9 +113,12 @@ data class ComicDetailsUiState(
     val message: String? = null,
     val tagJump: TagJump? = null,
 ) {
+    val progress get() = privateProgress ?: history
+    val missingProgress get() = missingAt != null && missingAt == (history?.updatedAtEpochMs ?: 0L)
+
     /** Continue reading point; a fresh grouped comic starts at chapter 1 of group 1. */
     val readingPoint: ReadingPoint
-        get() = history?.pointIn(details?.chapters)
+        get() = progress?.pointIn(details?.chapters)
             ?: ReadingPoint(1, 1, startChapterGroup(details?.chapters))
 
     internal fun resumeReading(open: OpenDetailsReader, thumbnailIndex: Int? = null) {
@@ -117,7 +126,7 @@ data class ComicDetailsUiState(
         val point = readingPoint
         val target = if (thumbnailIndex == null) point else point.atThumbnail(thumbnailIndex)
         // A removed chapter must reach the reader as missing, never as its replacement.
-        val id = history?.eid?.takeIf { it.isNotBlank() }
+        val id = progress?.eid?.takeIf { it.isNotBlank() }
         if (id != null) open(book, target, id) else book.openReaderAt(target, open)
     }
 
@@ -158,9 +167,14 @@ class ComicDetailsViewModel @Inject constructor(
             try {
                 val details = source.loadDetails(comicId)
                 ensureActive()
-                com.github.gwx90.revenera.core.storage.resolvePortableProgress(settings, history, details)
-                recordVisit(details)
+                val imported = resolvePortableProgress(settings, history, details)
                 val appSettings = settings.current()
+                if (!appSettings.privateReading) recordVisit(details)
+                val privateProgress = imported.takeIf { appSettings.privateReading }
+                val saved = privateProgress ?: history.find(comicId, sourceKey)
+                val chapter = saved?.let { ReaderRules.locate(details.chapters, it) }
+                val missing = !saved?.eid.isNullOrBlank() && chapter == null ||
+                    imported == null && hasPendingPosition(settings, details, saved)
                 val tagGroups = withContext(Dispatchers.IO) {
                     val language = appSettings.language
                     val variant = if (translatesTags(language)) tagVariantFor(language) else null
@@ -178,6 +192,9 @@ class ComicDetailsViewModel @Inject constructor(
                         loading = false,
                         details = details,
                         interactions = actions,
+                        selectedGroup = chapter?.group?.minus(1) ?: 0,
+                        missingAt = if (missing) saved?.updatedAtEpochMs ?: 0L else null,
+                        privateProgress = privateProgress,
                         liked = details.isLiked == true,
                         likesCount = details.likesCount,
                         stars = details.stars?.takeIf { value -> value.isFinite() }?.coerceIn(0.0, 5.0) ?: 0.0,
@@ -232,6 +249,15 @@ class ComicDetailsViewModel @Inject constructor(
     }
 
     fun consumeTagJump() = _state.update { it.copy(tagJump = null) }
+
+    internal fun openChapter(chapter: ChapterItem, open: OpenDetailsReader) {
+        val details = state.value.details ?: return
+        bookScope?.launch {
+            val pages = savedChapterPages(settings, history, ProgressDirectory(details.chapters), details.id, details.sourceKey)
+            val page = pages[chapter.group to chapter.ep]
+            open(details, ReadingPoint(chapter.ep, page ?: 1, chapter.group), chapter.id)
+        }
+    }
 
     fun selectGroup(index: Int) = _state.update { it.copy(selectedGroup = index, showAllChapters = false) }
 

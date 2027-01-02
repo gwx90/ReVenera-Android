@@ -52,7 +52,7 @@ fn replacing_a_remote_copy_preserves_each_mapped_identity_and_all_selected_secti
     copy["host"]["pictures"][0]["id"] = json!("副本.cbz");
     copy["favorites"][1]["book"]["id"] = json!("副本.cbz");
     copy["host"]["local"][0]["page"] = json!(3);
-    copy["host"]["online"][0]["chapter"] = json!("2".repeat(64));
+    copy["host"]["online"][0]["page"] = json!(1);
     assert!(covers(&copy));
     assert!(!sync_covers(
         review.clone(),
@@ -63,6 +63,7 @@ fn replacing_a_remote_copy_preserves_each_mapped_identity_and_all_selected_secti
         ("/host/local/0/digest", json!("3".repeat(64))),
         ("/host/local/0/mode", json!("")),
         ("/host/online", json!([])),
+        ("/host/online/0/chapter", json!("2".repeat(64))),
         ("/host/pictures/0/pageKey", json!("Other.png")),
         ("/host/preferences/theme", json!("")),
         ("/favorites/0/folder", json!("默认收藏")),

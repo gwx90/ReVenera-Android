@@ -20,6 +20,8 @@ data class HistoryRecord(
     val maxPage: Int? = null,
     /** Stable source chapter ID. Legacy positions and single volumes have no ID. */
     val eid: String? = null,
+    /** Stable source volume name. Older records only carry the ordinal. */
+    val groupName: String? = null,
 ) {
     val isLocal: Boolean get() = sourceKey == SourceKeys.LOCAL
 
@@ -32,9 +34,14 @@ data class HistoryRecord(
             key != null && key in readEpisodes, currentPosition in readEpisodes)
     }
 
+    fun isRead(id: String?, episode: Int, group: Int?, repeated: Boolean, name: String?): Boolean =
+        name != null && ReaderRules.markId(id, null, name)?.let(readEpisodes::contains) == true ||
+            isRead(id, episode, group, repeated)
+
     /** Preserve the known legacy mark before opening another chapter overwrites eid. */
     fun readMarks(repeatedIds: Set<String>): Set<String> =
-        ReaderRules.markRead(readEpisodes, RuleChapter(eid, ep, chapterGroup), eid in repeatedIds, preserveOnly = true)
+        ReaderRules.markRead(readEpisodes, RuleChapter(eid, ep, chapterGroup), eid in repeatedIds,
+            preserveOnly = true, name = groupName)
 }
 
 /**

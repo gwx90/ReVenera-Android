@@ -25,6 +25,8 @@ mod layout_editor;
 pub use layout_editor::*;
 mod package;
 pub use package::*;
+mod history;
+pub use history::*;
 mod reader;
 pub use reader::*;
 mod source_catalog;

@@ -66,6 +66,7 @@ final class MacReader {
     var document: PDFDocument?
     var archive: ShelfTitle?
     var marked: PageMark?
+    var onlineReading: SavedLaunch?
     var find = false
     var page = 0
     private var previousColumns = NavigationSplitViewVisibility.all
@@ -110,6 +111,15 @@ final class MacReader {
         closeReader()
         find = false
         location.title = book.id
+    }
+
+    var latest: HistoryItem? { SavedStore.shared.history(in: library).first }
+
+    func resume() {
+        guard let latest else { return }
+        if let title = latest.local { read(title) }
+        else if let launch = latest.launch { onlineReading = launch }
+        else { select(.history) }
     }
 
     func lastPage(_ book: ShelfTitle) -> Int { library.lastPage(book) }

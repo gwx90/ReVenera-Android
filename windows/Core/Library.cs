@@ -55,7 +55,6 @@ internal sealed partial class Library
     internal Preferences State => state;
     internal bool ReadOnly { get; }
     internal string[] Books { get; private set; }
-    internal IEnumerable<string> History => state.History.Where(Books.Contains);
     internal IEnumerable<string> Favorites => state.Favorites.Where(Books.Contains);
 
     private readonly Func<string, CancellationToken, int>? pdfPageCount;
@@ -81,6 +80,8 @@ internal sealed partial class Library
                 || saved.Pages.Values.Any(page => page > int.MaxValue)
                 || saved.LocalPictures == null || saved.LocalPictures.Any(p =>
                     p is not { Book: not null, Key: not null, Label: not null, Page: <= int.MaxValue } || !IsBookName(p.Book))
+                || saved.LocalOrder == null || saved.OnlineTitles == null || saved.OnlineTitles.Any(p =>
+                    p.Value is not { Key: not null, Id: not null, Title: not null } || ReaderKey(p.Value.Book) != p.Key)
                 || saved.OnlineMarks == null || saved.OnlineMarks.Any(m =>
                     m is not { Book: not null, Chapter: not null, Page: <= int.MaxValue })
                 || saved.SearchScope is not { Target: not null, Keys: not null } || saved.SearchScope.Keys.Any(string.IsNullOrEmpty)
@@ -208,6 +209,8 @@ internal sealed partial class Library
     internal void Record(string book, uint page, ComicPage? entry = null, bool opened = false)
     {
         _ = FileFor(book);
+        if (state.PrivateReading) return;
+        var order = new Dictionary<string, long>(state.LocalOrder) { [book] = DateTime.UtcNow.Ticks };
         var counts = state.OpenCounts;
         if (opened) counts = new(counts) { [book] = checked(counts.GetValueOrDefault(book) + 1) };
         Save(state with
@@ -216,7 +219,7 @@ internal sealed partial class Library
             PageKeys = new(state.PageKeys) { [book] = entry?.Key ?? "" },
             Chapters = new(state.Chapters) { [book] = entry?.Label ?? "" },
             OpenCounts = counts,
-            History = [book, .. state.History.Where(other => other != book)]
+            LocalOrder = order, History = LocalHistory([book, .. state.History], order)
         });
     }
 
@@ -229,7 +232,7 @@ internal sealed partial class Library
         {
             Pages = Keep(state.Pages), PageKeys = Keep(state.PageKeys),
             Chapters = Keep(state.Chapters), OpenCounts = Keep(state.OpenCounts),
-            History = state.History.Where(other => !targets.Contains(other)).ToArray()
+            LocalOrder = Keep(state.LocalOrder), History = LocalHistory(state.History, state.LocalOrder, targets)
         };
     }
 

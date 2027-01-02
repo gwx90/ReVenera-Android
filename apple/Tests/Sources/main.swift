@@ -205,15 +205,17 @@ restored.record(cloud.identity, chapter: one, page: 8)
 precondition(restored.last(in: detail)?.index == 0 && restored.page(cloud.identity, chapter: one) == 8)
 restored.forget(nil)
 precondition(restored.searches.isEmpty)
-for number in 0...2048 {
-    let item = BrowseChapter(id: String(number), title: "", group: "")
-    restored.record(cloud.identity, chapter: item, page: 1)
-    restored.record(cloud.identity, chapter: item, page: 2)
+// The 2,048-row limit applies to each portable document. Importing a
+// disjoint second document must not evict a previously saved chapter.
+let batch = (0..<2048).map { number in
+    OnlinePosition(book: cloud.identity.preferenceID, chapter: readerIdentity(first: "", second: String(number)),
+                   page: 3, total: 4)
 }
-let bounded = BrowsePreferences(saved: restored.encoded)
-precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "0", title: "", group: "")) == 0)
-precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "1", title: "", group: "")) == 2)
-print("Browse filters, stale results, cursor retries, explicit search scope and bounded opaque progress passed.")
+restored.merge(positions: batch)
+let large = BrowsePreferences(saved: restored.encoded)
+precondition(large.page(cloud.identity, chapter: BrowseChapter(id: "0", title: "", group: "")) == 2)
+precondition(large.page(cloud.identity, chapter: one) == 8 && large.page(cloud.identity, chapter: two) == 7)
+print("Browse filters, stale results, cursor retries, explicit search scope and opaque chapter progress passed.")
 
 let sampleBook = BrowseBook(key: "coast", id: "007", title: "风眼", subtitle: "林舟", cover: "", tags: ["冒险"], details: true)
 let copyBook = BrowseBook(key: "@local", id: "007", title: "另一本", subtitle: "", cover: "", tags: [], details: false)

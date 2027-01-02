@@ -230,13 +230,13 @@ fun ComicDetailsRoute(
                         onSelectGroup = viewModel::selectGroup,
                         onToggleReverse = viewModel::toggleReverse,
                         onToggleShowAll = viewModel::toggleShowAll,
-                        onOpenChapter = { chapter -> details.openReaderAt(chapter, onOpenReader) },
+                        onOpenChapter = { chapter -> viewModel.openChapter(chapter, onOpenReader) },
                     )
                 }
                 if (actions != null) {
                     item { CommentPreview(actions) { commentsOpen = true } }
                     item {
-                        Thumbnails(actions, state.historyReady) { index ->
+                        Thumbnails(actions, state.historyReady && !state.missingProgress) { index ->
                             state.resumeReading(onOpenReader, index)
                         }
                     }
@@ -444,7 +444,7 @@ internal fun ActionBar(
     val haptics = LocalReVeneraHaptics.current
     val sourceKey = state.details?.sourceKey
     val comicId = state.details?.id
-    val history = state.history
+    val history = state.progress
     val point = remember(state.details, history) { state.readingPoint }
     val totalPages = history?.maxPage ?: 0
     Column {
@@ -456,10 +456,11 @@ internal fun ActionBar(
             ReVeneraSplitButton(
                 label = when {
                     !state.historyReady -> "读取进度…"
+                    state.missingProgress -> "原章节不可用，请选章"
                     history == null -> "开始阅读"
                     else -> "继续阅读 第${point.ep}话"
                 },
-                onClick = onRead, enabled = state.historyReady,
+                onClick = onRead, enabled = state.historyReady && !state.missingProgress,
                 expanded = state.historyReady && startMenuOpen,
                 onExpandedChange = { onStartMenu(state.historyReady && it) },
                 menuContent = {
@@ -501,7 +502,7 @@ internal fun ActionBar(
                 ) { Icon(Icons.Filled.Star, "评分") }
             }
         }
-        if (state.historyReady && history != null && history.page > 0 && totalPages > 0) {
+        if (state.historyReady && !state.missingProgress && history != null && history.page > 0 && totalPages > 0) {
             ReVeneraWavyProgressIndicator(progress = history.page.toFloat() / totalPages, modifier = Modifier.fillMaxWidth())
             Text(
                 text = "第${point.ep}话 · ${point.page}/$totalPages",
@@ -586,8 +587,8 @@ private fun ChaptersSection(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             visible.forEach { chapter ->
-                val current = chapter.isCurrent(state.history)
-                val read = chapter.isRead(state.history)
+                val current = !state.missingProgress && chapter.isCurrent(state.progress)
+                val read = chapter.isRead(state.progress)
                 ReVeneraTagButton(
                     label = (if (read) "✓ " else "") + chapter.title,
                     onClick = { onOpenChapter(chapter) },

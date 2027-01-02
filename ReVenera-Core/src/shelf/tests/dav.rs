@@ -156,3 +156,71 @@ fn ambiguous_server_revisions_and_lossy_documents_never_authorize_replacement() 
         assert_eq!(s.execute(&request), Err("conflict"));
     }
 }
+
+#[test]
+fn losing_either_volume_after_import_cannot_issue_a_put() {
+    const MULTI: &str = include_str!("../../../../protocol/library/v1/multi-chapter.json");
+    let (_dir, s) = setup(move |req, _| {
+        assert_eq!(
+            req.method(),
+            "GET",
+            "a missing chapter must block PUT before transport"
+        );
+        Ok(Response::builder()
+            .header("ETag", "\"two\"")
+            .body(MULTI.as_bytes().to_vec())
+            .unwrap())
+    });
+    for missing in [0, 1] {
+        let remote = pull(&s);
+        let mut req = json!({"op":"backupInspect", "content":remote["content"]});
+        let preview = s.execute(&req).unwrap();
+        assert_eq!(preview["summary"]["online"], 2);
+        assert_eq!(preview["skipped"], 0);
+        req["op"] = json!("backupApply");
+        req["revision"] = preview["revision"].clone();
+        s.execute(&req).unwrap();
+        let mut host = preview["host"].clone();
+        host["online"].as_array_mut().unwrap().remove(missing);
+        let export = s
+            .execute(&json!({"op":"backupExport","host":host}))
+            .unwrap();
+        let put = json!({"op":"syncPush","url":URL,"username":"reader","etag":remote["etag"],"content":export["content"]});
+        assert_eq!(s.execute(&put), Err("conflict"));
+    }
+}
+
+#[test]
+fn legacy_reads_without_a_portable_chapter_keep_the_original_remote_copy() {
+    let mut sample: Value = serde_json::from_str(SAMPLE).unwrap();
+    sample["host"]["online"][0]["android"] = json!({
+        "key":"f5_a", "id":"007", "title":"风眼", "eid":"e/2", "ep":1,
+        "group":2, "groupName":"下卷", "read":"2-1,1-1"
+    });
+    let mut represented = sample.clone();
+    represented["host"]["online"][0]["android"]["read"] =
+        json!(crate::reader_mark_id(Some("e/2".into()), Some(2), Some("下卷".into())).unwrap());
+    let (_dir, s) = setup(move |req, _| {
+        assert_eq!(req.method(), "GET");
+        Ok(Response::builder()
+            .header("ETag", "\"one\"")
+            .body(sample.to_string().into_bytes())
+            .unwrap())
+    });
+    let remote = pull(&s);
+    assert_eq!(remote["etag"], "");
+    let inspect = |content: &Value| {
+        s.execute(&json!({"op":"backupInspect","content":content}))
+            .unwrap()
+    };
+    let plan = inspect(&remote["content"]);
+    assert_eq!(plan["summary"]["online"], 1);
+    assert_eq!(plan["androidOnly"], 1);
+    assert_eq!(plan["omitsData"], true);
+    let full = inspect(&json!(represented.to_string()));
+    assert_eq!(full["androidOnly"], 0);
+    assert_eq!(full["omitsData"], false);
+    let mut req = merge(&s, &remote, json!([]));
+    req["etag"] = json!("\"one\"");
+    assert_eq!(s.execute(&req), Err("conflict"));
+}

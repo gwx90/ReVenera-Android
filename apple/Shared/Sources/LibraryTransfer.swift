@@ -79,10 +79,13 @@ final class LibraryTransfer: ObservableObject {
         guard verified, library.books == plan.previousBooks, settings.model == plan.previousPreferences,
               history.value.positions == plan.previousOnline, library.localPositions == plan.previousLocal,
               library.localPictures == plan.previousPictures else { throw SourceFailure("conflict") }
-        let rollback = try library.mergePositions(plan.local, marks: plan.pictures)
+        // Portable v1 orders each list independently. Use the same import
+        // time for both, then order subsequent reads by the displayed page.
+        let order = ReaderPage.stamp
+        let rollback = try library.mergePositions(plan.local, marks: plan.pictures, order: order)
         let previous = history.value
         let host = plan.preview.host
-        if let online = host.online { history.value.merge(positions: online) }
+        if let online = host.online { history.value.merge(positions: online, order: order) }
         var updated = settings.model
         if let prefs = host.preferences { updated.merge(prefs) }
         if !plan.excluded.contains("preferences") {

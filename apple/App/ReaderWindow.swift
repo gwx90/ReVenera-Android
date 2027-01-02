@@ -54,7 +54,7 @@ struct ReaderWindow: View {
         .tint(preferences.tint ?? colors.accent)
         .transaction { if reducedMotion { $0.disablesAnimations = true } }
         .onChange(of: navigation) { state in
-            if restored { saved = try? JSONEncoder().encode(state) }
+            if restored, !library.privateReading() { saved = try? JSONEncoder().encode(state) }
         }
         .onChange(of: library.ids) { _ in
             if let current = reading, library.book(current.id) == nil { reading = nil }
@@ -185,7 +185,8 @@ struct ReaderWindow: View {
                         }
                     case let .shelf(link):
                         ShelfScreen(link: link, trail: trail, edit: { editing = true }, pick: pick,
-                                    pickFolder: { if !importing { folder = true; choosing = true } })
+                                    pickFolder: { if !importing { folder = true; choosing = true } },
+                                    resume: { reading = $0 })
                     case let .category(name):
                         TitleList(books: library.visible.filter { $0.origin == name }, trail: trail)
                             .searchable(text: trail.query, prompt: "在此分类中搜索")

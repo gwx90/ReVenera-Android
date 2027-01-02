@@ -7,6 +7,19 @@ use crate::{
 // Bound decoded textures and Poppler work, including while typing in search.
 pub(super) const BATCH: usize = 24;
 
+pub(super) fn page_caption(page: u32, total: u32) -> String {
+    if total == 0 {
+        return tr_format!("第 {} 页", "第 {} 頁", "Page {}", page + 1);
+    }
+    tr_format!(
+        "第 {} 页 / {} 页",
+        "第 {} 頁 / {} 頁",
+        "Page {} of {}",
+        page + 1,
+        total
+    )
+}
+
 impl Ui {
     pub(super) fn pick(self: &Rc<Self>) {
         self.open_dialog(false);
@@ -447,9 +460,23 @@ impl Ui {
 
     fn resume_card(self: &Rc<Self>, book: &str) -> gtk::Button {
         let row = gtk::Box::new(Horizontal, 16);
-        let cover = self.cover(book, 90);
-        cover.set_valign(gtk::Align::Center);
-        row.append(&cover);
+        let caption_for = self.history_captions();
+        let (title, source) = caption_for(book);
+        let lib = self.library.borrow();
+        let state = &lib.state;
+        let (chapter, page) = if let Some(p) = state.online.progress.get(book) {
+            let avatar = adw::Avatar::new(64, Some(&title), true);
+            avatar.set_size_request(90, 120);
+            row.append(&avatar);
+            (source, Some((p.page, p.total)))
+        } else {
+            let cover = self.cover(book, 90);
+            cover.set_valign(gtk::Align::Center);
+            row.append(&cover);
+            state.pages.get(book).map_or_else(Default::default, |p| {
+                (p.location(), Some((p.page, p.total)))
+            })
+        };
         let info = gtk::Box::new(Vertical, 7);
         info.set_hexpand(true);
         info.set_valign(gtk::Align::Center);
@@ -459,24 +486,19 @@ impl Ui {
         reading.append(&label(tr("继续阅读"), "heading"));
         reading.add_css_class("accent");
         info.append(&reading);
-        info.append(&label(self.library.borrow().display_name(book), "title-2"));
-        let state = &self.library.borrow().state;
+        info.append(&label(&title, "title-2"));
+        if !chapter.is_empty() {
+            info.append(&label(&chapter, "dim-label"));
+        }
         let mut location = String::new();
-        if let Some(p) = state.pages.get(book) {
-            if !p.location().is_empty() {
-                info.append(&label(&p.location(), "dim-label"));
-            }
-            location = tr_format!(
-                "第 {} 页  /  共 {} 页",
-                "第 {} 頁  /  共 {} 頁",
-                "Page {} of {}",
-                p.page + 1,
-                p.total
-            );
+        if let Some((page, total)) = page {
+            location = page_caption(page, total);
             info.append(&label(&location, "dim-label"));
-            let progress = gtk::ProgressBar::new();
-            progress.set_fraction((f64::from(p.page) + 1.) / f64::from(p.total.max(1)));
-            info.append(&progress);
+            if total > 0 {
+                let progress = gtk::ProgressBar::new();
+                progress.set_fraction((f64::from(page) + 1.) / f64::from(total));
+                info.append(&progress);
+            }
         }
         row.append(&info);
         row.append(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -490,7 +512,7 @@ impl Ui {
                 "继续阅读，{}，{}",
                 "繼續閱讀，{}，{}",
                 "Continue Reading, {}, {}",
-                self.library.borrow().display_name(book),
+                title,
                 location
             ),
         );
@@ -498,7 +520,7 @@ impl Ui {
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.read(&id, "resume")
+            move |_| ui.resume_history(&id)
         ));
         self.buttons
             .borrow_mut()
@@ -520,7 +542,7 @@ impl Ui {
         let lib = self.library.borrow();
         let count = match section {
             Section::Local => Some(lib.books.len()),
-            Section::History => Some(lib.history().len()),
+            Section::History => Some(lib.recent().len()),
             _ => None,
         };
         if let Some(n) = count {
@@ -622,7 +644,7 @@ impl Ui {
                 }
                 body.append(&shortcuts);
             } else if module == RECENT {
-                if let Some(last) = lib.history().first() {
+                if let Some(last) = lib.recent().first() {
                     body.append(&self.resume_card(last));
                 }
             } else {
@@ -815,9 +837,47 @@ impl Ui {
         let shelf = flow(6, 12);
         shelf.set_min_children_per_line(2);
         let lib = self.library.borrow();
+        let caption_for = self.history_captions();
         for book in books.into_iter().skip(batch * BATCH).take(BATCH) {
             let card = gtk::Box::new(Vertical, 6);
             card.set_valign(gtk::Align::Start);
+            if let Some(p) = lib.state.online.progress.get(&book) {
+                let (title, source) = caption_for(&book);
+                card.append(&cover::Cover::initials(&title));
+                let caption = page_caption(p.page, p.total);
+                for (text, style) in [
+                    (&title, "heading"),
+                    (&source, "dim-label"),
+                    (&caption, "caption"),
+                ] {
+                    let line = label(text, style);
+                    line.set_max_width_chars(12);
+                    card.append(&line);
+                }
+                let button = gtk::Button::builder()
+                    .css_classes(["flat", "book"])
+                    .child(&card)
+                    .tooltip_text(&title)
+                    .build();
+                name(
+                    &button,
+                    &tr_format!(
+                        "继续阅读，{title}，{source}，{caption}",
+                        "繼續閱讀，{title}，{source}，{caption}",
+                        "Continue Reading, {title}, {source}, {caption}"
+                    ),
+                );
+                self.buttons
+                    .borrow_mut()
+                    .insert(book.clone(), button.clone());
+                button.connect_clicked(glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move |_| ui.resume_history(&book)
+                ));
+                append_card(&shelf, &button);
+                continue;
+            }
             card.append(&cover::Cover::new(&self.cover(&book, 0)));
             let line = gtk::Box::new(Horizontal, 4);
             let text = label(lib.display_name(&book), "heading");

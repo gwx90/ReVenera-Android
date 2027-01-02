@@ -19,4 +19,4 @@ LD_LIBRARY_PATH="$target/debug:${LD_LIBRARY_PATH:-}" dotnet run --project window
     -- "$PWD/apple/build/HomeSamples" "$work/results.json"
 test -s "$work/returned.json"
 android "$@"
-echo 'Restored the original local and grouped online pages through Android, Windows and Android.'
+echo 'Restored the original local page and both same-ID chapters in separate volumes through Android, Windows and Android.'

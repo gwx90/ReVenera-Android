@@ -1,0 +1,915 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "2d620170ddfabb3014b1e344a7e15e54",
+    "entities": [
+      {
+        "tableName": "history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL DEFAULT '', `cover` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, `ep` INTEGER NOT NULL DEFAULT 1, `page` INTEGER NOT NULL DEFAULT 1, `chapter_group` INTEGER, `read_episodes` TEXT NOT NULL DEFAULT '', `max_page` INTEGER, `eid` TEXT, `group_name` TEXT, PRIMARY KEY(`comic_id`, `source_key`))",
+        "fields": [
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subtitle",
+            "columnName": "subtitle",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "cover",
+            "columnName": "cover",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ep",
+            "columnName": "ep",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "page",
+            "columnName": "page",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "chapterGroup",
+            "columnName": "chapter_group",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "readEpisodes",
+            "columnName": "read_episodes",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "maxPage",
+            "columnName": "max_page",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "eid",
+            "columnName": "eid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupName",
+            "columnName": "group_name",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "comic_id",
+            "source_key"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_history_updated_at",
+            "unique": false,
+            "columnNames": [
+              "updated_at"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_history_updated_at` ON `${TABLE_NAME}` (`updated_at`)"
+          }
+        ]
+      },
+      {
+        "tableName": "chapter_progress",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `chapter_key` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, `ep` INTEGER NOT NULL, `page` INTEGER NOT NULL, `chapter_group` INTEGER, `max_page` INTEGER, `eid` TEXT, `group_name` TEXT, PRIMARY KEY(`comic_id`, `source_key`, `chapter_key`), FOREIGN KEY(`comic_id`, `source_key`) REFERENCES `history`(`comic_id`, `source_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterKey",
+            "columnName": "chapter_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ep",
+            "columnName": "ep",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "page",
+            "columnName": "page",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterGroup",
+            "columnName": "chapter_group",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "maxPage",
+            "columnName": "max_page",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "eid",
+            "columnName": "eid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupName",
+            "columnName": "group_name",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "comic_id",
+            "source_key",
+            "chapter_key"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "history",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "comic_id",
+              "source_key"
+            ],
+            "referencedColumns": [
+              "comic_id",
+              "source_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "image_favorite_comics",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL DEFAULT '', `author` TEXT NOT NULL DEFAULT '', `tags_json` TEXT NOT NULL DEFAULT '[]', `translated_tags_json` TEXT NOT NULL DEFAULT '[]', `updated_at` INTEGER NOT NULL, `max_page` INTEGER NOT NULL DEFAULT 0, `other_json` TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(`comic_id`, `source_key`))",
+        "fields": [
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subtitle",
+            "columnName": "subtitle",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "tagsJson",
+            "columnName": "tags_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'[]'"
+          },
+          {
+            "fieldPath": "translatedTagsJson",
+            "columnName": "translated_tags_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'[]'"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxPage",
+            "columnName": "max_page",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "otherJson",
+            "columnName": "other_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'{}'"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "comic_id",
+            "source_key"
+          ]
+        }
+      },
+      {
+        "tableName": "image_favorite_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `eid` TEXT NOT NULL, `ep` INTEGER NOT NULL, `ep_name` TEXT NOT NULL, `ep_max_page` INTEGER NOT NULL DEFAULT 0, `page` INTEGER NOT NULL, `image_key` TEXT NOT NULL, `is_auto_favorite` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`comic_id`, `source_key`, `eid`, `ep`, `page`), FOREIGN KEY(`comic_id`, `source_key`) REFERENCES `image_favorite_comics`(`comic_id`, `source_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eid",
+            "columnName": "eid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ep",
+            "columnName": "ep",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epName",
+            "columnName": "ep_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epMaxPage",
+            "columnName": "ep_max_page",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "page",
+            "columnName": "page",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "imageKey",
+            "columnName": "image_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isAutoFavorite",
+            "columnName": "is_auto_favorite",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "comic_id",
+            "source_key",
+            "eid",
+            "ep",
+            "page"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_image_fav_items_comic",
+            "unique": false,
+            "columnNames": [
+              "comic_id",
+              "source_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_image_fav_items_comic` ON `${TABLE_NAME}` (`comic_id`, `source_key`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "image_favorite_comics",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "comic_id",
+              "source_key"
+            ],
+            "referencedColumns": [
+              "comic_id",
+              "source_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "favorite_folders",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`folder_name` TEXT NOT NULL, `order_value` INTEGER NOT NULL DEFAULT 0, `sync_source_key` TEXT, `sync_source_folder` TEXT, PRIMARY KEY(`folder_name`))",
+        "fields": [
+          {
+            "fieldPath": "folderName",
+            "columnName": "folder_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "orderValue",
+            "columnName": "order_value",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "syncSourceKey",
+            "columnName": "sync_source_key",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "syncSourceFolder",
+            "columnName": "sync_source_folder",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "folder_name"
+          ]
+        }
+      },
+      {
+        "tableName": "favorite_items",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`folder_name` TEXT NOT NULL, `comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `name` TEXT NOT NULL, `author` TEXT NOT NULL DEFAULT '', `tags_json` TEXT NOT NULL DEFAULT '[]', `translated_tags_json` TEXT NOT NULL DEFAULT '[]', `cover_path` TEXT NOT NULL, `added_time` TEXT NOT NULL, `display_order` INTEGER NOT NULL DEFAULT 0, `last_update_time` TEXT, `has_new_update` INTEGER NOT NULL DEFAULT 0, `last_check_time` INTEGER, `last_remote_update` INTEGER, PRIMARY KEY(`folder_name`, `comic_id`, `source_key`), FOREIGN KEY(`folder_name`) REFERENCES `favorite_folders`(`folder_name`) ON UPDATE CASCADE ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "folderName",
+            "columnName": "folder_name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "tagsJson",
+            "columnName": "tags_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'[]'"
+          },
+          {
+            "fieldPath": "translatedTagsJson",
+            "columnName": "translated_tags_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'[]'"
+          },
+          {
+            "fieldPath": "coverPath",
+            "columnName": "cover_path",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addedTime",
+            "columnName": "added_time",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayOrder",
+            "columnName": "display_order",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "lastUpdateTime",
+            "columnName": "last_update_time",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "hasNewUpdate",
+            "columnName": "has_new_update",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "lastCheckTime",
+            "columnName": "last_check_time",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastRemoteUpdate",
+            "columnName": "last_remote_update",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "folder_name",
+            "comic_id",
+            "source_key"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_fav_folder_order",
+            "unique": false,
+            "columnNames": [
+              "folder_name",
+              "display_order"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_fav_folder_order` ON `${TABLE_NAME}` (`folder_name`, `display_order`)"
+          },
+          {
+            "name": "idx_fav_comic_lookup",
+            "unique": false,
+            "columnNames": [
+              "comic_id",
+              "source_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_fav_comic_lookup` ON `${TABLE_NAME}` (`comic_id`, `source_key`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "favorite_folders",
+            "onDelete": "CASCADE",
+            "onUpdate": "CASCADE",
+            "columns": [
+              "folder_name"
+            ],
+            "referencedColumns": [
+              "folder_name"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "local_comics",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `title` TEXT NOT NULL, `subtitle` TEXT NOT NULL DEFAULT '', `tags_json` TEXT NOT NULL DEFAULT '[]', `directory` TEXT NOT NULL, `chapters_json` TEXT, `cover` TEXT NOT NULL, `downloaded_chapters_json` TEXT NOT NULL DEFAULT '[]', `created_at` INTEGER NOT NULL, PRIMARY KEY(`comic_id`, `source_key`))",
+        "fields": [
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subtitle",
+            "columnName": "subtitle",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "tagsJson",
+            "columnName": "tags_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'[]'"
+          },
+          {
+            "fieldPath": "directory",
+            "columnName": "directory",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chaptersJson",
+            "columnName": "chapters_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cover",
+            "columnName": "cover",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "downloadedChaptersJson",
+            "columnName": "downloaded_chapters_json",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'[]'"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "comic_id",
+            "source_key"
+          ]
+        }
+      },
+      {
+        "tableName": "download_tasks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`task_id` TEXT NOT NULL, `task_type` TEXT NOT NULL, `comic_id` TEXT NOT NULL, `source_key` TEXT NOT NULL, `title` TEXT NOT NULL, `cover` TEXT, `target_directory` TEXT, `queue_order` INTEGER NOT NULL, `status` TEXT NOT NULL, `error_message` TEXT, `comic_details_json` TEXT, `requested_chapters_json` TEXT, `images_map_json` TEXT, `archive_url` TEXT, `current_chapter_index` INTEGER NOT NULL DEFAULT 0, `current_image_index` INTEGER NOT NULL DEFAULT 0, `downloaded_count` INTEGER NOT NULL DEFAULT 0, `total_count` INTEGER NOT NULL DEFAULT 0, `job_id` INTEGER, `last_scheduled_at` INTEGER, `downloaded_bytes` INTEGER NOT NULL DEFAULT 0, `total_bytes` INTEGER, PRIMARY KEY(`task_id`))",
+        "fields": [
+          {
+            "fieldPath": "taskId",
+            "columnName": "task_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "taskType",
+            "columnName": "task_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comicId",
+            "columnName": "comic_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceKey",
+            "columnName": "source_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cover",
+            "columnName": "cover",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "targetDirectory",
+            "columnName": "target_directory",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "queueOrder",
+            "columnName": "queue_order",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "errorMessage",
+            "columnName": "error_message",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "comicDetailsJson",
+            "columnName": "comic_details_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "requestedChaptersJson",
+            "columnName": "requested_chapters_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "imagesMapJson",
+            "columnName": "images_map_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "archiveUrl",
+            "columnName": "archive_url",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "currentChapterIndex",
+            "columnName": "current_chapter_index",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "currentImageIndex",
+            "columnName": "current_image_index",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "downloadedCount",
+            "columnName": "downloaded_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "totalCount",
+            "columnName": "total_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "jobId",
+            "columnName": "job_id",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastScheduledAt",
+            "columnName": "last_scheduled_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "downloadedBytes",
+            "columnName": "downloaded_bytes",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "totalBytes",
+            "columnName": "total_bytes",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "task_id"
+          ]
+        }
+      },
+      {
+        "tableName": "cookies",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`name` TEXT NOT NULL, `value` TEXT NOT NULL, `domain` TEXT NOT NULL, `path` TEXT NOT NULL DEFAULT '/', `expires` INTEGER, `secure` INTEGER NOT NULL DEFAULT 0, `http_only` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`name`, `domain`, `path`))",
+        "fields": [
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "value",
+            "columnName": "value",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "domain",
+            "columnName": "domain",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "path",
+            "columnName": "path",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'/'"
+          },
+          {
+            "fieldPath": "expires",
+            "columnName": "expires",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "secure",
+            "columnName": "secure",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "httpOnly",
+            "columnName": "http_only",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "name",
+            "domain",
+            "path"
+          ]
+        },
+        "indices": [
+          {
+            "name": "idx_cookies_domain",
+            "unique": false,
+            "columnNames": [
+              "domain"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `idx_cookies_domain` ON `${TABLE_NAME}` (`domain`)"
+          }
+        ]
+      },
+      {
+        "tableName": "search_docs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `kind` TEXT NOT NULL, `source` TEXT NOT NULL, `comic` TEXT NOT NULL, `folder` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comic",
+            "columnName": "comic",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "folder",
+            "columnName": "folder",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_search_docs_kind_source_comic_folder",
+            "unique": true,
+            "columnNames": [
+              "kind",
+              "source",
+              "comic",
+              "folder"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_search_docs_kind_source_comic_folder` ON `${TABLE_NAME}` (`kind`, `source`, `comic`, `folder`)"
+          }
+        ]
+      },
+      {
+        "tableName": "search_fts",
+        "createSql": "CREATE VIRTUAL TABLE IF NOT EXISTS `${TABLE_NAME}` USING FTS4(`tokens` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "tokens",
+            "columnName": "tokens",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": []
+        },
+        "ftsVersion": "FTS4",
+        "ftsOptions": {
+          "tokenizer": "simple",
+          "tokenizerArgs": [],
+          "contentTable": "",
+          "languageIdColumnName": "",
+          "matchInfo": "FTS4",
+          "notIndexedColumns": [],
+          "prefixSizes": [],
+          "preferredOrder": "ASC"
+        },
+        "contentSyncTriggers": []
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2d620170ddfabb3014b1e344a7e15e54')"
+    ]
+  }
+}

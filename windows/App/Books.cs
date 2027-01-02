@@ -64,7 +64,7 @@ internal sealed partial class ReaderWindow
     private void Home()
     {
         page.Children.Add(ActionButton(L("自定义首页", "Customize Home"), "\uE713", () => Select(Section.Settings), "customize"));
-        if (library.Books.Length == 0 && !library.State.Feeds.Any(feed =>
+        if (library.Books.Length == 0 && library.State.OnlineMarks.Length == 0 && !library.State.Feeds.Any(feed =>
                 feed.Online != null && library.Permits(feed, "read")))
         {
             var welcome = new StackPanel
@@ -102,11 +102,7 @@ internal sealed partial class ReaderWindow
             }
             else if (slot != "local.recent")
                 Feed(library.State.Feeds.Single(feed => feed.Id == slot));
-            else if (library.History.FirstOrDefault() is string book)
-            {
-                page.Children.Add(Heading(L("继续阅读", "Continue reading"), true));
-                page.Children.Add(BookButton(book, resume: true));
-            }
+            else History(home: true);
         }
         if (library.Books.Length > 0)
         {
@@ -188,11 +184,12 @@ internal sealed partial class ReaderWindow
         {
             if (Allowed()) Navigate(here with { Book = book, Reading = read }, id);
         }
-        var button = ButtonFor(body, $"{(resume ? L("继续阅读", "Continue reading") : L("打开", "Open"))} {name}，{caption}" + (saved ? L("，已收藏", ", favorite") : ""),
-                               () => Open(resume), id, "ShelfCard");
+        bool readNow = resume || here.Section == Section.History && here.Query.Length == 0;
+        var button = ButtonFor(body, $"{(readNow ? L("继续阅读", "Continue reading") : L("打开", "Open"))} {name}，{caption}" + (saved ? L("，已收藏", ", favorite") : ""),
+                               () => Open(readNow), id, "ShelfCard");
         var menu = new MenuFlyout();
-        var read = new MenuFlyoutItem { Text = L("阅读", "Read"), Icon = Icon("\uE8F1") };
-        read.Click += (_, _) => Open(true);
+        var read = new MenuFlyoutItem { Text = readNow ? L("详情", "Details") : L("阅读", "Read"), Icon = Icon("\uE8F1") };
+        read.Click += (_, _) => Open(!readNow);
         var favorite = new MenuFlyoutItem { Text = saved ? L("取消收藏", "Remove from favorites") : L("加入收藏", "Add to favorites"), Icon = Icon("\uE734") };
         favorite.Click += (_, _) => { if (Allowed()) Toggle(book); };
         menu.Items.Add(read);

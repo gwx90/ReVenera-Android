@@ -51,7 +51,7 @@ class LibraryBackup(
         restoreEpoch.collectLatest { epoch ->
             if (epoch % 2 != 0L) return@collectLatest
             val rows = db.invalidationTracker.createFlow(
-                "history", "favorite_folders", "favorite_items", "image_favorite_comics", "image_favorite_items",
+                "history", "chapter_progress", "favorite_folders", "favorite_items", "image_favorite_comics", "image_favorite_items",
             )
             var initial = true
             combine(rows, settings.syncContent) { _, _ -> Unit }.collect {
@@ -85,10 +85,12 @@ class LibraryBackup(
         if (portablePending.exists()) {
             val undo = previous.resolve(APP_DATA).backupObject()
             db.withTransaction {
-                db.openHelper.writableDatabase.replaceRows(
-                    previous.resolve(NATIVE_DB),
-                    portableTables(undo["sections"]?.jsonArray?.map { it.jsonPrimitive.content }
-                        ?: listOf("history", "favorites")),
+                val rows = previous.resolve(NATIVE_DB)
+                val tables = portableTables(undo["sections"]?.jsonArray?.map { it.jsonPrimitive.content }
+                    ?: listOf("history", "favorites"))
+                val legacy = "chapter_progress" !in rows.readOnlyDb().use { it.tables() }
+                db.openHelper.writableDatabase.replaceRows(rows,
+                    if (legacy) tables - "chapter_progress" else tables,
                 ) {}
                 for (id in undo.getValue("tasks").jsonArray) db.downloadTaskDao().delete(id.jsonPrimitive.content)
                 settings.applyPortable(undo.str("pending"), undo["plans"]?.jsonPrimitive?.content) { it.mergePortable(undo, emptyMap(), rollback = true) }
@@ -268,17 +270,21 @@ class LibraryBackup(
             // Only the private undo journal carries pending bookmarks and the
             // exact projection to validate before replay after a restart.
             val bookmarks = if ("history" in tables) settings.pendingBookmarks() else null
+            // Even an older archive can clear the child rows through the book FK.
+            val undoTables = if ("history" in tables && "chapter_progress" !in tables) {
+                plan.tables.toMutableList().apply { add(1, "chapter_progress") }
+            } else plan.tables
             previous.resolve(APP_DATA).store(buildJsonObject {
                 before.forEach { (key, value) -> put(key, value) }
                 put("dataVersion", current.dataVersion)
                 put("hadUpload", revision != null)
-                put("tables", JsonArray(plan.tables.map(::JsonPrimitive)))
+                put("tables", JsonArray(undoTables.map(::JsonPrimitive)))
                 put("replace", JsonArray(plan.replace.map(::JsonPrimitive)))
                 if (bookmarks != null) put("pendingBookmarks", bookmarks)
             })
             db.withTransaction {
                 val database = db.openHelper.writableDatabase
-                database.snapshotRows(previous.resolve(NATIVE_DB), tables, job::ensureActive)
+                database.snapshotRows(previous.resolve(NATIVE_DB), undoTables.toSet(), job::ensureActive)
                 database.replaceRows(rows, tables, native = version != null, check = job::ensureActive)
                 job.ensureActive()
                 check(pending.createNewFile())

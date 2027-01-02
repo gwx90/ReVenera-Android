@@ -40,6 +40,10 @@ object ReaderRules {
 
     fun locate(directory: ComicChapters?, saved: HistoryRecord): RuleChapter? {
         val id = saved.eid?.takeIf { it.isNotBlank() } ?: return null
+        if (saved.groupName != null) {
+            val item = ProgressDirectory(directory).match(listOf(identity(saved.groupName, id))).single() ?: return null
+            return RuleChapter(item.id, item.ep, item.group)
+        }
         val entries = when (directory) {
             is ComicChapters.Flat -> directory.chapterIds.mapIndexed { i, eid -> RuleChapter(eid, i + 1, null) }
             is ComicChapters.Grouped -> directory.groups.values.flatMapIndexed { group, chapters ->
@@ -50,7 +54,7 @@ object ReaderRules {
         return ContentRules.locateChapter(entries, id, saved.ep, saved.chapterGroup)?.let(entries::get)
     }
 
-    internal fun markId(id: String?, group: Int?) = readerMarkId(id, group)
+    internal fun markId(id: String?, group: Int?, name: String? = null) = readerMarkId(id, group, name)
 
     internal fun isRead(
         record: HistoryRecord, chapter: RuleChapter, repeated: Boolean, stableMark: Boolean, savedMark: Boolean,
@@ -62,8 +66,9 @@ object ReaderRules {
         )
     }
 
-    fun markRead(marks: Set<String>, chapter: RuleChapter, repeated: Boolean, preserveOnly: Boolean = false) =
-        readerMarkRead(marks.toList(), chapter.native(), repeated, preserveOnly).toSet()
+    fun markRead(
+        marks: Set<String>, chapter: RuleChapter, repeated: Boolean, preserveOnly: Boolean = false, name: String? = null,
+    ): Set<String> = readerMarkRead(marks.toList(), chapter.native(), repeated, preserveOnly, name).toSet()
 
     private fun RuleChapter.native() = NativeChapter(id, ep, group)
 

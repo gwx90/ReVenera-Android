@@ -7,5 +7,6 @@
   <ItemGroup>
     <None Include="..\..\protocol\source\v1\web.js" Link="SourceFixtures\web.js" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\protocol\library\v1\reading.json" Link="reading.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\protocol\library\v1\multi-chapter.json" Link="multi-chapter.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

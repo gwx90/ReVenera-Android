@@ -31,7 +31,9 @@ impl Archive {
             .filter(|f| f.book.key == "@local")
             .map(|f| &f.book.id)
             .collect();
-        json!({"host":self.host,"revision":revision,"omitsData":self.omits_data(),
+        let android_only = self.android_only();
+        json!({"host":self.host,"revision":revision,"omitsData":self.skipped != 0 || android_only > 0,
+                "androidOnly":android_only,
                 "fileHints":self.file_hints,"skipped":self.skipped,"rollback":self.rollback(),"localFavorites":local,
         "summary":{"local":count("local"),"online":count("online"),"folders":self.folders.len(),
         "favorites":self.favorites.len(),"downloads":self.downloads.len(),"pictures":self.pictures.len()+count("pictures")}})
@@ -217,12 +219,13 @@ impl SourceShelf {
                 let archive = Archive::reviewed(&data, &excluded)?;
                 // Keep repeated records visible to backupInspect. Serializing
                 // a deduplicated file here would erase its skipped count.
-                let content = if excluded.is_empty() && archive.omits_data() {
+                let omitted = archive.omits_data();
+                let content = if excluded.is_empty() && omitted {
                     data
                 } else {
                     archive.content()?
                 };
-                let etag = if archive.omits_data() { "" } else { &etag };
+                let etag = if omitted { "" } else { &etag };
                 let next =
                     (!etag.is_empty()).then(|| crate::shelf::dav::Review::new(req, &content, etag));
                 Ok((json!({"etag":etag,"content":content}), next))

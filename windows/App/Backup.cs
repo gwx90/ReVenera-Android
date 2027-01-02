@@ -41,6 +41,8 @@ internal sealed partial class ReaderWindow
                     "The library or remote file changed. Nothing was replaced. Load and confirm again."),
                 SourceFailure { Code: "different_file" } => L("未找到原始漫画页，请核对书库副本。",
                     "The original page is missing. Check your library copy."),
+                SourceFailure { Code: "legacy_history" } => L("仍有旧版 Windows 进度未匹配，未导出。请打开对应作品详情，或取消选择历史与进度。",
+                    "Some older Windows positions still need matching. Open the comics’ details or exclude history before exporting."),
                 SourceFailure { Code: "limit" } => L("备份超出限制。单个文件最大 16 MiB，可尝试取消图片收藏。",
                     "Backup limit exceeded. Files can be up to 16 MiB. Try excluding saved pictures."),
                 SourceFailure { Code: "invalid_arguments" or "unsupported" } =>
@@ -82,8 +84,14 @@ internal sealed partial class ReaderWindow
         var fields = new StackPanel { Spacing = 12 };
         fields.Children.Add(Text(L($"本地阅读记录 {summary.Local} 条，在线章节 {summary.Online} 条。",
             $"{summary.Local} local reading positions and {summary.Online} online chapters.")));
+        if (summary.Online > 0)
+            fields.Children.Add(Text(L("在线进度按分卷和章节合并。相同章节使用备份页码，其他章节保留。只有摘要的记录需打开作品详情后匹配目录。",
+                "Progress is merged by volume and chapter. Matching chapters take the backup page. Others stay unchanged. Open the comic’s details to match entries that only have identifiers.")));
         fields.Children.Add(Text(L($"收藏夹 {summary.Folders} 个，收藏 {summary.Favorites} 条，图片 {summary.Pictures} 张，下载计划 {summary.Downloads} 条。",
             $"{summary.Folders} folders, {summary.Favorites} favorites, {summary.Pictures} pictures and {summary.Downloads} download plans.")));
+        if (plan.Data.AndroidOnly > 0)
+            fields.Children.Add(Text(L($"有 {plan.Data.AndroidOnly} 本书的 Android 旧版已读标记或章序号无法移植，请保留原备份。",
+                $"Legacy Android read markers or chapter numbers cannot be transferred for {plan.Data.AndroidOnly} books. Keep the original backup.")));
         if (plan.Data.Skipped > 0) fields.Children.Add(Text(L($"跳过 {plan.Data.Skipped} 项未选中或重复的内容。",
             $"Excluded or duplicate items skipped: {plan.Data.Skipped}.")));
         if (plan.Missing > 0) fields.Children.Add(Text(L($"其中 {plan.Missing} 本缺少对应副本，保留记录等待导入原件。",

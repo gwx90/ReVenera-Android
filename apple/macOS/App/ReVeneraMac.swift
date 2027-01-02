@@ -117,11 +117,11 @@ struct ShelfCommands: Commands {
             .keyboardShortcut("1")
             .disabled(editor?.busy != false)
             Button("继续阅读") {
-                if let reader, let book = reader.library.recent.first { reader.read(book) }
+                if let reader { reader.resume() }
                 else { shelf?.resume() }
             }
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(editor?.busy != false || (reader?.library.recent.first == nil && shelf?.resumeTarget == nil))
+            .disabled(editor?.busy != false || (reader?.latest == nil && shelf?.resumeTarget == nil))
             Divider()
             Button("编辑首页布局…") { editor?.edit() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])

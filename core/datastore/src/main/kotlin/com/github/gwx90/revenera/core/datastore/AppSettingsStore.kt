@@ -21,7 +21,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * `settings.preferences_pb` access point: the 70 synced settings plus the
+ * `settings.preferences_pb` access point for app settings and the
  * device-bound LRU search history.
  *
  * First collection generates the UUID v4 `deviceId` exactly once, matching the
@@ -235,6 +235,7 @@ class AppSettingsStore @Inject constructor(
         /** Settings always excluded from sync, regardless of the user's exclusions. */
         val NON_SYNCABLE_KEYS: Set<String> = linkedSetOf(
             AppSettingsKeys.PROXY,
+            AppSettingsKeys.PRIVATE_READING,
             AppSettingsKeys.AUTHORIZATION_REQUIRED,
             AppSettingsKeys.CUSTOM_IMAGE_PROCESSING,
             AppSettingsKeys.WEBDAV,

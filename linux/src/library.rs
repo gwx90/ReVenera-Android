@@ -13,6 +13,8 @@ use tempfile::NamedTempFile;
 pub struct Position {
     pub page: u32,
     pub total: u32,
+    #[serde(default)]
+    pub order: i64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -102,6 +104,23 @@ fn auto_hide_default() -> bool {
 }
 
 impl State {
+    // A local sequence also orders visits made within the same clock tick.
+    // Old libraries have zeroes and retain their existing list order.
+    fn next_order(&self, current: Option<i64>) -> i64 {
+        let latest = self
+            .pages
+            .values()
+            .map(|p| p.order)
+            .chain(self.online.progress.values().map(|p| p.order))
+            .max()
+            .unwrap_or_default();
+        if latest > 0 && current == Some(latest) {
+            latest
+        } else {
+            latest.saturating_add(1)
+        }
+    }
+
     fn valid(&self) -> bool {
         self.version == 1
             && self
@@ -109,6 +128,7 @@ impl State {
                 .iter()
                 .all(|p| book_name(&p.id) && p.position.page < p.position.total)
             && self.layout.valid()
+            && self.online.valid()
             && self.opens.keys().all(|id| book_name(id))
             && self
                 .titles
@@ -235,6 +255,36 @@ impl Library {
             .collect()
     }
 
+    /// The grid uses a local filename or a hex digest. Its online entries
+    /// may still be waiting for the matching source, favorite or download.
+    pub fn recent(&self) -> Vec<String> {
+        let online = &self.state.online;
+        let mut ids = self.history();
+        let mut rows: Vec<_> = ids
+            .iter()
+            .map(|id| revenera_core::ReaderEntry {
+                book: revenera_core::reader_identity(crate::collection::LOCAL.into(), id.clone()),
+                chapter: String::new(),
+                order: self.state.pages.get(id).map_or(0, |p| p.order),
+            })
+            .collect();
+        for id in online.recent.iter().chain(online.progress.keys()) {
+            if let Some(point) = online.progress.get(id) {
+                ids.push(id.clone());
+                rows.push(revenera_core::ReaderEntry {
+                    book: id.clone(),
+                    chapter: point.chapter.clone(),
+                    order: point.order,
+                });
+            }
+        }
+        revenera_core::reader_history(rows, 0, false, vec![])
+            .recent
+            .into_iter()
+            .map(|i| ids[i as usize].clone())
+            .collect()
+    }
+
     pub fn display_name<'a>(&'a self, book: &'a str) -> &'a str {
         self.state
             .titles
@@ -321,15 +371,38 @@ impl Library {
             .unwrap_or_else(|| u64::from(self.state.pages.contains_key(book)))
     }
 
+    pub fn record_online(
+        &mut self,
+        reading: &crate::browse::Reading,
+        total: u32,
+    ) -> Result<(), &'static str> {
+        // Skip the disk transaction altogether, including for pre-migration
+        // libraries whose existing entries have no recent index.
+        if self.state.profile.private_reading {
+            return Ok(());
+        }
+        self.save(|s| {
+            let order = s.next_order(s.online.resume(&reading.work).map(|p| p.order));
+            s.online
+                .record(reading, total, order, s.profile.private_reading);
+        })
+    }
+
     pub fn record(
         &mut self,
         name: &str,
-        position: Position,
+        mut position: Position,
         opened: bool,
     ) -> Result<(), &'static str> {
         if position.page >= position.total {
             return Err("页码超出范围。");
         }
+        if self.state.profile.private_reading {
+            return Ok(());
+        }
+        position.order = self
+            .state
+            .next_order(self.state.pages.get(name).map(|p| p.order));
         let count = self.opens(name).saturating_add(u64::from(opened));
         self.save(|s| {
             s.opens.insert(name.into(), count);
@@ -343,6 +416,14 @@ impl Library {
             s.history.retain(|id| !selected(id));
             s.pages.retain(|id, _| !selected(id));
             s.opens.retain(|id, _| !selected(id));
+            let removed = s
+                .online
+                .progress
+                .keys()
+                .filter(|key| selected(key))
+                .cloned()
+                .collect();
+            s.online.merge(vec![], false, removed);
         })
     }
 

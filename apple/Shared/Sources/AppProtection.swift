@@ -123,6 +123,12 @@ struct PrivacySettings: View {
                 Text("应用锁使用系统身份验证，离开应用时遮蔽书库，返回后需解锁。锁定时更新通知隐藏书名。")
             }
             Section {
+                Toggle("私密阅读", isOn: $history.value.privateReading)
+                    .accessibilityIdentifier("privacy.reading")
+            } footer: {
+                Text("不记录本地或在线阅读进度、阅读次数，也不会调整收藏顺序。已有记录会保留。")
+            }
+            Section {
                 Button("清空搜索历史", role: .destructive) { removing = true }.disabled(history.value.searches.isEmpty)
             }
         }.formStyle(.grouped)

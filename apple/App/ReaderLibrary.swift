@@ -28,6 +28,7 @@ struct PageMark: Codable, Hashable {
 private struct LibraryPreferences: Codable {
     var favorites = Set<TitleID>()
     var history = [TitleID]()
+    var order: [TitleID: Int64]?
     var bookmarks: [PageMark]?
     var shortcuts = true
     var recent = true
@@ -64,6 +65,7 @@ final class ReaderLibrary: ObservableObject {
     let isDemo: Bool
     var onStar: ((ShelfTitle, Bool) -> Void)?
     var onRead: ((ShelfTitle) -> Void)?
+    var privateReading: () -> Bool = { false }
 
     init(directory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?.appendingPathComponent("LocalPDF", isDirectory: true), defaults: UserDefaults = .standard) {
@@ -227,11 +229,30 @@ final class ReaderLibrary: ObservableObject {
         preferences.bookmarks = marks
     }
 
+    func historyRows(_ items: [ShelfTitle]) -> [ReaderEntry] {
+        items.map { historyRow($0.id, in: preferences) }
+    }
+
+    private func historyRow(_ id: TitleID, in prefs: LibraryPreferences) -> ReaderEntry {
+        ReaderEntry(book: readerIdentity(first: "@" + id.source, second: id.comic), chapter: "",
+                    order: prefs.order?[id] ?? 0)
+    }
+
+    private func include(_ ids: [TitleID], in prefs: inout LibraryPreferences, time: Int64 = ReaderPage.stamp) {
+        guard !ids.isEmpty else { return }
+        if prefs.order == nil { prefs.order = [:] }
+        for id in ids { prefs.order?[id] = time }
+        let entries = ids + prefs.history
+        let rows = entries.map { historyRow($0, in: prefs) }
+        let plan = readerHistory(rows: rows, incoming: Int32(clamping: ids.count), privateMode: false, deleted: [])
+        prefs.history = plan.recent.map { entries[Int($0)] }
+    }
+
     func record(_ id: TitleID) {
-        guard let item = book(id) else { return }
+        guard !privateReading(), let item = book(id) else { return }
         if item.file != nil { onRead?(item) }
         var updated = preferences
-        updated.history = [id] + updated.history.filter { $0 != id }
+        include([id], in: &updated)
         if updated.opens == nil { updated.opens = [:] }
         updated.opens?[id, default: 0] += 1
         preferences = updated
@@ -257,7 +278,7 @@ final class ReaderLibrary: ObservableObject {
     }
 
     func rememberPage(_ index: Int, count: Int, in book: ShelfTitle, pageKey: String = "", label: String = "") {
-        guard let file = book.file, let defaults, count > 0, (0..<count).contains(index),
+        guard !privateReading(), let file = book.file, let defaults, count > 0, (0..<count).contains(index),
               self.book(book.id)?.file == file,
               lastPage(book) != index || lastKey(book) != pageKey || (!label.isEmpty && label != progress(book)) else { return }
         if !pageKey.isEmpty {
@@ -265,7 +286,11 @@ final class ReaderLibrary: ObservableObject {
             defaults.set(label, forKey: "comic.label." + file.lastPathComponent)
         }
         defaults.set(index, forKey: "pdf.page." + file.lastPathComponent)
-        objectWillChange.send()
+        if hasRead(book.id) {
+            var updated = preferences
+            include([book.id], in: &updated)
+            preferences = updated
+        } else { objectWillChange.send() }
     }
 
     func configure(shortcuts: Bool, recent: Bool) {
@@ -279,8 +304,14 @@ final class ReaderLibrary: ObservableObject {
             }
         }
         var updated = preferences
-        updated.history.removeAll(where: ids.contains)
-        for id in ids { updated.opens?.removeValue(forKey: id) }
+        let rows = preferences.history.map { historyRow($0, in: preferences) }
+        let plan = readerHistory(rows: rows, incoming: 0, privateMode: false,
+                                 deleted: ids.map { historyRow($0, in: preferences).book })
+        updated.history = plan.recent.map { preferences.history[Int($0)] }
+        for id in ids {
+            updated.opens?.removeValue(forKey: id)
+            updated.order?.removeValue(forKey: id)
+        }
         preferences = updated
     }
 
@@ -298,7 +329,7 @@ final class ReaderLibrary: ObservableObject {
                                       page: ReaderPage.number($0.page), pageKey: $0.key) }
     }
 
-    func mergePositions(_ positions: [LocalPosition], marks: [LocalPosition]) throws -> () -> Void {
+    func mergePositions(_ positions: [LocalPosition], marks: [LocalPosition], order: Int64 = ReaderPage.stamp) throws -> () -> Void {
         guard let defaults else { throw CocoaError(.fileWriteNoPermission) }
         let before = preferences
         var keys = Set<String>()
@@ -324,7 +355,7 @@ final class ReaderLibrary: ObservableObject {
                 defaults.set(caption, forKey: "comic.label." + id.comic)
             }
         }
-        changed.history = incoming + changed.history.filter { !seen.contains($0) }
+        include(incoming, in: &changed, time: order)
         if !marks.isEmpty {
             var included = Set<String>()
             var result = [PageMark]()

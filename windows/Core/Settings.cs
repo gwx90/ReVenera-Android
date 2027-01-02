@@ -20,6 +20,7 @@ internal partial record Preferences
     public Section? Launch { get; init; }
     public NetworkSettings Network { get; init; } = new();
     public string Language { get; init; } = "zh-CN";
+    public bool PrivateReading { get; init; }
     public bool MaskWhenInactive { get; init; }
     public bool Numbers { get; init; } = true;
     public bool DoubleTap { get; init; } = true;
@@ -57,6 +58,7 @@ internal sealed partial class Library
 
     internal void SetLaunch(Section? page) => EditOptions(state with { Launch = page });
     internal void SetLanguage(string language) => EditOptions(state with { Language = language });
+    internal void SetPrivateReading(bool value) => EditOptions(state with { PrivateReading = value });
     internal void SetMask(bool mask) => EditOptions(state with { MaskWhenInactive = mask });
     internal void SetNetwork(NetworkSettings network, int? threads = null) =>
         EditOptions(state with { Network = network, DownloadThreads = threads ?? state.DownloadThreads });

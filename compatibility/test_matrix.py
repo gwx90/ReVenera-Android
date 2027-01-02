@@ -170,6 +170,14 @@ class Compatibility(unittest.TestCase):
             a, b = entry[first].encode(), entry["id"].encode()
             self.assertEqual(saved[kind], hashlib.sha256(str(len(a)).encode() + b":" + a + b).hexdigest())
         self.assertEqual(saved["page"], 2)
+        # The relay exercises equal chapter IDs in different volumes. Keep
+        # the public fixture verifiable without requiring a host runtime.
+        multi = read_json(sample.with_name("multi-chapter.json"))
+        self.assertEqual((multi["format"], multi["version"]), (upgrade["format"], version))
+        self.check_values("core/storage/build.gradle.kts", r'protocol/library/v(\d+)/multi-chapter\.json', version)
+        upper = "上卷".encode()
+        digest = hashlib.sha256(str(len(upper)).encode() + b":" + upper + plan["chapter"]["id"].encode())
+        self.assertEqual(multi["host"]["online"], [saved, dict(saved, chapter=digest.hexdigest(), page=1)])
         self.assertEqual(data["favorites"][0]["book"], plan["book"])
         self.assertEqual(set(data["host"]["preferences"]), {"theme", "mode", "start"})
 
@@ -181,7 +189,14 @@ class Compatibility(unittest.TestCase):
         db = read_json(next((ROOT / "core/database/schemas").glob(f"*/{version}.json")))["database"]
         self.assertEqual((db["version"], db["identityHash"]), (version, upgrade["roomIdentity"]))
         tables = {row["tableName"]: {col["columnName"] for col in row["fields"]} for row in db["entities"]}
-        self.assertTrue({"ep", "chapter_group", "page", "eid", "read_episodes"} <= tables["history"])
+        position = {"ep", "chapter_group", "group_name", "page", "eid", "max_page"}
+        self.assertTrue(position | {"read_episodes"} <= tables["history"])
+        self.assertTrue(position <= tables["chapter_progress"])
+        chapters = next(row for row in db["entities"] if row["tableName"] == "chapter_progress")
+        self.assertEqual(chapters["primaryKey"]["columnNames"], ["comic_id", "source_key", "chapter_key"])
+        self.assertTrue(any(fk["table"] == "history" and fk["onDelete"] == "CASCADE"
+                            and fk["columns"] == fk["referencedColumns"] == ["comic_id", "source_key"]
+                            for fk in chapters["foreignKeys"]))
         self.assertTrue({"status", "requested_chapters_json"} <= tables["download_tasks"])
 
     def test_weekly_archives_on_full_and_reduced_host(self):

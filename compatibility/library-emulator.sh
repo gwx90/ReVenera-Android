@@ -64,6 +64,37 @@ phase() {
     fi
     check_device
 }
+# APK replacement preserves app data. A Room v3 binary cannot open a v4
+# database. Pair each build with its own stopped profile, including SQLite
+# sidecars and DataStore. Run only inside the fresh debug app checked below.
+profile() {
+    check_device
+    verify "$app" "$installed"
+    device shell am force-stop "$app"
+    # The remote shell expands $part. All directories are in this test app.
+    device shell "run-as $app sh -ec '
+        test -s databases/revenera.db
+        case $1 in
+            save)     dest=prior-data;    src=none ;;
+            rollback) dest=current-data;  src=prior-data ;;
+            return)   dest=rollback-data; src=current-data ;;
+            *) exit 1 ;;
+        esac
+        if test \$src != none; then test -s \$src/databases/revenera.db; fi
+        mkdir \$dest
+        for part in databases files no_backup shared_prefs; do
+            if test -d \$part; then
+                if test \$src = none; then cp -R \$part \$dest/
+                else mv \$part \$dest/
+                fi
+            fi
+        done
+        if test \$src != none; then
+            mv \$src/* .
+            rmdir \$src
+        fi
+    '"
+}
 replace() {
     check_device
     verify "$app" "$installed"
@@ -108,11 +139,15 @@ installed=$(digest "$prior")
 device install -t "$prior"
 device install -t "$tests"
 phase beforeUpgrade
+profile save
 replace "$current"
 phase portableRestore
 phase afterRestore
+profile rollback
 replace "$prior"
-phase afterRestore
+phase afterRollback
+profile return
 replace "$current"
 phase afterRestore
-echo 'PASS Android installed upgrade, confirmed restore, fresh-process reading, rollback and return'
+device shell run-as "$app" rm -r rollback-data
+echo 'PASS Android installed upgrade, restore, restart and rollback with matching data snapshots'

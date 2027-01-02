@@ -49,10 +49,10 @@ class MigrationSearchTest {
     }
 
     @Test
-    fun v3FavoriteMembershipSurvivesReopenAndKeepsSearchAndRollbackWorking() = runBlocking {
+    fun favoriteMembershipSurvivesReopenAndKeepsSearchAndRollbackWorking() = runBlocking {
         DatabaseModule.provideDatabase(context).use { db ->
             val old = db.openHelper.writableDatabase
-            assertEquals(3, old.version)
+            assertEquals(ReVeneraDatabase.VERSION, old.version)
             old.execSQL("INSERT INTO favorite_folders(folder_name) VALUES('A')")
             old.execSQL("INSERT INTO favorite_items(rowid,folder_name,comic_id,source_key,name,cover_path,added_time," +
                 "display_order,has_new_update,last_remote_update) VALUES(42,'A','1','s','AutumnBook','','old',-2,1,100)")
@@ -75,8 +75,8 @@ class MigrationSearchTest {
         }
         DatabaseModule.provideDatabase(context).use { db ->
             val sql = db.openHelper.readableDatabase
-            assertEquals(3, sql.version)
-            val oldSchema = File("schemas/${ReVeneraDatabase::class.java.name}/3.json")
+            assertEquals(ReVeneraDatabase.VERSION, sql.version)
+            val oldSchema = File("schemas/${ReVeneraDatabase::class.java.name}/${ReVeneraDatabase.VERSION}.json")
             val identity = JSONObject(oldSchema.readText()).getJSONObject("database").getString("identityHash")
             sql.query("SELECT identity_hash FROM room_master_table WHERE id=42").use { cursor ->
                 assertTrue(cursor.moveToFirst())
@@ -85,6 +85,40 @@ class MigrationSearchTest {
             assertEquals("A", search(db).search("WinterBook", "favorite_items").single().folder)
             db.favoriteDao().deleteFolder("A")
             assertTrue(search(db).search("WinterBook").isEmpty())
+        }
+    }
+
+    @Test
+    fun v3KeepsTheLastPageAcrossChapterSwitchesAndCascadesOnlyTheDeletedBook() = runBlocking {
+        createOldDatabase(3) { old ->
+            old.execSQL("INSERT INTO history(comic_id,source_key,title,cover,updated_at,ep,page,chapter_group,eid,read_episodes) " +
+                "VALUES('id','s','Book','',1,3,7,2,'old','2-3')")
+        }
+        DatabaseModule.provideDatabase(context).use { db ->
+            val repo = HistoryRepository(db.historyDao())
+            val old = checkNotNull(repo.find("id", "s"))
+            assertEquals(7, old.page)
+            assertEquals(setOf("2-3"), old.readEpisodes)
+            assertNull(old.groupName)
+            for (source in listOf("s", "other")) {
+                repo.recordVisit(old.copy(sourceKey = source))
+                repo.recordVisit(old.copy(sourceKey = source, groupName = "下", ep = 1, eid = "one", page = 4))
+                repo.recordVisit(old.copy(sourceKey = source, groupName = "上", chapterGroup = 1, ep = 1, eid = "one", page = 2))
+            }
+        }
+        DatabaseModule.provideDatabase(context).use { db ->
+            val repo = HistoryRepository(db.historyDao())
+            assertEquals(2, repo.observeAll().first().size)
+            val recent = checkNotNull(repo.find("id", "s"))
+            assertEquals("上", recent.groupName)
+            assertEquals(2, recent.page)
+            val positions = db.historyDao().chapters("id", "s")
+            assertEquals(mapOf(null to 7, "下" to 4), positions.associate { it.groupName to it.page })
+            repo.deleteSnapshot(listOf(recent), onlyUnfavorited = true)
+            assertTrue(db.historyDao().chapters("id", "s").isEmpty())
+            assertEquals(2, db.historyDao().chapters("id", "other").size)
+            repo.clear()
+            assertTrue(db.historyDao().onlineChapters().isEmpty())
         }
     }
 

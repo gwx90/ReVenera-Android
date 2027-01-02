@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
 import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.database.repository.LocalFavoritesRepository
@@ -105,6 +106,7 @@ private fun ShelfEntry.row(id: String): LocalComicEntity {
 class ShelfViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val db: ReVeneraDatabase,
+    private val progress: HistoryRepository = HistoryRepository(db.historyDao()),
 ) : ViewModel() {
     val removals = ShelfCleanup.removals
     val books = db.localComicDao().observeAll()
@@ -143,7 +145,7 @@ class ShelfViewModel @Inject constructor(
         withContext(NonCancellable) {
             if (keys.any { it in removals.hidden.value }) return@withContext
             val journal = ShelfCleanup.prepare(context, db, rows, chapters, favorites, history, disk, timeout)
-            ShelfCleanup.schedule(context, db, journal, keys, timeout)
+            ShelfCleanup.schedule(context, db, journal, keys, timeout, progress)
         }
         ""
     }

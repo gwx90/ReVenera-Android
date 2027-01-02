@@ -8,6 +8,10 @@
 
 [阅读规则](./src/reader.rs)按来源和书目、分组和章节生成可移植标识。目录定位区分手动选择、未读、成功恢复和无法恢复。缺少分组的旧标记只有在完整目录内唯一时才可推断。平台将本地页码换算成从零开始的逻辑下标，使用同一套翻页、双页和偏好继承规则。
 
+[历史规则](./src/history.rs)用 `reader_history` 在同一批输入里选出每章位置与每书最近位置。传入作品、卷章和排序值，返回指向原输入的两组下标。同值保持输入顺序，私密阅读忽略新事件，删除按作品处理。书名与可重开标识只留在宿主，`reader_title` 筛掉不应写入本地索引的网址等信息。备份不需要携带该索引。
+
+`reader_positions` 按每条摘要返回目录下标，`reader_chapter_marks` 按目录返回每章优先采用的进度下标。缺失或有歧义时为 `-1`。两者与 `reader_target` 共用匹配规则，支持目录重排、跨卷重号和不完整的离线目录。见[测试](./tests/history.rs)和[交换格式](../protocol/library/v1/README.md)。
+
 [漫画源接口 v1](../protocol/source/v1/README.md)通过可选的 `sources` 特性编译仓库已有的 QuickJS-NG。使用 C11 编译器，在仓库根目录运行下列命令。生成的绑定与库要使用相同的特性组合。Android 以 `--no-default-features --features ffi` 使用[校验与会话规则](./src/source_host.rs)，脚本仍交给唯一的 JNI 宿主。
 
 ```sh

@@ -21,6 +21,16 @@ struct Chapter {
     legacy: String,
 }
 
+impl From<Chapter> for ReaderChapter {
+    fn from(value: Chapter) -> Self {
+        Self {
+            group: value.group,
+            id: value.id,
+            legacy: value.legacy,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mark {
@@ -89,6 +99,26 @@ enum Request {
     Identity {
         first: String,
         second: String,
+    },
+    ReaderHistory {
+        rows: Vec<revenera_core::ReaderEntry>,
+        incoming: i32,
+        private_mode: bool,
+        deleted: Vec<String>,
+    },
+    ReaderTitle {
+        source: String,
+        id: String,
+        title: String,
+    },
+    ChapterMarks {
+        chapters: Vec<Chapter>,
+        keys: Vec<String>,
+        complete: bool,
+    },
+    ChapterIndex {
+        chapters: Vec<Chapter>,
+        key: String,
     },
     Target {
         chapters: Vec<Chapter>,
@@ -221,20 +251,43 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, i32> {
             json!({"schemaVersion": edited.schema_version, "orderedIds": edited.ordered_ids, "hiddenIds": edited.hidden_ids})
         }
         Request::Identity { first, second } => json!(reader_identity(first, second)),
+        Request::ReaderHistory {
+            rows,
+            incoming,
+            private_mode,
+            deleted,
+        } => json!(revenera_core::reader_history(
+            rows,
+            incoming,
+            private_mode,
+            deleted
+        )),
+        Request::ReaderTitle { source, id, title } => {
+            json!(revenera_core::reader_title(source, id, title))
+        }
+        Request::ChapterMarks {
+            chapters,
+            keys,
+            complete,
+        } => json!(revenera_core::reader_chapter_marks(
+            chapters.into_iter().map(Into::into).collect(),
+            keys,
+            complete
+        )),
+        Request::ChapterIndex { chapters, key } => json!(
+            revenera_core::reader_positions(
+                chapters.into_iter().map(Into::into).collect(),
+                vec![key],
+                false
+            )[0]
+        ),
         Request::Target {
             chapters,
             marks,
             complete,
             selected,
         } => {
-            let chapters = chapters
-                .into_iter()
-                .map(|c| ReaderChapter {
-                    group: c.group,
-                    id: c.id,
-                    legacy: c.legacy,
-                })
-                .collect();
+            let chapters = chapters.into_iter().map(Into::into).collect();
             let marks = marks
                 .into_iter()
                 .map(|m| ReaderMark {

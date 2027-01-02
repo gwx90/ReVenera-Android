@@ -75,6 +75,12 @@ struct ReaderLibraryCheck {
         precondition(reopened.favorites.map(\.id) == [id] && reopened.recent.map(\.id) == [id])
         precondition(reopened.lastPage(title) == 1)
         precondition(!reopened.showsShortcuts && reopened.showsRecent)
+        let privateSnapshot = defaults.data(forKey: "reader.library.v1")
+        reopened.privateReading = { true }
+        reopened.record(id)
+        reopened.rememberPage(0, count: 2, in: title)
+        precondition(defaults.data(forKey: "reader.library.v1") == privateSnapshot)
+        precondition(reopened.lastPage(title) == 1)
         try manager.removeItem(at: stored)
         let missing = ReaderLibrary(directory: shelf, defaults: defaults)
         precondition(missing.favorites.isEmpty && missing.recent.isEmpty)

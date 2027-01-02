@@ -31,8 +31,8 @@
     "baseline": "b2a8baa382742b718c0965949da825dee166db7b",
     "format": "revenera.portable",
     "maxBytes": 16777216,
-    "roomVersion": 3,
-    "roomIdentity": "79abf01ff0650515cf8be7e45bca5611"
+    "roomVersion": 4,
+    "roomIdentity": "2d620170ddfabb3014b1e344a7e15e54"
   },
   "androidUpgrade": {
     "baseline": "da85d2c44f42dae112ad4356f513ca3e7538f10a",

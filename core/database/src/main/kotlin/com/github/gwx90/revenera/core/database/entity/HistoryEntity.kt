@@ -2,7 +2,9 @@ package com.github.gwx90.revenera.core.database.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
+import com.github.gwx90.revenera.core.model.ReaderRules
 
 /**
  * Reading history, primary key (comic_id, source_key).
@@ -36,4 +38,55 @@ data class HistoryEntity(
     @ColumnInfo(name = "read_episodes", defaultValue = "") val readEpisodes: String = "",
     @ColumnInfo(name = "max_page") val maxPage: Int? = null,
     val eid: String? = null,
+    @ColumnInfo(name = "group_name") val groupName: String? = null,
+) {
+    fun chapterKey(): String = chapterKey(ep, chapterGroup, eid, groupName)
+
+    companion object {
+        // Old rows may only have a group ordinal or an episode number.
+        fun chapterKey(ep: Int, group: Int?, eid: String?, groupName: String?): String = when {
+            eid.isNullOrEmpty() -> "ep:${group ?: 0}:$ep"
+            groupName == null && group != null -> "group:$group:$eid"
+            else -> ReaderRules.identity(groupName.orEmpty(), eid)
+        }
+    }
+
+    fun chapter() = ChapterProgressEntity(
+        comicId, sourceKey, chapterKey(), updatedAt, ep, page, chapterGroup, maxPage, eid, groupName,
+    )
+}
+
+/**
+ * Positions other than the current one. The history row remains the sole
+ * source of book metadata, read marks and the current page, including on v3
+ * upgrades. A chapter switch moves positions between the two tables.
+ */
+@Entity(
+    tableName = "chapter_progress",
+    primaryKeys = ["comic_id", "source_key", "chapter_key"],
+    foreignKeys = [
+        ForeignKey(
+            entity = HistoryEntity::class,
+            parentColumns = ["comic_id", "source_key"],
+            childColumns = ["comic_id", "source_key"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
 )
+data class ChapterProgressEntity(
+    @ColumnInfo(name = "comic_id") val comicId: String,
+    @ColumnInfo(name = "source_key") val sourceKey: String,
+    @ColumnInfo(name = "chapter_key") val chapterKey: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    val ep: Int,
+    val page: Int,
+    @ColumnInfo(name = "chapter_group") val chapterGroup: Int?,
+    @ColumnInfo(name = "max_page") val maxPage: Int?,
+    val eid: String?,
+    @ColumnInfo(name = "group_name") val groupName: String?,
+) {
+    fun withBook(book: HistoryEntity) = book.copy(
+        updatedAt = updatedAt, ep = ep, page = page, chapterGroup = chapterGroup,
+        maxPage = maxPage, eid = eid, groupName = groupName,
+    )
+}

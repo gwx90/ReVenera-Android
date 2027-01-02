@@ -110,7 +110,7 @@ try
     var bounds = new WindowBounds(-1600, -400, 3030, 240);
     library.Close(bounds, Section.Favorites);
     var restart = new Library(dir);
-    Check(restart.State.Pages[name] == 1 && restart.History.Single() == name && restart.Favorites.Single() == name);
+    Check(restart.State.Pages[name] == 1 && restart.History.Single().Local == name && restart.Favorites.Single() == name);
     Check(restart.State.Selected == Section.Favorites && restart.State.Bounds == bounds);
     Check(bounds.In(new(0, 0, 1920, 1080)) == new WindowBounds(0, 0, 1920, 420));
     Check(Layout.Visible(Library.Modules, restart.State.Layout).Length == 0);

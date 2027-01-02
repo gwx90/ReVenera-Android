@@ -1282,11 +1282,10 @@ def browse_review():
     control("label", "下卷 · 归途")
     choose_chapter(0)
     control("label", "上卷 · 启程")
-    control("label", "1 / 2")
+    check(control("label", "2 / 2"), "the chapter picker resumes volume one independently")
     choose_chapter(1)
     control("label", "下卷 · 归途")
-    key("Right")
-    control("label", "2 / 2")
+    check(control("label", "2 / 2"), "the chapter picker resumes volume two independently")
     key("Escape")
     control("button", "继续阅读")
     press("打开 风向，云帆")
@@ -1921,7 +1920,12 @@ def upgrade_review():
     check(portable in library()["online"]["progress"] and previous not in library()["online"]["progress"],
           "first read upgrades legacy progress to the portable fingerprint")
     ctrl("1")
-    press("继续阅读，")
+    press("继续阅读，风眼")
+    check(control("label", "2 / 2"), "upgraded Home resumes the last offline read")
+    ctrl("1")
+    press("阅读历史")
+    press("打开 chapters")
+    press("继续阅读 · 第 3 页")
     control("label", "3 / 4")
     check(bytes(shot("Upgrade").get_data()).count(bytes.fromhex("6b8218ff")) > 30_000,
           "upgraded app resumes the correct archived page")
@@ -1958,8 +1962,9 @@ def backup_menu():
 def import_backup(file):
     preference("导入书库备份")
     control("dialog", "导入书库备份")
-    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "170", str(file), "-s", "450", "-k", "Return")
-    wait(lambda: not find("dialog", "导入书库备份"), "backup file picker closed")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "200", str(file), "-s", "1200", "-k", "Return")
+    # Each caller waits for either the preview or a rejection. Scanning
+    # every settings row here can miss a transient error on a busy machine.
 
 
 def backup_review():
@@ -1972,6 +1977,7 @@ def backup_review():
     renamed = WORK / "Journey.cbz"
     shutil.copyfile(protocol / "reading/chapters.cbz", renamed)
     choose(renamed)
+    key("Tab")  # Restore controls if scanning the file dialog outlasted auto-hide.
     control("label", "1 / 4")
     ctrl("1")
     backup_menu()
@@ -2035,6 +2041,9 @@ def backup_review():
     stop()
     start()
     check(control("button", "自定义首页"), "portable Home choice takes precedence over the last page")
+    press("继续阅读，风眼")
+    control("label", "下卷 · 归途")
+    check(control("label", "2 / 2"), "Home resumes the correct download after source removal")
     ctrl("j")
     press("离线阅读 风眼")
     check(control("label", "下卷 · 归途") and control("label", "2 / 2"),
@@ -2045,12 +2054,14 @@ def backup_review():
     corrupted.write_text('{"format":"revenera.portable","version":1}')
     before = library()["pages"]
     import_backup(corrupted)
-    check(control("label", "无法识别书库备份") and library()["pages"] == before,
+    rejected = wait(lambda: find("label", "无法识别书库备份"), "invalid backup notice", 16)
+    check(rejected and library()["pages"] == before,
           "invalid backups are rejected without disturbing progress")
     stop()
     DATA.rename(WORK / "previous-profile")
     start()
     choose(renamed)
+    key("Tab")  # Restore controls if scanning the file dialog outlasted auto-hide.
     control("label", "1 / 4")
     ctrl("1")
     backup_menu()
@@ -2115,9 +2126,115 @@ def position_review():
     control("label", "2 / 2")
     check(library()["online"]["progress"][point["book"]]["chapter"] == grouped,
           "direct read resumes a unique Android episode at the saved page and records its volume")
+    before = library()["online"]
+    ctrl("1")
+    press("阅读历史")
+    press("清空阅读历史")
+    respond("只清未收藏")
+    check(library()["online"] == before, "clearing non-favorites keeps every online favorite chapter")
     stop()
     check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
           "reading imported Android positions produced no GTK warnings")
+
+
+def chapter_history_review():
+    """Two volumes with the same episode ID, no favorite and no download."""
+    protocol = Path(__file__).resolve().parents[2] / "protocol"
+    sample = protocol / "library/v1/multi-chapter.json"
+    expected = json.loads(sample.read_text())["host"]["online"]
+    saved = WORK / "chapters.json"
+    source = WORK / "repeated.js"
+    source.write_text((protocol / "source/v1/browse.js").read_text().replace("'01': '启程'", "'e/2': '启程'"))
+    resize(1024, 835)
+    start()
+    choose(protocol / "reading/chapters.cbz")
+    control("label", "1 / 4")
+    ctrl("d")
+    wait(lambda: "chapters.cbz" in library()["favorites"], "a local favorite")
+    ctrl("3")
+    press("管理漫画源")
+    source_file(source)
+    respond("确认安装")
+    ctrl("1")
+    backup_menu()
+    import_backup(sample)
+    control("alert", "确认恢复书库？")
+    check(control("label", "本地进度 0 条，在线进度 2 章"), "the native preview counts chapters")
+    shot("ChapterPreview")
+    respond("合并备份")
+    wait(lambda: library()["online"]["progress"], "chapter positions saved")
+    stop()
+    start()
+    backup_menu()
+    preference("导出书库备份")
+    control("dialog", "导出书库备份")
+    keys("-M", "ctrl", "-k", "a", "-m", "ctrl", str(saved), "-s", "400", "-k", "Return")
+    wait(lambda: saved.stat().st_size, "exported chapter positions")
+    check(json.loads(saved.read_text())["host"]["online"] == expected,
+          "a native import, restart and export preserve both volumes and their pages")
+    ctrl("4")
+    press("打开 风眼，云帆")
+    press("继续阅读")
+    control("label", "下卷 · 归途")
+    check(control("label", "2 / 2"), "the latest saved chapter resumes at page two")
+    key("Escape")
+    source_press("启程")
+    control("label", "上卷 · 启程")
+    check(control("label", "1 / 2"), "explicit selection restores the other chapter's page")
+    choose_chapter(1)
+    control("label", "下卷 · 归途")
+    check(control("label", "2 / 2"), "the reader picker still has volume two at page two")
+    ctrl("1")
+    stop()
+    start()
+    press("继续阅读，风眼")
+    control("label", "下卷 · 归途")
+    check(control("label", "2 / 2"), "Home reopens a non-favorited online work after restart")
+    ctrl("1")
+    press("阅读历史")
+    control("button", "打开 chapters")
+    shot("MixedHistory")
+    press("继续阅读，风眼")
+    check(control("label", "2 / 2"), "mixed history can return to the online position")
+    ctrl("1")
+    ctrl("comma")
+    press("私密阅读", "check box")
+    press("保存")
+    before = library()["online"]
+    press("继续阅读，风眼")
+    control("label", "2 / 2")
+    key("Left")
+    control("label", "1 / 2")
+    ctrl("1")
+    check(library()["online"] == before, "a private visit does not overwrite public progress")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("云帆")
+    source_press("移除漫画源")
+    respond("确认移除")
+    ctrl("1")
+    press("继续阅读，风眼")
+    control("list item", "管理漫画源")
+    shot("UnavailableSource")
+    check(not find("button", "继续阅读，风眼") and library()["online"] == before,
+          "a removed source leads to source management and preserves progress")
+    ctrl("1")
+    press("阅读历史")
+    press("清空阅读历史")
+    respond("只清未收藏")
+    wait(lambda: not library()["online"]["progress"], "only non-favorites removed")
+    online = library()["online"]
+    check(not online["earlier"] and not online["origins"]
+          and "chapters.cbz" in library()["pages"], "clearing non-favorites removes all chapters but keeps local favorites")
+    press("选择记录")
+    source_focus("选择 chapters，", "check box")
+    key("space")
+    respond("清除所选记录")
+    check(not library()["pages"] and "chapters.cbz" in library()["favorites"],
+          "deleting selected history leaves favorites intact")
+    stop()
+    check(not any(marker in LOG.read_text() for marker in ("CRITICAL", "WARNING", "panicked")),
+          "no GTK warnings during mixed history and chapter restore")
 
 
 def settings_review():
@@ -2403,6 +2520,8 @@ def main():
             upgrade_review()
         elif os.environ.get("REVENERA_PUBLIC_XKCD"):
             xkcd_review()
+        elif os.environ.get("REVENERA_HISTORY_ONLY"):
+            chapter_history_review()
         elif os.environ.get("REVENERA_POSITION_ONLY"):
             position_review()
         elif os.environ.get("REVENERA_F8_ONLY"):
@@ -2461,6 +2580,8 @@ def main():
                 DATA.rename(WORK / "backup-library")
                 position_review()
                 DATA.rename(WORK / "position-library")
+                chapter_history_review()
+                DATA.rename(WORK / "history-library")
                 privacy_review()
                 DATA.rename(WORK / "lock-library")
                 settings_review()

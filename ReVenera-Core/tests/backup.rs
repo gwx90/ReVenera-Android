@@ -43,7 +43,7 @@ fn same_names_preserve_fingerprints_when_positions_are_not_selected() {
 }
 
 #[test]
-fn first_point_wins_per_identity_and_only_single_position_hosts_collapse_chapters() {
+fn first_point_wins_per_chapter_on_every_host() {
     let mut v = sample();
     let mut older = v["host"]["online"][0].clone();
     older["page"] = json!(1);
@@ -57,9 +57,13 @@ fn first_point_wins_per_identity_and_only_single_position_hosts_collapse_chapter
     v["downloads"].as_array_mut().unwrap().push(download);
     let multi = backup_plan(v.to_string(), vec![], false).unwrap();
     assert_eq!((multi.online, multi.downloads, multi.skipped), (2, 1, 2));
-    let single = backup_plan(v.to_string(), vec![], true).unwrap();
-    assert_eq!((single.online, single.downloads, single.skipped), (1, 1, 3));
-    let data: Value = serde_json::from_str(&single.content).unwrap();
+    let android = backup_plan(v.to_string(), vec![], true).unwrap();
+    assert_eq!(
+        (android.online, android.downloads, android.skipped),
+        (2, 1, 2)
+    );
+    assert_eq!(android.content, multi.content);
+    let data: Value = serde_json::from_str(&android.content).unwrap();
     assert_eq!(data["host"]["online"][0]["page"], 2);
 }
 
@@ -105,8 +109,8 @@ fn nullable_v1_fields_are_absent_on_all_adapters() {
     v["host"]["local"][0]["mode"] = Value::Null;
     v["host"]["online"][0]["android"] = Value::Null;
     v["host"]["pictures"] = Value::Null;
-    for single in [false, true] {
-        let plan = backup_plan(v.to_string(), vec![], single).unwrap();
+    for android in [false, true] {
+        let plan = backup_plan(v.to_string(), vec![], android).unwrap();
         let data: Value = serde_json::from_str(&plan.content).unwrap();
         assert_eq!(data["host"]["preferences"], json!({"theme":""}));
         assert!(data["host"]["local"][0].get("mode").is_none());
@@ -114,4 +118,77 @@ fn nullable_v1_fields_are_absent_on_all_adapters() {
         assert!(data["host"].get("pictures").is_none());
         assert_eq!(plan.skipped, 0);
     }
+}
+
+#[test]
+fn two_volumes_with_the_same_id_survive_both_portable_adapters() {
+    let sample = include_str!("../../protocol/library/v1/multi-chapter.json");
+    let mut content = sample.to_string();
+    let expected: Value = serde_json::from_str(sample).unwrap();
+    let review =
+        revenera_core::sync_inventory(content.clone(), Default::default(), vec![]).unwrap();
+    for android in [true, false, true] {
+        let plan = backup_plan(content, vec![], android).unwrap();
+        assert_eq!((plan.online, plan.skipped), (2, 0));
+        content = plan.content;
+        let rows: Value = serde_json::from_str(&content).unwrap();
+        assert_eq!(rows["host"], expected["host"]);
+        assert!(revenera_core::sync_covers(
+            review.clone(),
+            content.clone(),
+            vec![]
+        ));
+    }
+}
+
+#[test]
+fn android_volume_names_are_optional_and_bound_to_the_chapter_digest() {
+    let mut v: Value =
+        serde_json::from_str(include_str!("../../protocol/library/v1/multi-chapter.json")).unwrap();
+    for (i, name) in ["下卷", "上卷"].iter().enumerate() {
+        v["host"]["online"][i]["android"] = json!({
+            "key":"f5_a", "id":"007", "title":"风眼", "eid":"e/2", "ep":1, "read":"1-1,2-1",
+            "group":2-i, "groupName":name
+        });
+    }
+    for android in [false, true] {
+        let plan = backup_plan(v.to_string(), vec![], android).unwrap();
+        assert_eq!((plan.online, plan.skipped), (2, 0));
+        assert_eq!(
+            serde_json::from_str::<Value>(&plan.content).unwrap()["host"],
+            v["host"]
+        );
+        for (field, bad) in [
+            ("groupName", json!("上卷")),
+            ("groupName", json!(3)),
+            ("groupName", Value::Null),
+            ("group", Value::Null),
+            ("groupName", json!("x".repeat(8193))),
+        ] {
+            let mut broken = v.clone();
+            broken["host"]["online"][0]["android"][field] = bad;
+            assert!(matches!(
+                backup_plan(broken.to_string(), vec![], android),
+                Err(BackupError::Invalid)
+            ));
+        }
+    }
+    let old = &mut v["host"]["online"][1];
+    old["android"]["groupName"] = Value::Null;
+    old["chapter"] = json!(revenera_core::reader_identity("".into(), "e/2".into()));
+    assert_eq!(backup_plan(v.to_string(), vec![], true).unwrap().online, 2);
+}
+
+#[test]
+fn android_reports_unsupported_images_separately_from_exclusions_and_duplicates() {
+    let mut v = sample();
+    let picture = json!({"book":v["downloads"][0]["book"],"chapter":v["downloads"][0]["chapter"],
+        "page":1,"image":"YQ=="});
+    v["pictures"] = json!([picture, picture]);
+    let plan = backup_plan(v.to_string(), vec![], true).unwrap();
+    assert_eq!((plan.skipped, plan.unsupported_pictures), (2, 1));
+    let excluded = backup_plan(v.to_string(), vec!["pictures".into()], true).unwrap();
+    assert_eq!((excluded.skipped, excluded.unsupported_pictures), (2, 0));
+    let desktop = backup_plan(v.to_string(), vec![], false).unwrap();
+    assert_eq!((desktop.skipped, desktop.unsupported_pictures), (1, 0));
 }

@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 
 let files = FileManager.default
 let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -616,5 +617,112 @@ do {
     history.merge(positions: info.host.online ?? [])
     let matched = history.last(in: detail)
     precondition(matched?.index == 1 && matched?.page == 1)
+
+    let legacy: [String: Any] = ["format": "revenera.portable", "version": 1, "host": ["online": [[
+        "book": detail.book.identity.preferenceID, "chapter": readerIdentity(first: "", second: "e/2"),
+        "page": 2, "total": 2, "android": ["key": "f5_a", "id": "007", "title": "风眼",
+            "eid": "e/2", "ep": 2, "group": 2, "read": "1,2"]
+    ]]]]
+    let payload = String(decoding: try JSONSerialization.data(withJSONObject: legacy), as: UTF8.self)
+    let old: BackupPreview = try shelf.perform(SourceRequest(op: "backupInspect", content: payload))
+    precondition(old.androidOnly == 1 && old.omitsData && old.summary.online == 1)
+    var fromAndroid = BrowsePreferences()
+    fromAndroid.merge(positions: old.host.online!)
+    let reopened = BrowsePreferences(saved: fromAndroid.encoded)
+    precondition(reopened.recent().first?.book?.identity == detail.book.identity)
+    precondition(reopened.last(in: detail)?.page == 1 && reopened.last(in: detail, fullCatalog: false) == nil)
 }
 print("Shared migration fixture: fourth grouped local page, mapped favorite and paused remote plan passed.")
+
+let multiDirectory = directory.appendingPathComponent("grouped")
+let multiProgress = directory.appendingPathComponent("history.json")
+let multiFile = fixtures.appendingPathComponent("../../library/v1/multi-chapter.json").standardizedFileURL
+let importText = try String(contentsOf: multiFile, encoding: .utf8)
+do {
+    let client = try SourceClient(directory: multiDirectory, external: true, vaultKey: key)
+    let preview: BackupPreview = try client.perform(SourceRequest(op: "backupInspect", content: importText))
+    precondition(preview.summary.online == 2 && preview.skipped == 0 && !preview.omitsData)
+    let _: SavedLibrary = try client.perform(SourceRequest(op: "backupApply", content: importText,
+                                                            localMap: [:], revision: preview.revision))
+    var history = BrowsePreferences()
+    history.merge(positions: preview.host.online!, order: 10)
+    try history.encoded!.write(to: multiProgress, options: .atomic)
+}
+do {
+    let client = try SourceClient(directory: multiDirectory, external: true, vaultKey: key)
+    var history = BrowsePreferences(saved: try Data(contentsOf: multiProgress))
+    let local = ReaderEntry(book: "local", chapter: "", order: 10)
+    let unresolved = history.recent(local: [local])
+    precondition(unresolved.count == 2 && unresolved[0].local == 0 && unresolved[1].book == nil)
+    let exported: BackupText = try client.perform(SourceRequest(op: "backupExport",
+                                                               host: BackupHost(online: history.positions), exclude: []))
+    let checked: BackupPreview = try client.perform(SourceRequest(op: "backupInspect", content: exported.content))
+    precondition(checked.summary.online == 2 && checked.skipped == 0 && checked.host.online == history.positions)
+    precondition(history.positions.map(\.page) == [2, 1] && history.positions.map(\.total) == [2, 2])
+    let script = try String(contentsOf: fixtures.appendingPathComponent("browse.js"), encoding: .utf8)
+        .replacingOccurrences(of: "'01': '启程'", with: "'e/2': '启程'")
+    let pending: SourcePreview = try client.perform(SourceRequest(op: "prepare", script: script))
+    let _: SourceState = try client.perform(SourceRequest(op: "commit", ticket: pending.ticket))
+    let detail: BrowseDetail = try client.perform(SourceRequest(op: "detail", key: cloud, id: "007"))
+    let upper = detail.chapters[0], lower = detail.chapters[1]
+    precondition(upper.id == lower.id && upper.group != lower.group)
+    history.link(detail.book)
+    precondition(history.recent().first?.book?.identity == detail.book.identity)
+    precondition(history.chapterPages(in: detail) == [0, 1])
+    precondition(history.last(in: detail)?.index == 1 && history.last(in: detail)?.page == 1)
+    let reversed = BrowseDetail(book: detail.book, author: "", description: "", rating: "",
+                                chapters: [lower, upper], related: [], thumbnails: [], comments: [])
+    precondition(history.last(in: reversed)?.index == 0 && history.chapterPages(in: reversed) == [1, 0])
+    let partial = BrowseDetail(book: detail.book, author: "", description: "", rating: "",
+                               chapters: [upper], related: [], thumbnails: [], comments: [])
+    precondition(history.target(in: partial, fullCatalog: false).kind == .missing)
+    precondition(history.target(in: partial, fullCatalog: false, selected: 0).page == 0)
+    var saved: SavedLibrary = try client.perform(SourceRequest(op: "enqueue", book: detail.book, chapters: detail.chapters))
+    precondition(saved.downloads.count == 2)
+    for job in saved.downloads {
+        for _ in 0..<2 {
+            saved = try client.perform(SourceRequest(op: "step", job: job.job))
+        }
+    }
+    precondition(saved.downloads.allSatisfy(\.complete))
+    let _: SourceState = try client.perform(SourceRequest(op: "remove", key: cloud))
+    let second = BrowseIdentity(source: "f5_b", comic: "007")
+    history.record(second, chapter: upper, page: 0, total: 2, title: "另一部")
+    history.record(detail.book.identity, chapter: upper, page: 0, total: 2, title: detail.book.title)
+    let timeline = history.recent(local: [local], saved: saved)
+    precondition(timeline.count == 3 && timeline[0].book?.identity == detail.book.identity && timeline[0].offline)
+    precondition(timeline[1].book?.identity == second && !timeline[1].offline && timeline[2].local == 0)
+    history.privateReading = true
+    try history.encoded!.write(to: multiProgress, options: .atomic)
+}
+do {
+    let client = try SourceClient(directory: multiDirectory, external: true, vaultKey: key)
+    var history = BrowsePreferences(saved: try Data(contentsOf: multiProgress))
+    let saved: SavedLibrary = try client.perform(SourceRequest(op: "library"))
+    let offline: BrowseDetail = try client.perform(SourceRequest(op: "offlineDetail", key: cloud, id: "007"))
+    precondition(history.privateReading && offline.chapters.count == 2 && history.recent(saved: saved)[0].offline)
+    let before = history.positions
+    for (index, chapter) in offline.chapters.enumerated() {
+        let point = history.target(in: offline, fullCatalog: false, selected: index)
+        precondition(point.kind == .manual && point.page == (chapter.group == "下卷" ? 1 : 0))
+        let pages: BrowsePages = try client.perform(SourceRequest(op: "offlinePages", key: cloud, id: "007",
+                                                                 chapter: .id(chapter.id), group: chapter.group))
+        let image: BrowseImage = try client.perform(SourceRequest(op: "image", key: cloud, url: pages.images[Int(point.page)]))
+        precondition(Data(base64Encoded: image.bytes)?.starts(with: [137, 80, 78, 71]) == true)
+        history.record(offline.book.identity, chapter: chapter, page: 0)
+    }
+    precondition(history.positions == before && history.recent()[0].book?.identity == offline.book.identity)
+    history.clear([offline.book.identity.preferenceID])
+    let reopened = BrowsePreferences(saved: history.encoded)
+    precondition(reopened.positions.count == 1 && reopened.recent()[0].book?.key == "f5_b")
+    precondition(reopened.target(in: offline, fullCatalog: false).kind == .unread)
+    var large = reopened
+    let batch = (0..<2048).map { index in
+        OnlinePosition(book: offline.book.identity.preferenceID, chapter: readerIdentity(first: "", second: String(index)),
+                       page: 1, total: 2)
+    }
+    large.merge(positions: batch)
+    precondition(BrowsePreferences(saved: large.encoded).positions.count == 2049)
+    try expect("limit", SourceRequest(op: "backupExport", host: BackupHost(online: large.positions), exclude: []), on: client)
+}
+print("Two chapters: preview, apply, reopen, export, matching, offline reads, private visits and deletion passed.")

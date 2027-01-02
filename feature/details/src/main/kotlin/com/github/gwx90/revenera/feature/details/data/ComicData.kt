@@ -290,6 +290,7 @@ object ComicMapping {
  */
 data class ChapterItem(
     val ep: Int, val group: Int?, val id: String, val title: String, val repeated: Boolean = false,
+    val groupName: String? = null,
 ) {
     val readKey: String get() = ReadEpisodesCodec.position(ep, group)
 }
@@ -304,18 +305,19 @@ fun chapterItems(chapters: ComicChapters, groupIndex: Int?): List<ChapterItem> =
         val name = chapters.groupNames.getOrNull(group - 1) ?: return emptyList()
         val repeated = chapters.repeatedChapterIds()
         chapters.groups[name].orEmpty().entries.mapIndexed { index, (id, chapterName) ->
-            ChapterItem(index + 1, group, id, chapterName.ifBlank { id }, id in repeated)
+            ChapterItem(index + 1, group, id, chapterName.ifBlank { id }, id in repeated, name)
         }
     }
 }
 
 /** Fall back to the group and position only when history has no chapter ID. */
 fun ChapterItem.isCurrent(record: HistoryRecord?): Boolean =
-    record != null && ReaderRules.current(record, RuleChapter(id, ep, group), repeated)
+    if (record?.groupName != null) record.groupName == groupName && record.eid == id
+    else record != null && ReaderRules.current(record, RuleChapter(id, ep, group), repeated)
 
 /** Marked read when this chapter's key is in the history read set. */
 fun ChapterItem.isRead(record: HistoryRecord?): Boolean =
-    record?.isRead(id, ep, group, repeated) == true
+    record?.isRead(id, ep, group, repeated, groupName) == true
 
 /** Grouped comics always re-enter at the first chapter of the first group. */
 fun startChapterGroup(chapters: ComicChapters?): Int? =

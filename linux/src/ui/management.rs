@@ -29,7 +29,7 @@ impl Ui {
         actions.set_halign(gtk::Align::End);
         actions.set_sensitive(!self.library.borrow().read_only);
         let select = gtk::Button::with_label(tr("选择记录"));
-        select.set_sensitive(!self.library.borrow().history().is_empty());
+        select.set_sensitive(!self.library.borrow().recent().is_empty());
         select.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -48,17 +48,18 @@ impl Ui {
 
     fn select_history(self: &Rc<Self>) {
         let lib = self.library.borrow();
-        let ids = lib.history();
+        let ids = lib.recent();
         let list = gtk::ListBox::new();
         list.add_css_class("boxed-list");
         list.set_selection_mode(gtk::SelectionMode::Multiple);
         name(&list, tr("选择要清除的阅读记录"));
         let mut checks = Vec::new();
+        let caption = self.history_captions();
         for id in &ids {
-            let title = lib.display_name(id);
+            let (title, id) = caption(id);
             let info = gtk::Box::new(Vertical, 3);
-            info.append(&label(title, "heading"));
-            info.append(&label(id, "dim-label"));
+            info.append(&label(&title, "heading"));
+            info.append(&label(&id, "dim-label"));
             let check = gtk::CheckButton::new();
             check.set_child(Some(&info));
             name(
@@ -148,7 +149,13 @@ impl Ui {
         self.nav
             .borrow_mut()
             .history
-            .retain(|place| !matches!(&place.page, Page::Reading(book, _) if selected(book)));
+            .retain(|place| match &place.page {
+                Page::Reading(book, _) => !selected(book),
+                Page::OnlineRead(reading) => {
+                    !selected(&reading.work.identity()) && !selected(&reading.work.legacy())
+                }
+                _ => true,
+            });
         self.refresh();
         self.toast(tr("已清除阅读记录"));
     }
@@ -168,7 +175,7 @@ impl Ui {
             ),
             (None, _) => (
                 tr("清空阅读历史？"),
-                tr("将清除全部历史和阅读进度。收藏、书库副本和外部原件会保留。").into(),
+                tr("可只清除未收藏漫画的历史和章节进度，也可清空全部记录。收藏、书库副本和外部原件会保留。").into(),
                 tr("清空历史"),
             ),
         };
@@ -179,12 +186,28 @@ impl Ui {
             .default_response("cancel")
             .build();
         dialog.add_response("cancel", tr("取消"));
+        if book.is_none() {
+            dialog.add_response("unstarred", tr("只清未收藏"));
+            dialog.set_response_appearance("unstarred", adw::ResponseAppearance::Destructive);
+        }
         dialog.add_response("confirm", confirm);
         dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
         let id = book.map(String::from);
         let ui = self.clone();
         glib::spawn_future_local(async move {
-            if dialog.choose_future(Some(&ui.window)).await != "confirm" || ui.closed.get() {
+            let choice = dialog.choose_future(Some(&ui.window)).await;
+            if ui.closed.get() {
+                return;
+            }
+            if choice == "unstarred" {
+                if let Some(keep) = ui.favorite_history() {
+                    ui.forget(|id| !keep.contains(id));
+                } else {
+                    ui.warn(tr("收藏尚未就绪，未清除阅读记录。请稍后重试。"), false);
+                }
+                return;
+            }
+            if choice != "confirm" {
                 return;
             }
             if !delete {

@@ -382,7 +382,7 @@ mod online_tests {
         let offline: Detail = perform(&shelf, offline).unwrap();
         assert_eq!(offline.chapters.len(), 1);
         let reading =
-            Reading::resolve(offline, None, Some((&detail.chapters[1], Some(1))), true).unwrap();
+            Reading::resolve(offline, &[], Some((&detail.chapters[1], Some(1))), true).unwrap();
         let (batch, _) =
             Batch::online(&shelf, &reading, reading.page, Mode::Paged, Arc::default()).unwrap();
         assert_eq!((batch.current, batch.total), (1, 2));

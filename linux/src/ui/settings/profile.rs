@@ -50,6 +50,7 @@ pub(super) struct Editor {
     blocked: adw::EntryRow,
     comments: adw::EntryRow,
     conceal: adw::SwitchRow,
+    private_reading: adw::SwitchRow,
     timeout: adw::ComboRow,
     offline: adw::SwitchRow,
     clear: adw::SwitchRow,
@@ -193,6 +194,8 @@ impl Editor {
                 }
             },
         ));
+        let private_reading = toggle(&privacy, tr("私密阅读"));
+        private_reading.set_subtitle(tr("暂停记录阅读进度和搜索内容，不调整收藏顺序。"));
         let editor = Rc::new(Self {
             start,
             theme,
@@ -219,6 +222,7 @@ impl Editor {
             blocked,
             comments,
             conceal,
+            private_reading,
             timeout,
             offline,
         });
@@ -254,6 +258,7 @@ impl Editor {
         self.blocked.set_text(&p.blocked);
         self.comments.set_text(&p.blocked_comments);
         self.conceal.set_active(p.conceal);
+        self.private_reading.set_active(p.private_reading);
         self.timeout.set_selected(index(&TIMEOUTS, p.timeout, 1));
         self.offline.set_active(p.offline);
     }
@@ -297,6 +302,7 @@ impl Editor {
         p.blocked = self.blocked.text().trim().into();
         p.blocked_comments = self.comments.text().trim().into();
         p.conceal = self.conceal.is_active();
+        p.private_reading = self.private_reading.is_active();
         p.timeout = TIMEOUTS[self.timeout.selected() as usize];
         p.offline = self.offline.is_active();
     }

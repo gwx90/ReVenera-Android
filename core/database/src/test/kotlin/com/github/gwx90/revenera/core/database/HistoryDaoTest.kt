@@ -88,7 +88,7 @@ class HistoryDaoTest {
         assertEquals(setOf("1", "2", "1-3"), stored.readEpisodes)
         assertEquals(20, stored.maxPage)
 
-        dao.updateProgressRow("x", "jm", ep = 9, page = 1, chapterGroup = null, readEpisodes = "", updatedAt = 5_000L)
+        dao.writeProgress("x", "jm", ep = 9, page = 1, chapterGroup = null, readEpisodes = "", updatedAt = 5_000L)
         val updated = dao.find("x", "jm")!!.toModel()
         assertEquals(9, updated.ep)
         assertNull(updated.chapterGroup)

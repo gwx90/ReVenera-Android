@@ -5,6 +5,7 @@ import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LocalComic
+import com.github.gwx90.revenera.core.model.ProgressDirectory
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.ReaderMode
 import com.github.gwx90.revenera.core.model.RuleChapter
@@ -40,18 +41,30 @@ internal data class Chapter(
 ) {
     val readKey = ReadEpisodesCodec.position(ep, group)
 
-    fun isRead(history: HistoryRecord) = history.isRead(id, ep, group, repeated)
+    fun isRead(history: HistoryRecord) = history.isRead(id, ep, group, repeated, groupName)
 
     fun markRead(marks: Set<String>): Set<String> =
-        ReaderRules.markRead(marks, RuleChapter(id, ep, group), repeated)
+        ReaderRules.markRead(marks, RuleChapter(id, ep, group), repeated, name = groupName)
 }
 
 // A single-volume download has no eid. Never use chapter 1 of an old grouped book in its place.
 internal fun LocalComic.hasDownload(eid: String?): Boolean =
     if (eid.isNullOrEmpty()) chapters?.isEmpty != false else eid in downloadedChapters
 
+// Old archives index bytes by ID alone. A known different volume cannot
+// satisfy the request, and two volumes on disk cannot share a single slot.
+internal fun LocalComic.hasDownload(chapter: Chapter): Boolean {
+    if (!hasDownload(chapter.id)) return false
+    val id = chapter.id ?: return true
+    val label = chapter.groupName ?: return true
+    val groups = (chapters as? ComicChapters.Grouped)?.groups ?: return !chapter.repeated
+    return groups.entries.singleOrNull { id in it.value }?.key == label
+}
+
 /** Positions in a group and history are one-based. The source receives its own opaque id. */
 internal class ReaderStateMachine(chapters: ComicChapters?) {
+    private val sourceOrder = chapters
+    val progress by lazy { ProgressDirectory(sourceOrder) }
     val repeatedIds = chapters.repeatedChapterIds()
     val chapters = buildList {
         when (chapters) {
@@ -70,8 +83,11 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
 
     private val directory = this.chapters.map { RuleChapter(it.id, it.ep, it.group) }
 
-    fun byId(id: String, group: Int?): Chapter? =
-        ContentRules.locateChapter(directory, id, 1, group)?.let(chapters::get)
+    fun byId(id: String, group: Int?, name: String? = null): Chapter? {
+        val volume = if (name == null) group else
+            progress.match(listOf(ReaderRules.identity(name, id))).single()?.group ?: return null
+        return ContentRules.locateChapter(directory, id, 1, volume)?.let(chapters::get)
+    }
 
     fun resolve(ep: Int, group: Int?): Chapter {
         val index = ContentRules.locateChapter(directory, null, ep, group)
@@ -80,7 +96,10 @@ internal class ReaderStateMachine(chapters: ComicChapters?) {
 
     /** A missing shelf chapter must not donate its page number to a different download. */
     fun shelfTarget(saved: HistoryRecord?, local: LocalComic): Target {
-        val point = checkNotNull(ReaderRules.shelf(directory, chapters.map { local.hasDownload(it.id) }, saved)) {
+        val current = if (saved?.groupName == null) saved else {
+            ReaderRules.locate(sourceOrder, saved)?.let { saved.copy(chapterGroup = it.group, ep = it.ep) }
+        }
+        val point = checkNotNull(ReaderRules.shelf(directory, chapters.map { local.hasDownload(it) }, current)) {
             "没有已下载的章节"
         }
         return Target(chapters[point.index], point.page)

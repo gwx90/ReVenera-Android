@@ -9,6 +9,7 @@ import com.github.gwx90.revenera.core.database.dao.FavoriteDao
 import com.github.gwx90.revenera.core.database.dao.HistoryDao
 import com.github.gwx90.revenera.core.database.dao.ImageFavoriteDao
 import com.github.gwx90.revenera.core.database.dao.LocalComicDao
+import com.github.gwx90.revenera.core.database.entity.ChapterProgressEntity
 import com.github.gwx90.revenera.core.database.entity.CookieEntity
 import com.github.gwx90.revenera.core.database.entity.DownloadTaskEntity
 import com.github.gwx90.revenera.core.database.entity.FavoriteFolderEntity
@@ -24,11 +25,12 @@ import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
  * queue.
  *
  * [DatabaseMigrations.fromV1] builds the search index. Room handles the
- * nullable chapter ID added in version 3. All schemas are exported to `schemas/`.
+ * nullable chapter ID added in v3 and the optional volume name and child table in v4.
  */
 @Database(
     entities = [
         HistoryEntity::class,
+        ChapterProgressEntity::class,
         ImageFavoriteComicEntity::class,
         ImageFavoriteItemEntity::class,
         FavoriteFolderEntity::class,
@@ -40,7 +42,7 @@ import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
         SearchFts::class,
     ],
     version = ReVeneraDatabase.VERSION,
-    autoMigrations = [AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
     exportSchema = true,
 )
 abstract class ReVeneraDatabase : RoomDatabase() {
@@ -60,7 +62,7 @@ abstract class ReVeneraDatabase : RoomDatabase() {
     abstract fun cookieDao(): CookieDao
 
     companion object {
-        const val VERSION: Int = 3
+        const val VERSION: Int = 4
 
         const val NAME: String = "revenera.db"
 

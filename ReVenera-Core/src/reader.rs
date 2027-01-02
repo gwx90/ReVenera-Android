@@ -1,6 +1,7 @@
 //! Reading decisions use logical, zero-based indices. A host owns I/O and the
 //! direction in which pages are drawn. Neither titles nor URLs are persisted here.
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
 pub(crate) fn pair(first: &str, second: &str) -> String {
     // The byte length, not the Unicode scalar count, is part of the backup format.
@@ -54,10 +55,89 @@ fn unique(mut indices: impl Iterator<Item = usize>) -> Option<usize> {
     indices.next().is_none().then_some(first)
 }
 
-impl ReaderChapter {
-    fn exact(&self, key: &str) -> bool {
-        (!self.legacy.is_empty() && key == self.legacy) || key == pair(&self.group, &self.id)
+/// Build one directory for a batch of marks. Never let a duplicate replace
+/// an ambiguous match. An exact group always has priority over a plain ID.
+struct Directory {
+    exact: HashMap<String, i32>,
+    plain: HashMap<String, i32>,
+}
+
+impl Directory {
+    fn new(chapters: &[ReaderChapter], complete: bool) -> Self {
+        fn register(map: &mut HashMap<String, i32>, key: String, index: i32) {
+            let prior = map.entry(key).or_insert(index);
+            if *prior != index {
+                *prior = -1;
+            }
+        }
+        let mut exact = Default::default();
+        let mut plain = Default::default();
+        for (i, chapter) in chapters.iter().enumerate() {
+            register(&mut exact, pair(&chapter.group, &chapter.id), i as i32);
+            if !chapter.legacy.is_empty() {
+                register(&mut exact, chapter.legacy.clone(), i as i32);
+            }
+            if complete {
+                register(&mut plain, pair("", &chapter.id), i as i32);
+            }
+        }
+        Self { exact, plain }
     }
+
+    fn preferred<'a>(&self, count: usize, keys: impl Iterator<Item = &'a str>) -> Vec<i32> {
+        let mut matches = vec![-1; count];
+        let mut exact = vec![false; count];
+        for (i, key) in keys.enumerate() {
+            let Ok(index) = usize::try_from(self.locate(key)) else {
+                continue;
+            };
+            // Newest first, but a saved position for a known volume takes
+            // precedence over one saved without a volume in a legacy build.
+            let precise = self.exact.contains_key(key);
+            if matches[index] < 0 || (precise && !exact[index]) {
+                matches[index] = i as i32;
+                exact[index] = precise;
+            }
+        }
+        matches
+    }
+
+    fn locate(&self, key: &str) -> i32 {
+        self.exact
+            .get(key)
+            .or_else(|| self.plain.get(key))
+            .copied()
+            .unwrap_or(-1)
+    }
+}
+
+/// Result indices correspond to the supplied keys, including missing or
+/// ambiguous entries (-1). Hosts retain the latter for a later full catalog.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_positions(
+    chapters: Vec<ReaderChapter>,
+    keys: Vec<String>,
+    complete: bool,
+) -> Vec<i32> {
+    if keys.is_empty() {
+        return vec![];
+    }
+    let directory = Directory::new(&chapters, complete);
+    keys.iter().map(|key| directory.locate(key)).collect()
+}
+
+/// The other direction, for painting a whole chapter list in one pass.
+/// Each chapter gets its preferred input mark or -1 for a fresh start.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_chapter_marks(
+    chapters: Vec<ReaderChapter>,
+    keys: Vec<String>,
+    complete: bool,
+) -> Vec<i32> {
+    if keys.is_empty() {
+        return vec![-1; chapters.len()];
+    }
+    Directory::new(&chapters, complete).preferred(chapters.len(), keys.iter().map(String::as_str))
 }
 
 /// The newest mark determines which chapter to open. After an ID-only match,
@@ -76,53 +156,23 @@ pub fn reader_target(
         page: 0,
         kind: Missing,
     };
+    let directory = (!marks.is_empty()).then(|| Directory::new(&chapters, complete));
     let (index, kind) = if let Some(index) = selected {
-        (index as usize, Manual)
-    } else if let Some(latest) = marks.first() {
-        let matches = chapters
-            .iter()
-            .enumerate()
-            .filter_map(|(i, ch)| ch.exact(&latest.key).then_some(i));
-        let exact = unique(matches);
-        let fallback = || {
-            unique(
-                chapters
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, ch)| (pair("", &ch.id) == latest.key).then_some(i)),
-            )
-        };
-        let Some(index) = exact.or_else(|| if complete { fallback() } else { None }) else {
-            return missing;
-        };
-        (index, Resumed)
+        (index, Manual)
+    } else if let Some((directory, latest)) = directory.as_ref().zip(marks.first()) {
+        (directory.locate(&latest.key), Resumed)
     } else {
         (0, Unread)
     };
-    let Some(ch) = chapters.get(index) else {
+    if !(0..chapters.len() as i32).contains(&index) {
         return missing;
-    };
-    let key = pair(&ch.group, &ch.id);
-    let exact = marks
-        .iter()
-        .find(|mark| mark.key == key || (!ch.legacy.is_empty() && mark.key == ch.legacy));
-    let point = exact.or_else(|| {
-        if !complete
-            || ch.group.is_empty()
-            || chapters
-                .iter()
-                .filter(|other| other.id == ch.id)
-                .take(2)
-                .count()
-                != 1
-        {
-            return None;
-        }
-        let plain = pair("", &ch.id);
-        marks.iter().find(|mark| mark.key == plain)
+    }
+    let point = directory.and_then(|directory| {
+        let indices = directory.preferred(chapters.len(), marks.iter().map(|m| m.key.as_str()));
+        marks.get(indices[index as usize] as usize)
     });
     ReaderTarget {
-        index: index as i32,
+        index,
         page: point.map_or(0, |mark| mark.page.max(0)),
         kind,
     }
@@ -360,12 +410,19 @@ pub fn reader_shelf(
     })
 }
 
-/// Android's packed column predates stable IDs. Only a repeated episode ID
-/// needs the group ordinal. Preserve the original unpadded Base64 wire format.
+/// Repeated IDs are scoped to a stable volume name when one is known.
+/// Older Android rows use an ordinal and the unpadded Base64 wire format.
 #[cfg_attr(feature = "ffi", uniffi::export)]
-pub fn reader_mark_id(id: Option<String>, duplicate_group: Option<i32>) -> Option<String> {
+pub fn reader_mark_id(
+    id: Option<String>,
+    duplicate_group: Option<i32>,
+    volume: Option<String>,
+) -> Option<String> {
     use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
     let id = id.filter(|id| !crate::rules::blank(id))?;
+    if let Some(name) = volume {
+        return Some(format!("vol:{}", pair(&name, &id)));
+    }
     let group = duplicate_group.map(|g| g.to_string()).unwrap_or_default();
     Some(format!("eid:{group}:{}", STANDARD_NO_PAD.encode(id)))
 }
@@ -424,18 +481,28 @@ pub fn reader_mark_read(
     chapter: crate::RuleChapter,
     repeated: bool,
     preserve_only: bool,
+    volume: Option<String>,
 ) -> Vec<String> {
     let ordinal = match chapter.group {
         Some(g) => format!("{g}-{}", chapter.ep),
         None => chapter.ep.to_string(),
     };
-    if preserve_only && !marks.contains(&ordinal) {
+    let group = chapter.group.filter(|_| repeated);
+    let volume = volume.filter(|_| repeated);
+    let old_key = if volume.is_some() && group.is_some() {
+        reader_mark_id(chapter.id.clone(), group, None)
+    } else {
+        None
+    };
+    if preserve_only
+        && !marks.contains(&ordinal)
+        && !old_key.as_ref().is_some_and(|k| marks.contains(k))
+    {
         return marks;
     }
-    let key = reader_mark_id(chapter.id, chapter.group.filter(|_| repeated))
-        .unwrap_or_else(|| ordinal.clone());
+    let key = reader_mark_id(chapter.id, group, volume).unwrap_or_else(|| ordinal.clone());
     if key != ordinal {
-        marks.retain(|mark| mark != &ordinal);
+        marks.retain(|mark| mark != &ordinal && Some(mark) != old_key.as_ref());
     }
     if !marks.contains(&key) {
         marks.push(key);

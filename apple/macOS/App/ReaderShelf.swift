@@ -5,6 +5,7 @@ import SwiftUI
 struct ReaderShelf: View {
     @ObservedObject var library: ReaderLibrary
     @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var history = BrowseHistory.shared
     @State private var reader: MacReader
     @SceneStorage("revenera.mac.reader.v1") private var snapshot: Data?
     @State private var restored = false
@@ -62,9 +63,10 @@ struct ReaderShelf: View {
         .onChange(of: library.ids) { _, ids in
             if let id = reader.location.title, !ids.contains(id) { reader.select(reader.location.section) }
         }
+        .savedReader($reader.onlineReading)
         .sheet(isPresented: $cleaning) { HistoryCleaner(library: library) }
         .onChange(of: reader.location) { _, value in
-            if restored, reader.defaults === UserDefaults.standard { snapshot = try? JSONEncoder().encode(value) }
+            if restored, !library.privateReading(), reader.defaults === UserDefaults.standard { snapshot = try? JSONEncoder().encode(value) }
         }
         .sheet(isPresented: Binding(get: { reader.editor.draft != nil }, set: { if !$0 { reader.editor.draft = nil } })) {
             LayoutEditor(shelf: reader.editor, names: PersonalLayout.names)
@@ -122,7 +124,7 @@ struct ReaderShelf: View {
                 }
                 ToolbarItem { BrowseButton(destination: .search, keyword: reader.location.query) }
             }
-            if reader.location.section == .history, reader.current == nil, !library.recent.isEmpty {
+            if reader.location.section == .history, reader.current == nil, reader.latest != nil {
                 ToolbarItem { Button("管理阅读历史", systemImage: "checklist") { cleaning = true } }
             }
             ToolbarItem {
@@ -208,8 +210,14 @@ struct ReaderShelf: View {
             } else if library.favorites.isEmpty { empty("还没有收藏", "star", "在作品详情中点击星标，或右键点按漫画加入收藏。") }
             else { books(library.favorites) }
         case .history:
-            if library.recent.isEmpty { empty("还没有阅读记录", "clock", "开始阅读后，可以从这里继续。") }
-            else { books(library.recent) }
+            let items = saved.history(in: library)
+            if items.isEmpty { empty("还没有阅读记录", "clock", "开始阅读后，可以从这里继续。") }
+            else {
+                HistoryList(items: items, library: library) { book in
+                    if book.file != nil { reader.read(book) }
+                    else { reader.show(book) }
+                }
+            }
         case .explore:
             if library.visible.isEmpty { NavigationStack { SourceDiscovery() } }
             else { books(library.visible) }
@@ -263,10 +271,11 @@ struct ReaderShelf: View {
 
     private var home: some View {
         let modules = reader.editor.store.current.modules.visible
+        let latest = reader.latest
         return ReadingPage { layout in
             VStack(alignment: .leading, spacing: Space.section) {
                 if let warning = reader.editor.layoutWarning { Label(warning, systemImage: "exclamationmark.triangle") }
-                if library.visible.isEmpty && !modules.contains(where: { $0.kind.online }) { welcome }
+                if library.visible.isEmpty && latest == nil && !modules.contains(where: { $0.kind.online }) { welcome }
                 ForEach(modules) { slot in
                     if slot.kind == .shortcuts {
                         heading("快捷入口")
@@ -277,7 +286,7 @@ struct ReaderShelf: View {
                     } else if slot.kind == .daily || slot.kind == .ranking {
                         LocalPanel(slot: slot, library: library, open: reader.show, edit: reader.editor.edit,
                                    current: { reader.editor.store.current.modules }, editing: { reader.editor.draft != nil })
-                    } else if let recent = library.recent.first {
+                    } else if let recent = latest?.local {
                         heading("继续阅读")
                         HStack(spacing: Space.section) {
                             thumbnail(recent, width: Metric.wideReadingCover)
@@ -296,6 +305,11 @@ struct ReaderShelf: View {
                                 reader.read(recent)
                             }
                         }
+                    } else if let latest {
+                        heading("继续阅读")
+                        OnlineHistoryCard(item: latest, reading: Binding(
+                            get: { reader.onlineReading }, set: { reader.onlineReading = $0 }), prominent: true)
+                            .readingSurface()
                     }
                 }
                 if modules.isEmpty {

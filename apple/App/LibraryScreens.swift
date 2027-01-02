@@ -11,11 +11,14 @@ struct LibraryScreens: View {
     let resume: (ShelfTitle) -> Void
     @EnvironmentObject private var library: ReaderLibrary
     @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var history = BrowseHistory.shared
+    @State private var onlineReading: SavedLaunch?
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var multiple
 
     var body: some View {
         content
+            .savedReader($onlineReading)
             .navigationTitle(LocalizedStringKey(tab == .home && !wide ? "ReVenera" : tab.title))
             .toolbar {
                 if tab == .home {
@@ -94,7 +97,8 @@ struct LibraryScreens: View {
 
     private var home: some View {
         let modules = library.layout.visible
-        let compactImport = library.visible.isEmpty && modules.contains { $0.kind.online }
+        let latest = saved.history(in: library).first
+        let compactImport = library.visible.isEmpty && (latest != nil || modules.contains { $0.kind.online })
         return ReadingPage { layout in
             VStack(alignment: .leading, spacing: Space.section) {
                 if library.visible.isEmpty && !compactImport {
@@ -147,7 +151,7 @@ struct LibraryScreens: View {
                             }
                         }
                     case .recent:
-                        if let last = library.recent.first {
+                        if let last = latest?.local {
                             VStack(alignment: .leading, spacing: Space.item) {
                                 GroupTitle(slot.kind.label)
                                 TitleRow(book: last).readingSurface()
@@ -155,6 +159,11 @@ struct LibraryScreens: View {
                                     Label("接着读 · \(library.progress(last))", systemImage: "book.fill")
                                 }
                                 .accessibilityIdentifier("home.resume")
+                            }
+                        } else if let latest {
+                            VStack(alignment: .leading, spacing: Space.item) {
+                                GroupTitle(slot.kind.label)
+                                OnlineHistoryCard(item: latest, reading: $onlineReading, prominent: true).readingSurface()
                             }
                         } else if let first = library.visible.first {
                             GroupTitle("我的漫画")
@@ -265,10 +274,12 @@ struct ShelfScreen: View {
     let edit: () -> Void
     let pick: () -> Void
     let pickFolder: () -> Void
+    let resume: (ShelfTitle) -> Void
     @State private var marked: PageMark?
     @State private var confirmingFolder = false
     @State private var cleaning = false
     @ObservedObject private var saved = SavedStore.shared
+    @ObservedObject private var history = BrowseHistory.shared
     @EnvironmentObject private var library: ReaderLibrary
 
     var body: some View {
@@ -339,12 +350,16 @@ struct ShelfScreen: View {
                     }
             }
         case .history:
-            if library.recent.isEmpty {
+            let items = saved.history(in: library)
+            if items.isEmpty {
                 EmptyShelf(icon: link.icon, title: "暂无阅读历史", text: "打开漫画后，可以从这里再次找到它。") {
                     ShelfButton(.local)
                 }
             } else {
-                TitleList(books: library.recent, trail: $trail)
+                HistoryList(items: items, library: library) { book in
+                    if book.file != nil { resume(book) }
+                    else { trail.path.append(.work(book.id)) }
+                }
                     .toolbar { Button("管理") { cleaning = true } }
                     .sheet(isPresented: $cleaning) { HistoryCleaner(library: library) }
             }

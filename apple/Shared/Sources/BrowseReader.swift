@@ -111,11 +111,13 @@ struct BrowseReader: View {
                     guard let episode = request.chapter, completed == request, page == index,
                           offline || store.revision(book.key) == request.revision else { return }
                     displayed = references[index]
+                    guard !history.value.privateReading else { return }
                     if !recordedRead {
                         recordedRead = true
                         SavedStore.shared.send(book.readRequest(visit: visit))
                     }
-                    history.value.record(book.identity, chapter: detail.chapters[episode], page: index)
+                    history.value.record(book.identity, chapter: detail.chapters[episode], page: index,
+                                         total: references.count, title: book.title)
                 }
                 .id(index)
                 .frame(width: size.size.width * scale, height: size.size.height * scale)
@@ -204,9 +206,10 @@ struct BrowseReader: View {
                 }
             }
             if chapter != nil {
+                let pages = history.value.chapterPages(in: detail, fullCatalog: !offline)
                 Section("章节") {
                     ForEach(detail.chapters.indices, id: \.self) { index in
-                        Button(detail.chapters[index].label.isEmpty ? book.title : detail.chapters[index].label) {
+                        Button {
                             let point = history.value.target(in: detail, fullCatalog: !offline, selected: index)
                             guard point.kind == .manual else { return }
                             chapter = Int(point.index)
@@ -214,6 +217,8 @@ struct BrowseReader: View {
                             openLastPage = false
                             zoom = 1
                             jumping = false
+                        } label: {
+                            ChapterPositionLabel(title: detail.chapters[index].label, index: index, page: pages[index])
                         }.accessibilityIdentifier("browse.choose.\(index)")
                     }
                 }

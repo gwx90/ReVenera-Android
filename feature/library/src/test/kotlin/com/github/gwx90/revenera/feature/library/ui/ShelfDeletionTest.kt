@@ -1,16 +1,22 @@
 package com.github.gwx90.revenera.feature.library.ui
 
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.database.di.DatabaseModule
 import com.github.gwx90.revenera.core.database.entity.FavoriteItemEntity
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.storage.ShelfFiles
 import com.github.gwx90.revenera.core.storage.ShelfImport
 import java.nio.file.Files
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.delay
@@ -65,6 +71,28 @@ class ShelfDeletionTest {
         assertNull(db.historyDao().find("comic", "remote"))
         for (folder in listOf("A", "B")) assertNull(favorites.findItem(folder, "comic", "remote"))
         assertTrue(dir.isDirectory)
+    }
+
+    @Test fun linkedHistoryDeletionClearsOnlyTheSelectedBooksPendingPositions() = runBlocking {
+        seed()
+        val scope = CoroutineScope(Dispatchers.IO)
+        try {
+            val settings = AppSettingsStore(PreferenceDataStoreFactory.create(scope = scope) {
+                app.cacheDir.resolve("delete.preferences_pb")
+            })
+            val progress = HistoryRepository(db.historyDao(), settings)
+            val initial = HistoryEntity("comic", "remote", "Title", cover = "", updatedAt = 1L, eid = "a")
+            db.historyDao().upsert(initial)
+            db.historyDao().upsert(initial.copy(eid = "b", updatedAt = 2L))
+            val book = ReaderRules.identity("remote", "comic")
+            val other = """{"book":"other","chapter":"same"}"""
+            settings.applyPortable("""[{"book":"$book","chapter":"same"},$other]""") { it }
+            val file = ShelfCleanup.prepare(app, db, listOf(row), emptySet(), false, true, false, 10_000)
+            ShelfCleanup.finish(app, db, file, progress)
+            assertTrue(progress.positions("comic", "remote").isEmpty())
+            assertTrue(db.historyDao().onlineChapters().isEmpty())
+            assertEquals("[$other]", settings.pendingBookmarks())
+        } finally { scope.cancel() }
     }
 
     @Test fun linkedDeletePreservesLaterAddsMovesAndCopies() = runBlocking {

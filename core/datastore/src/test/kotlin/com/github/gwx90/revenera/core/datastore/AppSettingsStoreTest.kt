@@ -161,7 +161,7 @@ class AppSettingsStoreTest {
     fun nonSyncableKeysMatchTheHardcodedList() {
         assertEquals(
             setOf(
-                "proxy", "authorizationRequired", "customImageProcessing",
+                "proxy", "privateReading", "authorizationRequired", "customImageProcessing",
                 "webdav", "disableSyncFields", "deviceId",
             ),
             env.settings.nonSyncableKeys(),
@@ -172,7 +172,7 @@ class AppSettingsStoreTest {
     fun syncableKeysDropHardcodedAndCustomExclusions() = runBlocking {
         val base = AppSettings()
         val exported = env.settings.syncableKeys(base)
-        assertEquals(AppSettingsKeys.ALL.size - 6, exported.size)
+        assertEquals(AppSettingsKeys.ALL.size - 7, exported.size)
         exported.forEach { key -> assertFalse(key in env.settings.nonSyncableKeys()) }
 
         val withCustom = base.copy(disableSyncFields = " cacheSize , blockedWords ,, ")
@@ -180,7 +180,7 @@ class AppSettingsStoreTest {
         val filteredKeys = env.settings.syncableKeys(withCustom)
         assertFalse("cacheSize" in filteredKeys)
         assertFalse("blockedWords" in filteredKeys)
-        assertEquals(AppSettingsKeys.ALL.size - 8, filteredKeys.size)
+        assertEquals(AppSettingsKeys.ALL.size - 9, filteredKeys.size)
 
         val raw = mapOf(
             "cacheSize" to "512",

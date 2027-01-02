@@ -219,10 +219,17 @@ private struct RestoreConfirmation: View {
             Section("将要导入") {
                 LabeledContent("匹配的本地记录", value: "\(plan.local.count) / \(totals.local)")
                 LabeledContent("在线章节进度", value: "\(totals.online)")
+                if totals.online > 0 {
+                    Text("在线进度按分卷和章节合并。相同章节使用备份页码，其他章节保留。只有摘要的记录需打开作品详情后匹配目录。")
+                        .font(ReadingFont.note).foregroundStyle(.secondary)
+                }
                 LabeledContent("收藏夹", value: "\(totals.folders)")
                 LabeledContent("收藏作品", value: "\(totals.favorites)")
                 LabeledContent("图片收藏", value: "\(totals.pictures)")
                 LabeledContent("下载任务", value: "\(totals.downloads)")
+                if let count = plan.preview.androidOnly, count > 0 {
+                    Text("有 \(count) 本书的 Android 旧版已读标记或章序号无法移植，请保留原备份。")
+                }
                 if let skipped = plan.preview.skipped, skipped > 0 {
                     LabeledContent("不在所选范围内或重复的项目", value: "\(skipped)")
                 }

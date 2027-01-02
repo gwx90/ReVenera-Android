@@ -92,6 +92,7 @@ internal object Prefs {
     val LANGUAGE = stringPreferencesKey(AppSettingsKeys.LANGUAGE)
     val CACHE_SIZE = intPreferencesKey(AppSettingsKeys.CACHE_SIZE)
     val CHECK_UPDATE_ON_START = booleanPreferencesKey(AppSettingsKeys.CHECK_UPDATE_ON_START)
+    val PRIVATE_READING = booleanPreferencesKey(AppSettingsKeys.PRIVATE_READING)
     val AUTHORIZATION_REQUIRED = booleanPreferencesKey(AppSettingsKeys.AUTHORIZATION_REQUIRED)
     val DEVICE_ID = stringPreferencesKey(AppSettingsKeys.DEVICE_ID)
     val WEBDAV = stringPreferencesKey(AppSettingsKeys.WEBDAV)
@@ -226,6 +227,7 @@ internal fun Preferences.toAppSettings(): AppSettings = AppSettings(
     language = this[Prefs.LANGUAGE] ?: "system",
     cacheSize = this[Prefs.CACHE_SIZE] ?: 2048,
     checkUpdateOnStart = this[Prefs.CHECK_UPDATE_ON_START] ?: false,
+    privateReading = this[Prefs.PRIVATE_READING] ?: false,
     authorizationRequired = this[Prefs.AUTHORIZATION_REQUIRED] ?: false,
     deviceId = this[Prefs.DEVICE_ID] ?: "",
     webdav = SettingsJson.decodeStringList(this[Prefs.WEBDAV]),
@@ -315,6 +317,7 @@ internal fun MutablePreferences.writeAppSettings(settings: AppSettings) {
     this[Prefs.LANGUAGE] = settings.language
     this[Prefs.CACHE_SIZE] = settings.cacheSize
     this[Prefs.CHECK_UPDATE_ON_START] = settings.checkUpdateOnStart
+    this[Prefs.PRIVATE_READING] = settings.privateReading
     this[Prefs.AUTHORIZATION_REQUIRED] = settings.authorizationRequired
     this[Prefs.DEVICE_ID] = settings.deviceId
     this[Prefs.WEBDAV] = SettingsJson.encodeStringList(settings.webdav)

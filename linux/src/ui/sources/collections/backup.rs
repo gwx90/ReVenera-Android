@@ -98,7 +98,7 @@ fn problem(code: &str) -> &'static str {
         "invalid_arguments" | "unsupported" | "source_error" => {
             tr("无法识别书库备份，请检查格式和版本。")
         }
-        "limit" => tr("备份过大。文件上限 16 MiB，导出时可取消图片收藏。"),
+        "limit" => tr("备份超出限制。文件上限为 16 MiB，在线进度最多 2048 章。未截断记录。"),
         "conflict" => tr("书库或服务器文件已变化，请重新读取并确认。"),
         "different_file" => tr("本机有同名但内容不同的漫画。请先核对副本，再恢复。"),
         "rollback" => tr("无法恢复旧的书库记录，已保留副本并停止写入。"),
@@ -411,7 +411,7 @@ impl Ui {
             req["op"] = json!("backupApply");
             req["revision"] = json!(plan.revision);
             req["localMap"] = json!(plan.map);
-            let partial = from_server && (omitted || plan.missing > 0);
+            let partial = from_server && (omitted || plan.missing > 0 || plan.android_only > 0);
             Ok::<_, String>((plan, req, partial))
         })
         .await
@@ -444,11 +444,23 @@ impl Ui {
     async fn confirm_backup(&self, plan: &Plan, partial: bool) -> bool {
         let s = &plan.summary;
         let mut text = tr_format!(
-            "本地进度 {} 条，在线进度 {} 条\n收藏夹 {} 个，收藏 {} 部\n图片收藏 {} 张，下载计划 {} 项\n\n同一作品的进度和所选偏好将以备份为准。保留其他书目、现有文件和设备权限。",
-            "本機進度 {} 條，在線進度 {} 條\n收藏夾 {} 個，收藏 {} 部\n圖片收藏 {} 張，下載計劃 {} 項\n\n同一作品的進度和所選偏好將以備份為準。保留其他書目、現有檔案和設備權限。",
-            "Local positions {} · Online positions {}\nFolders {} · Favorites {}\nBookmarks {} · Downloads {}\n\nBackup positions and selected preferences replace their local equivalents. Other books, files and device permissions are preserved.",
+            "本地进度 {} 条，在线进度 {} 章\n收藏夹 {} 个，收藏 {} 部\n图片收藏 {} 张，下载计划 {} 项\n\n同章进度和所选偏好以备份为准。其他章节、文件和设备权限会保留。",
+            "本機進度 {} 條，線上進度 {} 章\n收藏夾 {} 個，收藏 {} 部\n圖片收藏 {} 張，下載計劃 {} 項\n\n同章進度和所選偏好以備份為準。其他章節、檔案和設備權限會保留。",
+            "Local positions {} · Online chapters {}\nFolders {} · Favorites {}\nBookmarks {} · Downloads {}\n\nUpdate matching chapters and selected preferences. Keep other chapters, files and device permissions.",
             s.local, s.online, s.folders, s.favorites, s.pictures, s.downloads
         );
+        if s.online > 0 {
+            text.push_str("\n\n");
+            text.push_str(tr("仅有摘要的进度需打开原漫画详情后匹配章节。"));
+        }
+        if plan.android_only > 0 {
+            text.push_str(&tr_format!(
+                "\n\n有 {} 本书的 Android 旧版已读标记或章序号无法移植。请保留原备份。",
+                "\n\n有 {} 本書的 Android 舊版已讀標記或章序號無法移轉。請保留原備份。",
+                "\n\nLegacy Android read marks or chapter numbers cannot be restored for {} books. Keep the original backup.",
+                plan.android_only
+            ));
+        }
         if plan.skipped > 0 {
             text.push_str(&tr_format!(
                 "\n\n跳过 {} 项未选中或重复的内容。",
@@ -458,13 +470,13 @@ impl Ui {
             ));
         }
         if plan.missing > 0 {
-            text.push_str(&tr_format!("\n\n未找到 {} 部本地漫画，相关进度和图片书签将跳过。请先导入原件再恢复。","\n\n未找到 {} 部本機漫畫，相關進度和圖片書簽將跳過。請先匯入原件再恢復。","\n\nMissing local comics {}. Their positions and bookmarks will be skipped. Import the originals before restoring.",
+            text.push_str(&tr_format!("\n\n未找到 {} 部本地漫画，将跳过相关进度、收藏和图片书签。请先导入原件再恢复。","\n\n未找到 {} 部本機漫畫，將略過相關進度、收藏和圖片書籤。請先匯入原件再恢復。","\n\nMissing local comics {}. Their positions, favorites and bookmarks will be skipped. Import the originals before restoring.",
                 plan.missing
             ));
         }
         if partial {
             text.push_str("\n\n");
-            text.push_str(tr("部分数据将被跳过。要更新服务器上的备份，请补齐副本并选中服务器文件已有的内容后重新合并。"));
+            text.push_str(tr("合并不完整，不能覆盖服务器备份。"));
         }
         let dialog = adw::AlertDialog::builder()
             .heading(tr("确认恢复书库？"))

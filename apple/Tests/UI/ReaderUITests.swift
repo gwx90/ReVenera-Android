@@ -320,7 +320,9 @@ final class ReaderUITests: XCTestCase {
         func tap(_ id: String) {
             let item = app.descendants(matching: .any).matching(identifier: id).firstMatch
             XCTAssertTrue(item.waitForExistence(timeout: 12), id)
-            if !item.isHittable { app.swipeUp() }
+            if !item.isHittable {
+                if id == "quick.history" { app.swipeDown() } else { app.swipeUp() }
+            }
             if id == "browse.next" {
                 XCTAssertGreaterThanOrEqual(item.frame.width, 44, "Next page target is too narrow")
                 XCTAssertGreaterThanOrEqual(item.frame.height, 44, "Next page target is too short")
@@ -357,9 +359,21 @@ final class ReaderUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["home.settings"].firstMatch.waitForExistence(timeout: 10))
-        openBook()
+        tap("home.resume")
         checkPage("下卷", 2)
         capture(app, "OnlineReopened")
+        tap("browse.position")
+        tap("browse.choose.0")
+        checkPage("上卷", 2)
+        tap("browse.close")
+        tap("quick.history")
+        let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "history.")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        checkPage("上卷", 2)
+        tap("browse.close")
+        openBook()
+        checkPage("上卷", 2)
     }
 
     private func addToDefaultFolder(_ app: XCUIApplication) {
@@ -435,6 +449,11 @@ final class ReaderUITests: XCTestCase {
         tap("picture.read.f5_a.007")
         checkPage(2)
         capture(app, "OfflinePicture")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(element("home.settings").waitForExistence(timeout: 10))
+        tap("home.resume")
+        checkPage(2)
     }
 
     #if C6_LIVE

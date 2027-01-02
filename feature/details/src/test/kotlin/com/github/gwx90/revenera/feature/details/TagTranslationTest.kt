@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.common.text.EhTagAssetLoader
 import com.github.gwx90.revenera.core.common.text.TagVariant
 import com.github.gwx90.revenera.feature.details.data.TagJump
+import com.github.gwx90.revenera.feature.details.data.chapterItems
 import com.github.gwx90.revenera.feature.details.data.buildTagGroups
 import com.github.gwx90.revenera.feature.details.data.tagVariantFor
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.feature.details.ui.ComicDetailsViewModel
 import com.github.gwx90.revenera.feature.details.ui.ReadingPoint
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +101,56 @@ class DetailsViewModelTest {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline && !condition()) Thread.sleep(20)
         assertTrue("condition not met within " + timeoutMs + "ms", condition())
+    }
+
+    @Test
+    fun detailsCanResumeAnOlderVolumeAndPrivateBrowsingLeavesTheBookUntouched() = runBlocking {
+        environment.manager.install(GROUPED_SCRIPT, "grouped.js")
+        val first = HistoryRecord("g1", "Book", "", 10L, "grouped", eid = "2", ep = 2, page = 6,
+            chapterGroup = 1, groupName = "A")
+        environment.history.recordVisit(first)
+        val last = first.copy(eid = "3", ep = 1, page = 4, groupName = "B", updatedAtEpochMs = 20L)
+        environment.history.recordVisit(last)
+        environment.settings.update { it.copy(privateReading = true) }
+        val vm = newViewModel()
+        vm.load("grouped", "g1")
+        awaitUntil { vm.state.value.historyReady }
+        val state = vm.state.value
+        assertEquals(ReadingPoint(1, 4, 2), state.readingPoint)
+        assertEquals(1, state.selectedGroup)
+        val directory = checkNotNull(state.details?.chapters)
+        val opened = kotlinx.coroutines.CompletableDeferred<ReadingPoint>()
+        vm.openChapter(chapterItems(directory, 0).last()) { _, point, _ -> opened.complete(point) }
+        assertEquals(ReadingPoint(2, 6, 1), kotlinx.coroutines.withTimeout(5_000) { opened.await() })
+        assertEquals(last, environment.history.find("g1", "grouped"))
+        vm.load("grouped", "fresh")
+        awaitUntil { vm.state.value.details?.id == "fresh" && vm.state.value.historyReady }
+        assertEquals(null, environment.history.find("fresh", "grouped"))
+    }
+
+    @Test
+    fun privateManualSelectionUsesOlderDigestsWithoutResolvingThemToDisk() = runBlocking {
+        environment.manager.install(GROUPED_SCRIPT, "grouped.js")
+        val book = ReaderRules.identity("grouped", "g1")
+        val first = ReaderRules.identity("A", "2")
+        val last = ReaderRules.identity("B", "3")
+        val pending = """[
+            {"book":"$book","chapter":"$last","page":4,"total":6,"importedAt":2},
+            {"book":"$book","chapter":"$first","page":6,"total":6,"importedAt":1}
+        ]"""
+        environment.settings.applyPortable(pending) { it.copy(privateReading = true) }
+        val vm = newViewModel()
+        vm.load("grouped", "g1")
+        awaitUntil { vm.state.value.historyReady }
+        val state = vm.state.value
+        assertTrue(!state.missingProgress)
+        assertEquals(ReadingPoint(1, 4, 2), state.readingPoint)
+        val directory = checkNotNull(state.details?.chapters)
+        val opened = kotlinx.coroutines.CompletableDeferred<ReadingPoint>()
+        vm.openChapter(chapterItems(directory, 0).last()) { _, point, _ -> opened.complete(point) }
+        assertEquals(ReadingPoint(2, 6, 1), kotlinx.coroutines.withTimeout(5_000) { opened.await() })
+        assertEquals(null, environment.history.find("g1", "grouped"))
+        assertEquals(pending, environment.settings.pendingBookmarks())
     }
 
     @Test

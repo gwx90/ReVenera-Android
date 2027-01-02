@@ -17,6 +17,9 @@ impl Ui {
         }
     }
     fn remember_query(&self, term: &str) {
+        if self.library.borrow().state.profile.private_reading {
+            return;
+        }
         if let Err(msg) = self.library.borrow_mut().save(|s| s.online.remember(term)) {
             self.toast(msg);
         }

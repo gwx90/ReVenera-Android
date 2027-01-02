@@ -6,9 +6,12 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.github.gwx90.revenera.core.database.entity.ChapterProgressEntity
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
+import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
+import com.github.gwx90.revenera.core.rustbridge.readerMergeRead
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -31,7 +34,70 @@ abstract class HistoryDao {
     abstract fun observeOne(comicId: String, sourceKey: String): Flow<HistoryEntity?>
 
     @Upsert
-    abstract suspend fun upsert(entity: HistoryEntity)
+    internal abstract suspend fun saveBook(entity: HistoryEntity)
+
+    @Upsert
+    abstract suspend fun saveChapter(entity: ChapterProgressEntity)
+
+    @Query("SELECT * FROM chapter_progress WHERE comic_id = :comicId AND source_key = :sourceKey ORDER BY updated_at DESC")
+    abstract suspend fun chapters(comicId: String, sourceKey: String): List<ChapterProgressEntity>
+
+    @Query("SELECT * FROM chapter_progress WHERE source_key != 'local' ORDER BY updated_at DESC")
+    abstract suspend fun onlineChapters(): List<ChapterProgressEntity>
+
+    @Query("DELETE FROM chapter_progress WHERE comic_id = :comicId AND source_key = :sourceKey AND chapter_key = :key")
+    abstract suspend fun removeChapter(comicId: String, sourceKey: String, key: String)
+
+    @Transaction
+    open suspend fun upsert(entity: HistoryEntity) {
+        val old = find(entity.comicId, entity.sourceKey)
+        if (old != null) {
+            val key = entity.chapterKey()
+            if (old.chapterKey() != key) {
+                // A details-only visit is not a saved position. When a legacy
+                // position acquires an ID it must not also survive as a sibling.
+                val started = old.eid != null || old.ep > 1 || old.page > 1
+                val resolved = old.groupName == null && old.chapterGroup == entity.chapterGroup &&
+                    (if (old.eid == null) old.ep == entity.ep else old.eid == entity.eid)
+                if (started && !resolved) saveChapter(old.chapter())
+                removeChapter(entity.comicId, entity.sourceKey, key)
+            }
+        }
+        saveBook(entity)
+    }
+
+    @Transaction
+    open suspend fun positions(comicId: String, sourceKey: String): List<HistoryEntity> {
+        val current = find(comicId, sourceKey) ?: return emptyList()
+        return listOf(current) + chapters(comicId, sourceKey).map { it.withBook(current) }
+    }
+
+    /** Imported order is newest first. Resolving a delayed import may fill
+     * gaps, but cannot roll back a more recent read in the same chapter. */
+    @Transaction
+    open suspend fun mergePositions(rows: List<HistoryEntity>, replaceCurrent: Boolean) {
+        val first = rows.firstOrNull() ?: return
+        val old = find(first.comicId, first.sourceKey)
+        // When the newest digest is missing, its matched siblings can still
+        // be selected. Do not promote a sibling to the resume position.
+        val current = if (replaceCurrent) first else old ?: first.copy(
+            eid = null, ep = 1, page = 1, chapterGroup = null, groupName = null, maxPage = null,
+        )
+        val marks = readerMergeRead(
+            ReadEpisodesCodec.decode(old?.readEpisodes).toList(),
+            rows.flatMap { ReadEpisodesCodec.decode(it.readEpisodes) },
+        )
+        upsert(current.copy(readEpisodes = ReadEpisodesCodec.encode(marks.toSet())))
+        val existing = if (replaceCurrent) emptyMap() else
+            chapters(first.comicId, first.sourceKey).associate { it.chapterKey to it.updatedAt }
+        val active = current.chapterKey()
+        for (entry in rows) {
+            val chapter = entry.chapter()
+            if (chapter.chapterKey != active && (existing[chapter.chapterKey] ?: Long.MIN_VALUE) <= chapter.updatedAt) {
+                saveChapter(chapter)
+            }
+        }
+    }
 
     /** Commit a reader entry and the corresponding folder order together, never on page turns. */
     @Transaction
@@ -58,71 +124,37 @@ abstract class HistoryDao {
     """)
     internal abstract suspend fun moveFavorite(comicId: String, sourceKey: String, toStart: Boolean)
 
-    @Upsert
-    abstract suspend fun upsertAll(entities: List<HistoryEntity>)
+    @Transaction
+    open suspend fun upsertAll(entities: List<HistoryEntity>) = entities.forEach { upsert(it) }
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertIfAbsent(entity: HistoryEntity): Long
 
-    @Query(
-        "UPDATE history SET eid = :eid, ep = :ep, page = :page, chapter_group = :chapterGroup, " +
-            "read_episodes = :readEpisodes, updated_at = :updatedAt " +
-            "WHERE comic_id = :comicId AND source_key = :sourceKey",
-    )
-    abstract suspend fun updateProgressRow(
-        comicId: String,
-        sourceKey: String,
-        ep: Int,
-        page: Int,
-        chapterGroup: Int?,
-        readEpisodes: String,
-        updatedAt: Long,
-        eid: String? = null,
+    // A page event for a departed chapter must never resurrect a deleted book
+    // or overwrite an entry restored by another window.
+    @Query("""
+        UPDATE history SET page = :page, updated_at = :updatedAt
+        WHERE comic_id = :comicId AND source_key = :sourceKey AND eid IS :eid
+          AND ep = :ep AND chapter_group IS :chapterGroup AND group_name IS :groupName
+    """)
+    abstract suspend fun turnPage(
+        comicId: String, sourceKey: String, eid: String?, ep: Int, chapterGroup: Int?, groupName: String?,
+        page: Int, updatedAt: Long,
     ): Int
 
-    /**
-     * Single-row progress write on the hot path. When the row is missing (a
-     * resume from a deep link before the details page recorded a visit) a
-     * placeholder is inserted so progress is never lost; [upsert] backfills the
-     * metadata on the next visit.
-     */
+    /** Legacy progress writes can arrive without a preceding reader visit. */
     @Transaction
     open suspend fun writeProgress(
-        comicId: String,
-        sourceKey: String,
-        ep: Int,
-        page: Int,
-        chapterGroup: Int?,
-        readEpisodes: String,
-        updatedAt: Long,
-        eid: String?,
+        comicId: String, sourceKey: String, ep: Int, page: Int, chapterGroup: Int?,
+        readEpisodes: String, updatedAt: Long, eid: String? = null,
     ) {
-        val updated = updateProgressRow(
-            comicId = comicId,
-            sourceKey = sourceKey,
-            ep = ep,
-            page = page,
-            chapterGroup = chapterGroup,
-            readEpisodes = readEpisodes,
-            updatedAt = updatedAt,
-            eid = eid,
-        )
-        if (updated == 0) {
-            insertIfAbsent(
-                HistoryEntity(
-                    comicId = comicId,
-                    sourceKey = sourceKey,
-                    title = "",
-                    cover = "",
-                    updatedAt = updatedAt,
-                    ep = ep,
-                    page = page,
-                    chapterGroup = chapterGroup,
-                    readEpisodes = readEpisodes,
-                    eid = eid,
-                ),
-            )
-        }
+        val old = find(comicId, sourceKey)
+        val book = old ?: HistoryEntity(comicId, sourceKey, "", cover = "", updatedAt = updatedAt)
+        upsert(book.copy(
+            ep = ep, page = page, chapterGroup = chapterGroup, readEpisodes = readEpisodes,
+            updatedAt = updatedAt, eid = eid,
+            groupName = book.groupName.takeIf { book.chapterGroup == chapterGroup && book.eid == eid },
+        ))
     }
 
     @Query(
@@ -216,12 +248,11 @@ abstract class HistoryDao {
     )
     abstract suspend fun deleteUnchanged(
         comicId: String, sourceKey: String, timestamp: Long, onlyUnfavorited: Boolean,
-    )
+    ): Int
 
     @Transaction
-    open suspend fun deleteSnapshot(rows: List<HistoryRecord>, onlyUnfavorited: Boolean) {
-        rows.forEach { deleteUnchanged(it.comicId, it.sourceKey, it.updatedAtEpochMs, onlyUnfavorited) }
-    }
+    open suspend fun deleteSnapshot(rows: List<HistoryRecord>, onlyUnfavorited: Boolean): List<HistoryRecord> =
+        rows.filter { deleteUnchanged(it.comicId, it.sourceKey, it.updatedAtEpochMs, onlyUnfavorited) > 0 }
 
     @Query("DELETE FROM history")
     abstract suspend fun clear(): Int

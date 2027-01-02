@@ -114,6 +114,18 @@ internal sealed partial class ReaderWindow
         if (library.ReadOnly) foreach (var control in layers.Children.OfType<Control>()) control.IsEnabled = false;
         page.Children.Add(layers);
         page.Children.Add(Heading(L("隐私与安全", "Privacy and security"), true));
+        var privateReading = Identify(Switch(L("私密阅读", "Private reading"), state.PrivateReading),
+            "prefs.privateReading", L("私密阅读", "Private reading"));
+        controls["prefs.privateReading"] = privateReading;
+        privateReading.IsEnabled = !library.ReadOnly;
+        privateReading.Toggled += (_, _) =>
+        {
+            Saved(() => library.SetPrivateReading(privateReading.IsOn));
+            privateReading.IsOn = library.State.PrivateReading;
+        };
+        page.Children.Add(privateReading);
+        page.Children.Add(Text(L("不记录本地或在线阅读进度、阅读次数，也不会调整收藏顺序。已有记录会保留。",
+            "Keep existing history. Reading on this device won’t update positions, read counts or favorite order."), "CaptionTextBlockStyle"));
         var mask = Identify(Switch(L("切换窗口时隐藏内容", "Hide when inactive"), Private), "prefs.mask", L("后台遮罩", "Hide when inactive"));
         mask.IsEnabled = !useHello && !library.ReadOnly;
         controls["prefs.mask"] = mask;

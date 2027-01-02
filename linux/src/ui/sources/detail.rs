@@ -275,53 +275,52 @@ impl Ui {
 
     fn chapters(self: &Rc<Self>, body: &gtk::Box, d: &Detail) {
         let work = d.book.work();
-        let progress = self.library.borrow().state.online.resume(&work).cloned();
-        let last = progress
-            .as_ref()
-            .and_then(|p| browse::Chapter::locate(&d.chapters, &p.chapter, true));
+        let library = self.library.borrow();
+        let marks = library.state.online.marks(&work);
+        let target = browse::Chapter::target(&d.chapters, &marks, true, None);
+        let saved = browse::Chapter::saved(&d.chapters, &marks, true);
+        let last = usize::try_from(target.index)
+            .ok()
+            .filter(|_| !marks.is_empty());
         let reading = Reading {
             offline: false,
             work,
             book: Arc::new(d.book.clone()),
             chapters: Arc::from(d.chapters.clone()),
             chapter: last.unwrap_or(0),
-            page: progress
-                .as_ref()
-                .filter(|_| last.is_some())
-                .map_or(0, |p| p.page),
+            page: target.page as u32,
         };
-        let text = if last.is_some() {
-            tr("继续阅读")
-        } else {
-            tr("开始阅读")
-        };
-        let start = gtk::Button::builder()
-            .label(text)
-            .css_classes(["pill", "suggested-action"])
-            .halign(gtk::Align::Center)
-            .build();
-        let resume = reading.clone();
-        let weak = Rc::downgrade(self);
-        start.connect_clicked(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                ui.navigate(Page::OnlineRead(resume.clone()), Some("resume".into()));
-            }
-        });
-        self.buttons
-            .borrow_mut()
-            .insert("resume".into(), start.clone());
-        body.append(&start);
-        if let Some(p) = progress {
+        if target.kind != revenera_core::ReaderTargetKind::Missing {
+            let text = if last.is_some() {
+                tr("继续阅读")
+            } else {
+                tr("开始阅读")
+            };
+            let start = gtk::Button::builder()
+                .label(text)
+                .css_classes(["pill", "suggested-action"])
+                .halign(gtk::Align::Center)
+                .build();
+            let resume = reading.clone();
+            let weak = Rc::downgrade(self);
+            start.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.navigate(Page::OnlineRead(resume.clone()), Some("resume".into()));
+                }
+            });
+            self.buttons
+                .borrow_mut()
+                .insert("resume".into(), start.clone());
+            body.append(&start);
+        }
+        if !marks.is_empty() {
             let text = last.map_or_else(
                 || tr("上次阅读的章节已不存在，请重新选择。").into(),
                 |i| {
-                    tr_format!(
-                        "{} · 第 {} 页 / {} 页",
-                        "{} · 第 {} 頁 / {} 頁",
-                        "{} · Page {} of {}",
+                    format!(
+                        "{} · {}",
                         d.chapters[i].label(),
-                        p.page + 1,
-                        p.total
+                        books::page_caption(reading.page, saved[i].map_or(0, |p| p.total))
                     )
                 },
             );
@@ -330,7 +329,7 @@ impl Ui {
             body.append(&location);
         }
         let single = d.chapters.len() == 1 && d.chapters[0].id.is_empty();
-        if single && last.is_none() {
+        if single && marks.is_empty() {
             return;
         }
         let list = group(body, tr("章节"));
@@ -397,23 +396,51 @@ impl Ui {
         for (i, chapter) in order.into_iter().skip(batch * BATCH).take(BATCH) {
             let mut target = reading.clone();
             target.chapter = i;
-            // An explicit chapter choice always starts at the first page,
-            // even if the previous page no longer exists on this source.
-            target.page = 0;
+            // "Read from beginning" is an explicit restart. A normal
+            // chapter selection resumes that chapter even after a re-sort.
+            let point = saved[i].filter(|_| !single);
+            target.page = point.map_or(0, |p| p.page);
+            let show_mark = point.filter(|_| library.state.profile.marks);
+            let subtitle = match show_mark {
+                Some(p) => [chapter.group.clone(), books::page_caption(p.page, p.total)]
+                    .into_iter()
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                None => chapter.group.clone(),
+            };
+            let mut restart = target.clone();
+            restart.page = 0;
             let item = self.action(
                 if single {
                     tr("从头阅读")
                 } else {
                     &chapter.title
                 },
-                &chapter.group,
-                "text-x-generic-symbolic",
+                &subtitle,
+                if show_mark.is_some() {
+                    "object-select-symbolic"
+                } else {
+                    "text-x-generic-symbolic"
+                },
                 move |ui| {
                     ui.navigate(Page::OnlineRead(target.clone()), None);
                 },
             );
             if last == Some(i) {
                 item.add_suffix(&gtk::Image::from_icon_name("bookmark-new-symbolic"));
+            }
+            if point.is_some_and(|p| p.page > 0) {
+                let first = icon_button("media-skip-backward-symbolic", tr("从头阅读"));
+                first.set_valign(gtk::Align::Center);
+                first.add_css_class("flat");
+                let weak = Rc::downgrade(self);
+                first.connect_clicked(move |_| {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.navigate(Page::OnlineRead(restart.clone()), None);
+                    }
+                });
+                item.add_suffix(&first);
             }
             list.add(&item);
         }
