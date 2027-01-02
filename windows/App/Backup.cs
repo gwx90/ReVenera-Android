@@ -39,6 +39,8 @@ internal sealed partial class ReaderWindow
             {
                 SourceFailure { Code: "conflict" } => L("本机书库或远端文件已变化，未覆盖。请重新读取并确认。",
                     "The library or remote file changed. Nothing was replaced. Load and confirm again."),
+                SourceFailure { Code: "different_file" } => L("未找到原始漫画页，请核对书库副本。",
+                    "The original page is missing. Check your library copy."),
                 SourceFailure { Code: "limit" } => L("备份超出限制。单个文件最大 16 MiB，可尝试取消图片收藏。",
                     "Backup limit exceeded. Files can be up to 16 MiB. Try excluding saved pictures."),
                 SourceFailure { Code: "invalid_arguments" or "unsupported" } =>

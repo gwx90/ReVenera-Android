@@ -13,7 +13,10 @@ internal sealed record BackupCounts(int Local, int Online, int Folders, int Favo
 internal sealed record Inspection(HostData Host, long Revision, BackupCounts Summary, string[]? LocalFavorites,
     bool OmitsData, Dictionary<string, string>? FileHints = null);
 internal sealed record RestorePlan(Inspection Data, string Content, Preferences Before, Preferences Next,
-    Dictionary<string, string> LocalMap, int Missing, string[] Exclude, bool OmitsData);
+    Dictionary<string, string> LocalMap, int Missing, string[] Exclude, bool OmitsData)
+{
+    public Dictionary<string, string> Fingerprints { get; init; } = [];
+}
 internal sealed record Backup(string Content, string Etag = "")
 {
     internal const int Maximum = 16 << 20;
@@ -66,6 +69,8 @@ internal sealed partial class Library
 
     private static async Task<string> Digest(string path, CancellationToken token)
     {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new IOException("无法使用指向其他文件的书库副本。");
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, token));
@@ -126,38 +131,75 @@ internal sealed partial class Library
         return (await shelf.Run<Backup>(new { op = "backupExport", host, exclude }, token, null)).Content;
     }
 
-    // A name from a file is never passed to Path.Combine. Build the list of
-    // eligible paths from this installation's book index, then compare bytes.
-    private async Task<Dictionary<string, string>> Match(PortablePage[] entries, CancellationToken token)
+    private sealed record CopyEntry(string Id, string Digest);
+    private sealed record CopyPlan(int[] Fingerprint, int[] Targets);
+
+    // Never pass a name from the document to a file API. The core asks for
+    // fingerprints by index, and selects only from our authorized copies.
+    private async Task<(Dictionary<string, string> Names, Dictionary<string, string> Fingerprints)> Match(
+        PortablePage[] rows, string[] favorites, Dictionary<string, string>? hints, CancellationToken token)
     {
-        var result = new Dictionary<string, string>();
-        var byDigest = new Dictionary<string, List<string>>();
-        var known = Books.ToHashSet();
-        var wanted = entries.Where(p => !string.IsNullOrEmpty(p.Digest)).Select(p => p.Digest).ToHashSet();
-        if (wanted.Count != 0)
+        var names = new Dictionary<string, string>();
+        var fingerprints = new Dictionary<string, string>();
+        var entries = rows.Select(r => new CopyEntry(r.Id, r.Digest ?? ""))
+            .Concat(favorites.Select(id => new CopyEntry(id, "")))
+            .Concat((hints ?? []).Select(p => new CopyEntry(p.Key, p.Value))).ToArray();
+        if (entries.Length == 0) return (names, fingerprints);
+        var known = Books;
+        var copies = await Task.Run(() => known.Where(name => File.Exists(Path.Combine(folder, name)))
+            .Select(name => new CopyEntry(name, "")).ToArray(), token);
+        while (true)
         {
-            foreach (var name in known)
+            var plan = await Task.Run(() => SharedRules.Call<CopyPlan>(new { op = "backupCopies", entries, copies },
+                maximum: 2 << 20), token);
+            if (plan.Fingerprint.Length == 0)
             {
-                string digest;
-                try { digest = await Digest(FileFor(name), token); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-                if (!wanted.Contains(digest)) continue;
-                if (!byDigest.TryGetValue(digest, out var matches)) byDigest[digest] = matches = [];
-                matches.Add(name);
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    if (plan.Targets[i] < 0) continue;
+                    var target = copies[plan.Targets[i]];
+                    names[entries[i].Id] = target.Id;
+                    fingerprints[target.Id] = target.Digest;
+                }
+                return (names, fingerprints);
+            }
+            foreach (int index in plan.Fingerprint)
+            {
+                var copy = copies[index];
+                copies[index] = copy with { Digest = await Digest(FileFor(copy.Id), token) };
             }
         }
-        foreach (var row in entries)
+    }
+
+    private async Task ResolvePages(PortablePage[] local, PortablePage[] pictures,
+        Dictionary<string, string> matches, CancellationToken token)
+    {
+        var groups = new[] { local, pictures }.SelectMany(rows => rows.Select((row, i) => (rows, i, row)))
+            .Where(point => matches.ContainsKey(point.row.Id)).GroupBy(point => matches[point.row.Id]);
+        foreach (var group in groups)
         {
-            if (string.IsNullOrEmpty(row.Digest))
+            var path = FileFor(group.Key);
+            await Task.Run(() =>
             {
-                if (known.Contains(row.Id)) result[row.Id] = row.Id;
-                continue;
-            }
-            if (!byDigest.TryGetValue(row.Digest, out var matches)) continue;
-            if (matches.Contains(row.Id)) result[row.Id] = row.Id;
-            else if (matches.Count == 1) result[row.Id] = matches[0];
+                ComicPage[] pages = IsPdf(path) ? [] : Archive.Index(path, false, "", 0, token).Pages;
+                int total = pages.Length > 0 ? pages.Length : pdfPageCount?.Invoke(path, token) ??
+                    throw new InvalidDataException("无法读取 PDF 页数。");
+                var indices = SharedRules.Call<int[]>(new
+                {
+                    op = "backupPages", keys = pages.Select(p => p.Key), total,
+                    entries = group.Select(p => new { key = p.row.PageKey ?? "", p.row.Page })
+                }, maximum: 2 << 20);
+                int n = 0;
+                foreach (var (rows, i, row) in group)
+                {
+                    int index = indices[n++];
+                    if (index < 0) throw new SourceFailure("different_file");
+                    var page = pages.Length == 0 ? null : pages[index];
+                    rows[i] = row with { Page = (uint)index + 1, Total = (uint)total, PageKey = page?.Key ?? "",
+                        Chapter = page?.Chapter ?? "", Group = page?.Group ?? "" };
+                }
+            }, token);
         }
-        return result;
     }
 
     private static Preferences MergePages(Preferences before, PortablePage[] local, PortablePage[] pictures,
@@ -203,13 +245,14 @@ internal sealed partial class Library
     private async Task LinkPending(string name, CancellationToken token)
     {
         if (ReadOnly || state.Pending.Length + state.PendingImages.Length == 0) return;
-        string digest = await Digest(FileFor(name), token);
-        bool Eligible(PortablePage p) => string.IsNullOrEmpty(p.Digest) ? p.Id == name : p.Digest == digest;
-        var local = state.Pending.Where(Eligible).ToArray();
-        var pictures = state.PendingImages.Where(Eligible).ToArray();
-        if (local.Length + pictures.Length == 0) return;
-        var map = local.Concat(pictures).Select(p => p.Id).Distinct().ToDictionary(id => id, _ => name);
-        Save(MergePages(state, local, pictures, map));
+        var before = state;
+        var (matches, _) = await Match([.. before.Pending, .. before.PendingImages], [], null, token);
+        var map = matches.Where(pair => pair.Value == name).ToDictionary();
+        if (map.Count == 0) return;
+        var local = before.Pending.Where(p => map.ContainsKey(p.Id)).ToArray();
+        var pictures = before.PendingImages.Where(p => map.ContainsKey(p.Id)).ToArray();
+        await ResolvePages(local, pictures, map, token);
+        if (ReferenceEquals(state, before)) Save(MergePages(before, local, pictures, map));
     }
 
     internal async Task<RestorePlan> Inspect(SourceShelf shelf, string content, CancellationToken token)
@@ -220,20 +263,16 @@ internal sealed partial class Library
         var exclude = before.Exclude;
         var data = await shelf.Run<Inspection>(new { op = "backupInspect", content, exclude }, token, null);
         var host = data.Host;
-        var local = host.Local ?? [];
-        var pictures = host.Pictures ?? [];
+        var local = host.Local?.ToArray() ?? [];
+        var pictures = host.Pictures?.ToArray() ?? [];
         var all = local.Concat(pictures).ToArray();
-        var map = await Match(all, token);
         var favorites = data.LocalFavorites ?? [];
-        var indexed = all.Select(p => p.Id).ToHashSet();
-        var known = Books.ToHashSet();
-        // A favorites-only file has no fingerprints. Prefer identity only
-        // when there was no position or picture with a mismatched digest.
-        bool Available(string id) => map.ContainsKey(id) || !indexed.Contains(id) && known.Contains(id);
-        var missing = indexed.Union(favorites).Count(id => !Available(id));
+        var (map, fingerprints) = await Match(all, favorites, data.FileHints, token);
+        await ResolvePages(local, pictures, map, token);
+        var missing = all.Select(p => p.Id).Union(favorites).Count(id => !map.ContainsKey(id));
         var next = MergePages(before, local, pictures, map);
         var online = (host.Online ?? []).Select(m => m with { Page = Reading.Index(m.Page) });
-        var restored = favorites.Where(Available).Select(id => map.GetValueOrDefault(id, id)).Distinct().ToArray();
+        var restored = favorites.Where(map.ContainsKey).Select(id => map[id]).Distinct().ToArray();
         next = next with
         {
             Favorites = [.. before.Favorites.Concat(restored).Distinct()],
@@ -254,7 +293,7 @@ internal sealed partial class Library
         }
         if (!next.ValidOptions || !Enum.IsDefined(next.Theme)) throw new SourceFailure("invalid_arguments");
         if (before != state) throw new SourceFailure("conflict");
-        return new(data, content, before, next, map, missing, exclude, data.OmitsData);
+        return new(data, content, before, next, map, missing, exclude, data.OmitsData) { Fingerprints = fingerprints };
     }
 
     private bool restoring;
@@ -271,6 +310,9 @@ internal sealed partial class Library
         restoring = true;
         try
         {
+            foreach (var (name, expected) in plan.Fingerprints)
+                if (!Books.Contains(name) || await Digest(FileFor(name), token) != expected)
+                    throw new SourceFailure("conflict");
             await File.WriteAllBytesAsync(temp, JsonSerializer.SerializeToUtf8Bytes(plan.Next), token);
             token.ThrowIfCancellationRequested();
             if (existed) File.Replace(temp, metadata, prior);

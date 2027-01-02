@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 import CryptoKit
 import PDFKit
 
@@ -33,76 +34,103 @@ struct BookFiles {
         return Data(hash.finalize()).lowercaseHex
     }
 
-    func forExport(_ host: BackupHost) throws -> BackupHost {
-        var value = host
-        var digests = [String: String]()
-        func annotate(_ point: LocalPosition) throws -> LocalPosition {
-            guard let file = files[point.id] else { throw CocoaError(.fileReadNoSuchFile) }
-            if digests[point.id] == nil { digests[point.id] = try digest(file) }
-            return try resolve(point, file: file, digest: digests[point.id])
+    func unchanged(_ expected: [String: String]) -> Bool {
+        expected.allSatisfy { name, hash in
+            guard let file = files[name] else { return false }
+            return (try? digest(file)) == hash
         }
-        value.local = try host.local?.map(annotate)
-        value.pictures = try host.pictures?.map(annotate)
-        return value
     }
 
-    func forImport(_ host: BackupHost, favorites: Set<String> = []) throws
-        -> ([String: String], [LocalPosition], [LocalPosition]) {
-        let entries = (host.local ?? []) + (host.pictures ?? [])
-        let wanted = Set(entries.compactMap(\.digest).filter { !$0.isEmpty })
+    func forExport(_ host: BackupHost) throws -> BackupHost {
         var names = [String: String]()
-        var digests = [String: String]()
-        if !wanted.isEmpty {
-            let preferred = Set(entries.map(\.id))
-            // Prefer a same-name copy, then a deterministic match by content.
-            for name in files.keys.sorted(by: {
-                if preferred.contains($0) != preferred.contains($1) { return preferred.contains($0) }
-                return $0 < $1
-            }) {
-                if !preferred.contains(name), names.count == wanted.count { break }
-                guard let file = files[name] else { continue }
-                if let hash = try? digest(file), wanted.contains(hash) {
-                    digests[name] = hash
-                    if names[hash] == nil { names[hash] = name }
+        var hashes = [String: String]()
+        for point in (host.local ?? []) + (host.pictures ?? []) where names[point.id] == nil {
+            guard let file = files[point.id] else { throw CocoaError(.fileReadNoSuchFile) }
+            names[point.id] = point.id
+            hashes[point.id] = try digest(file)
+        }
+        return try resolve(host, names: names, hashes: hashes)
+    }
+
+    struct Review {
+        let mapping, fingerprints: [String: String]
+        let local, pictures: [LocalPosition]
+        let missing: Bool
+    }
+
+    func forImport(_ host: BackupHost, favorites: Set<String> = [], hints: [String: String] = [:]) throws -> Review {
+        let points = (host.local ?? []) + (host.pictures ?? [])
+        var entries = points.map { BackupCopy(id: $0.id, digest: $0.digest ?? "") }
+        entries += favorites.map { BackupCopy(id: $0, digest: "") }
+        entries += hints.map { BackupCopy(id: $0.key, digest: $0.value) }
+        var copies = files.keys.map { BackupCopy(id: $0, digest: "") }
+        var mapping = [String: String]()
+        var hashes = [String: String]()
+        var missing = false
+        while true {
+            let plan = backupCopyPlan(entries: entries, copies: copies)
+            if plan.fingerprint.isEmpty {
+                for (entry, target) in zip(entries, plan.targets) {
+                    guard target >= 0 else {
+                        if favorites.contains(entry.id), files[entry.id] != nil {
+                            throw PortableFileProblem.conflictingFavorite
+                        }
+                        missing = true
+                        continue
+                    }
+                    let name = copies[Int(target)].id
+                    mapping[entry.id] = name
+                    hashes[name] = copies[Int(target)].digest
                 }
+                break
+            }
+            for target in plan.fingerprint {
                 try Task.checkCancellation()
+                let id = copies[Int(target)].id
+                guard let file = files[id] else { throw CocoaError(.fileReadNoSuchFile) }
+                copies[Int(target)] = BackupCopy(id: id, digest: try digest(file))
             }
         }
-        var mapping = [String: String]()
-        func match(_ point: LocalPosition) throws -> LocalPosition? {
-            guard point.page > 0 else { throw CocoaError(.fileReadCorruptFile) }
-            let name: String
-            if let hash = point.digest, !hash.isEmpty {
-                if digests[point.id] == hash { name = point.id }
-                else if let match = names[hash] { name = match }
-                else if files[point.id] != nil && favorites.contains(point.id) {
-                    // Returning a bare filename here would star a different book.
-                    throw PortableFileProblem.conflictingFavorite
-                } else { return nil }
-            } else { name = point.id }
-            guard let file = files[name] else { return nil }
-            if name != point.id { mapping[point.id] = name }
-            return try resolve(point, file: file, digest: point.digest)
-        }
-        let local = try host.local?.compactMap(match) ?? []
-        let pictures = try host.pictures?.compactMap(match) ?? []
-        return (mapping, local, pictures)
+        let result = try resolve(host, names: mapping, hashes: hashes)
+        return Review(mapping: mapping, fingerprints: hashes, local: result.local ?? [],
+                      pictures: result.pictures ?? [], missing: missing)
     }
 
-    private func resolve(_ point: LocalPosition, file: URL, digest: String?) throws -> LocalPosition {
-        guard try ComicFile.regular(file) else { throw CocoaError(.fileReadCorruptFile) }
-        let id = file.lastPathComponent
-        if file.pathExtension.lowercased() == "pdf" {
-            guard let pdf = PDFDocument(url: file), !pdf.isLocked, pdf.pageCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
-            let index = ReaderPage.clamped(ReaderPage.index(point.page), count: pdf.pageCount)
-            return LocalPosition(id: id, digest: digest, title: point.title, page: ReaderPage.number(index),
-                                 total: pdf.pageCount, mode: point.mode)
+    // One archive index per book, even for a large set of picture bookmarks.
+    private func resolve(_ host: BackupHost, names: [String: String], hashes: [String: String]) throws -> BackupHost {
+        let points = (host.local ?? []) + (host.pictures ?? [])
+        var resolved = [LocalPosition?](repeating: nil, count: points.count)
+        let groups = Dictionary(grouping: points.indices) { points[$0].id }
+        for (id, indices) in groups {
+            try Task.checkCancellation()
+            guard let name = names[id] else { continue }
+            guard let file = files[name], try ComicFile.regular(file) else { throw CocoaError(.fileReadNoSuchFile) }
+            let pages: [ComicIndex.Page]
+            let count: Int
+            if file.pathExtension.lowercased() == "pdf" {
+                guard let pdf = PDFDocument(url: file), !pdf.isLocked else { throw CocoaError(.fileReadCorruptFile) }
+                pages = []
+                count = pdf.pageCount
+            } else {
+                pages = try ComicFile.index(file).pages
+                count = pages.count
+            }
+            let entries = indices.map {
+                BackupPageRef(key: points[$0].pageKey ?? "", page: Int32(clamping: points[$0].page))
+            }
+            let targets = backupPages(keys: pages.map(\.key), total: Int32(clamping: count), entries: entries)
+            for (i, target) in zip(indices, targets) {
+                guard target >= 0 else { throw CocoaError(.fileReadCorruptFile) }
+                let page = pages.isEmpty ? nil : pages[Int(target)]
+                resolved[i] = LocalPosition(id: name, digest: hashes[name], title: points[i].title,
+                                            page: Int(target) + 1, total: count, pageKey: page?.key,
+                                            group: page?.group, chapter: page?.chapter, mode: points[i].mode)
+            }
         }
-        let index = try ComicFile.index(file, key: point.pageKey ?? "", fallback: ReaderPage.index(point.page))
-        guard index.pages.indices.contains(index.resume) else { throw CocoaError(.fileReadCorruptFile) }
-        let page = index.pages[index.resume]
-        return LocalPosition(id: id, digest: digest, title: point.title, page: ReaderPage.number(index.resume),
-                             total: index.pages.count, pageKey: page.key, group: page.group, chapter: page.chapter,
-                             mode: point.mode)
+        let localCount = host.local?.count ?? 0
+        var result = host
+        if host.local != nil { result.local = resolved.prefix(localCount).compactMap { $0 } }
+        if host.pictures != nil { result.pictures = resolved.dropFirst(localCount).compactMap { $0 } }
+        return result
     }
 }

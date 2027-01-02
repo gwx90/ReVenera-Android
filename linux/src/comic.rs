@@ -58,6 +58,26 @@ pub fn validate(path: &Path, verify: bool) -> Result<String> {
     Ok(index.title)
 }
 
+pub fn backup_positions(
+    path: &Path,
+    entries: Vec<revenera_core::BackupPageRef>,
+) -> Result<Vec<Position>> {
+    let index = Index::open(path, false, String::new(), 0).map_err(|_| "different_file")?;
+    let total = if pdf(path) {
+        pdf::page_count(path).map_err(|_| "different_file")?
+    } else {
+        index.pages.len() as i32
+    };
+    let keys = index.pages.iter().map(|p| p.key.clone()).collect();
+    revenera_core::backup_pages(keys, total, entries)
+        .into_iter()
+        .map(|n| {
+            let page = u32::try_from(n).map_err(|_| "different_file")?;
+            Ok(index.position(page, total as u32))
+        })
+        .collect()
+}
+
 pub fn cover(path: &Path) -> Result<Raster> {
     if pdf(path) {
         return pdf::render(path, 0, 400);

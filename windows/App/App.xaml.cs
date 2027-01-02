@@ -39,7 +39,7 @@ public partial class App : Application
             Directory.CreateDirectory(directory);
             ownership = new FileStream(Path.Combine(directory, ".reader"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None);
-            window = new ReaderWindow(new Library(directory));
+            window = new ReaderWindow(new Library(directory, PdfSource.PageCount));
             window.Closed += (_, _) => ownership.Dispose();
             window.Activate();
 #if DEBUG

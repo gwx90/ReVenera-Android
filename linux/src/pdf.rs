@@ -22,6 +22,10 @@ fn with_document<T>(
     run(&pdf)
 }
 
+pub fn page_count(path: &Path) -> Result<i32, &'static str> {
+    with_document(path, |pdf| Ok(pdf.n_pages()))
+}
+
 pub fn validate(path: &Path) -> Result<(), &'static str> {
     with_document(path, |pdf| {
         if pdf.n_pages() < 1 || pdf.page(0).is_none() {

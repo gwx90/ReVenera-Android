@@ -2,6 +2,7 @@
 //! sources and paths never pass through these types.
 use super::*;
 use crate::{browse::Progress, preferences::Theme};
+use revenera_core::{backup_copy_plan, BackupCopy, BackupPageRef};
 use ring::digest::{Context, SHA256};
 use std::io::Read;
 
@@ -84,6 +85,10 @@ pub struct Host {
 pub struct Inspection {
     #[serde(default)]
     local_favorites: Vec<String>,
+    #[serde(default)]
+    file_hints: BTreeMap<String, String>,
+    #[serde(default)]
+    pub omits_data: bool,
     host: Host,
     pub revision: u64,
     pub summary: Summary,
@@ -104,6 +109,7 @@ pub struct Plan {
     next: State,
     pub revision: u64,
     pub map: BTreeMap<String, String>,
+    fingerprints: BTreeMap<String, String>,
     pub missing: usize,
     pub summary: Summary,
 }
@@ -214,65 +220,94 @@ impl Library {
             return Err("storage".into());
         }
         let Inspection {
-            host,
+            mut host,
             revision,
             summary,
             local_favorites,
+            file_hints,
+            ..
         } = inspection;
         let mut next = self.state.clone();
         let mut map = BTreeMap::new();
+        let mut fingerprints = BTreeMap::new();
         let mut missing = BTreeSet::new();
-        let mut known = BTreeMap::new();
-        let mut matched = BTreeMap::new();
-        let mut check = |id: &str| -> Result<String, String> {
-            if !known.contains_key(id) {
-                known.insert(
-                    id.to_string(),
-                    digest(&self.path(id)).map_err(|_| "storage")?,
-                );
+        let entries: Vec<_> = host
+            .local
+            .iter()
+            .chain(&host.pictures)
+            .map(|p| BackupCopy {
+                id: p.id.clone(),
+                digest: p.digest.clone(),
+            })
+            .chain(local_favorites.iter().map(|id| BackupCopy {
+                id: id.clone(),
+                digest: String::new(),
+            }))
+            .chain(
+                file_hints
+                    .into_iter()
+                    .map(|(id, digest)| BackupCopy { id, digest }),
+            )
+            .collect();
+        let mut copies: Vec<_> = self
+            .books
+            .iter()
+            .filter(|id| self.path(id).symlink_metadata().is_ok_and(|m| m.is_file()))
+            .map(|id| BackupCopy {
+                id: id.clone(),
+                digest: String::new(),
+            })
+            .collect();
+        let targets = loop {
+            let plan = backup_copy_plan(entries.clone(), copies.clone());
+            if plan.fingerprint.is_empty() {
+                break plan.targets;
             }
-            Ok(known[id].clone())
+            for n in plan.fingerprint {
+                let copy = &mut copies[n as usize];
+                copy.digest = digest(&self.path(&copy.id)).map_err(|_| "storage")?;
+            }
         };
-        for item in host.local.iter().chain(&host.pictures) {
-            if let Some(previous) = matched.get(&item.id) {
-                if previous != &item.digest && !item.digest.is_empty() {
-                    return Err("invalid_arguments".into());
-                }
-                continue;
-            }
-            matched.insert(item.id.clone(), item.digest.clone());
-            let same = self.books.contains(&item.id);
-            if same && (item.digest.is_empty() || check(&item.id)? == item.digest) {
-                map.insert(item.id.clone(), item.id.clone());
-                continue;
-            }
-            let mut found = None;
-            if !item.digest.is_empty() {
-                for book in &self.books {
-                    if check(book)? == item.digest {
-                        found = Some(book.clone());
-                        break;
-                    }
-                }
-            }
-            if let Some(id) = found {
-                map.insert(item.id.clone(), id);
-            } else if same {
+        let known: BTreeSet<_> = copies.iter().map(|copy| &copy.id).collect();
+        for (row, target) in entries.into_iter().zip(targets) {
+            if let Some(copy) = copies.get(target as usize) {
+                map.insert(row.id, copy.id.clone());
+                fingerprints.insert(copy.id.clone(), copy.digest.clone());
+            } else if !row.digest.is_empty() && known.contains(&row.id) {
                 return Err("different_file".into());
             } else {
-                missing.insert(item.id.clone());
+                missing.insert(row.id);
             }
         }
-        for original in local_favorites {
-            let id = map.get(&original).unwrap_or(&original);
-            // An unread favorite may not have a position or bookmark. Check
-            // its enumerated copy as well, counting each missing book once.
-            if self.books.contains(id)
-                && self.path(id).symlink_metadata().is_ok_and(|m| m.is_file())
-            {
-                next.favorites.insert(id.clone());
-            } else {
-                missing.insert(original);
+        for id in local_favorites
+            .iter()
+            .filter_map(|original| map.get(original))
+        {
+            next.favorites.insert(id.clone());
+        }
+
+        // Resolve all bookmarks for the same copy from a single real catalog.
+        let mut grouped: BTreeMap<&String, Vec<&mut Local>> = BTreeMap::new();
+        for entry in host.local.iter_mut().chain(&mut host.pictures) {
+            if let Some(id) = map.get(&entry.id) {
+                grouped.entry(id).or_default().push(entry);
+            }
+        }
+        for (id, entries) in grouped {
+            let refs = entries
+                .iter()
+                .map(|entry| BackupPageRef {
+                    key: entry.page_key.clone(),
+                    page: entry.page as i32,
+                })
+                .collect();
+            let positions = crate::comic::backup_positions(&self.path(id), refs)?;
+            for (entry, position) in entries.into_iter().zip(positions) {
+                entry.page = position.page + 1;
+                entry.total = position.total;
+                entry.page_key = position.key;
+                entry.group = position.group;
+                entry.chapter = position.chapter;
             }
         }
         for item in host.local.into_iter().rev() {
@@ -323,8 +358,8 @@ impl Library {
         if !next.valid() {
             return Err("invalid_arguments".into());
         }
-        map.retain(|from, to| from != to);
         Ok(Plan {
+            fingerprints,
             before: serde_json::to_vec(&self.state).map_err(|_| "storage")?,
             next,
             revision,
@@ -344,6 +379,11 @@ impl Library {
         if self.read_only || serde_json::to_vec(&self.state).map_err(|_| "storage")? != plan.before
         {
             return Err("conflict".into());
+        }
+        for (id, expected) in &plan.fingerprints {
+            if !self.books.contains(id) || digest(&self.path(id)).as_ref().ok() != Some(expected) {
+                return Err("conflict".into());
+            }
         }
         let mut prior = NamedTempFile::new_in(&self.root).map_err(|_| "storage")?;
         prior
@@ -371,20 +411,21 @@ impl Library {
 mod tests {
     use super::*;
     use crate::preferences::Language;
+    const SAMPLE: &[u8] = include_bytes!("../../../protocol/reading/chapters.cbz");
     fn setup() -> (tempfile::TempDir, Library) {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = Library::open(dir.path().into()).unwrap();
         let id = "Travel.cbz";
-        fs::write(lib.path(id), b"sample").unwrap();
+        fs::write(lib.path(id), SAMPLE).unwrap();
         lib.books.push(id.into());
         lib.record(
             id,
             Position {
                 page: 3,
-                total: 5,
-                key: "Vol2/Chapter10/7.png".into(),
-                chapter: "Chapter10".into(),
-                group: "Vol2".into(),
+                total: 4,
+                key: "卷二/第10话/10.png".into(),
+                chapter: "第10话".into(),
+                group: "卷二".into(),
             },
             true,
         )
@@ -417,6 +458,8 @@ mod tests {
             summary: Summary::default(),
             revision: 0,
             local_favorites: vec!["Travel.cbz".into()],
+            file_hints: BTreeMap::new(),
+            omits_data: false,
         }
     }
     #[test]
@@ -441,7 +484,7 @@ mod tests {
         assert!(sparse.pictures.is_empty() && sparse.local[0].mode.is_empty());
         let dir = tempfile::tempdir().unwrap();
         let mut target = Library::open(dir.path().into()).unwrap();
-        fs::write(target.path("Rename.cbz"), b"sample").unwrap();
+        fs::write(target.path("Rename.cbz"), SAMPLE).unwrap();
         target.books.push("Rename.cbz".into());
         let plan = target.plan(inspect(host)).unwrap();
         assert_eq!(plan.map["Travel.cbz"], "Rename.cbz");
@@ -449,7 +492,7 @@ mod tests {
         let r = Library::open(dir.path().into()).unwrap();
         assert!(r.state.favorites.contains("Rename.cbz"));
         assert_eq!(r.state.pages["Rename.cbz"].page, 3);
-        assert_eq!(r.state.pages["Rename.cbz"].location(), "Vol2 · Chapter10");
+        assert_eq!(r.state.pages["Rename.cbz"].location(), "卷二 · 第10话");
         assert_eq!(r.state.online.progress[&"a".repeat(64)].page, 1);
         assert_eq!(r.state.profile.overrides["Rename.cbz"], Mode::RightToLeft);
         assert_eq!(r.state.pictures[0].id, "Rename.cbz");
@@ -494,8 +537,49 @@ mod tests {
         lib.save(|s| s.mode = Mode::RightToLeft).unwrap();
         assert_eq!(lib.commit_backup(plan, || Ok(())).unwrap_err(), "conflict");
         let host = lib.backup_host(&[]).unwrap();
+        let reviewed = lib.plan(inspect(lib.backup_host(&[]).unwrap())).unwrap();
         fs::write(lib.path("Travel.cbz"), b"different").unwrap();
+        assert_eq!(
+            lib.commit_backup::<()>(reviewed, || panic!("published a stale plan"))
+                .err()
+                .as_deref(),
+            Some("conflict")
+        );
         assert!(matches!(lib.plan(inspect(host)),Err(e) if e=="different_file"));
+    }
+
+    #[test]
+    fn ambiguity_or_missing_page_does_not_apply_the_fallback_ordinal() {
+        let (_dir, source) = setup();
+        let dir = tempfile::tempdir().unwrap();
+        let mut target = Library::open(dir.path().into()).unwrap();
+        for id in ["A.cbz", "B.cbz"] {
+            fs::write(target.path(id), SAMPLE).unwrap();
+            target.books.push(id.into());
+        }
+        let plan = target
+            .plan(inspect(source.backup_host(&[]).unwrap()))
+            .unwrap();
+        assert_eq!(plan.missing, 1);
+        assert!(
+            plan.map.is_empty() && plan.next.favorites.is_empty() && plan.next.pages.is_empty()
+        );
+        target.books.pop();
+        let mut host = source.backup_host(&[]).unwrap();
+        host.local[0].page = 1;
+        let review = target.plan(inspect(host)).unwrap();
+        assert_eq!(review.next.pages["A.cbz"].page, 3);
+        let mut host = source.backup_host(&[]).unwrap();
+        host.local[0].page_key = "deleted.png".into();
+        assert!(target.plan(inspect(host)).is_err());
+        let mut favorites = inspect(Host::default());
+        favorites
+            .file_hints
+            .insert("Travel.cbz".into(), digest(&target.path("A.cbz")).unwrap());
+        let review = target.plan(favorites).unwrap();
+        assert_eq!(review.map["Travel.cbz"], "A.cbz");
+        assert!(review.next.favorites.contains("A.cbz"));
+        assert!(review.next.pages.is_empty());
     }
 
     #[test]

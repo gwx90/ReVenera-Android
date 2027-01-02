@@ -69,6 +69,26 @@ internal static class BackupChecks
             Check(plan.Data.Summary is { Local: 1, Online: 1, Favorites: 1, Downloads: 1 });
             Check(plan.Data.Host.Local!.Single().Page == 4 && plan.Data.Host.Online!.Single().Page == 2);
             Check(plan.LocalMap[id] == renamed);
+            var bytes = File.ReadAllBytes(old.FileFor(renamed));
+            try
+            {
+                File.WriteAllBytes(old.FileFor(renamed), bytes[..^1]);
+                await old.Restore(shelf, plan, default);
+                throw new InvalidOperationException("Accepted a copy changed after preview");
+            }
+            catch (SourceFailure error) when (error.Code == "conflict") { }
+            finally { File.WriteAllBytes(old.FileFor(renamed), bytes); }
+            var wrongPage = JsonNode.Parse(content)!;
+            wrongPage["host"]!["local"]![0]!["page"] = 1;
+            var fixedPage = await old.Inspect(shelf, wrongPage.ToJsonString(), default);
+            Check(fixedPage.Next.Pages[renamed] == 3);
+            wrongPage["host"]!["local"]![0]!["pageKey"] = "removed.png";
+            try
+            {
+                await old.Inspect(shelf, wrongPage.ToJsonString(), default);
+                throw new InvalidOperationException("Accepted a missing page key");
+            }
+            catch (SourceFailure error) when (error.Code == "different_file") { }
             Check(File.ReadAllBytes(path).SequenceEqual(original));
             await shelf.Collection(new { op = "folder", folder = "并发变化" });
             try { await old.Restore(shelf, plan, default); throw new InvalidOperationException("Accepted stale preflight"); }
@@ -115,6 +135,13 @@ internal static class BackupChecks
             Check(next.Resume == 3 && next.Pages[next.Resume] == page && reopened.State.LocalPictures.Single().Key == page.Key);
             Check(Archive.Image(reopened.FileFor(renamed), next.Pages[next.Resume].Key, default)
                 .SequenceEqual(Archive.Image(file, page.Key, default)));
+            var duplicate = new Library(Path.Combine(root, "重复副本"));
+            await duplicate.ImportAsync(copy, _ => Task.FromResult(false), default);
+            var second = Path.Combine(root, "第二份.cbz");
+            File.Copy(copy, second);
+            await duplicate.ImportAsync(second, _ => Task.FromResult(false), default);
+            var ambiguous = await duplicate.Inspect(shelf, content, default);
+            Check(ambiguous.Missing == 1 && ambiguous.LocalMap.Count == 0 && ambiguous.Next.Pages.Count == 0);
             var unavailable = new Library(Path.Combine(root, "先恢复"));
             using var empty = new SourceShelf(unavailable.SourceRoot, false, key);
             var review = new WebDavReview();

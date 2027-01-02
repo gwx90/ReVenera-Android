@@ -181,9 +181,10 @@ struct ReaderLibraryCheck {
         precondition(known.containsCopies([comic.id.comic]))
         precondition(!known.containsCopies([comic.id.comic, "missing.pdf"]))
         precondition(!known.containsCopies([elsewhere.path]))
-        let (mapped, positions, marks) = try known.forImport(shared.host)
-        precondition(mapped["chapters.cbz"] == comic.id.comic && positions.count == 1)
-        let restorePrevious = try edited.mergePositions(positions, marks: marks)
+        let review = try known.forImport(shared.host)
+        precondition(review.mapping["chapters.cbz"] == comic.id.comic && review.local.count == 1)
+        precondition(known.unchanged(review.fingerprints))
+        let restorePrevious = try edited.mergePositions(review.local, marks: review.pictures)
         let imported = ReaderLibrary(directory: shelf, defaults: defaults)
         let end = try ComicFile.index(privateFile, key: imported.lastKey(comic), fallback: imported.lastPage(comic))
         precondition(imported.lastPage(comic) == 3 && end.resume == 3)
@@ -195,8 +196,14 @@ struct ReaderLibraryCheck {
         precondition(exported.local?.first?.page == 4 && exported.local?.first?.chapter == "第10话")
         var wrong = exported
         wrong.local?[0].digest = String(repeating: "0", count: 64)
-        let (_, mismatch, _) = try known.forImport(wrong)
-        precondition(mismatch.isEmpty)
+        let mismatch = try known.forImport(wrong)
+        precondition(mismatch.local.isEmpty && mismatch.missing)
+        var removed = exported
+        removed.local?[0].pageKey = "missing.png"
+        do {
+            _ = try known.forImport(removed)
+            fatalError("An unavailable path must not fall back to its old ordinal")
+        } catch is CocoaError {}
         do {
             _ = try known.forImport(wrong, favorites: [comic.id.comic])
             fatalError("A same-named different file must never be starred")
@@ -204,6 +211,7 @@ struct ReaderLibraryCheck {
         restorePrevious()
         try edited.removeCopy(comic)
         precondition(!known.containsCopies([comic.id.comic]))
+        precondition(!known.unchanged(review.fingerprints))
         precondition(edited.visible.isEmpty && edited.favorites.isEmpty && edited.bookmarks.isEmpty)
         precondition(manager.fileExists(atPath: elsewhere.path) && !manager.fileExists(atPath: privateFile.path))
         let titled = try await edited.importBook(URL(fileURLWithPath: "build/inserted.cbz"))

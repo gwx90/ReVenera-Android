@@ -58,8 +58,11 @@ internal sealed partial class Library
     internal IEnumerable<string> History => state.History.Where(Books.Contains);
     internal IEnumerable<string> Favorites => state.Favorites.Where(Books.Contains);
 
-    internal Library(string directory)
+    private readonly Func<string, CancellationToken, int>? pdfPageCount;
+
+    internal Library(string directory, Func<string, CancellationToken, int>? pdfPageCount = null)
     {
+        this.pdfPageCount = pdfPageCount;
         folder = Path.Combine(directory, "Books");
         SourceRoot = Path.Combine(directory, "Sources");
         metadata = Path.Combine(directory, "Library.json");
@@ -161,7 +164,7 @@ internal sealed partial class Library
             }
             Books = [name, .. Books];
             try { await LinkPending(name, CancellationToken.None); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or SourceFailure)
             {
                 // The book itself has already been imported. Keep unmatched
                 // history in the metadata for a later restore attempt.

@@ -117,6 +117,15 @@ enum Request {
         from_one: bool,
         to_one: bool,
     },
+    BackupCopies {
+        entries: Vec<revenera_core::BackupCopy>,
+        copies: Vec<revenera_core::BackupCopy>,
+    },
+    BackupPages {
+        keys: Vec<String>,
+        total: i32,
+        entries: Vec<revenera_core::BackupPageRef>,
+    },
     BookmarkKey {
         book: String,
         key: String,
@@ -284,6 +293,16 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, i32> {
             from_one,
             to_one,
         } => json!(reader_page_number(page, from_one, to_one)),
+        Request::BackupCopies { entries, copies } => {
+            json!(revenera_core::backup_copy_plan(entries, copies))
+        }
+        Request::BackupPages {
+            keys,
+            total,
+            entries,
+        } => {
+            json!(revenera_core::backup_pages(keys, total, entries))
+        }
         Request::BookmarkKey { book, key, page } => json!(reader_bookmark_key(book, key, page)),
         Request::Preferences {
             global,
@@ -350,6 +369,17 @@ fn malformed_or_unknown_request_does_not_write() {
         );
         assert_eq!(output, [77; 16]);
     }
+}
+
+#[test]
+fn backup_matches_and_pages_use_the_typed_rules() {
+    let plan = run(br#"{"op":"backupCopies","entries":[{"id":"old","digest":"a"}],"copies":[{"id":"new","digest":"a"}]}"#).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&plan).unwrap()["targets"],
+        json!([0])
+    );
+    let pages = run(br#"{"op":"backupPages","keys":["p/q","p/t"],"total":2,"entries":[{"key":"p/t","page":1},{"key":"x","page":1}]}"#).unwrap();
+    assert_eq!(pages, b"[1,-1]");
 }
 
 #[cfg(test)]

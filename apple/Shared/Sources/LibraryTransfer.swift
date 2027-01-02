@@ -6,7 +6,7 @@ struct RestorePlan: Identifiable {
     let content: String
     let excluded: [String]
     let preview: BackupPreview
-    let mapping: [String: String]
+    let mapping, fingerprints: [String: String]
     let local, pictures: [LocalPosition]
     let previousLocal, previousPictures: [LocalPosition]
     let previousOnline: [OnlinePosition]
@@ -54,27 +54,31 @@ final class LibraryTransfer: ObservableObject {
         let preview: BackupPreview = try await SourceStore.shared.perform(request)
         let books = library.books
         let files = BookFiles(books)
-        let (mapping, local, pictures, copies, missing, omitted) = try await Task.detached {
-            let (mapping, local, pictures) = try files.forImport(preview.host, favorites: Set(preview.localFavorites ?? []))
-            let copies = preview.requiredCopies(mapping: mapping)
-            let omitted = remote && !WebDAVSession.covers(content, excluding: excluding)
-            return (mapping, local, pictures, copies, !files.containsCopies(copies), omitted)
+        let result = try await Task.detached {
+            try files.forImport(preview.host, favorites: Set(preview.localFavorites ?? []), hints: preview.fileHints ?? [:])
         }.value
-        return RestorePlan(content: content, excluded: excluding, preview: preview, mapping: mapping,
-                           local: local, pictures: pictures, previousLocal: library.localPositions,
+        return RestorePlan(content: content, excluded: excluding, preview: preview,
+                           mapping: result.mapping, fingerprints: result.fingerprints,
+                           local: result.local, pictures: result.pictures, previousLocal: library.localPositions,
                            previousPictures: library.localPictures, previousOnline: BrowseHistory.shared.value.positions,
                            previousBooks: books, previousPreferences: PreferenceCenter.shared.model,
-                           requiredCopies: copies, missingCopies: missing, omittedRemoteData: omitted)
+                           requiredCopies: preview.requiredCopies(mapping: result.mapping), missingCopies: result.missing,
+                           omittedRemoteData: remote && preview.omitsData)
     }
 
     func apply(_ plan: RestorePlan, to library: ReaderLibrary) async throws {
         let settings = PreferenceCenter.shared
         let history = BrowseHistory.shared
-        guard !applying, library.books == plan.previousBooks, settings.model == plan.previousPreferences,
-              history.value.positions == plan.previousOnline, library.localPositions == plan.previousLocal,
-              library.localPictures == plan.previousPictures else { throw SourceFailure("conflict") }
+        guard !applying else { throw SourceFailure("conflict") }
         applying = true
         defer { applying = false }
+        let files = BookFiles(library.books)
+        let expected = plan.fingerprints
+        let verified = await Task.detached { files.unchanged(expected) }.value
+        try Task.checkCancellation()
+        guard verified, library.books == plan.previousBooks, settings.model == plan.previousPreferences,
+              history.value.positions == plan.previousOnline, library.localPositions == plan.previousLocal,
+              library.localPictures == plan.previousPictures else { throw SourceFailure("conflict") }
         let rollback = try library.mergePositions(plan.local, marks: plan.pictures)
         let previous = history.value
         let host = plan.preview.host

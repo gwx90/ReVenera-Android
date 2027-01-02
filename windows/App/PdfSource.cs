@@ -48,6 +48,9 @@ internal static partial class PdfSource
         }
     }
 
+    internal static int PageCount(string path, CancellationToken token) =>
+        WithDocument(path, token, (_, total) => checked((int)total));
+
     internal static Task<bool> Valid(string path) =>
         Task.Run(() => WithDocument(path, default, (_, total) => total > 0));
 
