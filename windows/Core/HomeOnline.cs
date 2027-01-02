@@ -4,10 +4,10 @@ internal sealed partial class Library
 {
     // Pass only identities and filterable fields. URLs, image references,
     // credentials and filenames do not belong to the recommendation engine.
-    internal HomePage<OnlineBook> OnlinePicks(HomeFeed feed, OnlineFeed list, CollectionState? collection,
-                                               DateOnly date, int batch, int limit, int seed = 0)
+    internal HomePage<OnlineBook> OnlinePicks(HomeFeed feed, IReadOnlyList<OnlineBook> books, bool more,
+                                               CollectionState? collection, DateOnly date, int batch, int limit, int seed = 0)
     {
-        if (feed.Online?.Key != list.Key || !Permits(feed, "read")) throw new SourceFailure("stale");
+        if (feed.Online == null || !Permits(feed, "read")) throw new SourceFailure("stale");
         static object Key(OnlineBook b) => new { source_key = b.Key, b.Id };
 
         var read = new List<object>();
@@ -15,7 +15,7 @@ internal sealed partial class Library
         if (!feed.IsRanking)
         {
             var history = state.OnlineMarks.Select(mark => mark.Book).ToHashSet();
-            foreach (var book in list.Books)
+            foreach (var book in books)
             {
                 if (history.Contains(ReaderKey(book)) || history.Contains(Legacy(book.Key, book.Id))) read.Add(Key(book));
                 if (collection!.Downloaded(book)) downloaded.Add(Key(book));
@@ -24,14 +24,14 @@ internal sealed partial class Library
         var order = SharedRules.Call<HomeOrder>(new
         {
             op = "homeOnline", ranking = feed.IsRanking, day = LocalDay(date), batch, limit, seed,
-            allowed = new[] { list.Key }, state.Blocked, read, downloaded,
-            books = list.Books.Select(book => new
+            allowed = feed.Online.Bindings.Select(binding => binding.Key), state.Blocked, read, downloaded,
+            books = books.Select(book => new
             {
                 key = Key(book), book.Title, book.Subtitle, description = "", book.Tags
             })
         });
-        return new(order.Indices.Select(i => list.Books[i]).ToArray(),
-            !feed.IsRanking && order.Total > limit, feed.IsRanking && (order.Total > limit || list.More), order.Total);
+        return new(order.Indices.Select(i => books[i]).ToArray(),
+            !feed.IsRanking && order.Total > limit, feed.IsRanking && (order.Total > limit || more), order.Total);
     }
 }
 
@@ -44,7 +44,10 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
         Kind = feed.IsRanking ? "rank" : "discover", Channel = feed.Online.Channel
     };
     private DateOnly day;
-    private bool? logged;
+    private SourceItem[]? sources;
+    private IReadOnlyList<OnlineBook>? daily;
+    private IReadOnlyList<OnlineBook> Books => daily ?? list.Books;
+    internal string SourceName(OnlineBook book) => sources!.Single(item => item.Key == book.Key).Name;
     private int limit = feed.Limit, currentBatch;
     private bool hasUnshown;
     private OnlineBook[] shown = [];
@@ -56,40 +59,52 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
     {
         if (!library.Permits(feed, action)) throw new SourceFailure("stale");
         var state = await shelf.Browse<ShelfState>(new { op = "state" }, token);
-        var source = state.Items.FirstOrDefault(item => item.Key == list.Key);
         token.ThrowIfCancellationRequested();
-        if (source == null) throw new SourceFailure("no_source");
-        if (!source.Enabled) throw new SourceFailure("disabled");
-        if (source.ScriptDigest != feed.Online!.ScriptDigest || !library.Permits(feed, action) ||
-            logged != null && logged != source.Logged) throw new SourceFailure("stale");
+        if (!library.Permits(feed, action)) throw new SourceFailure("stale");
+        var selected = feed.Online!.Bindings.Select((binding, index) =>
+        {
+            var source = state.Items.FirstOrDefault(item => item.Key == binding.Key);
+            if (source == null) throw new SourceFailure("no_source");
+            if (!source.Enabled) throw new SourceFailure("disabled");
+            if (source.ScriptDigest != binding.ScriptDigest ||
+                sources != null && sources[index].Logged != source.Logged) throw new SourceFailure("stale");
+            return source;
+        }).ToArray();
         if (feed.IsRanking)
         {
-            if (!source.Granted) throw new SourceFailure("denied");
-            if (!Periods(source).Any(p => p.Id == list.Channel)) throw new SourceFailure("no_ranking");
+            if (!selected[0].Granted) throw new SourceFailure("denied");
+            if (!Periods(selected[0]).Any(p => p.Id == list.Channel)) throw new SourceFailure("no_ranking");
         }
-        logged = source.Logged;
+        sources = selected;
     }
 
-    internal async Task<HomePage<OnlineBook>> Load(DateOnly date, int batch, CancellationToken token,
-                                                   bool more = false, bool refresh = false)
+    // Keep ordinary search and ranking pages strictly single-source. The Rust
+    // daily planner alone combines providers and resolves tags to categories.
+    private async Task LoadDaily(DateOnly date, int batch, CancellationToken token)
     {
-        shown = [];
-        if (refresh || day != date)
+        if (daily != null && currentBatch == batch) return;
+        var origin = feed.Online!;
+        var page = await shelf.Browse<OnlinePage>(new
         {
-            list.Reset();
-            day = date;
-            logged = null;
-            limit = feed.Limit;
-        }
-        await Check(refresh || more ? "refresh" : "read", token);
+            op = "homeDaily", list.Lane, day = Library.LocalDay(date), seed = 0, batch,
+            language = library.State.FilterLanguage, tags = origin.Tags ?? [],
+            origins = sources!.Select((source, index) => new
+            {
+                source.Key, source.ScriptDigest, source.Logged, channel = index == 0 ? origin.Channel : ""
+            })
+        }, token);
+        daily = page.Comics;
+    }
+
+    private async Task LoadChannel(bool more, CancellationToken token)
+    {
         if (list.Page == 0 && !feed.IsRanking)
         {
             var info = await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key = list.Key, kind = "discover" }, token);
-            if (!info.Discover.Any(choice => choice.Id == list.Channel)) throw new SourceFailure("stale");
+            if (!info.Discover.Any(choice => choice.Id == list.Channel)) throw new SourceFailure("missing_channel");
         }
         // Do not prefetch an entire chart. A second daily page lets small
         // sources with one result per page participate in batch rotation.
-        int nextLimit = more && feed.IsRanking ? checked(limit + feed.Limit) : limit;
         if (list.Page == 0 || more && list.More && !hasUnshown)
         {
             do
@@ -101,9 +116,27 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
             }
             while (!feed.IsRanking && list.Page < 2 && list.Books.Count <= limit && list.More);
         }
+    }
+
+    internal async Task<HomePage<OnlineBook>> Load(DateOnly date, int batch, CancellationToken token,
+                                                   bool more = false, bool refresh = false)
+    {
+        shown = [];
+        if (refresh || day != date)
+        {
+            list.Reset();
+            day = date;
+            sources = null;
+            daily = null;
+            limit = feed.Limit;
+        }
+        await Check(refresh || more ? "refresh" : "read", token);
+        int nextLimit = more && feed.IsRanking ? checked(limit + feed.Limit) : limit;
+        if (feed.Online!.UsesDailyPlan) await LoadDaily(date, batch, token);
+        else await LoadChannel(more, token);
         var collection = feed.IsRanking ? null : await shelf.Collection(new { op = "library" }, token);
         await Check("read", token);
-        var result = library.OnlinePicks(feed, list, collection, date, batch, nextLimit);
+        var result = library.OnlinePicks(feed, Books, list.More, collection, date, batch, nextLimit);
         limit = nextLimit;
         currentBatch = batch;
         hasUnshown = result.Total > limit;
@@ -117,11 +150,11 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
         if (!book.Details || !rendered.Contains(book)) return false;
         try
         {
-            await Check("open-details", token);
+            if (!library.Permits(feed, "open-details")) return false;
             var collection = feed.IsRanking ? null : await shelf.Collection(new { op = "library" }, token);
-            token.ThrowIfCancellationRequested();
+            await Check("open-details", token);
             return ReferenceEquals(rendered, shown) && library.OnlinePicks(
-                feed, list, collection, day, currentBatch, limit).Books.Contains(book);
+                feed, Books, list.More, collection, day, currentBatch, limit).Books.Contains(book);
         }
         catch (SourceFailure) { return false; }
     }

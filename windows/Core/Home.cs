@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace ReVenera;
@@ -5,12 +7,30 @@ namespace ReVenera;
 internal enum FeedView { Grid, List, Carousel }
 internal enum LocalSource { Books, Favorites, History }
 
-internal sealed record HomeOrigin(string Key, string ScriptDigest, string Channel, string Label, bool Granted = false)
+internal sealed record HomeBinding(string Key, string ScriptDigest)
 {
     internal bool Valid => Key is { Length: > 0 and <= 128 } && Key != "local" &&
-        ScriptDigest is { Length: 64 } && ScriptDigest.All(char.IsAsciiHexDigit) &&
-        Channel is { Length: > 0 and <= 256 } && !Channel.Any(char.IsControl) &&
-        Label is { Length: > 0 and <= 256 } && !Label.Any(char.IsControl);
+        ScriptDigest is { Length: 64 } && ScriptDigest.All(char.IsAsciiHexDigit);
+}
+
+internal sealed record HomeOrigin(string Key, string ScriptDigest, string Channel, string Label, bool Granted = false,
+                                  HomeBinding[]? Additional = null, string[]? Tags = null)
+{
+    internal const int MaxSources = 64, MaxTags = 32;
+    internal HomeBinding[] Bindings => [new(Key, ScriptDigest), .. Additional ?? []];
+    internal bool UsesDailyPlan => Additional is { Length: > 0 } || Tags is { Length: > 0 };
+    internal static string[] ParseTags(string input) => input.Split([',', '，', '、'],
+        StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToArray();
+    internal static bool ValidTags(string[] tags) => tags.Length <= MaxTags &&
+        tags.All(tag => !string.IsNullOrWhiteSpace(tag) && !tag.Any(char.IsControl) && Encoding.UTF8.GetByteCount(tag) <= 4096)
+        && tags.Distinct().Count() == tags.Length;
+
+    internal bool Valid => (Additional == null || Additional.Length < MaxSources)
+        && Bindings.All(binding => binding is { Valid: true })
+        && Bindings.Select(binding => binding.Key).Distinct().Count() == 1 + (Additional?.Length ?? 0)
+        && (Tags == null || ValidTags(Tags))
+        && Channel is { Length: <= 256 } && (Channel.Length > 0 || UsesDailyPlan) && !Channel.Any(char.IsControl)
+        && Label is { Length: > 0 and <= 256 } && !Label.Any(char.IsControl);
 }
 
 // Keep the original default for old JSON without Limit. New instances explicitly
@@ -36,7 +56,7 @@ internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Book
         Id.StartsWith("local.rank.", StringComparison.Ordinal) && Guid.TryParseExact(Id[11..], "N", out _))
         && Enum.IsDefined(Source) && Enum.IsDefined(View) && Limits.Contains(Limit)
         && (!UnreadOnly || Id == Daily && Source != LocalSource.History)
-        && (Online == null || Online.Valid && !Granted && !UnreadOnly);
+        && (Online == null || Online.Valid && !Granted && !UnreadOnly && (!IsRanking || !Online.UsesDailyPlan));
 
     internal HomeFeed From(LocalSource source) => source == Source && Online == null ? this : this with
     {
@@ -59,7 +79,9 @@ internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Book
     internal object Access(bool enabled) => new
     {
         instance = Id, enabled, granted = Allowed, scope = Scope,
-        revision = $"{View}:{Limit}:{UnreadOnly}:{Online?.ScriptDigest}:{Online?.Channel}",
+        // JSON preserves the exact boundaries of opaque channels and user-entered tags.
+        revision = JsonSerializer.Serialize(new { View, Limit, UnreadOnly, Online?.ScriptDigest, Online?.Channel,
+                                                  Online?.Additional, Online?.Tags }),
         capability = (Online == null ? "local." : "online.") + (IsRanking ? "ranking" : "daily"),
         actions = Online != null && IsRanking ? new[] { "read", "open-details", "refresh", "query-ranking" }
             : IsRanking ? ["read", "open-details"] : ["read", "open-details", "refresh"]
@@ -92,8 +114,9 @@ internal sealed partial class Library
 
     internal void RevokeObsoleteFeeds(string key, SourceItem? source)
     {
-        bool Obsolete(HomeFeed feed) => feed.Online is { Granted: true } origin && origin.Key == key &&
-            (source is not { Enabled: true } || source.ScriptDigest != origin.ScriptDigest);
+        bool Obsolete(HomeFeed feed) => feed.Online is { Granted: true } origin &&
+            origin.Bindings.Any(binding => binding.Key == key &&
+                (source is not { Enabled: true } || source.ScriptDigest != binding.ScriptDigest));
         if (!ReadOnly && state.Feeds.Any(Obsolete))
             Configure(state.Layout, state.Feeds.Select(feed => Obsolete(feed) ? feed.WithGrant(false) : feed).ToArray());
     }
@@ -110,7 +133,7 @@ internal sealed partial class Library
     }
 
     private sealed record HomeOrder(int[] Indices, int Total);
-    private static int LocalDay(DateOnly date) => date.DayNumber - new DateOnly(1970, 1, 1).DayNumber;
+    internal static int LocalDay(DateOnly date) => date.DayNumber - new DateOnly(1970, 1, 1).DayNumber;
 
     internal HomePage<string> LocalPicks(HomeFeed feed, DateOnly date, int batch = 0, int seed = 0)
     {

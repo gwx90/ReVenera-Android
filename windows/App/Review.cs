@@ -275,6 +275,35 @@ internal sealed partial class ReaderWindow
         await Invoke(await Ready("home." + chart.Id + ".book.1"));
         await Ready("online.read");
         Require(here.Online?.Book is { Key: "f5_a", Id: "卷/二" }, "Home opens the selected ranking result");
+        // The primary source only supports search. Its copy of 007 has no
+        // details. The second source must remain identifiable and actionable.
+        Select(Section.Settings);
+        await Invoke(await Ready("online." + daily.Id));
+        await ConfirmDialog("下一步", tree =>
+        {
+            var picker = tree.OfType<ComboBox>().Single(c => c.Header as string == "主漫画源");
+            picker.SelectedIndex = Array.FindIndex(picker.Items.Cast<string>().ToArray(),
+                name => name.EndsWith(" · b2_other", StringComparison.Ordinal));
+        });
+        await ConfirmDialog("选择", tree =>
+        {
+            tree.OfType<CheckBox>().Single(box => box.Tag as string == "f5_a").IsChecked = true;
+            tree.OfType<TextBox>().Single(box => box.Header as string == "标签（可选）").Text = "风眼";
+        });
+        var access = (ToggleSwitch)await Ready("grant." + daily.Id);
+        Require(!access.IsOn, "Changing selected daily sources and tags revokes the old grant");
+        access.IsOn = true;
+        ((ComboBox)await Ready("limit." + daily.Id)).SelectedIndex = Array.IndexOf(HomeFeed.Limits, 3);
+        await Invoke(await Ready("save"));
+        const string another = "home.local.daily.book.1";
+        await Observed(() => controls.TryGetValue(another, out var button) && button.IsLoaded,
+            "Two daily results can have identical IDs");
+        var pair = new[] { controls[card], controls[another] };
+        Require(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(pair.Single(button => !button.IsEnabled))
+            .Contains("另一个书架"), "A title without details remains attributed to its source");
+        await Invoke(pair.Single(button => button.IsEnabled));
+        await Ready("online.read");
+        Require(here.Online?.Book is { Key: "f5_a", Id: "007" }, "Home opens the right secondary source");
         library.Configure(original.Layout, original.Feeds);
         await shelf.Browse<ShelfState>(new { op = "grant", key = "f5_a", value = false }, change.Token);
         Review.Log("PASS Home recommendations, ranking pagination and selected source detail");

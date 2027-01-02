@@ -36,6 +36,7 @@ internal sealed class SourceFailure(string code) : Exception(code switch
     "login_failed" => "登录失败，请核对账号或重新验证。",
     "denied" => "排行榜尚未获得此来源的读取权限。",
     "no_ranking" => "此来源没有对应的排行榜，请切换来源。",
+    "missing_channel" => "推荐栏目已失效，请在模块设置中重新选择。",
     "offline" => "无法连接来源，请检查网络或服务器地址后重试。",
     "timeout" => "连接超时，请稍后重试。",
     "busy" => "来源正忙，请稍后重试。",

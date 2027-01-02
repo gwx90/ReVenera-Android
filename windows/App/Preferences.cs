@@ -42,6 +42,7 @@ internal sealed partial class ReaderWindow
             "login_failed" => "Cannot sign in. Check your account.",
             "denied" => "Allow rankings to read this source.",
             "no_ranking" => "This ranking is unavailable. Choose another source.",
+            "missing_channel" => "This discovery feed is unavailable. Choose another in Home settings.",
             "offline" => "Cannot connect. Check offline mode, network and server address.",
             "timeout" => "Connection timed out. Try again.",
             "busy" => "Source busy. Try again.",

@@ -95,7 +95,8 @@ internal sealed partial class ReaderWindow
         notice.IsOpen = true;
     }
 
-    private async Task<bool> Ask(string title, UIElement body, string primary, CancellationToken token)
+    private async Task<bool> Ask(string title, UIElement body, string primary, CancellationToken token,
+                                 Action<ContentDialog>? configure = null)
     {
         if (picking || token.IsCancellationRequested) return false;
         var dialog = new ContentDialog
@@ -103,6 +104,7 @@ internal sealed partial class ReaderWindow
             XamlRoot = nav.XamlRoot, RequestedTheme = nav.RequestedTheme, Title = title, Content = body,
             PrimaryButtonText = primary, CloseButtonText = L("取消", "Cancel"), DefaultButton = ContentDialogButton.Close
         };
+        configure?.Invoke(dialog);
         picking = true;
         try { return await Present(dialog) == ContentDialogResult.Primary && !token.IsCancellationRequested; }
         finally { picking = false; }

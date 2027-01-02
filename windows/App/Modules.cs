@@ -36,7 +36,7 @@ internal sealed partial class ReaderWindow
     private void Feed(HomeFeed feed)
     {
         string kind = feed.Id == HomeFeed.Daily ? L("每日推荐", "Daily picks") : L("阅读排行", "Most read");
-        string source = feed.Online?.Label ?? SourceNames[(int)feed.Source];
+        string source = feed.Online == null ? SourceNames[(int)feed.Source] : HomeLabel(feed.Online);
         var token = change.Token;
         var date = HomeDate();
         page.Children.Add(Heading($"{kind} · {source}", true));
@@ -105,7 +105,7 @@ internal sealed partial class ReaderWindow
     private void Carousel(StackPanel area, string id, string title, string[] books, Button[] cards)
     {
         // Let the native FlipView handle horizontal swipe, arrow keys and mouse.
-        // The current book is keyed by file name so reordering never changes it.
+        // Keep the file name or source-qualified book identity across reorders.
         var token = change.Token;
         int selected = Math.Max(0, Array.IndexOf(books, carouselSelection.GetValueOrDefault(id)));
         var view = Identify(new FlipView { Height = 216 }, "carousel." + id, title + L("横向轮播", "Carousel"));
@@ -238,9 +238,16 @@ internal sealed partial class ReaderWindow
                     group.Children.Add(Text(feed.IsRanking
                         ? L("另需在漫画源设置中允许排行榜读取此来源。", "Also allow rankings to access this source under Sources.")
                         : L("在线推荐会排除已读、已下载和已屏蔽的漫画。", "Online picks exclude read, downloaded and blocked comics.")));
+                if (feed.Online is { UsesDailyPlan: true } origin)
+                {
+                    group.Children.Add(Text(L("选中的漫画源 · ", "Selected sources · ") +
+                        string.Join(", ", origin.Bindings.Select(binding => binding.Key))));
+                    if (origin.Tags is { Length: > 0 } tags)
+                        group.Children.Add(Text(L("标签 · ", "Tags · ") + string.Join(", ", tags)));
+                }
                 var grant = Identify(new ToggleSwitch
                 {
-                    Header = L("允许此模块访问选定来源", "Allow this module to access the selected source"), OnContent = L("已授权", "Allowed"), OffContent = L("未授权", "Blocked"), IsOn = feed.Allowed
+                    Header = L("允许此模块访问选定来源", "Allow this module to access selected sources"), OnContent = L("已授权", "Allowed"), OffContent = L("未授权", "Blocked"), IsOn = feed.Allowed
                 }, "grant." + id, L("允许", "Allow ") + label + L("访问选定来源", " to access selected source"));
                 controls["grant." + id] = grant;
                 grant.Toggled += (_, _) => feeds[id] = feeds[id].WithGrant(grant.IsOn);
@@ -256,7 +263,7 @@ internal sealed partial class ReaderWindow
                     group.Children.Add(unread);
                 }
                 var fields = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
-                string[] names = feed.Online == null ? SourceNames : [.. SourceNames, feed.Online.Label];
+                string[] names = feed.Online == null ? SourceNames : [.. SourceNames, HomeLabel(feed.Online)];
                 fields.Children.Add(Choice("source." + id, L("来源", "Source"), names,
                     feed.Online == null ? (int)feed.Source : names.Length - 1, selected =>
                 {

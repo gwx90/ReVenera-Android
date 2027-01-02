@@ -20,6 +20,7 @@ internal static class BrowseChecks
 
     internal static async Task Run(string root)
     {
+        await MixedDaily(root);
         string directory = Path.Combine(root, "在线阅读");
         var library = new Library(directory);
         using var shelf = new SourceShelf(library.SourceRoot, true, RandomNumberGenerator.GetBytes(32));
@@ -188,5 +189,88 @@ internal static class BrowseChecks
         await Reject("cancelled", () => pending.WaitAsync(TimeSpan.FromSeconds(5)));
         Check((await fresh).Comics[0].Title == "风眼");
         Console.WriteLine("Windows search, discovery, categories, ranking, detail, page images, resume and cancellation passed");
+    }
+
+    private static async Task MixedDaily(string root)
+    {
+        string directory = Path.Combine(root, "多源推荐");
+        var library = new Library(directory);
+        using var shelf = new SourceShelf(library.SourceRoot, true, RandomNumberGenerator.GetBytes(32));
+        Task<T> Request<T>(object request) where T : class => shelf.Browse<T>(request, default);
+        async Task<SourceItem> Install(string script)
+        {
+            var preview = await Request<InstallPreview>(new { op = "prepare", script });
+            return (await Request<ShelfState>(new { op = "commit", ticket = preview.Ticket }))
+                .Items.Single(item => item.Key == preview.Key);
+        }
+
+        string script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "browse.js"));
+        const string a = "f5_a", b = "f5_b";
+        string alternate = script.Replace(a, b).Replace("云帆", "远洋").Replace("风眼", "航线");
+        var primary = await Install(script);
+        var extra = await Install(alternate);
+        var info = await Request<BrowseInfo>(new { op = "browseInfo", key = a, kind = "discover" });
+        var origin = new HomeOrigin(a, primary.ScriptDigest, info.Discover[0].Id, "云帆 · 编辑推荐",
+            Additional: [new(b, extra.ScriptDigest)]);
+        var daily = HomeFeed.Recommendations().From(origin).WithGrant(true);
+        var layout = new Placement(1, [.. Library.Modules.Select(s => s.Id), daily.Id], []);
+        var day = new DateOnly(2024, 10, 4);
+        Check(daily.Valid && !daily.Granted && !HomeFeed.Ranking().From(origin).Valid);
+        Check(!(origin with { Additional = [new(a, primary.ScriptDigest)] }).Valid);
+        Check(!(origin with { Tags = [new string('猫', 1366)] }).Valid);
+        Check(!(origin with { Tags = Enumerable.Range(0, 33).Select(n => n.ToString()).ToArray() }).Valid);
+        Check(!(origin with { Additional = Enumerable.Range(0, 64).Select(n => new HomeBinding("k" + n, primary.ScriptDigest)).ToArray() }).Valid);
+        library.Configure(layout, daily);
+        var restored = new Library(directory).State.Feeds.Single();
+        Check(restored.Allowed && library.Permits(restored, "read") && restored.Online!.Additional!.Single().Key == b);
+        var session = new HomeOnline(library, shelf, restored);
+        var mixed = (await session.Load(day, 0, default)).Books.Where(book => book.Id == "007").ToArray();
+        Check(mixed.Length == 2 && mixed.Single(book => book.Key == a).Title == "风眼");
+        var other = mixed.Single(book => book.Key == b);
+        Check(other.Title == "航线" && session.SourceName(other) == "远洋" && await session.CanOpen(other, default));
+        library.Configure(layout, daily.From(origin with { Additional = null }).WithGrant(true));
+        Check(!await session.CanOpen(other, default));
+        library.Configure(layout, daily);
+        var details = await Request<OnlineDetails>(new { op = "detail", key = other.Key, id = other.Id });
+        Check(details.Book.Key == b && details.Book.Title == other.Title);
+
+        var filtered = daily.From(origin with { Channel = "", Tags = HomeOrigin.ParseTags(" 海洋，海洋, ") });
+        Check(!filtered.Allowed && filtered.Online!.Tags!.SequenceEqual(["海洋"]));
+        library.Configure(layout, filtered.WithGrant(true));
+        Check(!await session.CanOpen(other, default));
+        var tagged = new HomeOnline(library, shelf, filtered.WithGrant(true));
+        var hits = (await tagged.Load(day, 0, default)).Books;
+        Check(hits.Length == 2 && hits.All(book => book.Id == "007"));
+        var hit = hits.Single(book => book.Key == b);
+        library.Configure(layout, daily.From(filtered.Online! with { Tags = ["风向"] }).WithGrant(true));
+        Check(!await tagged.CanOpen(hit, default));
+        library.Configure(layout, filtered.WithGrant(true));
+        library.RecordOnline(hits.Single(book => book.Key == a), details.Chapters[0], 0);
+        Check(await tagged.CanOpen(hit, default) && (await tagged.Load(day, 0, default)).Books.Single().Key == b);
+        await shelf.Collection(new { op = "enqueue", book = hit, chapters = details.Chapters.Take(1) });
+        await shelf.Drain(default, _ => { });
+        Check((await shelf.Collection(new { op = "library" })).Downloaded(hit));
+        Check(!await tagged.CanOpen(hit, default) && (await tagged.Load(day, 0, default)).Books.Length == 0);
+
+        var single = daily.From(origin with { Channel = "", Additional = null, Tags = ["风向"] }).WithGrant(true);
+        library.Configure(layout, single);
+        var search = new HomeOnline(library, shelf, single);
+        Check((await search.Load(day, 0, default)).Books.Single() is { Key: a, Title: "风向" });
+        var both = daily.From(origin with { Channel = "", Tags = ["风向"] }).WithGrant(true);
+        library.Configure(layout, both);
+        session = new HomeOnline(library, shelf, both);
+        var visible = await session.Load(day, 1, default);
+        Check(visible.Books.Any(book => book.Key == a) && visible.Books.Any(book => book.Key == b));
+        await Request<ShelfState>(new { op = "enable", key = b, value = false });
+        Check(!await session.CanOpen(visible.Books.First(book => book.Key == a), default));
+        await Reject("disabled", () => session.Load(day, 0, default));
+        await Request<ShelfState>(new { op = "enable", key = b, value = true });
+        visible = await session.Load(day, 1, default, refresh: true);
+        var updated = await Install(alternate.Replace("1.0.0", "1.0.1"));
+        Check(!await session.CanOpen(visible.Books.First(book => book.Key == a), default));
+        await Reject("stale", () => session.Load(day, 0, default));
+        library.RevokeObsoleteFeeds(b, updated);
+        Check(!new Library(directory).State.Feeds.Single().Allowed);
+        Console.WriteLine("Home: mixed discovery, tag category/search, same-ID read and download filters, secondary script revocation passed");
     }
 }

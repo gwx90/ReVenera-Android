@@ -5,8 +5,18 @@ namespace ReVenera;
 
 internal sealed partial class ReaderWindow
 {
-    // Only the source and channel the user selected can appear in this instance.
-    // Fetch menu metadata on demand, never a preview page while editing.
+    private static string HomeLabel(HomeOrigin origin)
+    {
+        var label = origin.Label;
+        if (origin.Additional is { Length: > 0 } others)
+            label += L($" · {others.Length + 1} 个来源", $" · {others.Length + 1} sources");
+        if (origin.Tags is { Length: > 0 } tags)
+            label += L($" · {tags.Length} 个标签", $" · {tags.Length} tags");
+        return label;
+    }
+
+    // Only request menu metadata while editing. Load books after the user has
+    // confirmed the selected sources, granted access and saved the module.
     private async Task<HomeOrigin?> ChooseHomeSource(HomeFeed feed)
     {
         var token = change.Token;
@@ -23,7 +33,7 @@ internal sealed partial class ReaderWindow
             }
             var pick = new ComboBox
             {
-                Header = L("漫画源", "Source"), HorizontalAlignment = HorizontalAlignment.Stretch,
+                Header = feed.IsRanking ? L("漫画源", "Source") : L("主漫画源", "Primary source"), HorizontalAlignment = HorizontalAlignment.Stretch,
                 ItemsSource = options.Select(s => $"{s.Name} · {s.Key}").ToArray(),
                 SelectedIndex = Math.Max(0, Array.FindIndex(options, s => s.Key == feed.Online?.Key))
             };
@@ -31,23 +41,80 @@ internal sealed partial class ReaderWindow
             var item = options[pick.SelectedIndex];
             var channels = feed.IsRanking ? HomeOnline.Periods(item)
                 : (await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key = item.Key, kind = "discover" }, token)).Discover;
-            if (channels.Length == 0)
-            {
-                Warn(L("此来源没有推荐栏目，请选择其他漫画源。", "This source has no discovery feeds. Choose another source."));
-                return null;
-            }
+            var previous = feed.Online?.Key == item.Key ? feed.Online : null;
             var channel = new ComboBox
             {
                 Header = feed.IsRanking ? L("排行周期", "Ranking period") : L("推荐栏目", "Discovery feed"),
                 ItemsSource = channels.Select(c => c.Title).ToArray(), HorizontalAlignment = HorizontalAlignment.Stretch,
-                SelectedIndex = Math.Max(0, Array.FindIndex(channels, c => item.Key == feed.Online?.Key && c.Id == feed.Online.Channel))
+                SelectedIndex = channels.Length == 0 ? -1 : Math.Max(0, Array.FindIndex(channels, c => c.Id == previous?.Channel))
             };
             var choices = new StackPanel { Spacing = 12 };
-            choices.Children.Add(channel);
-            choices.Children.Add(Text(L("选择后，请为这份模块重新授权并保存。", "Allow this module to read the selected source, then save.")));
-            if (!await Ask(item.Name, choices, L("选择", "Select"), token)) return null;
-            var entry = channels[channel.SelectedIndex];
-            var origin = new HomeOrigin(item.Key, item.ScriptDigest, entry.Id, $"{item.Name} · {entry.Title}");
+            if (channels.Length > 0) choices.Children.Add(channel);
+            var extras = new List<(CheckBox Box, SourceItem Item)>();
+            var tags = new TextBox
+            {
+                Header = L("标签（可选）", "Tags (optional)"),
+                PlaceholderText = L("多个标签用逗号分隔", "Separate tags with commas"),
+                Text = string.Join(", ", previous?.Tags ?? [])
+            };
+            if (!feed.IsRanking)
+            {
+                var sources = new StackPanel { Spacing = 4 };
+                foreach (var source in options.Where(candidate => candidate.Key != item.Key))
+                {
+                    string name = $"{source.Name} · {source.Key}";
+                    var box = Identify(new CheckBox
+                    {
+                        Content = Text(name), Tag = source.Key,
+                        IsChecked = previous?.Additional?.Any(binding => binding.Key == source.Key) == true
+                    }, "home.extra." + source.Key, name);
+                    extras.Add((box, source));
+                    sources.Children.Add(box);
+                }
+                if (extras.Count > 0)
+                {
+                    choices.Children.Add(Text(L("其他漫画源（可多选）", "Additional sources (optional)")));
+                    choices.Children.Add(new ScrollViewer { Content = sources, MaxHeight = 144 });
+                }
+                choices.Children.Add(tags);
+                choices.Children.Add(Text(L("有标签时优先使用匹配分类，找不到时搜索。留空则使用上方栏目和其他来源的首个栏目。",
+                    "Tags use matching categories or search. Leave blank to use the selected feed and the first feed of each additional source.")));
+            }
+            var hint = Text("");
+            choices.Children.Add(hint);
+            void Configure(ContentDialog dialog)
+            {
+                void Validate()
+                {
+                    var terms = HomeOrigin.ParseTags(tags.Text);
+                    channel.IsEnabled = terms.Length == 0;
+                    string? error = null;
+                    if (!HomeOrigin.ValidTags(terms))
+                        error = L("最多 32 个标签，请检查标签长度。", "Use up to 32 tags and check their length.");
+                    else if (extras.Count(option => option.Box.IsChecked == true) >= HomeOrigin.MaxSources)
+                        error = L("含主漫画源最多选择 64 个来源。", "Choose up to 64 sources including the primary source.");
+                    else if (terms.Length == 0 && channel.SelectedIndex < 0)
+                        error = L("此来源没有推荐栏目，请输入标签或选择其他来源。", "This source has no discovery feed. Enter tags or choose another source.");
+                    dialog.IsPrimaryButtonEnabled = error == null;
+                    hint.Text = error ?? L("选择后，请为这份模块重新授权并保存。", "Allow this module to access the selected sources, then save.");
+                }
+                channel.SelectionChanged += (_, _) => Validate();
+                tags.TextChanged += (_, _) => Validate();
+                foreach (var (box, _) in extras)
+                {
+                    box.Checked += (_, _) => Validate();
+                    box.Unchecked += (_, _) => Validate();
+                }
+                Validate();
+            }
+            if (!await Ask(item.Name, choices, L("选择", "Select"), token, Configure)) return null;
+            var terms = HomeOrigin.ParseTags(tags.Text);
+            var added = extras.Where(option => option.Box.IsChecked == true)
+                .Select(option => new HomeBinding(option.Item.Key, option.Item.ScriptDigest)).ToArray();
+            var entry = terms.Length == 0 ? channels[channel.SelectedIndex] : null;
+            var origin = new HomeOrigin(item.Key, item.ScriptDigest, entry?.Id ?? "",
+                entry == null ? item.Name : $"{item.Name} · {entry.Title}",
+                Additional: added.Length == 0 ? null : added, Tags: terms.Length == 0 ? null : terms);
             if (!origin.Valid) throw new SourceFailure("invalid_source");
             return origin;
         }
@@ -96,6 +163,12 @@ internal sealed partial class ReaderWindow
                 var heading = Text(title, "BodyStrongTextBlockStyle");
                 if (feed.View == FeedView.Carousel) { heading.MaxLines = 2; heading.TextTrimming = TextTrimming.CharacterEllipsis; }
                 text.Children.Add(heading);
+                string source = feed.Online!.Label;
+                if (feed.Online.Additional is { Length: > 0 })
+                {
+                    source = session!.SourceName(book);
+                    text.Children.Add(Text(source, "CaptionTextBlockStyle"));
+                }
                 if (book.Subtitle.Length > 0) text.Children.Add(Text(book.Subtitle));
                 var body = new Grid { ColumnSpacing = 12 };
                 body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -103,7 +176,7 @@ internal sealed partial class ReaderWindow
                 body.Children.Add(Artwork(book.Key, book.Cover, feed.View == FeedView.Carousel ? 108 : 72, token));
                 Grid.SetColumn(text, 1);
                 body.Children.Add(text);
-                var button = owner.ButtonFor(body, $"{title} · {book.Subtitle} · {feed.Online!.Label}", () => Open(book, id), id, "ShelfCard");
+                var button = owner.ButtonFor(body, $"{title} · {book.Subtitle} · {source}", () => Open(book, id), id, "ShelfCard");
                 button.IsEnabled = book.Details;
                 return button;
             }
@@ -137,7 +210,7 @@ internal sealed partial class ReaderWindow
                     var cards = result.Books.Select(Card).ToArray();
                     if (cards.Length == 0) area.Children.Add(Text(L("暂无符合条件的漫画。", "No matching comics.")));
                     else if (feed.View == FeedView.Carousel)
-                        owner.Carousel(area, feed.Id, feed.Online!.Label, result.Books.Select(b => b.Id).ToArray(), cards);
+                        owner.Carousel(area, feed.Id, HomeLabel(feed.Online!), result.Books.Select(Library.ReaderKey).ToArray(), cards);
                     else
                     {
                         var grid = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
