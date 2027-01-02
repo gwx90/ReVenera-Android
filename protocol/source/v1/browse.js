@@ -83,6 +83,9 @@ class BrowseShelf extends ComicSource {
         }
     }
     comic = {
+        onClickTag: (namespace, tag) => namespace === '题材' && tag === '冒险'
+            ? { page: 'category', attributes: { category: tag, param: 'genre', options: ['reverse'] } }
+            : 'search:' + tag,
         loadInfo: id => {
             const book = this.books.find(b => b.id === id)
             if (!book) throw new Error('No book')
