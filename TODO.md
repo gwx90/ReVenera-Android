@@ -36,10 +36,29 @@
 - [x] **Rust 2　书目与阅读。** 统一来源与作品、分组与章节身份，兼容历史标记和不同页码起点。覆盖未读、手选、续读和原章不可用，目录重排、同 ID 分卷、部分下载、已读标记、书签、上下章、自动停止、双页边界和单本／设备／全局逐字段继承。缺少分组时只在完整目录内按唯一 ID 回退。
   - [共享阅读规则](./ReVenera-Core/src/reader.rs)按 UTF-8 字节长度编码二元组并计算 SHA-256，兼容旧记录。精确分卷记录优先。只有 Android 的下载书架允许在原章节不可用时另开已下载章节，并从第一页起读。在线手动上下章限当前分卷，跨卷请从目录选章。自动翻页在章节末尾停止，已有界面的功能范围仍见[各端对照](./docs/client-coverage.md)。
   - [回归用例](./ReVenera-Core/tests/reader.rs)覆盖同源重排、跨源同 ID、分卷歧义、目录不完整、单页封面、奇数尾页和显式关闭偏好。Android 的脚本和历史页码仍从 1 开始，核心统一使用从 0 开始的页索引。
-- [ ] **Rust 3　首页内容与模块协议。** 分开建模本地和在线推荐，统一来源、过滤、换批、排行并列和缓存失效。共享模块包、清单、版本、授权与动作校验，保留渠道限制。固定日期、种子、数量和批次后结果一致，撤销一个实例的授权立即阻止其旧动作，其他实例不受影响。
+- [x] **Rust 3　首页内容与模块协议。** 分开建模本地和在线推荐，统一来源、过滤、换批、排行并列和缓存失效。共享模块包、清单、版本、授权与动作校验，保留渠道限制。固定日期、种子、数量和批次后结果一致，撤销一个实例的授权立即阻止其旧动作，其他实例不受影响。
 - [ ] **Rust 4　漫画源与媒体。** 拆出 SourceSession、SourceShelf 的网络与存储接口。Android 按读取、安装、会话写入逐步接入，每个源只有一个运行时持有会话，避免重复嵌入 QuickJS-NG。统一发现、分类、排行、标签、搜索、详情、分页、更新、重试、取消、图片请求和缓存键。先回放两源同 ID、单源登录与过期、局部失败、特殊脚本和取消，再验证真实源与网页登录。
 - [ ] **Rust 5　个人书库与离线。** 对齐收藏夹、图片收藏、阅读后排序、追更并发冲突，统一下载优先级、暂停、断点、重试、发布及清理。复用归档目录、自然排序、分章和页标识。验证一次阅读只排序一次，取消追更后旧结果不覆盖，断点重启不重复发布，离线回原页，大归档另测峰值内存。
 - [ ] **Rust 6　备份与同步。** Rust 生成校验、预览、匹配、去重和回滚计划，统一同步范围与 WebDAV 条件写入。保留历史 `.venera` 读入，先由 Room、DataStore 和各端存储执行，再按需做可回滚的版本迁移。用空书库跨端往返核对实际章节与页码，复查仅书名、未匹配、重复导入、预览后变化、磁盘失败、远端冲突和旧版回读。
+
+### Rust 3 验收记录
+
+- **[推荐与排行](./ReVenera-Core/src/home.rs)**　同一批本地书按本机打开次数降序排列，同次数按来源和作品 ID 排序。用 [d、a、c、b 四本书](./ReVenera-Core/tests/home.rs)复查，打开次数依次为 1、2、2、2，榜单顺序为 a、b、c、d。当地日期为 2024-10-04、种子为 1、每批两本时，推荐依次为 b、c 和 d、a。
+- **[来源和换批](./ReVenera-Core/src/daily.rs)**　先确定用户允许的来源，再读登录状态。指定来源失效时不扩大范围。在线推荐按来源和作品 ID 去重，过滤已读、已下载和屏蔽项。手动换批时即使可选作品变少，也优先返回新书。在线排行保留来源次序。Android 缓存命中后仍检查阅读、下载和屏蔽变化，同版本换脚本、登录状态变化或跨日会使旧缓存失效。
+- **[多源和标签](./ReVenera-Core/src/shelf/daily.rs)**　Apple、Windows 和 Linux 的内置推荐可合并多个来源。按标签优先匹配分类，没有匹配时才搜索。两个来源返回同 ID、部分请求失败、筛选后为空、登录或脚本变化、并发换批和受限渠道可用[离线漫画源](./ReVenera-Core/tests/shelf.rs)与[模拟网络](./ReVenera-Core/src/shelf/tests.rs)复查。各端的设置和复查方法见[功能对照](./docs/client-coverage.md#首页推荐和排行)。
+- **[签名和权限](./ReVenera-Core/src/package.rs)**　Android 的 FOSS 与 FCM 均由共享核心校验 [RVP v1](./protocol/home/v1/README.md#android-签名安装包)、发布者指纹、升级版本、能力和权限。系统文件选择、指纹确认和原子保存留在 Android。执行动作前核对当前实例和授权，隐藏、撤权、替换来源或升级会阻止旧动作。其他渠道保留内置模块限制。
+
+### 复跑 Rust 3
+
+在仓库根目录运行以下命令。第一条只跑首页和签名协议，第二条使用离线漫画源，最后一条验证 Android 绑定、存储和首页运行时。
+
+```sh
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --no-default-features --features ffi --test home --test daily --test package
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf
+scripts/verify-rustbridge.sh
+```
+
+用[签名样例](./protocol/home/v1/README.md#在-android-验证双实例)验证两份排行和升级。原生端按 [Apple](./apple/README.md#重放与构建)、[Windows](./windows/README.md#验收) 和 [Linux](./linux/README.md#验收) 的步骤复跑。Windows 保留旧的显示数量，选择每批 10 本后回退到不认识这个数量的旧版时，旧版会只读保护档案。
 
 ### Rust 1 与 Rust 2 验收记录
 
@@ -406,8 +425,8 @@ scripts/verify-home-android.sh emulator-5554
 [migration-tests]: core/datastore/src/test/kotlin/com/github/gwx90/revenera/core/datastore/HomeLayoutMigrationTest.kt
 [package-ui]: feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/ModulePackages.kt
 [package-store]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomePackageStore.kt
-[package-verifier]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/RvpArchive.kt
-[package-manifest]: core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomePackage.kt
+[package-verifier]: ReVenera-Core/src/package/archive.rs
+[package-manifest]: ReVenera-Core/src/package.rs
 [package-tests]: core/datastore/src/test/kotlin/com/github/gwx90/revenera/core/datastore/HomePackageStoreTest.kt
 [settings-tests]: feature/settings/src/test/kotlin/com/github/gwx90/revenera/feature/settings/SettingsPlatformTest.kt
 [nav-tests]: app/src/test/kotlin/com/github/gwx90/revenera/BrowseNavHostTest.kt

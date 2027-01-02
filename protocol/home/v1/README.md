@@ -47,9 +47,9 @@ Android v1 只接受不超过 32 KiB 的无压缩 ZIP。根目录按顺序放入
 
 1. `manifest.json` 为紧凑的 UTF-8 JSON，最多 16 KiB。v1 仅用 ASCII 标识符，版本号最多 96 个字符。宿主只接受已登记的数据和动作，至少要有一组兼容的提供者与组件。
 2. `publisher.der` 为 DER 编码的 SubjectPublicKeyInfo，最多 512 字节。对该文件计算 SHA-256 得到发布者指纹。
-3. `signature.bin` 为 384 字节的 RSA PKCS#1 v1.5 签名。签名输入由 ASCII 字符串 `ReVenera RVP v1`、一个零字节和清单原始字节依次拼接，使用 [Android Signature](https://developer.android.com/reference/java/security/Signature) 的 `SHA256withRSA` 验证。
+3. `signature.bin` 为 384 字节的 RSA PKCS#1 v1.5 签名。签名输入由 ASCII 字符串 `ReVenera RVP v1`、一个零字节和清单原始字节依次拼接，由 [Rust 校验器](../../../ReVenera-Core/src/package/archive.rs)使用 `ring` 验证 SHA-256 与 RSA-3072 签名。
 
-宿主在内存中校验文件头、目录、长度、CRC、签名和清单，不解包到磁盘，不执行包内代码。确认时使用已核验的同一份内容。包、发布者记录和本次授权通过独立的 [DataStore](https://developer.android.com/reference/kotlin/androidx/datastore/core/DataStore) 一起写入。校验未通过、写入失败或提交前中断时保留原版本。
+共享核心在内存中校验文件头、目录、长度、CRC、签名和[清单](../../../ReVenera-Core/src/package.rs)，不解包到磁盘，不执行包内代码。确认时使用已核验的同一份内容。包、发布者记录和本次授权通过独立的 [DataStore](https://developer.android.com/reference/kotlin/androidx/datastore/core/DataStore) 一起写入。校验未通过、写入失败或提交前中断时保留原版本。
 
 ## 离线交互样例
 

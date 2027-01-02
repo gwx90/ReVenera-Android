@@ -17,6 +17,14 @@ python3 -B ReVenera-Core/build_swift.py --sources
 
 使用 `SourceSession` 加载可信的模拟源，按源保持独立状态。调用方在后台线程传入操作名、参数 JSON 和取消令牌。默认不提供网络、Cookie 或持久化。Apple、Windows 和 Linux 客户端使用下述管理器接入网络和账号。Swift [测试程序](./tests/sources.swift)展示了请求、取消及反向调用宿主的流程。
 
+## 首页内容和模块
+
+[本地书库与在线列表](./src/home.rs)使用不同的候选类型。宿主传入当地日期距 1970-01-01 的天数、种子、显示数量和从零开始的批次。返回值是输入列表的下标和截取前的总数。阅读榜同分时按来源、作品 ID 的 UTF-8 字节序排序。在线排行保留原顺序。每日推荐在去重、过滤后换批，手动刷新可传入上一批的书目标识。
+
+[每日推荐计划](./src/daily.rs)只访问明确选择的范围，标签先匹配分类，找不到时才使用允许搜索的来源。每次最多六个列表请求，每组三个，按计划顺序合并，最多保留 24 个候选。Android 将批次和选中的书目写入本机缓存。缓存键包括日期、来源版本与脚本摘要、登录状态和选择条件，读取时重新应用当前历史、下载和屏蔽词。
+
+[模块包校验](./src/package.rs)使用宿主传入的渠道开关和能力列表。仅接受[约定的三个文件](./src/package/archive.rs)，在内存中检查目录、CRC、清单、签名与发布者记录。持久化由宿主执行。操作前用 `home_permits` 比较渲染时与当前的实例、版本、范围、能力、动作和授权，编辑中、隐藏或已撤权时拒绝。版本只反映这一份实例的变化。具体场景见[测试方法](../TODO.md#复跑-rust-3)。
+
 ## 漫画源管理器
 
 用 `--features ffi,shelf` 构建库，Swift 绑定、iOS 设备和模拟器框架都使用 `--shelf`。测试和手动联网命令见 [F4 复查步骤](../docs/sources.md#复查命令)。不需要平台界面或网络时仍可单独使用 `sources`。`REVENERA_CORE_TARGET` 可为独立主机验证指定构建目录，Xcode 工程默认读取 `ReVenera-Core/target`。
@@ -33,6 +41,7 @@ python3 -B ReVenera-Core/build_swift.py --sources
 | `login`、`cookies`、`web`、`logout` | 执行源声明的账号流程。本地退出先清理账号与 Cookie，保留用户设置 |
 | `probe`、`rank` | 主动测试连接返回一部作品，排行按已授权的源和指定周期返回首屏标题与 ID |
 | `browseInfo`、`suggest` | 用 `kind` 标明搜索、发现、详情或分类。只在分类入口加载动态分类列表。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
+| `homeDaily` | [多源与标签推荐](./src/shelf/daily.rs)。传入已授权的 `origins`，每个含 `key`、`scriptDigest`、`logged` 及可选的 `channel`，另传 `tags`、`day`、`seed`、`batch`。空频道使用首个发现频道。有标签时按分类或搜索取数。可按实例指定 `lane`。结果与 `feed` 同形，交给 `home_online` 结合本机阅读和下载记录筛选 |
 | `feed` | 按 `kind` 读取 `discover`、`category`、`rank` 或 `search`。排行要求授权。请求含源键、频道或关键词、筛选值和从 1 开始的页码。仅当 `more` 为真时继续，成功后才递增页码并传回原样的 `cursor` |
 | `detail`、`pages`、`image` | 用来源和作品 ID 打开详情。按章节 ID 获取有序图片引用。把引用作为 `url` 交回同一来源，成功时 `bytes` 为 Base64 编码的 PNG 或 JPEG |
 
