@@ -1,7 +1,7 @@
 //! Host-side comparison only. No Android bindings or access to device storage.
-use revenera_core::{resolve_layout, valid_id, LayoutConfig, LayoutEntry};
+use revenera_core::{register_layout, resolve_layout, LayoutCandidate, LayoutConfig, LayoutEntry};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
 
 const MODULE_API: i32 = 1;
@@ -48,30 +48,21 @@ struct Output {
     can_save: bool,
 }
 
-fn register(modules: &[Module]) -> Vec<usize> {
-    let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (index, module) in modules.iter().enumerate() {
-        if module.api_version == MODULE_API && valid_id(&module.id) {
-            groups.entry(&module.id).or_default().push(index);
-        }
-    }
-    let mut winners = Vec::new();
-    for group in groups.values() {
-        if let [only] = group[..] {
-            winners.push(only);
-        } else {
-            let mut trusted = group.iter().filter(|&&i| modules[i].built_in);
-            if let (Some(index), None) = (trusted.next(), trusted.next()) {
-                winners.push(*index);
-            }
-        }
-    }
-    winners.sort_by_key(|&i| (modules[i].default_order.unwrap_or(i32::MAX), &modules[i].id));
-    winners
-}
-
 fn resolve(Input { modules, config }: Input) -> Output {
-    let registered = register(&modules);
+    let candidates = modules
+        .iter()
+        .map(|module| LayoutCandidate {
+            id: module.id.clone(),
+            api_version: module.api_version,
+            default_order: module.default_order,
+            built_in: module.built_in,
+        })
+        .collect();
+    let registered: Vec<usize> = register_layout(candidates)
+        .registered
+        .into_iter()
+        .map(|i| i as usize)
+        .collect();
     let entries: Vec<_> = registered
         .iter()
         .map(|&i| LayoutEntry {
