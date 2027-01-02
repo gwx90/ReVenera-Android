@@ -51,10 +51,18 @@
 
 #### Rust 5 各端验证
 
-- **核心与传输**　Linux 完整构建 144 项、精简绑定 59 项通过，另跑公开 xkcd 联网测试、格式检查、Clippy 和 64 项协议及脚本检查。用本地 HTTPS 服务提供 12,588,624 字节的四页 CBZ，发送 5 MiB 后断开。重开书库从 4 MiB 处请求后续字节。关闭服务、移除来源、重启后，四页 PNG 均与原件逐字节一致，未留下压缩块。
+[共享实现和 Android](https://github.com/gwx90/ReVenera-Android/commit/677f22418b7c437736788cd66ac5b7e83e178348)保留 v3 数据结构。后续分别补齐了 [Windows 同名分章测试的起始页标记](https://github.com/gwx90/ReVenera-Android/commit/da3d729cddca94ca0284b1b496e8763e1e0893eb)和 [Apple 作品详情的整包能力字段](https://github.com/gwx90/ReVenera-Android/commit/7ac71fe6359654f077e62515ba074d0a53ea5e2e)。
+
+- **[核心与传输](https://github.com/gwx90/ReVenera-Android/actions/runs/53275648406)**　Linux 完整构建 144 项、精简绑定 59 项通过，另跑公开 xkcd 联网测试、格式检查、Clippy 和 64 项协议及脚本检查。用本地 HTTPS 服务提供 12,588,624 字节的四页 CBZ，发送 5 MiB 后断开。重开书库从 4 MiB 处请求后续字节。关闭服务、移除来源、重启后，四页 PNG 均与原件逐字节一致，未留下压缩块。
+- **Android**　Mac 上的 FOSS 全量单测 1,302 项全部通过，零跳过。Linux 针对个人书库、追更、详情、首页、阅读和绑定复查 710 项。FOSS 和 FCM 的 arm64-v8a、x86_64 四个调试包均有 43 个绑定类、JNA 和 59 个 Rust 导出函数。[绑定对照](https://github.com/gwx90/ReVenera-Android/actions/runs/53275648406/job/164986324576)另核对 14 组布局样例和 10,000 组随机输入。
+- **[Android 发布构建](./scripts/build-release.sh)**　FOSS 和 FCM 各构建两套图标、两种架构，共 8 个未签名 APK。通过 R8 优化后的绑定、图标、依赖和 SHA-256 检查。核对 72 个包内动态库和对应的未剥离文件，ZIP 与 ELF 均满足 16 KiB 对齐要求。未发布新版本。
+- **Android 13**　[覆盖安装与回退](https://github.com/gwx90/ReVenera-Android/actions/runs/53274666393)验证恢复、冷启动续读、回退和再次升级。[布局与阅读规则升级](https://github.com/gwx90/ReVenera-Android/actions/runs/53274663841)复查实例权限、分卷续读和离线来源隔离。[联网模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53274661194)搜索、阅读、收藏并下载 xkcd 第 614 期，清缓存、断网冷启动后从收藏和本地打开，再联网续读。
 - **Android 数据兼容**　用原有 v3 数据库验证新旧收藏共存、同秒取消后重加、全文检索和重新打开。用原生 `.venera` 文件复查同编号分卷图片往返，旧追更结果不能覆盖恢复后的记录。
-- **Linux**　51 项单测和 Clippy 通过。在独立 Sway 会话中验证 Adwaita 窗口，用键盘在分章与整包之间切换，整包列表不可用时仍能选择章节。
-- **Windows 绑定**　在 Linux x64 用 .NET 10 调用 Rust 动态库，验证获取整包选项、入队、暂停、恢复和取消，另通过 13 个首页回放场景。
+- **Linux**　51 项单测、Clippy 和受限构建检查通过。在独立 Sway 会话中执行 26 项收藏与离线检查、7 项整包检查。用键盘在分章与整包之间切换，验证仅整包源、拒绝无效地址、列表加载失败回退分章，清缓存和移除来源后重启仍回到原页。用 [Debian 安装包](./linux/README.md#b5-和-c6-复查)通过 19 项隔离安装检查。清缓存、移除漫画源并断网重启后，xkcd 第 614 期离线页与在线原图逐像素一致。卸载后保留用户书库。另通过 9 项升级与回退检查。从 `b2a8baa` 的 preview2 覆盖升级到 preview3 后，原下载回到下卷第 2 页。回退时同步恢复旧版数据快照。
+- **[iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53275648482/job/164986324388) 与 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53275648482/job/164986324664)**　模拟器各通过 19 项界面测试。确认原生下载方式选择器出现后，按章下载《风眼》。清除缓存并离线重启，从下载页读到下卷第 2 页，收藏图片后翻回第 1 页，再从图片收藏准确打开第 2 页。真机测试暂缓。
+- **Apple 模拟器联网与回退**　[iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53276522363/job/164989161929) 和 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53276522363/job/164989161855) 在不含内置样本的构建中下载 xkcd 第 614 期。清除缓存、离线重启后，从收藏和下载打开原页，重连后仍可续读。两台模拟器另用[旧版覆盖测试](./apple/Tests/Upgrade/ReaderUITests.swift)验证实际页码。旧版读到第 3 页，升级后从第 3 页继续，翻到第 4 页后冷启动和回退旧版都停在第 4 页。
+- **[Mac](https://github.com/gwx90/ReVenera-Android/actions/runs/53275648482/job/164986324625)**　Debug、Release 和 Swift 绑定通过。原生窗口留存 20 张截图，覆盖下载管理、续读、窄窗口、书库和恢复。绑定另测整包选项、入队、暂停和取消。[联网和升级专项](https://github.com/gwx90/ReVenera-Android/actions/runs/53276522363/job/164989161564)在独立书库中验证公网、离线、重连及旧版升级与回退。
+- **Windows [x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53275223109/job/164984999808) 与 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53275223109/job/164984999593)**　WinUI 实窗检查收藏、追更、图片定位、无源离线阅读和高对比度。两种架构均完成旧版安装、升级、回退和恢复。清除缓存后，从收藏和本地打开已下载的 xkcd 第 614 期，重连后图片摘要一致。在 Linux x64 另用 .NET 10 调用 Rust 动态库，验证整包选项、入队、暂停、恢复和取消，通过 13 个首页回放场景。
 
 ### 复跑 Rust 5
 
@@ -65,6 +73,14 @@ cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shel
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf --test comics large_archive_peak_rss -- --ignored --nocapture
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --no-default-features --features ffi
 scripts/verify-rustbridge.sh
+```
+
+Linux 在安装 [GTK 与 Wayland 测试依赖](./linux/README.md#验收)后，使用默认构建目录执行以下检查。
+
+```sh
+cargo build --locked --manifest-path linux/Cargo.toml
+REVENERA_COLLECTION_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/debug/revenera"
+REVENERA_ARCHIVE_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/debug/revenera"
 ```
 
 ### Rust 4 验收记录
