@@ -441,6 +441,37 @@ fn browse_tag_actions_keep_namespace_category_options_and_raw_search() {
 }
 
 #[test]
+fn bare_dynamic_tags_search_and_fixed_labels_keep_their_category_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![]);
+    let script = r#"class CategoryTags extends ComicSource {
+        name='Categories'
+        key='tags'
+        version='1.0.0'
+        category={title:'Tags',parts:[
+            {name:'Tags',type:'dynamic',loader(){return ['one',{label:'two',target:'category:two@2'}]}},
+            {name:'Genres',type:'fixed',categories:['three'],groupParam:'3'},
+            {name:'Author',type:'fixed',categories:['four'],itemType:'search_with_namespace'}
+        ]}
+        search={load(word){return {comics:[{id:word}]}}}
+        categoryComics={load(_,param){return {comics:[{id:param}]}}}
+    }"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    let menu = ok(
+        &s,
+        json!({"op":"browseInfo","kind":"category","key":"tags"}),
+    );
+    for (index, expected) in ["one", "2", "3", "Author:four"].iter().enumerate() {
+        let feed = ok(
+            &s,
+            json!({"op":"feed","kind":"category","key":"tags",
+            "channel":menu["categories"][index]["id"]}),
+        );
+        assert_eq!(feed["comics"][0]["id"], *expected);
+    }
+}
+
+#[test]
 fn browse_checks_cursor_before_call_and_recovers_the_last_successful_page() {
     let dir = tempfile::tempdir().unwrap();
     let s = open(&dir, true, vec![]);

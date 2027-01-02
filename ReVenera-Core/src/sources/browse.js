@@ -28,19 +28,19 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
         return result;
     }
 
-    // Only legacy bare strings need a target synthesized here. The Rust
-    // decoder handles scripted actions, old jump strings and modern maps.
+    // Legacy category declarations turn strings into targets. Android treats
+    // a bare tag returned by a loader as a search for that label instead.
     async function categories(source) {
         const result = [];
         for (const part of list(source.category?.parts).slice(0, 64)) {
             if (!part) continue;
-            const values = part.type === 'dynamic' && callable(part.loader)
-                ? await part.loader() : part.categories;
+            const dynamic = part.type === 'dynamic' && callable(part.loader);
+            const values = dynamic ? await part.loader() : part.categories;
             for (const [index, item] of list(values).entries()) {
                 const label = typeof item === 'string' ? item : item?.label;
                 if (!label) continue;
                 let target = item.target;
-                if (typeof item === 'string') {
+                if (!dynamic && typeof item === 'string') {
                     const page = part.itemType ?? 'category';
                     target = page === 'search_with_namespace'
                         ? {page: 'search', keyword: part.name + ':' + label}
