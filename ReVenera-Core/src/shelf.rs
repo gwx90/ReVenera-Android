@@ -2,6 +2,7 @@
 //! runs against a private copy of its source and publishes only if still current.
 mod browse;
 mod catalog;
+mod daily;
 mod media;
 mod network;
 mod personal;
@@ -71,15 +72,19 @@ impl Item {
         !self.session.data["account"].is_null()
     }
 
-    fn summary(&self) -> Value {
+    fn script_digest(&self) -> String {
         use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(self.script.as_bytes()))
+    }
+
+    fn summary(&self) -> Value {
         json!({
             "key":self.key, "name":self.name, "version":self.version, "url":self.url,
             "enabled":self.enabled, "granted":self.granted, "logged":self.logged(),
             "login":self.login, "cookies":self.cookies, "website":self.website,
             "register":self.register, "ranking":self.ranking, "search":self.search,
             "builtin":self.builtin, "origins":self.origins,
-            "scriptDigest":format!("{:x}",Sha256::digest(self.script.as_bytes()))
+            "scriptDigest":self.script_digest()
         })
     }
 
@@ -253,6 +258,9 @@ impl SourceShelf {
             "backupExport" | "backupInspect" | "backupApply" | "syncPush" | "syncPull"
         ) {
             return self.backup_request(req);
+        }
+        if op == "homeDaily" {
+            return self.home_daily(req);
         }
         if op == "networkOptions" {
             let policy = self.backend.configure(req)?;

@@ -1113,3 +1113,78 @@ fn android_ordinals_are_bound_to_the_anonymous_position() {
         assert_eq!(inspect(&copy)["error"], "invalid_arguments");
     }
 }
+
+fn daily_request(s: &SourceShelf, tags: &[&str]) -> Value {
+    let state = ok(s, json!({"op":"state"}));
+    let origins: Vec<_> = state["items"].as_array().unwrap().iter().map(|item| {
+        json!({"key":item["key"],"scriptDigest":item["scriptDigest"],"channel":"","logged":item["logged"]})
+    }).collect();
+    json!({"op":"homeDaily","origins":origins,"tags":tags,"day":20000,"seed":1,"batch":0,"lane":"daily-a"})
+}
+
+#[test]
+fn daily_mixes_only_approved_sources_and_prefers_category_over_search() {
+    let (_dir, s) = browse_fixture();
+    let load = |tags: &[&str]| {
+        let page = ok(&s, daily_request(&s, tags));
+        assert_eq!(page["more"], false);
+        assert_eq!(page["cursor"], "");
+        page["comics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["key"].clone(), b["id"].clone()))
+            .collect::<Vec<_>>()
+    };
+    let a = (json!("f5_a"), json!("007"));
+    let b = (json!("b2_other"), json!("007"));
+    assert_eq!(load(&[]), vec![a.clone()]);
+    assert_eq!(load(&["冒险"]), vec![a.clone()]);
+    let pair = load(&["风"]);
+    assert_eq!(pair, load(&["风"]));
+    assert_eq!(pair.len(), 2);
+    assert!(pair.contains(&a) && pair.contains(&b));
+    assert_eq!(load(&["error"]), vec![b]);
+    assert_eq!(load(&["冒险", "海洋"]), vec![a]);
+    let mut req = daily_request(&s, &["风"]);
+    req["origins"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|x| x["key"] == "f5_a");
+    assert_eq!(ok(&s, req.clone())["comics"].as_array().unwrap().len(), 1);
+    req["origins"][0]["channel"] = json!("99");
+    req["tags"] = json!([]);
+    assert_eq!(call(&s, req)["error"], "missing_channel");
+}
+
+#[test]
+fn daily_rejects_unavailable_modified_and_malformed_scopes() {
+    let (dir, s) = browse_fixture();
+    let request = daily_request(&s, &["风"]);
+    for (field, value, code) in [
+        ("logged", json!(true), "stale"),
+        ("scriptDigest", json!("old"), "stale"),
+        ("key", json!("other"), "no_source"),
+    ] {
+        let mut req = request.clone();
+        req["origins"][1][field] = value;
+        assert_eq!(call(&s, req)["error"], code);
+    }
+    let a = &request["origins"][0];
+    for (field, value) in [
+        ("tags", json!([" "])),
+        ("tags", json!(vec!["x"; 33])),
+        ("origins", json!([])),
+        ("origins", json!([a, a])),
+        ("batch", json!(-1)),
+    ] {
+        let mut req = request.clone();
+        req[field] = value;
+        assert_eq!(call(&s, req)["error"], "invalid_arguments");
+    }
+    ok(&s, json!({"op":"enable","key":"f5_a","value":false}));
+    assert_eq!(call(&s, request.clone())["error"], "disabled");
+    drop(s);
+    let restricted = open(&dir, false, vec![7; 32]);
+    assert_eq!(call(&restricted, request)["error"], "no_source");
+}
