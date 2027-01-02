@@ -85,7 +85,11 @@ Rust 1–8 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
 - **客户端**　Android 在 Compose 页面使用精简的 Rust 绑定，保留一份 QuickJS-NG JNI。iPhone、iPad 和 Mac 共用 [SwiftUI 搜索](./apple/Shared/Sources/BrowseSearch.swift)。[Windows](./windows/App/Browse.cs) 使用 WinUI 控件，[Linux](./linux/src/ui/sources/) 使用 GTK 和 Adwaita。各端都保留原有书库与账户存储。
 - **共享测试**　`ffi,shelf` 离线测试 199 项通过，Android 精简 `ffi` 100 项通过。格式和 Clippy 全目标通过。兼容性、首页协议和构建脚本共 65 项通过。单独运行 [xkcd 联网检查](./docs/sources.md#复查命令)，从第 614 期的搜索结果取得详情、章节和正文图片。
 - **Android**　Linux 上复用宿主版 Rust 绑定和 QuickJS-NG，运行 `verifyShiftLeft` 及相关 8 个模块的 392 项单测，零跳过。覆盖动态分类、回调释放、登录续期与换号、搜索历史、译名屏蔽和整页隐藏后加载更多。
-- **原生客户端验证**　Swift 主机重放 38 条脚本请求并通过来源管理和书库集成。Windows Rust 桥 9 项、.NET Checks、WinUI 调试及发布配置的 C# 类型检查通过。Linux 默认和限制外部脚本两种配置各 59 项通过。独立 Sway 会话累计通过 62 项 GTK 实窗检查，包含搜索与切换账号 18 项、来源和设置 13 项、找书与首页 31 项。
+- **[共享构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53330081401)**　Linux 和 Windows 的 Rust 测试通过。Android 通过 A3 升级检查、库与 FOSS 应用全量单测，两个调试包的 arm64-v8a 和 x86_64 都包含共享核心与 JNA。Swift 通过 38 条漫画源请求，完成 iOS 设备与模拟器框架链接。
+- **Windows**　Rust 桥 9 项和 .NET Checks 通过。安装验收工具未设置界面语言时，严格编译曾报 CS0649。[补上默认值](https://github.com/gwx90/ReVenera-Android/commit/cbfeb98db78005f583fe471cd1447b7230644a4d)后，[x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53330081370/job/165158326739) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53330081370/job/165158327029) 均通过原生窗口、高对比度、安装、升级、回退、xkcd 第 614 期下载及离线重开。
+- **Linux**　默认和限制外部脚本两种配置各 59 项通过。独立 Sway 会话累计通过 62 项 [GTK 实窗检查](./linux/tests/wayland.py)，包含搜索与切换账号 18 项、来源和设置 13 项、找书与首页 31 项。
+- **iPhone 和 iPad**　[公共界面任务](https://github.com/gwx90/ReVenera-Android/actions/runs/53328675389)排队 15 分钟后取消，未执行用例。改用本地 Xcode 27.3 的两台独立模拟器验收 [15fb827](https://github.com/gwx90/ReVenera-Android/tree/15fb827)，每台各通过 20 项。新增的[按编号直达测试](./apple/Tests/UI/ReaderUITests.swift)输入 `007` 后，核对来源、详情标题和阅读入口。两份日志均出现线程优先级等待警告，未引起断言失败。
+- **macOS**　在 macOS 27.3.1 本地直接运行调试版应用。[原生窗口验收](./apple/macOS/review.py)的首页和阅读两组均通过，记录 20 个画面。核对在线发现、详情、混合来源和离线书库，验证前台快捷键、双窗口焦点以及 PDF、文件夹和 JSON 面板的取消操作。
 - **验证范围**　[离线样例](./docs/browse.md#离线复查)使用虚构账号和保留域名。登录过期、同名标签和分页可重复验证。外部脚本仍受[渠道](./docs/distribution.md)限制。真实第三方站点的登录风控、真机与辅助技术继续在 C6、Rust 12 核对。评论写入、评分、收藏和追更归 Rust 9。
 
 #### 复跑 Rust 8
