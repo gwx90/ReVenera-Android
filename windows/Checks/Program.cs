@@ -55,7 +55,9 @@ Check(!future.CanAdd("local.e") && future.Edit(LayoutChange.Hide, "local.a", [])
 
 var spread = ReaderMode.Spread;
 var pages = new Reading(5, new("", "", 0, [
-    new("a", "", "1"), new("b", "", "1"), new("c", "", "1"), new("d", "", "2"), new("e", "", "2")]));
+    new("a", "", "序", true), new("b", "", "序", false), new("c", "", "序", false),
+    new("d", "", "序", true), new("e", "", "序", false)]));
+Check(pages.Starts.SequenceEqual([0, 3]));
 Check(pages.Turns(2, spread) is { Count: 1, Next: 3, Automatic: -1 });
 Check(pages.Turns(3, spread) is { Previous: 2, Count: 2, Next: null, Automatic: -1 });
 OnlineChapter[] volumes = [new("1", "", "A"), new("2", "", "A"), new("1", "", "B")];
