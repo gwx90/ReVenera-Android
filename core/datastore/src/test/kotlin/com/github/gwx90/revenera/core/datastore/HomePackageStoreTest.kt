@@ -224,6 +224,22 @@ class HomePackageStoreTest {
         assertEquals(2, store.installed.first().size)
     }
 
+    @Test fun truncatedUpdateKeepsTheDamageMessageAndBothSavedGrants() = runBlocking {
+        store.install(sample("weekly-ranking-1.2.0"), true, grants, sources)
+        store.configureInstance(current(), secondId, secondConfig, sources)
+        val before = current()
+        val saved = env.homePackagesFile.readBytes()
+        val bytes = protocol.resolve("signed/weekly-ranking-1.3.0.rvp").readBytes()
+        val failure = runCatching {
+            store.review(bytes.copyOf(bytes.size - 1).inputStream(), before)
+        }.exceptionOrNull()
+        assertTrue(failure is HomePackageProblem)
+        assertEquals("模块包损坏、未签名或格式不受支持", failure?.message)
+        assertArrayEquals(saved, env.homePackagesFile.readBytes())
+        env = env.reopen()
+        assertEquals(before, current())
+    }
+
     @Test fun rejectedUpdatesDoNotReplaceOrAuthorizeTheInstalledPackage() = runBlocking {
         store.install(sample("weekly-ranking-1.2.0"), true, grants, sources)
         store.configureInstance(current(), secondId, secondConfig, sources)

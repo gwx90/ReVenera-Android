@@ -21,7 +21,7 @@ internal inline fun <T> packageCheck(block: () -> T): T = try {
     throw HomePackageProblem(when (failure) {
         is RvpException.Channel -> "此版本不支持安装外部模块"
         is RvpException.Size -> "模块包超过 32 KiB"
-        is RvpException.Format -> "请选择完整且带发布者签名的 .rvp 模块包"
+        is RvpException.Format -> "模块包损坏、未签名或格式不受支持"
         is RvpException.Key -> "发布者公钥不符合要求"
         is RvpException.Signature -> "模块签名验证失败"
         is RvpException.Host -> "模块格式或宿主版本不兼容"
