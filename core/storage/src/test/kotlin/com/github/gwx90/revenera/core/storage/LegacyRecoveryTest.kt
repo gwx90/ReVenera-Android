@@ -106,6 +106,19 @@ class LegacyRecoveryTest {
         assertEquals(1, db.historyDao().count())
     }
 
+    @Test fun overflowingNativePositionCannotCommitAfterDeletingOldRows() = runBlocking {
+        val dir = app.cacheDir.resolve("native-copy").apply { mkdirs() }
+        db.historyDao().upsert(saved)
+        service().exportTo { BackupBudget {}.unpack(it, dir, false) }
+        stageRows(dir.resolve(NATIVE_DB)) { execSQL("UPDATE history SET ep=4294967297") }
+        val file = dir.resolve("invalid.venera")
+        BackupBudget {}.pack(dir, dir.resolve(SOURCES), false, file)
+        val error = runCatching { file.inputStream().use { service().import(it, false) } }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+        assertEquals(saved, db.historyDao().find("007", "jm"))
+        assertFalse(app.noBackupFilesDir.resolve("library-restore").exists())
+    }
+
     @Test fun failureWhilePublishingRestoresHistorySettingsAndUploadIntent() = runBlocking {
         val input = legacy("id,type,ep,page", "('new',769844263,2,4)")
         db.historyDao().upsert(saved)
@@ -125,5 +138,54 @@ class LegacyRecoveryTest {
         assertEquals("en-US", settings.current().language)
         assertEquals(token, implicit.webdavPendingUpload.first())
         assertFalse(app.noBackupFilesDir.resolve("library-restore").exists())
+    }
+
+    @Test fun restartRequiresTheWholeSnapshotBeforeTouchingLiveRows() = runBlocking(Dispatchers.IO) {
+        val root = app.noBackupFilesDir.resolve("library-restore")
+        val previous = root.resolve("previous").apply { mkdirs() }
+        val marker = root.resolve("pending")
+        val old = previous.resolve(SOURCES).apply { mkdirs() }
+        val sources = app.filesDir.resolve(SOURCES).apply { mkdirs() }
+        sources.resolve("changed.js").writeText("new")
+        sources.resolve("added.js").writeText("added")
+        db.historyDao().upsert(saved)
+        db.openHelper.writableDatabase.snapshotRows(previous.resolve(NATIVE_DB), setOf("history")) {}
+        previous.resolve(APP_DATA).writeText(
+            """{"tables":["history"],"replace":["changed.js"],"dataVersion":8,"hadUpload":true}""",
+        )
+        previous.resolve("added.json").writeText("""["added.js"]""")
+        marker.createNewFile()
+        val incomplete = saved.copy(page = 2)
+        db.historyDao().upsert(incomplete)
+
+        assertTrue(runCatching { service().recover() }.isFailure)
+        assertEquals(incomplete, db.historyDao().find("007", "jm"))
+        assertEquals("new", sources.resolve("changed.js").readText())
+        assertTrue(sources.resolve("added.js").exists())
+        assertTrue(marker.exists())
+
+        old.resolve("changed.js").writeText("old")
+        repeat(2) { service().recover() }
+        assertEquals(saved, db.historyDao().find("007", "jm"))
+        assertEquals("old", sources.resolve("changed.js").readText())
+        assertFalse(sources.resolve("added.js").exists())
+        assertEquals(8, settings.current().dataVersion)
+        assertNotNull(implicit.webdavPendingUpload.first())
+        assertFalse(root.exists())
+    }
+
+    @Test fun priorVersionJournalWithoutExplicitProjectionStillReplays() = runBlocking(Dispatchers.IO) {
+        val root = app.noBackupFilesDir.resolve("library-restore")
+        val previous = root.resolve("previous").apply { mkdirs() }
+        db.historyDao().upsert(saved)
+        db.openHelper.writableDatabase.snapshotRows(previous.resolve(NATIVE_DB), setOf("history")) {}
+        previous.resolve(APP_DATA).writeText("""{"dataVersion":5}""")
+        previous.resolve("added.json").writeText("[]")
+        root.resolve("pending").createNewFile()
+        db.historyDao().clear()
+        service().recover()
+        assertEquals(saved, db.historyDao().find("007", "jm"))
+        assertEquals(5, settings.current().dataVersion)
+        assertFalse(root.exists())
     }
 }

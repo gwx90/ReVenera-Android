@@ -2,6 +2,8 @@ package com.github.gwx90.revenera.core.storage
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.github.gwx90.revenera.core.rustbridge.legacyPosition
 import java.io.File
 import kotlinx.serialization.json.*
 
@@ -13,7 +15,20 @@ private fun Cursor.field(vararg names: String): String? {
     return null
 }
 
-private fun Cursor.number(name: String) = field(name)?.toLong()
+private fun Cursor.number(vararg names: String) = field(*names)?.toLong()
+
+private fun Cursor.sourceNumber(pica: Boolean): Int {
+    val raw = number("type") ?: if (pica) return 0 else error("备份缺少漫画源")
+    // Some SQLite exports store the unsigned form of the same 32-bit Dart value.
+    require(raw in Int.MIN_VALUE.toLong()..0xffffffffL)
+    return raw.toInt()
+}
+
+internal fun Cursor.legacyMark(pica: Boolean) = requireNotNull(legacyPosition(
+    number("ep"), number("page"), number("chapter_group", "chapterGroup"),
+    field("readEpisode", "read_episodes", "readEpisodes"), number("max_page", "maxPage"), field("eid"), pica,
+)) { "备份中的章节或页码超出范围" }
+
 private fun Cursor.tags(column: String): String {
     val text = field(column)?.trim().orEmpty()
     if (text.startsWith('[')) return Json.parseToJsonElement(text).jsonArray.toString()
@@ -29,8 +44,16 @@ private fun JsonObject.value(vararg names: String) =
 internal class LegacyBackup(
     private val keys: LegacySourceKeys,
     private val pica: Boolean,
+    private val library: SupportSQLiteDatabase,
     private val check: () -> Unit,
 ) {
+    // A title-only row can refresh metadata, but only the exact same source
+    // and book may supply its position. A real (1, 1) is an explicit reset.
+    private fun priorPosition(id: String, source: String) = library.query(
+        "SELECT ep,page,chapter_group,read_episodes,max_page,eid FROM history WHERE comic_id=? AND source_key=?",
+        arrayOf(id, source),
+    ).use { if (it.moveToFirst()) it.legacyMark(false) else null }
+
     fun convert(dir: File) = stageRows(dir.resolve(NATIVE_DB)) {
         val target = this
         fun read(file: String, consume: (SQLiteDatabase) -> Unit) {
@@ -42,13 +65,13 @@ internal class LegacyBackup(
             if ("history" in tables) {
                 createTable("history")
                 db.rawQuery("SELECT * FROM history", null).eachRow(check) {
-                    val ep = maxOf(1, number("ep") ?: 1)
-                    val type = number("type")?.toInt() ?: if (pica) 0 else error("历史缺少漫画源")
-                    row("history", requireNotNull(field("id", "target")), keys.resolve(type, pica, true),
-                        field("title", "name").orEmpty(), field("subtitle", "sub_title").orEmpty(),
+                    val id = requireNotNull(field("id", "target")?.takeIf { it.isNotBlank() })
+                    val source = keys.resolve(sourceNumber(pica), pica, true)
+                    val point = legacyMark(pica)
+                    val mark = if (point.metadataOnly) priorPosition(id, source) ?: point else point
+                    row("history", id, source, field("title", "name").orEmpty(), field("subtitle", "sub_title").orEmpty(),
                         field("cover", "cover_path").orEmpty(), number("time") ?: 0,
-                        ep, maxOf(1, number("page") ?: 1), number("chapter_group")?.takeIf { it > 0 },
-                        field("readEpisode") ?: if (pica) ep.toString() else "", number("max_page"), field("eid"))
+                        mark.ep, mark.page, mark.group, mark.read, mark.total, mark.eid)
                 }
             }
             if ("image_favorites" in tables) {
@@ -122,8 +145,8 @@ internal class LegacyBackup(
             row("favorite_folders", name, order[name] ?: 0, link?.first, link?.second)
             val quoted = name.replace("\"", "\"\"")
             db.rawQuery("SELECT * FROM \"$quoted\"", null).eachRow(check) {
-                val type = number("type")?.toInt() ?: if (pica) 0 else error("收藏缺少漫画源")
-                row("favorite_items", name, requireNotNull(field("id", "target")), keys.resolve(type, pica, false),
+                val source = keys.resolve(sourceNumber(pica), pica, false)
+                row("favorite_items", name, requireNotNull(field("id", "target")), source,
                     field("name", "title").orEmpty(), field("author").orEmpty(), tags("tags"), tags("translated_tags"),
                     field("cover_path", "cover").orEmpty(), field("time").orEmpty(), number("display_order") ?: 0,
                     field("last_update_time"), number("has_new_update") ?: 0, number("last_check_time"), number("last_remote_update"))

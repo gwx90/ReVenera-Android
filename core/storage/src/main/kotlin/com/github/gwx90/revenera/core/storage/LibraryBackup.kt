@@ -6,6 +6,8 @@ import androidx.room.withTransaction
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.datastore.ImplicitDataStore
+import com.github.gwx90.revenera.core.rustbridge.NativeBackupPlan
+import com.github.gwx90.revenera.core.rustbridge.nativeBackupPlan
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
@@ -96,11 +98,14 @@ class LibraryBackup(
         if (pending.exists()) {
             val snapshot = previous.resolve(APP_DATA).backupObject()
             val rows = previous.resolve(NATIVE_DB)
+            val rollback = rollbackPlan(snapshot, rows)
             db.withTransaction {
-                val tables = rows.readOnlyDb().use { backupTables.keys.intersect(it.tables()) }
-                db.openHelper.writableDatabase.replaceRows(rows, tables) {}
+                db.openHelper.writableDatabase.replaceRows(rows, rollback.tables.toSet()) {}
             }
-            restoreExternal(snapshot)
+            restoreExternal(snapshot, rollback)
+            if (snapshot["hadUpload"]?.jsonPrimitive?.boolean == true && implicit.webdavPendingUpload.first() == null) {
+                implicit.markWebdavUpload()
+            }
             check(pending.delete())
         }
         check(root.deleteRecursively())
@@ -190,8 +195,10 @@ class LibraryBackup(
         val job = currentCoroutineContext().job
         val data = settings.backupSnapshot()
         val remote = remoteVersion != null
-        val tables = if (remote) backupTables.keys - "cookies" else backupTables.keys
-        db.withTransaction { db.openHelper.writableDatabase.snapshotRows(work.resolve(NATIVE_DB), tables, job::ensureActive) }
+        val plan = checkNotNull(nativeBackupPlan(VERSION, backupTables.keys.toList(), remote, emptyList(), emptyList()))
+        db.withTransaction {
+            db.openHelper.writableDatabase.snapshotRows(work.resolve(NATIVE_DB), plan.tables.toSet(), job::ensureActive)
+        }
         val meta = buildJsonObject {
             data.forEach { (key, value) -> put(key, value) }
             put(FORMAT, VERSION)
@@ -213,16 +220,23 @@ class LibraryBackup(
         val scripts = work.resolve(SOURCES)
         val data = work.resolve(APP_DATA).takeIf { it.exists() }?.backupObject() ?: JsonObject(emptyMap())
         val rows = work.resolve(NATIVE_DB)
-        if (rows.exists()) {
-            require(data[FORMAT]?.jsonPrimitive?.int == VERSION) { "无法识别的原生备份版本" }
+        val version = if (rows.exists()) {
+            requireNotNull(data[FORMAT]?.jsonPrimitive?.int) { "无法识别的原生备份版本" }
         } else {
             require(FORMAT !in data)
-            LegacyBackup(LegacySourceKeys(catalog(), scripts), pica, job::ensureActive).convert(work)
+            LegacyBackup(LegacySourceKeys(catalog(), scripts), pica, db.openHelper.writableDatabase, job::ensureActive)
+                .convert(work)
+            null
         }
-        val tables = rows.readOnlyDb().use { backupTables.keys.intersect(it.tables()) } -
-            (if (remote) setOf("cookies") else emptySet())
-        if (FORMAT in data) require(tables.containsAll(backupTables.keys - "cookies"))
         val incoming = scripts.sourceFiles()
+        val existing = incoming.mapNotNull { item ->
+            val current = sources.resolve(item.name)
+            require(!Files.isSymbolicLink(current.toPath()) && (!current.exists() || current.isFile))
+            item.name.takeIf { current.isFile }
+        }
+        val plan = requireNotNull(nativeBackupPlan(version, rows.readOnlyDb().use { it.tables().toList() },
+            remote, incoming.map { it.name }, existing)) { "无法识别的备份版本或数据表" }
+        val tables = plan.tables.toSet()
         val changes = incoming.filter { it.extension == "data" }
         val expectedScripts = mutableMapOf<String, String>()
         for (item in incoming) {
@@ -231,27 +245,18 @@ class LibraryBackup(
             else expectedScripts[item.name] = item.backupText().encodeUtf8().sha256().hex()
         }
         val current = settings.current()
-        val version = (data["dataVersion"] ?: data["settings"]?.jsonObject?.get("dataVersion"))?.jsonPrimitive?.int
+        val dataVersion = (data["dataVersion"] ?: data["settings"]?.jsonObject?.get("dataVersion"))?.jsonPrimitive?.int
         if (remoteVersion != null) {
-            require(remoteVersion > current.dataVersion && (version == null || version == remoteVersion)) { "远端版本不一致" }
+            require(remoteVersion > current.dataVersion && (dataVersion == null || dataVersion == remoteVersion)) { "远端版本不一致" }
         }
         val before = settings.backupSnapshot()
         val old = previous.resolve(SOURCES)
         check(old.mkdirs())
-        val undo = before + ("dataVersion" to JsonPrimitive(current.dataVersion))
-        // Only the private rollback journal may carry pending portable bookmarks.
-        previous.resolve(APP_DATA).store(JsonObject(if ("history" in tables)
-            undo + ("pendingBookmarks" to JsonPrimitive(settings.pendingBookmarks())) else undo))
-        val added = buildJsonArray {
-            for (item in incoming) {
-                job.ensureActive()
-                val src = sources.resolve(item.name)
-                require(!Files.isSymbolicLink(src.toPath()))
-                if (src.isFile) copySource(src, old.resolve(item.name), job)
-                else add(item.name)
-            }
+        for (name in plan.replace) {
+            job.ensureActive()
+            copySource(sources.resolve(name), old.resolve(name), job)
         }
-        previous.resolve("added.json").store(added)
+        previous.resolve("added.json").store(JsonArray(plan.add.map(::JsonPrimitive)))
         val revision = edits.withLock {
             // A local edit during GET or validation must also veto an unattended replacement.
             val latest = implicit.webdavPendingUpload.first()
@@ -260,10 +265,21 @@ class LibraryBackup(
             latest
         }
         try {
+            // Only the private undo journal carries pending bookmarks and the
+            // exact projection to validate before replay after a restart.
+            val bookmarks = if ("history" in tables) settings.pendingBookmarks() else null
+            previous.resolve(APP_DATA).store(buildJsonObject {
+                before.forEach { (key, value) -> put(key, value) }
+                put("dataVersion", current.dataVersion)
+                put("hadUpload", revision != null)
+                put("tables", JsonArray(plan.tables.map(::JsonPrimitive)))
+                put("replace", JsonArray(plan.replace.map(::JsonPrimitive)))
+                if (bookmarks != null) put("pendingBookmarks", bookmarks)
+            })
             db.withTransaction {
                 val database = db.openHelper.writableDatabase
                 database.snapshotRows(previous.resolve(NATIVE_DB), tables, job::ensureActive)
-                database.replaceRows(rows, tables, job::ensureActive)
+                database.replaceRows(rows, tables, native = version != null, check = job::ensureActive)
                 job.ensureActive()
                 check(pending.createNewFile())
                 if (incoming.isNotEmpty()) {
@@ -286,9 +302,10 @@ class LibraryBackup(
                 }
             }
             job.ensureActive()
-            check(pending.delete())
             afterRestore()
             implicit.confirmWebdavUpload(revision)
+            job.ensureActive()
+            check(pending.delete())
             return true
         } catch (failure: Throwable) {
             // A reload can fail after Room committed. The restart path and cancellation use the same undo log.
@@ -299,12 +316,26 @@ class LibraryBackup(
         }
     }
 
-    private suspend fun restoreExternal(snapshot: JsonObject) {
+    private fun rollbackPlan(snapshot: JsonObject, rows: File): NativeBackupPlan {
         val added = Json.parseToJsonElement(previous.resolve("added.json").backupText()).jsonArray
-        val old = previous.resolve(SOURCES).sourceFiles()
+            .map { safeName(it.jsonPrimitive.content) }
+        val old = previous.resolve(SOURCES).sourceFiles().map { it.name }
+        val plan = checkNotNull(nativeBackupPlan(null, rows.readOnlyDb().use { it.tables().toList() },
+            false, old + added, old))
+        // Older journals have no explicit manifest. Never replay an incomplete
+        // newer journal, even if the surviving files would be valid on their own.
+        snapshot["tables"]?.jsonArray?.let { check(it.map { entry -> entry.jsonPrimitive.content } == plan.tables) }
+        snapshot["replace"]?.jsonArray?.let {
+            check(it.map { entry -> entry.jsonPrimitive.content }.sorted() == plan.replace.sorted())
+        }
+        return plan
+    }
+
+    private suspend fun restoreExternal(snapshot: JsonObject, plan: NativeBackupPlan) {
+        val old = plan.replace.map { previous.resolve(SOURCES).resolve(it) }
         val removed = mutableListOf<File>()
-        for (name in added) {
-            val dest = sources.resolve(safeName(name.jsonPrimitive.content))
+        for (name in plan.add) {
+            val dest = sources.resolve(name)
             if (dest.extension == "data") removed.add(dest)
             Files.deleteIfExists(dest.toPath())
         }
@@ -315,7 +346,7 @@ class LibraryBackup(
         }
         settings.restoreSnapshot(snapshot, snapshot.getValue("dataVersion").jsonPrimitive.int,
             snapshot["pendingBookmarks"]?.jsonPrimitive?.content)
-        if (added.isNotEmpty() || old.isNotEmpty()) {
+        if (plan.add.isNotEmpty() || old.isNotEmpty()) {
             reload(removed.asSequence().map { it.nameWithoutExtension to null } +
                 old.asSequence().filter { it.extension == "data" }.map { it.nameWithoutExtension to it.backupObject() })
             // The dispatcher persists an empty map while invalidating newly created session data.

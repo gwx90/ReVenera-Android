@@ -1,6 +1,6 @@
 package com.github.gwx90.revenera.core.storage
 
-import com.github.gwx90.revenera.core.common.io.DartStringHash
+import com.github.gwx90.revenera.core.rustbridge.legacySource
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
@@ -148,21 +148,12 @@ internal class LegacySourceKeys(known: Collection<String>, dir: File) {
             if (file.extension == "data") add(file.nameWithoutExtension)
             else declaredKey.find(file.backupText())?.let { add(it.groupValues[1]) }
         }
-    }.groupBy { DartStringHash.maskedHash(it) }
+    }.toList()
 
-    fun resolve(type: Int, pica: Boolean, history: Boolean): String {
-        if (!pica && type == 0) return "local"
-        if (pica) when (type) {
-            0 -> return "picacg"
-            1 -> return "ehentai"
-            2 -> return "jm"
-            3 -> return "hitomi"
-            4 -> return "wnacg"
-            if (history) 5 else 6 -> return "nhentai"
+    private val resolved = mutableMapOf<Triple<Int, Boolean, Boolean>, String>()
+
+    fun resolve(type: Int, pica: Boolean, history: Boolean): String =
+        resolved.getOrPut(Triple(type, pica, history)) {
+            legacySource(type, pica, history, keys) ?: throw SourceMappingProblem(type)
         }
-        val matches = keys[type and 0x3fffffff].orEmpty().filter {
-            DartStringHash.maskedHash(it) == type || DartStringHash.hash(it) == type
-        }
-        return matches.singleOrNull() ?: throw SourceMappingProblem(type)
-    }
 }

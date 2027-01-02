@@ -41,7 +41,7 @@ internal fun Cursor.eachRow(check: () -> Unit, consume: Cursor.() -> Unit) = use
     }
 }
 
-private fun Cursor.copyRows(check: () -> Unit, insert: (ContentValues) -> Unit) {
+private fun Cursor.copyRows(check: () -> Unit, nativeHistory: Boolean = false, insert: (ContentValues) -> Unit) {
     val names = columnNames
     eachRow(check) {
         val row = ContentValues(names.size)
@@ -54,6 +54,12 @@ private fun Cursor.copyRows(check: () -> Unit, insert: (ContentValues) -> Unit) 
             }
         }
         row.checkWidth()
+        if (nativeHistory) {
+            // A native v1 row already has one-based ordinals. Reject a malformed
+            // external file before SQLite can narrow a 64-bit value in Room.
+            val mark = legacyMark(false)
+            require(mark.ep.toLong() == row.getAsLong("ep") && mark.page.toLong() == row.getAsLong("page"))
+        }
         insert(row)
     }
 }
@@ -102,11 +108,14 @@ internal fun SupportSQLiteDatabase.snapshotRows(file: File, tables: Set<String>,
     }
 }
 
-internal fun SupportSQLiteDatabase.replaceRows(file: File, tables: Set<String>, check: () -> Unit) {
+internal fun SupportSQLiteDatabase.replaceRows(
+    file: File, tables: Set<String>, native: Boolean = false, check: () -> Unit,
+) {
     file.readOnlyDb().use { source ->
         for (table in tables.reversed()) execSQL("DELETE FROM $table")
         for (table in tables) {
-            source.rawQuery("SELECT ${backupTables.getValue(table)} FROM $table", null).copyRows(check) {
+            val rows = source.rawQuery("SELECT ${backupTables.getValue(table)} FROM $table", null)
+            rows.copyRows(check, nativeHistory = native && table == "history") {
                 if (table == "favorite_items") it.put("rowid", newMembershipRevision())
                 insert(table, SQLiteDatabase.CONFLICT_ABORT, it)
             }

@@ -19,6 +19,8 @@ mod favorites;
 pub use favorites::*;
 mod home;
 pub use home::*;
+mod legacy;
+pub use legacy::*;
 mod layout_editor;
 pub use layout_editor::*;
 mod package;

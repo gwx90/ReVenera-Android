@@ -1,6 +1,7 @@
 //! Android FavoriteFolderJson interchange. Folder files carry a reading
 //! list only. Never dereference a stored cover path or activate an account.
 use super::*;
+use crate::legacy::android_hash;
 
 const MAX_FILE: usize = 16 << 20;
 
@@ -9,18 +10,6 @@ pub(super) struct Link {
     key: String,
     remote: String,
     token: String,
-}
-
-fn android_hash(key: &str) -> u32 {
-    let mut h = 0u32;
-    for c in key.encode_utf16() {
-        h = h.wrapping_add(c as u32);
-        h = h.wrapping_add(h << 10);
-        h ^= h >> 6;
-    }
-    h = h.wrapping_add(h << 3);
-    h ^= h >> 11;
-    h.wrapping_add(h << 15)
 }
 
 fn source(row: &Value, known: &HashSet<String>) -> Result<String> {
