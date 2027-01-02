@@ -95,7 +95,7 @@ internal static class BrowseChecks
         var copy = new HomeOnline(library, shelf, sibling);
         var picks = new HomeOnline(library, shelf, daily);
         var initial = await ranking.Load(day, 0, default);
-        Check(initial.Books.Single().Id == "007" && initial.More);
+        Check(initial.Books.Single().Id == "007" && initial.More && ranking.Rotation == null);
         var next = await ranking.Load(day, 0, default, more: true);
         Check(next.Books.Select(book => book.Id).SequenceEqual(["007", "卷/二"]) && !next.More);
         var old = (await copy.Load(day, 0, default)).Books.Single();
@@ -234,6 +234,30 @@ internal static class BrowseChecks
         var details = await Request<OnlineDetails>(new { op = "detail", key = other.Key, id = other.Id });
         Check(details.Book.Key == b && details.Book.Title == other.Title);
 
+        // The planner may swap provider order while rotating. Two sources
+        // with the same book ID should still alternate and open correctly.
+        var one = daily with { Limit = 1 };
+        library.Configure(layout, one);
+        var rotate = new HomeOnline(library, shelf, one);
+        var last = (await rotate.Load(day, 0, default)).Books.Single();
+        for (int n = 1; n <= 4; n++)
+        {
+            var next = (await rotate.Load(day, n, default)).Books.Single();
+            Check(next.Id == last.Id && next.Key != last.Key);
+            Check(!await rotate.CanOpen(last, default) && await rotate.CanOpen(next, default));
+            Check(rotate.Rotation!.Previous.Single() == HomeBookKey.From(last));
+            rotate = new HomeOnline(library, shelf, one, rotate.Rotation);
+            last = (await rotate.Load(day, n, default)).Books.Single();
+            Check(last.Same(next) && await rotate.CanOpen(last, default));
+        }
+        library.SetFilters("", false, last.Title);
+        Check(!await rotate.CanOpen(last, default));
+        var fallback = await rotate.Load(day, 4, default, refresh: true);
+        Check(!fallback.CanShuffle && HomeBookKey.From(fallback.Books.Single()) == rotate.Rotation!.Previous.Single());
+        library.SetFilters("", false, "");
+        await rotate.Load(day.AddDays(1), 0, default);
+        Check(rotate.Rotation!.Previous.Length == 0);
+
         var filtered = daily.From(origin with { Channel = "", Tags = HomeOrigin.ParseTags(" 海洋，海洋, ") });
         Check(!filtered.Allowed && filtered.Online!.Tags!.SequenceEqual(["海洋"]));
         library.Configure(layout, filtered.WithGrant(true));
@@ -271,6 +295,6 @@ internal static class BrowseChecks
         await Reject("stale", () => session.Load(day, 0, default));
         library.RevokeObsoleteFeeds(b, updated);
         Check(!new Library(directory).State.Feeds.Single().Allowed);
-        Console.WriteLine("Home: mixed discovery, tag category/search, same-ID read and download filters, secondary script revocation passed");
+        Console.WriteLine("Home: mixed discovery, previous batch on return, tag category/search, same-ID read and download filters, secondary script revocation passed");
     }
 }

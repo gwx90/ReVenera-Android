@@ -7,6 +7,7 @@ internal sealed partial class ReaderWindow
 {
     private static string[] SourceNames => [L("本地书库", "Local library"), L("收藏", "Favorites"), L("阅读历史", "History")];
     private int dailyBatch;
+    private HomeRotation? onlineRotation;
     private readonly Dictionary<string, string> carouselSelection = [];
     private DateOnly dailyDate;
     private DateOnly HomeDate()
@@ -16,6 +17,7 @@ internal sealed partial class ReaderWindow
         {
             dailyDate = today;
             dailyBatch = 0;
+            onlineRotation = null;
             carouselSelection.Remove(HomeFeed.Daily);
         }
         return today;
@@ -299,7 +301,11 @@ internal sealed partial class ReaderWindow
                 {
                     if (feeds.GetValueOrDefault(feed.Id) == feed) continue;
                     carouselSelection.Remove(feed.Id);
-                    if (feed.Id == HomeFeed.Daily) dailyBatch = 0;
+                    if (feed.Id == HomeFeed.Daily)
+                    {
+                        dailyBatch = 0;
+                        onlineRotation = null;
+                    }
                 }
                 Select(Section.Home);
             }

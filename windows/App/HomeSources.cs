@@ -131,7 +131,8 @@ internal sealed partial class ReaderWindow
         {
             string prefix = "home." + feed.Id;
             HomeOnline? session = null;
-            int batch = feed.IsRanking ? 0 : owner.dailyBatch;
+            var resume = owner.onlineRotation;
+            int batch = resume != null && resume.Matches(feed, date) ? resume.Number : 0;
             bool loading = false;
 
             void Error(Exception error)
@@ -194,14 +195,14 @@ internal sealed partial class ReaderWindow
                 {
                     shelf = await owner.OpenShelf();
                     token.ThrowIfCancellationRequested();
-                    session ??= new HomeOnline(owner.library, shelf, feed);
+                    session ??= new HomeOnline(owner.library, shelf, feed, resume);
                     var today = owner.HomeDate();
                     if (date != today) { date = today; batch = 0; }
                     else if (shuffle) batch = batch == int.MaxValue ? 0 : batch + 1;
                     if (shuffle) owner.carouselSelection.Remove(feed.Id);
                     var result = await session.Load(date, batch, token, more, refresh);
                     token.ThrowIfCancellationRequested();
-                    if (!feed.IsRanking) owner.dailyBatch = batch;
+                    if (!feed.IsRanking) owner.onlineRotation = session.Rotation;
                     area.Children.Clear();
                     var tools = Row(owner.ActionButton(L("刷新", "Refresh"), "\uE72C", () => Load(refresh: true), prefix + ".refresh"));
                     if (result.CanShuffle)

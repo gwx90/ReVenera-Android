@@ -1,11 +1,11 @@
 //! Translate the WinUI wire format to the same typed calls used by UniFFI clients.
 use super::{layout, respond, Entry, Saved, INTERNAL, INVALID};
 use revenera_core::{
-    edit_layout, home_local, home_online, home_permits, layout_can_add, layout_limit, layout_valid,
-    reader_adjacent, reader_bookmark_key, reader_identity, reader_layers, reader_page,
-    reader_page_number, reader_spread, reader_step, reader_target, HomeBook, LayoutChange,
-    LayoutConfig, ModuleAccess, ReaderChapter, ReaderMark, ReaderTargetKind, RuleBookKey,
-    RuleComic,
+    daily_refresh, edit_layout, home_local, home_permits, layout_can_add, layout_limit,
+    layout_valid, reader_adjacent, reader_bookmark_key, reader_identity, reader_layers,
+    reader_page, reader_page_number, reader_spread, reader_step, reader_target, HomeBook,
+    LayoutChange, LayoutConfig, ModuleAccess, ReaderChapter, ReaderMark, ReaderTargetKind,
+    RuleBookKey, RuleComic,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -66,6 +66,8 @@ enum Request {
         seed: i32,
         limit: i32,
         batch: i32,
+        #[serde(default)]
+        previous: Vec<RuleBookKey>,
     },
     LayoutLimit,
     LayoutValid {
@@ -177,8 +179,9 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, i32> {
             seed,
             limit,
             batch,
-        } => json!(home_online(
-            books, allowed, blocked, read, downloaded, ranking, day, seed, limit, batch
+            previous,
+        } => json!(daily_refresh(
+            books, allowed, blocked, read, downloaded, ranking, day, seed, limit, batch, previous
         )),
         Request::LayoutLimit => json!(layout_limit()),
         Request::LayoutValid { saved, expected } => json!(layout_valid(saved.into(), expected)),
@@ -378,6 +381,26 @@ mod home_tests {
         assert_eq!(call(request.clone())["indices"], json!([1, 3, 2, 0]));
         request["scope"] = json!("favorites");
         assert_eq!(call(request)["indices"], json!([3, 2, 0]));
+    }
+
+    #[test]
+    fn daily_prefers_new_keys_but_keeps_source_rank_order() {
+        let books: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|source| {
+                json!({"key":{"source_key":source,"id":"007"},
+                       "title":"title","subtitle":"","description":"","tags":[]})
+            })
+            .collect();
+        let mut request = json!({"op":"homeOnline","books":books,"allowed":["a","b"],
+            "blocked":[],"read":[],"downloaded":[],"ranking":false,
+            "day":20000,"seed":0,"limit":1,"batch":1});
+        let first = call(request.clone())["indices"][0].as_u64().unwrap() as usize;
+        request["previous"] = json!([books[first]["key"]]);
+        assert_eq!(call(request.clone())["indices"], json!([1 - first]));
+        request["ranking"] = json!(true);
+        request["previous"] = json!([books[0]["key"]]);
+        assert_eq!(call(request)["indices"], json!([0]));
     }
 
     #[test]

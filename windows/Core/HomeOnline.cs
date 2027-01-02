@@ -1,33 +1,47 @@
+using System.Text.Json.Serialization;
+
 namespace ReVenera;
+
+internal sealed record HomeBookKey([property: JsonPropertyName("source_key")] string Source, string Id)
+{
+    internal static HomeBookKey From(OnlineBook book) => new(book.Key, book.Id);
+}
+
+// Keep only the previous batch's identities when navigating away. The same
+// saved daily module can restore its selection without keeping artwork alive.
+internal sealed record HomeRotation(HomeFeed Feed, DateOnly Day, int Number, HomeBookKey[] Previous)
+{
+    internal bool Matches(HomeFeed feed, DateOnly date) => Feed == feed && Day == date;
+}
 
 internal sealed partial class Library
 {
     // Pass only identities and filterable fields. URLs, image references,
     // credentials and filenames do not belong to the recommendation engine.
     internal HomePage<OnlineBook> OnlinePicks(HomeFeed feed, IReadOnlyList<OnlineBook> books, bool more,
-                                               CollectionState? collection, DateOnly date, int batch, int limit, int seed = 0)
+                                               CollectionState? collection, DateOnly date, int batch, int limit,
+                                               HomeBookKey[] previous, int seed = 0)
     {
         if (feed.Online == null || !Permits(feed, "read")) throw new SourceFailure("stale");
-        static object Key(OnlineBook b) => new { source_key = b.Key, b.Id };
 
-        var read = new List<object>();
-        var downloaded = new List<object>();
+        var read = new List<HomeBookKey>();
+        var downloaded = new List<HomeBookKey>();
         if (!feed.IsRanking)
         {
             var history = state.OnlineMarks.Select(mark => mark.Book).ToHashSet();
             foreach (var book in books)
             {
-                if (history.Contains(ReaderKey(book)) || history.Contains(Legacy(book.Key, book.Id))) read.Add(Key(book));
-                if (collection!.Downloaded(book)) downloaded.Add(Key(book));
+                if (history.Contains(ReaderKey(book)) || history.Contains(Legacy(book.Key, book.Id))) read.Add(HomeBookKey.From(book));
+                if (collection!.Downloaded(book)) downloaded.Add(HomeBookKey.From(book));
             }
         }
         var order = SharedRules.Call<HomeOrder>(new
         {
             op = "homeOnline", ranking = feed.IsRanking, day = LocalDay(date), batch, limit, seed,
-            allowed = feed.Online.Bindings.Select(binding => binding.Key), state.Blocked, read, downloaded,
+            allowed = feed.Online.Bindings.Select(binding => binding.Key), state.Blocked, read, downloaded, previous,
             books = books.Select(book => new
             {
-                key = Key(book), book.Title, book.Subtitle, description = "", book.Tags
+                key = HomeBookKey.From(book), book.Title, book.Subtitle, description = "", book.Tags
             })
         });
         return new(order.Indices.Select(i => books[i]).ToArray(),
@@ -37,7 +51,7 @@ internal sealed partial class Library
 
 // One short-lived list per mounted instance. Each owns its cursor, request
 // lane and rendered snapshot. Access to a ranking also needs the source grant.
-internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed feed)
+internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed feed, HomeRotation? resume = null)
 {
     private readonly OnlineFeed list = new(feed.Online!.Key)
     {
@@ -51,6 +65,7 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
     private int limit = feed.Limit, currentBatch;
     private bool hasUnshown;
     private OnlineBook[] shown = [];
+    internal HomeRotation? Rotation { get; private set; } = feed.IsRanking ? null : resume;
 
     internal static BrowseChoice[] Periods(SourceItem source) => source.Ranking
         .Select(period => period.Split('-', 2)).Select(parts => new BrowseChoice(parts[0], parts[^1])).ToArray();
@@ -121,6 +136,17 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
     internal async Task<HomePage<OnlineBook>> Load(DateOnly date, int batch, CancellationToken token,
                                                    bool more = false, bool refresh = false)
     {
+        bool shuffle = false;
+        if (!feed.IsRanking)
+        {
+            if (Rotation == null || !Rotation.Matches(feed, date))
+                Rotation = new(feed, date, batch, []);
+            else if (batch != Rotation.Number)
+            {
+                shuffle = true;
+                Rotation = new(feed, date, batch, shown.Select(HomeBookKey.From).ToArray());
+            }
+        }
         shown = [];
         if (refresh || day != date)
         {
@@ -130,13 +156,13 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
             daily = null;
             limit = feed.Limit;
         }
-        await Check(refresh || more ? "refresh" : "read", token);
+        await Check(refresh || more || shuffle ? "refresh" : "read", token);
         int nextLimit = more && feed.IsRanking ? checked(limit + feed.Limit) : limit;
         if (feed.Online!.UsesDailyPlan) await LoadDaily(date, batch, token);
         else await LoadChannel(more, token);
         var collection = feed.IsRanking ? null : await shelf.Collection(new { op = "library" }, token);
         await Check("read", token);
-        var result = library.OnlinePicks(feed, Books, list.More, collection, date, batch, nextLimit);
+        var result = library.OnlinePicks(feed, Books, list.More, collection, date, batch, nextLimit, Rotation?.Previous ?? []);
         limit = nextLimit;
         currentBatch = batch;
         hasUnshown = result.Total > limit;
@@ -154,7 +180,7 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
             var collection = feed.IsRanking ? null : await shelf.Collection(new { op = "library" }, token);
             await Check("open-details", token);
             return ReferenceEquals(rendered, shown) && library.OnlinePicks(
-                feed, Books, list.More, collection, day, currentBatch, limit).Books.Contains(book);
+                feed, Books, list.More, collection, day, currentBatch, limit, Rotation?.Previous ?? []).Books.Contains(book);
         }
         catch (SourceFailure) { return false; }
     }
