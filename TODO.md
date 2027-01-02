@@ -50,11 +50,17 @@
 
 #### Rust 6 各端验证
 
-- **共享核心**　完整构建通过 166 项测试，Android 精简绑定通过 76 项。另有脚本、兼容性矩阵和首页协议合计 64 项检查。两种构建都覆盖[旧版可空字段、格式与范围](./ReVenera-Core/tests/backup.rs)以及[条件请求与覆盖检查](./ReVenera-Core/tests/sync.rs)。
+- **[共享核心](https://github.com/gwx90/ReVenera-Android/actions/runs/53287064726)**　完整构建通过 166 项测试，Android 精简绑定通过 76 项。格式和两套 Clippy 检查通过，另跑了公开 xkcd 联网、4,096 页 CBZ、64 项脚本与兼容性检查和 10 项 Apple 工具测试。两种构建都覆盖[旧版可空字段、格式与范围](./ReVenera-Core/tests/backup.rs)以及[条件请求与覆盖检查](./ReVenera-Core/tests/sync.rs)。
 - **Linux**　52 项单测、Clippy 和受限构建通过。独立 Sway 会话[执行 15 项检查](./linux/tests/wayland.py)，确认取消无写入，改名归档显示第 4 页，在线下卷 `e/2` 恢复到第 2 页。移除漫画源并重启后已下载章节仍可读。将本地进度改到第 3 页再导出，空书库能重新打开第 3 页。
 - **Android**　[跨平台书库](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/PortableBackupTest.kt)和旧版恢复分别通过 13、7 项测试。核对只有收藏、仅恢复本地图片书签、预览后替换文件、设备选项保留，以及原件改名后的实际页图。
+- **Android 构建**　Mac 临时检出 FOSS 全量单测 1,312 项通过，零跳过。Linux 分模块复跑 541 项，检查 FOSS 和 FCM 的 arm64-v8a、x86_64 调试包与测试 APK。这两轮有重叠，分别计数。[未签名发布构建](./scripts/build-release.sh)覆盖两个版本、两套图标与两种架构，8 个 APK 全部通过 R8 后绑定、FOSS 依赖、16 KiB 对齐及校验和检查。
+- **[Android 13 模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53287071688/job/165022845093)**　验证已发布包的覆盖安装。另从 `b2a8baa` 升级到 `5109b80`，在设置中关闭阅读记录，核对本地与在线进度预览均为 0，取消后仍在原页。重新开启并确认合并，冷启动、回退旧版和再次升级均回到第 2 话第 2 页。
+- **iPhone 和 [iPad 模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53287064665/job/165022820066)**　各 19 项界面测试全部通过。[第二书库恢复](./apple/Tests/UI/ReaderUITests.swift)确认原生预览、合并、重新启动和从首页回到卷二第 10 话第 1 页。这个用例在导出前保存的是全书第 3 页。
+- **Apple 模拟器联网与回退**　[iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53287119784/job/165023000259) 和 iPhone 的公开源断网重启、重连、旧版安装、升级和回退均通过。GitHub 托管的 iPhone 扩展验收未分配到机器，改用自托管 Mac 的临时模拟器执行同一提交的界面、联网和[升级检查](./apple/test-upgrade.sh)，完成后删除临时书库和构建。
+- **[macOS 原生窗口](https://github.com/gwx90/ReVenera-Android/actions/runs/53287064665/job/165022819640)**　Debug、Release 和 Swift 书库检查通过。验证隔离书库间的改名匹配、暂停计划、过期预览、PDF 历史回滚和恢复到第 2 页。[联网及跨版本复查](https://github.com/gwx90/ReVenera-Android/actions/runs/53287119784/job/165023000504)核对 xkcd 离线与重连，旧版、升级和回退均保留收藏并恢复正确的分卷、章节和页码。
 - **[Android → Windows → Android 往返](./compatibility/library-exchange.sh)**　在 Linux 上用 Android 的 Room、DataStore 与 Windows 的 .NET 书库适配器交换实际导出的文件。每次从空书库加入改名的分卷归档后恢复，核对卷二第 10 话第 2 页的画面、在线下卷 `e/2` 第 2 页、两条收藏和暂停的下载计划。返回 Android 后重复合并没有新增重复项。
 - **Windows 书库适配器**　Linux x64 上运行 [Windows .NET 10 检查](./windows/Checks/BackupChecks.cs)与原生桥，核对旧版可空偏好、关闭单类传输、预览过期、文件变化和失败回退。
+- **Windows [x64](https://github.com/gwx90/ReVenera-Android/actions/runs/53287064671/job/165022819792) 和 [ARM64](https://github.com/gwx90/ReVenera-Android/actions/runs/53287064671/job/165022820044)**　两个架构都通过了书库合并、高对比度、安装、升级和回退。断网后退出已安装的 Release，再从首页打开 CBZ，核对全书第 4 页字节一致。移除来源后仍可从收藏和本地书库打开已下载的 xkcd。
 
 ### 复跑 Rust 6
 
