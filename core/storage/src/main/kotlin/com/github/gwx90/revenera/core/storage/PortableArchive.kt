@@ -2,6 +2,9 @@ package com.github.gwx90.revenera.core.storage
 
 import com.github.gwx90.revenera.core.database.entity.HistoryEntity
 import com.github.gwx90.revenera.core.database.repository.HistoryRepository
+import com.github.gwx90.revenera.core.rustbridge.BackupException
+import com.github.gwx90.revenera.core.rustbridge.BackupPlan
+import com.github.gwx90.revenera.core.rustbridge.backupPlan
 import com.github.gwx90.revenera.core.datastore.AppSettings
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.model.*
@@ -17,87 +20,14 @@ internal fun identity(first: String, second: String): String =
 internal fun JsonObject.rows(key: String): List<JsonObject> = this[key]?.jsonArray?.map { it.jsonObject }.orEmpty()
 internal fun JsonObject.str(key: String): String = this[key]?.jsonPrimitive?.also { require(it.isString) }?.content.orEmpty()
 internal fun JsonObject.number(key: String): Int? = this[key]?.jsonPrimitive?.also { require(!it.isString) }?.int
-private fun JsonObject.only(vararg fields: String) = require(fields.toSet().containsAll(keys))
-private val digest = Regex("[a-f0-9]{64}")
-private fun localName(id: String) = require(id.toByteArray().size <= 1024 && safeName(id) == id && '/' !in id && ':' !in id)
-
-private fun JsonObject.validateBook() {
-    only("key", "id", "title", "subtitle", "tags", "details")
-    for (key in listOf("key", "id", "title", "subtitle")) {
-        val value = str(key)
-        require(value.toByteArray().size <= 8192 && (key == "subtitle" || value.isNotBlank()) && '\u0000' !in value)
-    }
-    require(str("key") != SourceKeys.LOCAL)
-    if (str("key") == LOCAL) localName(str("id"))
-    this["tags"]?.jsonArray?.let { list ->
-        require(list.size <= 256 && list.all { it.jsonPrimitive.isString && it.jsonPrimitive.content.toByteArray().size <= 1024 })
-    }
-}
-
-internal fun JsonObject.validatePortable() {
-    if (str("format") != PORTABLE || number("version") != 1) throw BackupProblem("不支持的跨平台书库版本")
-    only("format", "version", "host", "folders", "favorites", "downloads", "pictures", "order", "insert")
-    require(str("order") in listOf("", "first", "last", "keep") && str("insert") in listOf("", "first", "last"))
-    val folders = get("folders")?.jsonArray.orEmpty().map {
-        require(it.jsonPrimitive.isString)
-        it.jsonPrimitive.content.also { name ->
-            require(name.isNotBlank() && name.length <= 128 && name == name.trim() && !name.any(Char::isISOControl))
-        }
-    }
-    val names = folders.toSet()
-    require(names.size == folders.size && names.size <= 4096)
-    require(rows("favorites").size <= 100000 && rows("downloads").size <= 65536)
-    val seen = mutableSetOf<Triple<String, String, String>>()
-    for (row in rows("favorites")) {
-        row.only("folder", "book", "updated", "latest")
-        val book = row.getValue("book").jsonObject
-        book.validateBook()
-        require(row.str("folder") in names && seen.add(Triple(row.str("folder"), book.str("key"), book.str("id"))))
-    }
-    for (row in rows("downloads")) {
-        row.only("book", "chapter", "position")
-        val book = row.getValue("book").jsonObject
-        book.validateBook()
-        val chapter = row.getValue("chapter").jsonObject
-        chapter.only("group", "id", "title")
-        require(book.str("key") != LOCAL && row.number("position") in 0..65535)
-        require("id" in chapter && "title" in chapter && chapter.keys.all { chapter.str(it).toByteArray().size <= 8192 })
-    }
-    val host = getValue("host").jsonObject
-    host.only("online", "local", "preferences", "pictures")
-    host["preferences"]?.jsonObject?.let {
-        it.only("mode", "start", "theme")
-        require(it.str("theme") in listOf("", "system", "dark", "light"))
-        require(it.str("mode") in modeKeys && it.str("start") in startKeys)
-    }
-    for (kind in listOf("online", "local", "pictures")) {
-        val rows = host.rows(kind)
-        require(rows.size <= if (kind == "online") 2048 else 10000)
-        for (r in rows) {
-            val page = requireNotNull(r.number("page"))
-            val total = r.number("total") ?: 0
-            require(page > 0 && (total == 0 || total >= page))
-            if (kind == "online") {
-                r.only("book", "chapter", "page", "total", "android")
-                require(r.str("book").matches(digest) && r.str("chapter").matches(digest))
-                r["android"]?.jsonObject?.let { a ->
-                    a.only("key", "id", "title", "eid", "ep", "group", "read")
-                    for (k in listOf("key", "id", "title", "eid", "read")) {
-                        require(k in a && '\u0000' !in a.str(k) && a.str(k).toByteArray().size <= if (k == "read") 262144 else 8192)
-                    }
-                    require(a.str("key").trim() !in listOf("", "local", LOCAL) && a.str("id").isNotBlank())
-                    require((a.number("ep") ?: 0) > 0 && (a.number("group") ?: 1) > 0)
-                    require(identity(a.str("key"), a.str("id")) == r.str("book") && identity("", a.str("eid")) == r.str("chapter"))
-                }
-            } else {
-                r.only("id", "title", "digest", "group", "chapter", "mode", "page", "pageKey", "total")
-                localName(r.str("id"))
-                require(r.str("digest").isEmpty() || r.str("digest").matches(digest))
-                require(r.str("mode") in modeKeys)
-                for (k in listOf("title", "group", "chapter", "pageKey")) require(r.str(k).toByteArray().size <= 8192)
-            }
-        }
-    }
+internal fun planPortable(content: String, scope: Set<String>): BackupPlan = try {
+    backupPlan(content, scope.toList(), true)
+} catch (e: BackupException) {
+    throw BackupProblem(when (e) {
+        is BackupException.Limit -> "跨平台书库超过大小或条目限制"
+        is BackupException.Unsupported -> "不支持的跨平台书库版本"
+        else -> "跨平台书库格式有误，请检查阅读进度和文件内容"
+    })
 }
 
 internal fun HistoryEntity.portableRow() = buildJsonObject {

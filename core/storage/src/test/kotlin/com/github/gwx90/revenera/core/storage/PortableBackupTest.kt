@@ -278,4 +278,60 @@ class PortableBackupTest {
         assertEquals(before, settings.current())
         Unit
     }
+
+    @Test fun scopeIsDeviceOnlyAndChangingItExpiresThePreview() = runBlocking {
+        val plan = preview()
+        settings.setPortableExclusions(setOf("history", "preferences", "downloads", "pictures"))
+        assertTrue(runCatching { backup.applyPortable(plan) }.exceptionOrNull() is BackupProblem)
+        val filtered = remote()
+        assertEquals(0, filtered.local)
+        assertEquals(0, filtered.online)
+        assertEquals(0, filtered.downloads)
+        assertNull(backup.applyPortable(filtered))
+        assertEquals(1, db.favoriteDao().observeAllItems().first().size)
+        assertTrue(db.historyDao().observeAll().first().isEmpty())
+        assertTrue(db.downloadTaskDao().ids().isEmpty())
+        assertEquals("", settings.pendingBookmarks())
+        val saved = Json.parseToJsonElement(backup.portableContent()).jsonObject
+        assertEquals(setOf<String>(), saved.getValue("host").jsonObject.keys)
+        assertFalse("order" in saved || "insert" in saved || "portableExclusions" in settings.backupSnapshot())
+        assertEquals(listOf("favorites"), filtered.rollback)
+        Unit
+    }
+
+    @Test fun bookmarksOnlyRoundTripRestoresOriginalChapterWithoutMovingHistory() = runBlocking {
+        val dir = context.filesDir.resolve("local/new").apply { mkdirs() }
+        File(requireNotNull(System.getProperty("reading.fixture"))).copyTo(dir.resolve("book.cbz"))
+        dir.resolve("record.json").writeText("""{"title":"改名"}""")
+        db.localComicDao().upsert(LocalComicEntity("new", "local", "改名", directory = dir.path, cover = "", createdAt = 0,
+            chaptersJson = """{"1":"第一话","2":"第十话"}""", downloadedChaptersJson = """["1","2"]"""))
+        val mark = Json.parseToJsonElement(sample).jsonObject.getValue("host").jsonObject.rows("local").single()
+        val raw = """{"format":"revenera.portable","version":1,"host":{"pictures":[$mark,$mark]}}"""
+        settings.setPortableExclusions(setOf("history", "preferences", "downloads", "favorites"))
+        val plan = preview(raw)
+        assertEquals(1, plan.pictures)
+        assertEquals(1, plan.skipped)
+        assertEquals(listOf("pictures"), plan.rollback)
+        backup.applyPortable(plan)
+        val item = db.imageFavoriteDao().allItems().single()
+        assertEquals("2", item.eid)
+        assertEquals(2, item.ep)
+        assertEquals(2, item.page)
+        assertEquals("", item.imageKey)
+        ShelfFiles(context).use { shelf ->
+            shelf.open(dir).use { book ->
+                assertArrayEquals(book.openPage(4).use { it.readBytes() }, book.openPage(item.ep, item.page).use { it.readBytes() })
+            }
+        }
+        val content = backup.portableContent()
+        val row = Json.parseToJsonElement(content).jsonObject.getValue("host").jsonObject.rows("pictures").single()
+        assertEquals("改名.cbz", row.str("id"))
+        assertEquals("卷二/第10话/10.png", row.str("pageKey"))
+        assertEquals(4, row.number("page"))
+        db.imageFavoriteDao().clearItems()
+        repeat(2) { backup.applyPortable(preview(content)) }
+        assertEquals(item, db.imageFavoriteDao().allItems().single())
+        assertTrue(db.historyDao().observeAll().first().isEmpty())
+        Unit
+    }
 }

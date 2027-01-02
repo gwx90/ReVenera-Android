@@ -538,13 +538,17 @@ pub struct BackupPlan {
 pub fn backup_plan(
     content: String,
     exclude: Vec<String>,
-    single_position: bool,
+    android: bool,
 ) -> std::result::Result<BackupPlan, BackupError> {
     let options = serde_json::json!({"exclude":exclude});
     let excluded = self::exclude(&options)?;
     let mut archive = Archive::parse(&content, &excluded)?;
-    if single_position {
+    if android {
         archive.deduplicate(true);
+        // Android stores online references, not portable image payloads. Keep
+        // local page bookmarks and never grant a replacement for omitted data.
+        archive.skipped += archive.pictures.len();
+        archive.pictures.clear();
     }
     let count = |key: &str| archive.host[key].as_array().map_or(0, Vec::len) as i32;
     Ok(BackupPlan {

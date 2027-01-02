@@ -59,7 +59,7 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
             }
         }
 
-        private fun <T> read(action: (ComicPages) -> T) = ShelfFiles(context).use { shelf ->
+        internal fun <T> read(action: (ComicPages) -> T) = ShelfFiles(context).use { shelf ->
             shelf.open(file.parentFile!!).use(action)
         }
 

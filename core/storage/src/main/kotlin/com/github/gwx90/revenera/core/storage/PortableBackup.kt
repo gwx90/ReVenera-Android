@@ -7,6 +7,7 @@ import com.github.gwx90.revenera.core.database.entity.*
 import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.datastore.*
 import com.github.gwx90.revenera.core.model.SourceKeys
+import com.github.gwx90.revenera.core.rustbridge.BackupPlan
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -21,19 +22,20 @@ import okio.ByteString.Companion.toByteString
 /** The approved bytes live in memory, never reopen a potentially changed document URI. */
 class PortablePreview internal constructor(
     internal val data: JsonObject, internal val revision: String, internal val mapped: Map<String, PortableBooks.Copy>,
-    settings: AppSettings, private val remoteTag: String,
+    settings: AppSettings, private val remoteTag: String, internal val scope: Set<String>, plan: BackupPlan,
 ) {
     internal val host = data.getValue("host").jsonObject
-    val online = host.rows("online").map { it.str("book") }.distinct().size
-    val local = host.rows("local").mapNotNull { mapped[it.str("id")]?.row?.comicId }.distinct().size
-    val favorites = data.rows("favorites").count {
+    internal val rollback = plan.rollback
+    val online = plan.online
+    val local = host.rows("local").count { it.str("id") in mapped }
+    val pictures = host.rows("pictures").count { it.str("id") in mapped }
+    val favorites = plan.favorites - data.rows("favorites").count {
         val book = it.getValue("book").jsonObject
-        book.str("key") != LOCAL || book.str("id") in mapped
+        book.str("key") == LOCAL && book.str("id") !in mapped
     }
-    val downloads = data.rows("downloads").size
-    val skipped = host.rows("local").size - local + data.rows("favorites").size - favorites +
-        host.rows("pictures").size + data.rows("pictures").size +
-        (host.rows("online").size - online) + settings.skippedPreferences(data)
+    val downloads = plan.downloads
+    val skipped = plan.skipped + plan.local - local + plan.favorites - favorites +
+        host.rows("pictures").size - pictures + settings.skippedPreferences(data)
     private val excluded = settings.customSyncExcludedKeys
 
     // An incomplete local copy must not authorize replacing a richer remote one.
@@ -47,6 +49,7 @@ internal class PortableBackup(
     private val local = db.localComicDao()
     private val favorites = db.favoriteDao()
     private val history = db.historyDao()
+    private val pictures = db.imageFavoriteDao()
     private val tasks = db.downloadTaskDao()
 
     // Do not hash covers, saved URLs, cookies or sources. Every field we replace
@@ -65,7 +68,8 @@ internal class PortableBackup(
             "SELECT * FROM favorite_folders ORDER BY folder_name",
             "SELECT folder_name,source_key,comic_id,display_order FROM favorite_items ORDER BY folder_name,source_key,comic_id",
             "SELECT source_key,comic_id,directory FROM local_comics ORDER BY source_key,comic_id",
-            "SELECT task_id,source_key,comic_id FROM download_tasks ORDER BY task_id",
+            "SELECT task_id,source_key,comic_id,requested_chapters_json FROM download_tasks ORDER BY task_id",
+            "SELECT comic_id,source_key,eid,ep,page,is_auto_favorite FROM image_favorite_items ORDER BY source_key,comic_id,eid,ep,page",
         )) {
             append(query)
             sql.query(query).use { c ->
@@ -78,6 +82,7 @@ internal class PortableBackup(
         }
         val current = settings.current()
         append(current.disableSyncFields)
+        append(settings.portableExclusions.first().sorted().joinToString(","))
         append(current.portableSettings().toString())
         append(current.comicSpecificSettings.toString())
         append(settings.pendingBookmarks())
@@ -89,18 +94,21 @@ internal class PortableBackup(
         val job = currentCoroutineContext().job
         val file = work.resolve("exchange.json")
         file.outputStream().use { input.transfer(it, TEXT_LIMIT, checkActive = job::ensureActive) }
-        val data = file.backupObject()
-        data.validatePortable()
+        val scope = settings.portableExclusions.first()
+        val plan = planPortable(file.backupText(), scope)
+        val data = Json.parseToJsonElement(plan.content).jsonObject
         val stamp = db.withTransaction { revision() }
         val books = PortableBooks(context, local.bySource(SourceKeys.LOCAL), job)
-        val map = books.matches(data)
-        return PortablePreview(data, stamp, map, settings.current(), remoteTag)
+        val map = books.matches(data, plan.fileHints)
+        if (scope != settings.portableExclusions.first()) throw BackupProblem("传输范围已变化，请重新预览")
+        return PortablePreview(data, stamp, map, settings.current(), remoteTag, scope, plan)
     }
 
     suspend fun content(replacement: PortableReplacement? = null): String {
         val job = currentCoroutineContext().job
         val books = PortableBooks(context, local.bySource(SourceKeys.LOCAL), job)
         val stamp = db.withTransaction { revision() }
+        val scope = settings.portableExclusions.first()
         val prefs = settings.current()
         val global = prefs.portableSettings()
         val pending = settings.pendingBookmarks()
@@ -108,7 +116,7 @@ internal class PortableBackup(
             .map { it.jsonObject }.associateBy { it.str("book") }
         val online = linkedMapOf<String, JsonObject>()
         val localRows = linkedMapOf<String, JsonObject>()
-        for (row in history.observeAll().first()) {
+        if ("history" !in scope) for (row in history.observeAll().first()) {
             job.ensureActive()
             if (row.sourceKey == SourceKeys.LOCAL) {
                 val copy = books.byId(row.comicId) ?: continue
@@ -123,10 +131,14 @@ internal class PortableBackup(
                 if (unresolved[key]?.isPendingFor(row.toModel()) != true) online[key] = row.portableRow()
             }
         }
-        for ((key, point) in unresolved) {
+        if ("history" !in scope) for ((key, point) in unresolved) {
             online.putIfAbsent(key, JsonObject(point - "importedAt" - "baseline"))
         }
+        val marks = if ("pictures" in scope) emptyList() else pictures.allItems()
+            .filter { it.sourceKey == SourceKeys.LOCAL && !it.isAutoFavorite }
+            .groupBy { it.comicId }.flatMap { (id, rows) -> books.byId(id)?.pictureMarks(rows).orEmpty() }
         val saved = buildJsonArray {
+            if ("favorites" in scope) return@buildJsonArray
             for (f in favorites.observeAllItems().first()) {
                 val book = if (f.sourceKey == SourceKeys.LOCAL) {
                     val copy = books.byId(f.comicId) ?: continue
@@ -141,13 +153,14 @@ internal class PortableBackup(
             }
         }
         val savedPlans = settings.portablePlans().asPlans()
-        val plans = tasks.observeAll().first().flatMap { it.transfers(savedPlans.rows(it.taskId)) }
+        val plans = if ("downloads" in scope) emptyList() else tasks.observeAll().first().flatMap { it.transfers(savedPlans.rows(it.taskId)) }
         val folders = favorites.observeFolders().first()
         val data = buildJsonObject {
             put("format", PORTABLE)
             put("version", 1)
             putJsonObject("host") {
                 put("local", JsonArray(localRows.values.toList()))
+                put("pictures", JsonArray(marks))
                 put("online", JsonArray(online.values.toList()))
                 put("preferences", global.getValue("preferences"))
             }
@@ -156,10 +169,10 @@ internal class PortableBackup(
             put("downloads", JsonArray(plans))
             putJsonArray("folders") { folders.forEach { add(it.folderName) } }
         }
-        data.validatePortable()
-        replacement?.checkExport(data, prefs)
+        val result = planPortable(data.toString(), scope)
+        replacement?.checkExport(Json.parseToJsonElement(result.content).jsonObject, prefs, scope)
         if (stamp != db.withTransaction { revision() }) throw BackupProblem("导出期间书库有变化，请重试")
-        return data.toString().also { require(it.toByteArray().size <= TEXT_LIMIT) }
+        return result.content
     }
 
     private suspend fun addFavorites(plan: PortablePreview) {
@@ -209,7 +222,10 @@ internal class PortableBackup(
     suspend fun apply(plan: PortablePreview, previous: File, pending: File) {
         val job = currentCoroutineContext().job
         plan.mapped.values.forEach { it.verify(job) }
-        val dbRows = setOf("history", "favorite_folders", "favorite_items")
+        val dbRows = portableTables(plan.rollback)
+        val pages = plan.host.rows("pictures").groupBy { it.str("id") }.flatMap { (id, rows) ->
+            plan.mapped[id]?.restorePictures(rows).orEmpty()
+        }
         val overrides = mutableMapOf<String, String>()
         val marks = plan.host.rows("local")
         val now = System.currentTimeMillis()
@@ -224,12 +240,15 @@ internal class PortableBackup(
         val before = settings.pendingBookmarks()
         val foreign = if (before.isBlank()) linkedMapOf() else Json.parseToJsonElement(before).jsonArray
             .map { it.jsonObject }.associateByTo(linkedMapOf()) { it.str("book") }
-        val online = plan.host.rows("online").distinctBy { it.str("book") }
+        val online = plan.host.rows("online")
         check(previous.mkdirs())
         db.withTransaction {
-            if (revision() != plan.revision) throw BackupProblem("书库已变化，请重新预览后导入")
+            if (revision() != plan.revision || plan.scope != settings.portableExclusions.first()) {
+                throw BackupProblem("书库或传输范围已变化，请重新预览后导入")
+            }
             db.openHelper.writableDatabase.snapshotRows(previous.resolve(NATIVE_DB), dbRows, job::ensureActive)
             addFavorites(plan)
+            if (pages.isNotEmpty()) pictures.mergePictures(pages, now)
             history.upsertAll(localHistory)
             val baselines = if (online.none { "android" !in it }) emptyMap() else
                 history.observeAll().first().associate { identity(it.sourceKey, it.comicId) to it.toModel().positionStamp() }
@@ -253,10 +272,11 @@ internal class PortableBackup(
             val live = tasks.ids().toSet()
             val plans = beforePlans.asPlans().filterKeys { it in live }.toMutableMap()
             val added = addDownloads(plan, plans)
-            val savedPlans = if (plans.isEmpty()) "" else JsonObject(plans).toString()
+            val savedPlans = if (added.isEmpty()) beforePlans else JsonObject(plans).toString()
             require(savedPlans.toByteArray().size <= TEXT_LIMIT)
             val undo = buildJsonObject {
-                oldPrefs.portableSettings(true).forEach { (key, value) -> put(key, value) }
+                putJsonArray("sections") { plan.rollback.forEach { add(it) } }
+                if ("preferences" in plan.rollback) oldPrefs.portableSettings(true).forEach { (key, value) -> put(key, value) }
                 put("pending", before)
                 put("plans", beforePlans)
                 putJsonArray("tasks") { added.forEach { add(it) } }
@@ -269,12 +289,30 @@ internal class PortableBackup(
             previous.resolve(APP_DATA).outputStream().use { it.write(bytes); it.fd.sync() }
             check(pending.createNewFile())
             val global = JsonObject(plan.data + ("preferences" to (plan.host["preferences"] ?: JsonObject(emptyMap()))))
-            val marksJson = if (foreign.isEmpty()) "" else JsonArray(foreign.values.toList()).toString()
+            val marksJson = when {
+                online.isEmpty() -> before
+                foreign.isEmpty() -> ""
+                else -> JsonArray(foreign.values.toList()).toString()
+            }
             settings.applyPortable(marksJson, savedPlans) { current ->
                 current.mergePortable(global, overrides)
             }
             job.ensureActive()
         }
         check(pending.delete())
+    }
+}
+
+// The core describes which sections may change. Only Room knows their tables
+// and the parent-before-child order. Download insertions are undone by UUID.
+internal fun portableTables(sections: List<String>): Set<String> = buildSet {
+    if ("history" in sections) add("history")
+    if ("favorites" in sections) {
+        add("favorite_folders")
+        add("favorite_items")
+    }
+    if ("pictures" in sections) {
+        add("image_favorite_comics")
+        add("image_favorite_items")
     }
 }

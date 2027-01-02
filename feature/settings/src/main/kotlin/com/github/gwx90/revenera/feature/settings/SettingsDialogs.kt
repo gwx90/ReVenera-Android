@@ -284,7 +284,7 @@ internal fun DavOptions(vm: SettingsViewModel, config: List<String>, configure: 
         if (sendLibrary) AlertDialog(
             onDismissRequest = { sendLibrary = false },
             title = { Text("上传跨平台书库？") },
-            text = { Text("上传阅读记录、收藏、按章下载计划和通用偏好，不上传账号和原书。默认只新建文件。每次覆盖前请先下载并完整合并，远端或同步范围变化时会停止上传。") },
+            text = { Text("按跨平台传输范围上传，不上传账号和原书。默认只新建文件。每次覆盖前请先下载并完整合并，远端或同步范围变化时会停止上传。") },
             confirmButton = { TextButton(onClick = {
                 sendLibrary = false
                 guard(config) { vm.uploadPortable(config) }

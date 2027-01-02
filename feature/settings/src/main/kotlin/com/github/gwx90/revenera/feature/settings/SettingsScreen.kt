@@ -257,6 +257,8 @@ private fun DetailPanel(
     section: Section, state: AppSettings, vm: SettingsViewModel,
     openSources: () -> Unit, openDebug: () -> Unit, onCustomizeHome: () -> Unit,
 ) {
+    // Keep confirmation alive when the picker row scrolls out of the lazy list.
+    if (section == Section.APP) PortableConfirmation(vm)
     val sourceOptions by vm.choices.collectAsStateWithLifecycle()
     val values = remember(state) { state.values() }
     var edit by remember { mutableStateOf<String?>(null) }
@@ -506,38 +508,24 @@ private fun BackupOptions(vm: SettingsViewModel) {
     var file by rememberSaveable { mutableStateOf<Uri?>(null) }
     var export by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file = it }
-    val portable by vm.portable.collectAsStateWithLifecycle()
     val exchange = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::previewPortable)
     }
     var share by remember { mutableStateOf(false) }
-    OptionRow("存储位置", vm.storagePath, 0, 6)
-    OptionRow("清理图片缓存", cache?.let { "$it MiB · 保留本地漫画" } ?: "正在统计", 1, 6) { vm.readCache(true) }
-    OptionRow("导入备份", "支持 .venera 和 .picadata", 2, 6) { picker.launch(arrayOf("*/*")) }
-    OptionRow("导出备份", "保存原生 .venera 到下载目录", 3, 6) { export = true }
-    OptionRow("导入跨平台书库", "选择 JSON，先预览再合并", 4, 6) { exchange.launch(arrayOf("*/*")) }
-    OptionRow("导出跨平台书库", "与 Apple、Windows 和 Linux 交换书库", 5, 6) { share = true }
+    OptionRow("存储位置", vm.storagePath, 0, 7)
+    OptionRow("清理图片缓存", cache?.let { "$it MiB · 保留本地漫画" } ?: "正在统计", 1, 7) { vm.readCache(true) }
+    OptionRow("导入备份", "支持 .venera 和 .picadata", 2, 7) { picker.launch(arrayOf("*/*")) }
+    OptionRow("导出备份", "保存原生 .venera 到下载目录", 3, 7) { export = true }
+    OptionRow("导入跨平台书库", "选择 JSON，先预览再合并", 4, 7) { exchange.launch(arrayOf("*/*")) }
+    OptionRow("导出跨平台书库", "与 Apple、Windows 和 Linux 交换书库", 5, 7) { share = true }
+    PortableScopeRow(vm)
     if (share) AlertDialog(
         onDismissRequest = { share = false },
         title = { Text("导出跨平台书库") },
-        text = { Text("包含阅读记录、收藏、已选章节的下载计划及通用偏好。只匹配本机已导入的独立 ZIP 或 CBZ 副本。原书、图片、脚本和登录信息不会导出。请妥善保管文件。") },
+        text = { Text("导出所选的传输内容。仅包含独立 ZIP 或 CBZ 的本地图片书签。原书、图片文件、脚本和登录信息不会导出。请妥善保管文件。") },
         confirmButton = { TextButton(onClick = { share = false; vm.savePortable() }) { Text("导出") } },
         dismissButton = { TextButton(onClick = { share = false }) { Text("取消") } },
     )
-    portable?.let { plan ->
-        val cancel = { vm.portable.value = null }
-        AlertDialog(
-            onDismissRequest = cancel,
-            title = { Text("合并跨平台书库？") },
-            text = { Text(buildString {
-                append("匹配本地漫画 ${plan.local} 本，在线记录 ${plan.online} 本，收藏 ${plan.favorites} 项，下载计划 ${plan.downloads} 章。")
-                if (plan.skipped > 0) append("跳过 ${plan.skipped} 项未匹配、重复或本机无法同步的记录与偏好。")
-                append("\n\n合并收藏并更新同书进度及通用偏好。在线记录会在打开详情时核对章节。新增下载保持暂停，现有任务和设备权限保留。")
-            }, Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { TextButton(onClick = { vm.applyPortable(plan) }) { Text("合并") } },
-            dismissButton = { TextButton(onClick = cancel) { Text("取消") } },
-        )
-    }
     if (export || file != null) {
         val close = { file = null; export = false }
         AlertDialog(onDismissRequest = close,

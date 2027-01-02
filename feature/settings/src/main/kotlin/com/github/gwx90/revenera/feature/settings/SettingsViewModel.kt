@@ -270,13 +270,30 @@ internal class SettingsViewModel @Inject constructor(
     private var reviewedConfig = emptyList<String>()
     private var pendingConfig = emptyList<String>()
 
+    val transferExclusions = store.portableExclusions
+
+    fun saveTransferScope(exclude: Set<String>) = runTask("保存传输范围") {
+        clearReview()
+        store.setPortableExclusions(exclude)
+        null
+    }
+
+    private fun clearReview() {
+        reviewed = null
+        reviewedConfig = emptyList()
+        pendingConfig = emptyList()
+        portable.value = null
+    }
+
+    fun dismissPreview() = clearReview()
+
     fun savePortable() = runTask("导出跨平台书库") {
         startup.backup.exportPortable()
         "跨平台书库已保存到下载目录"
     }
 
     fun previewPortable(uri: Uri) = runTask("检查跨平台书库") {
-        pendingConfig = emptyList()
+        clearReview()
         portable.value = checkNotNull(context.contentResolver.openInputStream(uri)).use {
             startup.backup.inspectPortable(it)
         }
@@ -294,11 +311,12 @@ internal class SettingsViewModel @Inject constructor(
         }
         pendingConfig = emptyList()
         if (remote && plan.skipped > 0) "已合并可用记录，有跳过的项目，无法覆盖远端书库"
-        else "已合并书库，未匹配的在线进度将在打开详情时核对"
+        else if (plan.online > 0) "已合并书库，未匹配的在线进度将在打开详情时核对"
+        else "已合并所选内容"
     }
 
     fun downloadPortable(config: List<String>) = runTask("下载跨平台书库") {
-        reviewed = null
+        clearReview()
         val client = startup.client(store.current().copy(webdav = config))
         val preview = startup.backup.pullPortable(client)
         pendingConfig = config

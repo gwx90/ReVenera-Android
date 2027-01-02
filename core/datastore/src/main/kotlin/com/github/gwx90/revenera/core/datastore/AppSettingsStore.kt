@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.github.gwx90.revenera.core.datastore.di.SettingsPreferences
 import com.github.gwx90.revenera.core.model.ThemeColorKey
 import java.util.UUID
@@ -55,6 +56,16 @@ class AppSettingsStore @Inject constructor(
     // Kept out of AppSettings, .venera and automatic WebDAV snapshots.
     private val bookmarks = stringPreferencesKey("unresolvedPortableBookmarks")
     private val plans = stringPreferencesKey("unresolvedPortablePlans")
+    private val exclusions = stringSetPreferencesKey("portableExclusions")
+
+    /** A local choice shared by the file picker and manual WebDAV. Never part of a backup. */
+    val portableExclusions: Flow<Set<String>> = dataStore.data.map {
+        it[exclusions].orEmpty().toSet()
+    }.distinctUntilChanged()
+
+    suspend fun setPortableExclusions(values: Set<String>) {
+        dataStore.edit { it[exclusions] = values.toSet() }
+    }
 
     suspend fun portablePlans(): String = dataStore.data.first()[plans].orEmpty()
 

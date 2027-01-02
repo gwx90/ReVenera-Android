@@ -12,8 +12,6 @@ private val modes = mapOf(
     "scroll-ltr" to ReaderMode.CONTINUOUS_LEFT_TO_RIGHT, "scroll-rtl" to ReaderMode.CONTINUOUS_RIGHT_TO_LEFT,
 )
 private val tabs = listOf("home", "favorites", "explore", "categories")
-internal val modeKeys = modes.keys + setOf("", "spread", "spread-rtl")
-internal val startKeys = tabs + listOf("", "follow", "library", "history")
 internal fun modeName(key: String) = modes.entries.firstOrNull { it.value.key == key }?.key
 
 internal fun AppSettings.portableSettings(includeExcluded: Boolean = false) = buildJsonObject {

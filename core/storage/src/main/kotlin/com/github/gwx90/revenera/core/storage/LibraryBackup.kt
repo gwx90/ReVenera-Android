@@ -84,7 +84,9 @@ class LibraryBackup(
             val undo = previous.resolve(APP_DATA).backupObject()
             db.withTransaction {
                 db.openHelper.writableDatabase.replaceRows(
-                    previous.resolve(NATIVE_DB), setOf("history", "favorite_folders", "favorite_items"),
+                    previous.resolve(NATIVE_DB),
+                    portableTables(undo["sections"]?.jsonArray?.map { it.jsonPrimitive.content }
+                        ?: listOf("history", "favorites")),
                 ) {}
                 for (id in undo.getValue("tasks").jsonArray) db.downloadTaskDao().delete(id.jsonPrimitive.content)
                 settings.applyPortable(undo.str("pending"), undo["plans"]?.jsonPrimitive?.content) { it.mergePortable(undo, emptyMap(), rollback = true) }
