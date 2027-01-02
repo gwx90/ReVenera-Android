@@ -18,7 +18,6 @@ struct BrowseFilter: Decodable, Equatable {
 
 struct BrowseInfo: Decodable {
     let search, details, read: Bool
-    var archives: Bool?
     var remote: Bool?
     let discover, categories: [BrowseChoice]
     let filters, categoryFilters: [BrowseFilter]
@@ -151,6 +150,7 @@ struct BrowseDetail: Decodable {
     let chapters: [BrowseChapter]
     let related: [BrowseBook]
     let thumbnails, comments: [String]
+    var archives: Bool?
     var remote: Bool?
     var updateTime: String?
     var tagTarget: Bool?
