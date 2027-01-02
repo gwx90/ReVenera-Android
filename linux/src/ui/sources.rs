@@ -63,6 +63,7 @@ pub(super) fn message(code: &str) -> &'static str {
         "login_expired" => tr("登录已过期，请重新登录。"),
         "login_failed" => tr("登录失败，请检查账号或凭据。"),
         "no_ranking" => tr("此漫画源未提供该榜单。"),
+        "missing_channel" => tr("原栏目不可用，请重新选择。"),
         "image" => tr("无法读取图片，请重新加载。"),
         "missing_page" => tr("原阅读页已不存在，请重新选择章节。"),
         "unresolved_chapter" => {

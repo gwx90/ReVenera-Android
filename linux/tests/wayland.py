@@ -1090,6 +1090,74 @@ def online_module_controls():
     control("button", "加载更多 · 云帆 · 排行榜")
 
 
+def mixed_review():
+    """The two offline scripts publish distinct books with overlapping IDs."""
+    fixture = Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js"
+    FILES.mkdir(exist_ok=True)
+    second = FILES / "alternate.js"
+    second.write_text(fixture.read_text().replace("f5_a", "f5_other").replace("云帆", "远洋")
+                      .replace("风眼", "雨燕").replace("风向", "风向图").replace("灯塔旁的航海故事", "远洋日志"))
+    resize(1024, 825)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    for source in (fixture, second):
+        source_file(source)
+        respond("确认安装")
+    ctrl("1")
+    press("自定义首页")
+    press("添加每日推荐")
+    tabs(4)
+    select_row("来源", 3)
+    source_focus("视图", "combo box")
+    select_row("视图", 0)
+    press("授权每日推荐", "check box")
+    press("同时推荐 · ", "check box")
+    press("保存")
+    control("label", "每日推荐 未授权")
+    config = library()["layout"]["modules"]["local.daily"]["online"]
+    check(not config["granted"] and {config["key"], config["extra"][0]["key"]} == {"f5_a", "f5_other"},
+          "adding a secondary source clears the existing daily grant")
+    press("自定义首页")
+    press("上移每日推荐")
+    press("授权每日推荐", "check box")
+    press("保存")
+    control("button", "每日推荐，风眼，云帆")
+    check(control("button", "每日推荐，雨燕，远洋"), "equal IDs from different Discover feeds both appear")
+    press("每日推荐，雨燕，远洋")
+    check(control("label", "远洋日志"), "mixed cards open the correct source details")
+    key("Escape")
+    press("自定义首页")
+    press("上移每日推荐")
+    source_focus("推荐标签", "text")
+    keys("风向，风向")
+    press("保存")
+    control("label", "每日推荐 未授权")
+    config = library()["layout"]["modules"]["local.daily"]["online"]
+    check(config["tags"] == ["风向"] and not config["granted"], "tags are normalized and require new consent")
+    press("自定义首页")
+    press("下移每日推荐")
+    press("授权每日推荐", "check box")
+    press("保存")
+    control("button", "每日推荐，风向，云帆")
+    check(control("button", "每日推荐，风向图，远洋") and not find("button", "每日推荐，雨燕"),
+          "tagged search replaces the unfiltered Discover feeds")
+    stop()
+    start()
+    ctrl("1")
+    control("button", "每日推荐，风向图，远洋")
+    ctrl("3")
+    press("管理漫画源")
+    source_press("远洋")
+    press("启用漫画源", "check box")
+    ctrl("1")
+    control("label", "原漫画源不可用")
+    check(not find("button", "每日推荐，"), "disabling one origin invalidates every card in the mixed feed")
+    stop()
+    check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked", "data:image")),
+          "clean GTK diagnostics for mixed daily recommendations")
+
+
 def browse_review():
     fixtures = Path(__file__).resolve().parents[2] / "protocol/source/v1"
 
@@ -2207,6 +2275,8 @@ def main():
             exchange_review()
         elif os.environ.get("REVENERA_COLLECTION_ONLY"):
             collection_review()
+        elif os.environ.get("REVENERA_MIXED_ONLY"):
+            mixed_review()
         elif os.environ.get("REVENERA_BROWSE_ONLY"):
             browse_review()
         elif os.environ.get("REVENERA_SOURCE_SETTINGS_ONLY"):
@@ -2233,6 +2303,8 @@ def main():
                 DATA.rename(WORK / "settings-library")
                 browse_review()
                 DATA.rename(WORK / "browse-library")
+                mixed_review()
+                DATA.rename(WORK / "mixed-library")
                 collection_review()
                 DATA.rename(WORK / "collection-library")
                 exchange_review()

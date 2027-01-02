@@ -1,7 +1,11 @@
 //! Built-in, opt-in Discover and ranking providers. The saved module owns
 //! its grant. Results and opaque image handles live only in this Home view.
 use super::*;
-use crate::{browse::HomeFeed, modules::DAILY, ui::books::HomeItem};
+use crate::{
+    browse::HomeFeed,
+    modules::{Online, DAILY},
+    ui::books::HomeItem,
+};
 use revenera_core::{home_online, HomeSelection, ModuleAccess, RuleBookKey, RuleComic};
 
 fn key(book: &Book) -> RuleBookKey {
@@ -12,7 +16,13 @@ fn key(book: &Book) -> RuleBookKey {
 }
 
 impl Ui {
-    fn online_picks(&self, books: &[Rc<Book>], access: &ModuleAccess, limit: u8) -> HomeSelection {
+    fn online_picks(
+        &self,
+        books: &[Rc<Book>],
+        allowed: Vec<String>,
+        ranking: bool,
+        limit: u8,
+    ) -> HomeSelection {
         let library = self.library.borrow();
         let blocked = library
             .state
@@ -34,7 +44,7 @@ impl Ui {
             .flat_map(|s| {
                 s.downloads
                     .iter()
-                    .filter(|job| job.readable() && job.book.key == access.scope)
+                    .filter(|job| job.readable() && allowed.contains(&job.book.key))
                     .map(|job| key(&job.book))
                     .collect::<Vec<_>>()
             })
@@ -52,11 +62,11 @@ impl Ui {
         let (day, batch) = self.daily_offset();
         home_online(
             candidates,
-            vec![access.scope.clone()],
+            allowed,
             blocked,
             read,
             downloaded,
-            access.instance != DAILY,
+            ranking,
             day,
             0,
             limit.into(),
@@ -69,21 +79,26 @@ impl Ui {
         body: &gtk::Box,
         heading: &gtk::Box,
         access: ModuleAccess,
-        period: &str,
+        online: &Online,
+        origins: &[&Source],
         limit: u8,
     ) {
         let ranking = access.instance != DAILY;
-        let (day, _) = self.daily_offset();
+        let (day, batch) = self.daily_offset();
+        let mixed = !ranking && online.mixed();
+        let fetch_batch = if mixed { batch } else { 0 };
         let view = self.view_state();
         let mut state = view.borrow_mut();
         let saved = state.home.entry(access.instance.clone());
         let new_feed = || HomeFeed {
             access: access.clone(),
             day,
+            batch: fetch_batch,
+            keys: origins.iter().map(|s| s.key.clone()).collect(),
             channels: Vec::new(),
             feed: Feed {
                 channel: if ranking {
-                    period.into()
+                    online.period.clone()
                 } else {
                     String::new()
                 },
@@ -91,7 +106,7 @@ impl Ui {
             },
         };
         let entry = saved.or_insert_with(new_feed);
-        if entry.access != access || entry.day != day {
+        if entry.access != access || entry.day != day || entry.batch != fetch_batch {
             *entry = new_feed();
         }
         let feed = &mut entry.feed;
@@ -101,8 +116,22 @@ impl Ui {
         feed.request_next = false;
         let books = feed.books.clone();
         let kind = if ranking { Kind::Rank } else { Kind::Discover };
-        let discover = (!ranking && feed.channel.is_empty()).then(|| period.to_owned());
-        let request = feed.request(&access.scope, kind, "");
+        let discover =
+            (!ranking && !mixed && feed.channel.is_empty()).then(|| online.period.clone());
+        let request = loading.then(|| {
+            if mixed {
+                // The application has one window and one daily instance.
+                let origins: Vec<_> = origins.iter().enumerate().map(|(i, source)| json!({
+                    "key":source.key, "scriptDigest":source.script_digest, "logged":source.logged,
+                    "channel":if i == 0 {online.period.as_str()} else {""}
+                })).collect();
+                json!({"op":"homeDaily","lane":access.instance,"origins":origins,
+                    "tags":online.tags,"day":day,"seed":0,"batch":batch})
+            } else {
+                feed.request(&access.scope, kind, "")
+            }
+        });
+        let allowed = entry.keys.clone();
         drop(state);
 
         if !loading {
@@ -143,11 +172,18 @@ impl Ui {
             }
         }
         if !books.is_empty() || (!loading && error.is_none()) {
-            let picks = self.online_picks(&books, &access, limit);
+            let picks = self.online_picks(&books, allowed, ranking, limit);
             let cards = picks
                 .indices
                 .into_iter()
-                .map(|i| HomeItem::Online(books[i as usize].clone()))
+                .map(|i| {
+                    let book = books[i as usize].clone();
+                    let name = origins
+                        .iter()
+                        .find(|s| origins.len() > 1 && s.key == book.key)
+                        .map(|s| s.name.clone());
+                    HomeItem::Online(book, name)
+                })
                 .collect();
             self.module_cards(
                 body,
@@ -193,7 +229,7 @@ impl Ui {
                 body.append(&next);
             }
         }
-        if loading {
+        if let Some(request) = request {
             self.request_home(body, access, discover, request);
         }
     }
@@ -253,7 +289,9 @@ impl Ui {
                     return;
                 }
                 if let Some(saved) = ui.view_state().borrow_mut().home.get_mut(&access.instance) {
-                    saved.feed.accept(&access.scope, result);
+                    saved
+                        .feed
+                        .accept_from(|key| saved.keys.iter().any(|k| k == key), result);
                 }
                 ui.suggestions(&body, &access.instance, ui.sources.state().as_ref());
             });

@@ -908,7 +908,7 @@ fn civil_day(now: &glib::DateTime) -> i32 {
 
 pub(super) enum HomeItem {
     Local(String),
-    Online(Rc<crate::browse::Book>),
+    Online(Rc<crate::browse::Book>, Option<String>),
 }
 
 impl Ui {
@@ -918,16 +918,14 @@ impl Ui {
             .starts_with("online.")
             .then(|| self.sources.state())
             .flatten();
-        let source = catalog
-            .as_ref()
-            .and_then(|state| state.items.iter().find(|s| s.key == access.scope));
+        let installed = catalog.as_ref().map_or(&[][..], |s| s.items.as_slice());
         !self.closed.get()
             && !self.privacy.hidden()
             && self.library.borrow().state.layout.permits(
                 access,
                 action,
                 self.nav.borrow().page != Page::List(Section::Home),
-                source,
+                installed,
             )
     }
 
@@ -953,12 +951,23 @@ impl Ui {
         let lib = self.library.borrow();
         let config = &lib.state.layout.modules[key];
         let name = modules::title(key, config.online.is_some());
-        let source = config
+        let installed = catalog.map_or(&[][..], |state| state.items.as_slice());
+        let origins = config
             .online
             .as_ref()
-            .and_then(|o| catalog?.items.iter().find(|s| o.matches(s)));
+            .and_then(|online| online.sources(installed));
+        let source = origins.as_ref().and_then(|list| list.first().copied());
         let origin = if let Some(online) = &config.online {
-            let source_name = source.map_or(&online.key, |s| &s.name);
+            let source_name = origins.as_ref().map_or_else(
+                || online.key.clone(),
+                |items| {
+                    items
+                        .iter()
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                },
+            );
             let period = source.and_then(|s| {
                 if key == DAILY {
                     let nav = self.nav.borrow();
@@ -967,7 +976,7 @@ impl Ui {
                     if !lib
                         .state
                         .layout
-                        .permits(&saved.access, "read", false, Some(s))
+                        .permits(&saved.access, "read", false, installed)
                     {
                         return None;
                     }
@@ -1008,10 +1017,17 @@ impl Ui {
                 if let Some(access) = lib
                     .state
                     .layout
-                    .access(key, Some(live))
-                    .filter(|a| lib.state.layout.permits(a, "read", false, Some(live)))
+                    .access(key, installed)
+                    .filter(|a| lib.state.layout.permits(a, "read", false, installed))
                 {
-                    self.online_suggestions(body, &heading, access, &online.period, config.limit);
+                    self.online_suggestions(
+                        body,
+                        &heading,
+                        access,
+                        online,
+                        origins.as_deref().unwrap_or_default(),
+                        config.limit,
+                    );
                     return;
                 }
             }
@@ -1035,10 +1051,14 @@ impl Ui {
             .action_name("win.settings")
             .build();
         heading.append(&grant);
-        body.append(&label(
-            &tr_format!("{name} 未授权", "{name} 未授權", "{name} needs permission"),
-            "dim-label",
-        ));
+        if config.online.is_some() && source.is_none() {
+            body.append(&label(tr("原漫画源不可用，请重新选择"), "dim-label"));
+        } else {
+            body.append(&label(
+                &tr_format!("{name} 未授权", "{name} 未授權", "{name} needs permission"),
+                "dim-label",
+            ));
+        }
     }
 
     pub(super) fn module_cards(
@@ -1133,7 +1153,7 @@ impl Ui {
                         true,
                     )
                 }
-                HomeItem::Online(book) => {
+                HomeItem::Online(book, origin) => {
                     if cover {
                         card.append(&self.online_cover(&book.key, &book.cover));
                     } else {
@@ -1156,7 +1176,11 @@ impl Ui {
                     let work = book.work();
                     (
                         book.title.as_str(),
-                        book.subtitle.clone(),
+                        match origin {
+                            Some(name) if book.subtitle.is_empty() => name.clone(),
+                            Some(name) => format!("{name} · {}", book.subtitle),
+                            None => book.subtitle.clone(),
+                        },
                         format!("{key}/{}", work.identity()),
                         Page::Online(work),
                         book.details,

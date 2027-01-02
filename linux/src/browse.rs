@@ -281,16 +281,27 @@ impl Feed {
         "page":self.page+1,"cursor":self.cursor,"options":self.options,"language":self.language})
     }
     pub fn accept(&mut self, key: &str, result: Result<ResultPage, String>) {
+        self.accept_from(|candidate| candidate == key, result)
+    }
+
+    pub fn accept_from(
+        &mut self,
+        allows: impl Fn(&str) -> bool,
+        result: Result<ResultPage, String>,
+    ) {
         self.request_next = false;
         match result {
-            Ok(response) if response.comics.iter().all(|book| book.key == key) => {
-                let mut seen: std::collections::HashSet<_> =
-                    self.books.iter().map(|b| b.id.clone()).collect();
+            Ok(response) if response.comics.iter().all(|book| allows(&book.key)) => {
+                let mut seen: std::collections::HashSet<_> = self
+                    .books
+                    .iter()
+                    .map(|b| (b.key.clone(), b.id.clone()))
+                    .collect();
                 self.books.extend(
                     response
                         .comics
                         .into_iter()
-                        .filter(|b| seen.insert(b.id.clone()))
+                        .filter(|b| seen.insert((b.key.clone(), b.id.clone())))
                         .map(Rc::new),
                 );
                 self.cursor = response.cursor;
@@ -308,6 +319,8 @@ impl Feed {
 pub struct HomeFeed {
     pub access: revenera_core::ModuleAccess,
     pub day: i32,
+    pub batch: i32,
+    pub keys: Vec<String>,
     pub channels: Vec<Choice>,
     pub feed: Feed,
 }
@@ -333,7 +346,7 @@ pub struct View {
 impl View {
     pub fn invalidate(&mut self, key: &str) {
         self.home
-            .retain(|_, entry| !key.is_empty() && entry.access.scope != key);
+            .retain(|_, entry| !key.is_empty() && !entry.keys.iter().any(|k| k == key));
         self.info.retain(|(k, _), _| !key.is_empty() && k != key);
         for ((k, _), feed) in &mut self.feeds {
             if key.is_empty() || k == key {
@@ -400,6 +413,22 @@ mod tests {
         assert_eq!(feed.books.len(), 1);
         feed.reset();
         assert!(feed.books.is_empty() && feed.page == 0 && feed.cursor.is_empty());
+    }
+
+    #[test]
+    fn mixed_feed_rejects_unknown_sources_and_only_deduplicates_within_an_origin() {
+        let mut feed = Feed::default();
+        let allowed = |key: &str| matches!(key, "A" | "B");
+        let mut first = page("A", "007");
+        first.comics.extend(page("B", "007").comics);
+        first.comics.extend(page("A", "007").comics);
+        feed.accept_from(allowed, Ok(first));
+        assert_eq!(feed.books.len(), 2);
+        let mut unexpected = page("A", "008");
+        unexpected.comics.extend(page("C", "009").comics);
+        feed.accept_from(allowed, Ok(unexpected));
+        assert_eq!(feed.error.as_deref(), Some("wrong_source"));
+        assert_eq!(feed.books.len(), 2);
     }
 
     #[test]

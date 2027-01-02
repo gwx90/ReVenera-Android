@@ -52,6 +52,12 @@ pub enum View {
     Carousel,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AdditionalSource {
+    pub key: String,
+    pub digest: String,
+}
+
 // Keep the external source grant separate from the old local-only field so
 // an older client will never reinterpret it as access to the user's library.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,6 +65,10 @@ pub struct Online {
     pub key: String,
     pub period: String,
     pub digest: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<AdditionalSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     granted: bool,
 }
 
@@ -67,9 +77,49 @@ impl Online {
         source.enabled && self.key == source.key && self.digest == source.script_digest
     }
 
-    fn available(&self, source: &Installed, daily: bool) -> bool {
-        self.matches(source)
-            && (daily || source.granted && source.periods().any(|(id, _)| id == self.period))
+    pub fn mixed(&self) -> bool {
+        !self.extra.is_empty() || !self.tags.is_empty()
+    }
+
+    fn bindings(&self) -> impl Iterator<Item = (&str, &str)> {
+        std::iter::once((self.key.as_str(), self.digest.as_str())).chain(
+            self.extra
+                .iter()
+                .map(|s| (s.key.as_str(), s.digest.as_str())),
+        )
+    }
+
+    fn valid(&self, daily: bool) -> bool {
+        let mut selected = BTreeSet::new();
+        self.extra.len() < 64
+            && self.tags.len() <= 32
+            && self
+                .tags
+                .iter()
+                .all(|tag| tag.len() <= 4096 && !tag.trim().is_empty())
+            && self.bindings().all(|(key, digest)| {
+                !key.trim().is_empty()
+                    && key != "local"
+                    && selected.insert(key)
+                    && digest.len() == 64
+                    && digest.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            && if daily {
+                // The first supported Discover channel need not have index zero.
+                self.period.bytes().all(|b| b.is_ascii_digit())
+            } else {
+                !self.mixed() && !self.period.is_empty()
+            }
+    }
+
+    pub fn sources<'a>(&self, installed: &'a [Installed]) -> Option<Vec<&'a Installed>> {
+        self.bindings()
+            .map(|(key, digest)| {
+                installed
+                    .iter()
+                    .find(|s| s.enabled && s.key == key && s.script_digest == digest)
+            })
+            .collect()
     }
 }
 
@@ -115,8 +165,51 @@ impl Config {
             key: source.key.clone(),
             period: period.into(),
             digest: source.script_digest.clone(),
+            tags: vec![],
+            extra: vec![],
             granted: false,
         });
+    }
+
+    pub fn set_period(&mut self, period: &str) {
+        let Some(online) = self.online.as_mut() else {
+            return;
+        };
+        if online.period != period {
+            online.period = period.to_owned();
+            self.authorize(false);
+        }
+    }
+
+    pub fn set_extra(&mut self, key: &str, selected: Option<&Installed>) {
+        let Some(online) = self.online.as_mut() else {
+            return;
+        };
+        online.extra.retain(|s| s.key != key);
+        if let Some(source) = selected {
+            online.extra.push(AdditionalSource {
+                key: key.to_owned(),
+                digest: source.script_digest.clone(),
+            });
+        }
+        self.authorize(false);
+    }
+
+    pub fn set_tags(&mut self, input: &str) {
+        let Some(online) = self.online.as_mut() else {
+            return;
+        };
+        let mut seen = BTreeSet::new();
+        let tags: Vec<_> = input
+            .split([',', '，', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && seen.insert(*s))
+            .map(str::to_owned)
+            .collect();
+        if online.tags != tags {
+            online.tags = tags;
+            self.authorize(false);
+        }
     }
 
     pub fn authorize(&mut self, value: bool) {
@@ -199,20 +292,9 @@ impl Layout {
         layout_valid(self.snapshot(), expected)
             && self.modules.iter().all(|(key, m)| {
                 LIMITS.contains(&m.limit)
-                    && m.online.as_ref().is_none_or(|online| {
-                        !m.authorized
-                            && !online.key.trim().is_empty()
-                            && online.key != "local"
-                            && online.digest.len() == 64
-                            && online.digest.bytes().all(|b| b.is_ascii_hexdigit())
-                            && if key == DAILY {
-                                // Discover identifiers are source array indices. Empty selects
-                                // the first supported entry, which need not have index zero.
-                                online.period.bytes().all(|b| b.is_ascii_digit())
-                            } else {
-                                !online.period.is_empty()
-                            }
-                    })
+                    && m.online
+                        .as_ref()
+                        .is_none_or(|online| !m.authorized && online.valid(key == DAILY))
             })
             && self.modules.keys().all(|id| {
                 id == DAILY
@@ -291,7 +373,7 @@ impl Layout {
         }
     }
 
-    pub fn access(&self, key: &str, source: Option<&Installed>) -> Option<ModuleAccess> {
+    pub fn access(&self, key: &str, installed: &[Installed]) -> Option<ModuleAccess> {
         let config = self.modules.get(key)?;
         let mut actions = vec!["read".into(), "open-details".into()];
         let mut scope = config.source.scope();
@@ -300,12 +382,17 @@ impl Layout {
             config.grant_epoch, config.view, config.limit, config.unread_only
         );
         let capability = if let Some(online) = &config.online {
-            let live = source.filter(|s| online.available(s, key == DAILY))?;
+            let origins = online.sources(installed)?;
+            if key != DAILY
+                && !(origins[0].granted && origins[0].periods().any(|(id, _)| id == online.period))
+            {
+                return None;
+            }
             scope = &online.key;
-            revision.push_str(&format!(
-                ":{}:{}:{}",
-                live.script_digest, live.logged, online.period
-            ));
+            // Bind every selected script, account state, channel and tag. Their
+            // order also affects which source contributes first.
+            let accounts: Vec<_> = origins.iter().map(|s| s.logged).collect();
+            revision.push_str(&serde_json::to_string(&(online, accounts)).ok()?);
             actions.push("refresh".into());
             if key == DAILY {
                 "online.daily"
@@ -335,11 +422,11 @@ impl Layout {
         rendered: &ModuleAccess,
         action: &str,
         editing: bool,
-        source: Option<&Installed>,
+        installed: &[Installed],
     ) -> bool {
         home_permits(
             rendered.clone(),
-            self.access(&rendered.instance, source),
+            self.access(&rendered.instance, installed),
             editing,
             action.into(),
             false,
@@ -371,9 +458,9 @@ pub struct Suggestions {
 impl Library {
     pub fn suggestions(&self, key: &str, day: i32, batch: i32) -> Option<Suggestions> {
         let layout = &self.state.layout;
-        let access = layout.access(key, None)?;
+        let access = layout.access(key, &[])?;
         // No book, reading history or favorite lookups before read authorization.
-        if !layout.permits(&access, "read", false, None) {
+        if !layout.permits(&access, "read", false, &[]) {
             return None;
         }
         let config = &layout.modules[key];
@@ -506,33 +593,33 @@ mod tests {
             layout.add(key == DAILY);
             layout.modules.get_mut(key).unwrap().authorize(true);
         }
-        let first = layout.access(a, None).unwrap();
-        let second = layout.access(b, None).unwrap();
-        let daily = layout.access(DAILY, None).unwrap();
-        assert!(layout.permits(&first, "open-details", false, None));
-        assert!(!layout.permits(&first, "refresh", false, None));
-        assert!(!layout.permits(&first, "open-details", true, None));
-        assert!(layout.permits(&daily, "refresh", false, None));
+        let first = layout.access(a, &[]).unwrap();
+        let second = layout.access(b, &[]).unwrap();
+        let daily = layout.access(DAILY, &[]).unwrap();
+        assert!(layout.permits(&first, "open-details", false, &[]));
+        assert!(!layout.permits(&first, "refresh", false, &[]));
+        assert!(!layout.permits(&first, "open-details", true, &[]));
+        assert!(layout.permits(&daily, "refresh", false, &[]));
         layout.modules.get_mut(a).unwrap().authorize(false);
-        assert!(!layout.permits(&first, "open-details", false, None));
-        assert!(layout.permits(&second, "open-details", false, None));
+        assert!(!layout.permits(&first, "open-details", false, &[]));
+        assert!(layout.permits(&second, "open-details", false, &[]));
         layout.modules.get_mut(a).unwrap().authorize(true);
-        assert!(!layout.permits(&first, "open-details", false, None));
-        let restored = layout.access(a, None).unwrap();
+        assert!(!layout.permits(&first, "open-details", false, &[]));
+        let restored = layout.access(a, &[]).unwrap();
         layout.remove(a);
         layout.add(false);
         layout.modules.get_mut(a).unwrap().authorize(true);
-        assert!(!layout.permits(&restored, "open-details", false, None));
+        assert!(!layout.permits(&restored, "open-details", false, &[]));
         layout.set_visible(DAILY, false);
-        assert!(!layout.permits(&daily, "refresh", false, None));
+        assert!(!layout.permits(&daily, "refresh", false, &[]));
         layout.set_visible(DAILY, true);
         layout
             .modules
             .get_mut(DAILY)
             .unwrap()
             .select(Source::Favorites);
-        assert!(!layout.permits(&daily, "open-details", false, None));
-        assert!(layout.permits(&second, "open-details", false, None));
+        assert!(!layout.permits(&daily, "open-details", false, &[]));
+        assert!(layout.permits(&second, "open-details", false, &[]));
     }
 
     #[test]
@@ -575,63 +662,135 @@ mod tests {
         assert!(!lib
             .state
             .layout
-            .permits(&first.access, "refresh", false, None));
+            .permits(&first.access, "refresh", false, &[]));
         lib.state.layout.modules.get_mut(DAILY).unwrap().limit = 0;
         assert!(!lib.state.layout.valid());
     }
 
-    #[test]
-    fn per_source_actions_require_current_script_and_two_distinct_grants() {
-        let mut source: Installed = serde_json::from_value(serde_json::json!({
-            "key":"f5_a","name":"云帆","version":"1","url":"","enabled":true,
+    fn source(key: &str) -> Installed {
+        serde_json::from_value(serde_json::json!({
+            "key":key,"name":"云帆","version":"1","url":"","enabled":true,
             "granted":false,"logged":false,"login":false,"cookies":[],"website":"",
             "register":"","ranking":["day-日榜","week-周榜"],"search":true,"builtin":"",
             "origins":[],"scriptDigest":"b".repeat(64)
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn per_source_actions_require_current_script_and_two_distinct_grants() {
+        let mut sources = [source("f5_a")];
         let mut layout = Layout::default();
         let rank = "local.ranking.1";
         for key in [rank, DAILY] {
             layout.add(key == DAILY);
             let module = layout.modules.get_mut(key).unwrap();
             module.authorize(true);
-            module.select_online(&source, if key == DAILY { "" } else { "day" });
+            module.select_online(&sources[0], if key == DAILY { "" } else { "day" });
             assert!(!module.authorized());
             module.authorize(true);
             assert!(!module.authorized); // downgrade cannot silently access local books
-            assert!(layout.access(key, None).is_none());
+            assert!(layout.access(key, &[]).is_none());
         }
         assert!(layout.valid());
-        let daily = layout.access(DAILY, Some(&source)).unwrap();
-        assert!(layout.permits(&daily, "refresh", false, Some(&source)));
-        assert!(layout.access(rank, Some(&source)).is_none());
-        source.granted = true;
-        let old = layout.access(rank, Some(&source)).unwrap();
-        assert!(layout.permits(&old, "query-ranking", false, Some(&source)));
-        source.granted = false;
-        assert!(!layout.permits(&old, "open-details", false, Some(&source)));
-        source.granted = true;
+        let daily = layout.access(DAILY, &sources).unwrap();
+        assert!(layout.permits(&daily, "refresh", false, &sources));
+        assert!(layout.access(rank, &sources).is_none());
+        sources[0].granted = true;
+        let old = layout.access(rank, &sources).unwrap();
+        assert!(layout.permits(&old, "query-ranking", false, &sources));
+        sources[0].granted = false;
+        assert!(!layout.permits(&old, "open-details", false, &sources));
+        sources[0].granted = true;
         let m = layout.modules.get_mut(rank).unwrap();
-        m.select_online(&source, "week");
+        m.set_period("week");
         assert!(!m.authorized());
         m.authorize(true);
-        assert!(!layout.permits(&old, "open-details", false, Some(&source)));
-        assert!(layout.permits(&daily, "open-details", false, Some(&source)));
-        let week = layout.access(rank, Some(&source)).unwrap();
+        assert!(!layout.permits(&old, "open-details", false, &sources));
+        assert!(layout.permits(&daily, "open-details", false, &sources));
+        let week = layout.access(rank, &sources).unwrap();
         let module = layout.modules.get_mut(DAILY).unwrap();
-        module.select_online(&source, "2");
+        module.set_period("2");
         assert!(!module.authorized());
         module.authorize(true);
         assert!(layout.valid());
-        assert!(!layout.permits(&daily, "open-details", false, Some(&source)));
-        assert!(layout.permits(&week, "query-ranking", false, Some(&source)));
-        let daily = layout.access(DAILY, Some(&source)).unwrap();
-        assert!(layout.permits(&daily, "open-details", false, Some(&source)));
-        source.logged = true;
-        assert!(!layout.permits(&daily, "open-details", false, Some(&source)));
-        source.script_digest = "c".repeat(64);
-        assert!(layout.access(DAILY, Some(&source)).is_none());
-        assert!(layout.access(rank, Some(&source)).is_none());
+        assert!(!layout.permits(&daily, "open-details", false, &sources));
+        assert!(layout.permits(&week, "query-ranking", false, &sources));
+        let daily = layout.access(DAILY, &sources).unwrap();
+        assert!(layout.permits(&daily, "open-details", false, &sources));
+        sources[0].logged = true;
+        assert!(!layout.permits(&daily, "open-details", false, &sources));
+        sources[0].script_digest = "c".repeat(64);
+        assert!(layout.access(DAILY, &sources).is_none());
+        assert!(layout.access(rank, &sources).is_none());
+    }
+
+    #[test]
+    fn mixed_daily_rechecks_every_script_account_and_filter() {
+        let mut sources = [source("A"), source("B"), source("C")];
+        let mut layout = Layout::default();
+        layout.add(true);
+        let module = layout.modules.get_mut(DAILY).unwrap();
+        module.select_online(&sources[0], "2");
+        module.authorize(true);
+        module.set_extra("B", Some(&sources[1]));
+        assert!(!module.authorized());
+        module.authorize(true);
+        let mixed = layout.access(DAILY, &sources).unwrap();
+        assert!(!layout.permits(&mixed, "read", false, &sources[..1]));
+        sources[2].enabled = false;
+        assert!(layout.permits(&mixed, "open-details", false, &sources));
+        sources[1].logged = true;
+        assert!(!layout.permits(&mixed, "open-details", false, &sources));
+        let current = layout.access(DAILY, &sources).unwrap();
+        let module = layout.modules.get_mut(DAILY).unwrap();
+        module.set_tags("风， 风, 海");
+        assert!(!module.authorized());
+        module.authorize(true);
+        module.set_tags("风, 海");
+        assert!(module.authorized());
+        let selected = module.online.as_ref().unwrap();
+        assert_eq!(selected.tags, ["风", "海"]);
+        assert_eq!(selected.period, "2");
+        assert_eq!(selected.extra[0].key, "B");
+        assert!(!layout.permits(&current, "refresh", false, &sources));
+        let tagged = layout.access(DAILY, &sources).unwrap();
+        sources[1].script_digest = "c".repeat(64);
+        assert!(!layout.permits(&tagged, "open-details", false, &sources));
+        let module = layout.modules.get_mut(DAILY).unwrap();
+        module.set_extra("B", None);
+        assert!(!module.authorized());
+        assert!(module.online.as_ref().unwrap().mixed());
+        module.set_tags("");
+        assert!(!module.online.as_ref().unwrap().mixed());
+        assert!(layout.valid());
+    }
+
+    #[test]
+    fn daily_options_enforce_origin_tag_and_byte_limits() {
+        let mut config = Config::default();
+        config.select_online(&source("primary"), "");
+        for i in 1..64 {
+            let name = format!("extra{i}");
+            config.set_extra(&name, Some(&source(&name)));
+        }
+        let tags = (1..=32)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        config.set_tags(&tags);
+        assert!(config.online.as_ref().unwrap().valid(true));
+        config.set_tags(&format!("{tags},33"));
+        assert!(!config.online.as_ref().unwrap().valid(true));
+        config.set_tags(&"海".repeat(1366));
+        assert!(!config.online.as_ref().unwrap().valid(true));
+        config.set_tags("");
+        config.set_extra("extra64", Some(&source("extra64")));
+        assert!(!config.online.as_ref().unwrap().valid(true));
+        config.set_extra("extra64", None);
+        assert!(config.online.as_ref().unwrap().valid(true));
+        config.set_extra("primary", Some(&source("primary")));
+        assert!(!config.online.as_ref().unwrap().valid(true));
     }
 
     #[test]

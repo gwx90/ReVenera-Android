@@ -50,10 +50,8 @@ impl Ui {
         let discover = self.nav.borrow().history.iter().rev().find_map(|place| {
             let view = place.browse.borrow();
             let saved = view.home.get(DAILY)?;
-            let source = installed.iter().find(|s| s.key == saved.access.scope)?;
-            (layout.permits(&saved.access, "read", false, Some(source))
-                && !saved.channels.is_empty())
-            .then(|| (source.key.clone(), saved.channels.clone()))
+            (layout.permits(&saved.access, "read", false, &installed) && !saved.channels.is_empty())
+                .then(|| (saved.access.scope.clone(), saved.channels.clone()))
         });
         let draft = Rc::new(ModuleDraft {
             layout: RefCell::new(layout),
@@ -139,6 +137,10 @@ impl Ui {
                         .map(|o| o.string().to_string())
                         .unwrap_or_default()
                 };
+                if !draft.layout.borrow().valid() {
+                    ui.warn(tr("每日推荐最多选择 64 个漫画源和 32 个标签，每个标签不能超过 4096 字节。"), false);
+                    return;
+                }
                 let changed_daily = draft.layout.borrow().modules.get(DAILY)
                     != ui.library.borrow().state.layout.modules.get(DAILY);
                 let result = ui.library.borrow_mut().save(|s| {
@@ -168,9 +170,7 @@ impl Ui {
                         let layout = draft.layout.borrow();
                         for place in &ui.nav.borrow().history {
                             place.browse.borrow_mut().home.retain(|_, entry| {
-                                let source =
-                                    draft.installed.iter().find(|s| s.key == entry.access.scope);
-                                layout.permits(&entry.access, "read", false, source)
+                                layout.permits(&entry.access, "read", false, &draft.installed)
                             });
                         }
                         drop(layout);
@@ -475,7 +475,6 @@ fn module_editor(
                 ))
                 .selected(selected)
                 .build();
-            let source_index = choices[selection - Source::ALL.len()];
             let periods: Vec<_> = entries
                 .into_iter()
                 .map(|(period, _)| period.to_owned())
@@ -488,7 +487,6 @@ fn module_editor(
                 #[weak]
                 grant,
                 move |row| {
-                    let installed = &draft.installed[source_index];
                     if let Some(period) = periods.get(row.selected() as usize) {
                         draft
                             .layout
@@ -496,13 +494,20 @@ fn module_editor(
                             .modules
                             .get_mut(&id)
                             .unwrap()
-                            .select_online(installed, period);
+                            .set_period(period);
                         grant.set_active(false);
                     }
                 }
             ));
             editor.add_row(&row);
         }
+    }
+    if let Some(online) = config
+        .online
+        .as_ref()
+        .filter(|_| key == DAILY && current.is_some())
+    {
+        daily_filters(&editor, draft, online, &grant);
     }
     editor.add_row(&view);
     editor.add_row(&limit);
@@ -625,4 +630,107 @@ fn module_editor(
         editor.add_row(&unread);
     }
     editor
+}
+
+// Choices are local catalog entries. Only the committed Home instance can
+// run scripts, and each change below clears its grant before Save.
+fn daily_filters(
+    editor: &adw::ExpanderRow,
+    draft: &Draft,
+    online: &modules::Online,
+    grant: &adw::SwitchRow,
+) {
+    let tags = adw::EntryRow::builder()
+        .title(tr("推荐标签（可选，用逗号分隔）"))
+        .text(online.tags.join(", "))
+        .build();
+    tags.connect_changed(glib::clone!(
+        #[strong]
+        draft,
+        #[weak]
+        grant,
+        move |entry| {
+            let granted = {
+                let mut layout = draft.layout.borrow_mut();
+                let Some(config) = layout.modules.get_mut(DAILY) else {
+                    return;
+                };
+                config.set_tags(&entry.text());
+                config.authorized()
+            };
+            grant.set_active(granted);
+        }
+    ));
+    editor.add_row(&tags);
+    let mut choices: Vec<_> = draft
+        .installed
+        .iter()
+        .filter(|s| s.enabled && s.key != online.key && s.key != "local")
+        .map(|s| (s.key.clone(), s.name.clone()))
+        .collect();
+    // A disabled, uninstalled or updated source must remain removable.
+    for old in &online.extra {
+        if !choices.iter().any(|(key, _)| *key == old.key) {
+            choices.push((old.key.clone(), old.key.clone()));
+        }
+    }
+    if choices.is_empty() {
+        return;
+    }
+    let group = adw::ExpanderRow::builder()
+        .title(tr("附加漫画源"))
+        .subtitle(tr(
+            "默认使用各源首个发现栏目。填写标签后优先匹配分类，再尝试搜索。",
+        ))
+        .expanded(choices.len() <= 3)
+        .build();
+    for (key, name) in choices {
+        let saved = online.extra.iter().find(|s| s.key == key);
+        let row = adw::SwitchRow::builder()
+            .title(tr_format!(
+                "同时推荐 · {name}",
+                "同時推薦 · {name}",
+                "Also include · {name}"
+            ))
+            .use_markup(false)
+            .active(saved.is_some())
+            .build();
+        if saved.is_some_and(|old| {
+            !draft
+                .installed
+                .iter()
+                .any(|s| s.enabled && s.key == key && s.script_digest == old.digest)
+        }) {
+            row.set_subtitle(tr("原漫画源不可用，请重新选择"));
+        }
+        row.connect_active_notify(glib::clone!(
+            #[strong]
+            draft,
+            #[weak]
+            grant,
+            move |toggle| {
+                let source = draft.installed.iter().find(|s| s.enabled && s.key == key);
+                let available = {
+                    let mut layout = draft.layout.borrow_mut();
+                    let Some(config) = layout.modules.get_mut(DAILY) else {
+                        return;
+                    };
+                    config.set_extra(&key, source.filter(|_| toggle.is_active()));
+                    config
+                        .online
+                        .as_ref()
+                        .and_then(|o| o.sources(&draft.installed))
+                        .is_some()
+                };
+                toggle.set_sensitive(source.is_some());
+                if source.is_some() {
+                    toggle.set_subtitle("");
+                }
+                grant.set_active(false);
+                grant.set_sensitive(available);
+            }
+        ));
+        group.add_row(&row);
+    }
+    editor.add_row(&group);
 }
