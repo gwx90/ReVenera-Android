@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use url::Url;
 
-const OFFICIAL: &str = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json";
+use crate::source_catalog::OFFICIAL;
 const COMMUNITY: &str =
     "https://raw.githubusercontent.com/Souitou-iop/venerax-configs-enhanced/main/index.json";
 const XKCD: &str = include_str!("xkcd.js");
@@ -43,63 +43,11 @@ pub(super) fn list(
             (base, data)
         }
     };
-    let entries: Vec<Value> = serde_json::from_str(&data).map_err(|_| "invalid_source")?;
-    if entries.len() > 2048 {
-        return Err("limit");
-    }
-    let mut keys = BTreeSet::new();
-    let mut out = Vec::new();
-    for entry in entries {
-        let key = text(&entry, "key");
-        let name = text(&entry, "name");
-        let version = text(&entry, "version");
-        let explicit = text(&entry, "url").trim();
-        let file = text(&entry, "fileName");
-        let file = if file.is_empty() {
-            text(&entry, "filename")
-        } else {
-            file
-        };
-        let path = if explicit.is_empty() { file } else { explicit };
-        if path.is_empty()
-            || path.contains('\\')
-            || path.starts_with("//")
-            || (explicit.is_empty() && Url::parse(path).is_ok())
-            || !valid_source_key(key)
-            || name.trim().is_empty()
-            || crate::source_host::version(version).is_none()
-        {
-            continue;
-        }
-        if let Ok(url) = base
-            .join(path)
-            .map_err(|_| "invalid_origin")
-            .and_then(|u| location(u.as_str()))
-        {
-            let filename = url.path().rsplit('/').next().unwrap_or_default();
-            if !filename.ends_with(".js")
-                || !filename
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
-            {
-                continue;
-            }
-            if !keys.insert(key.to_owned()) {
-                return Err("invalid_source");
-            }
-            // Match ComicSourceParser's corrections for the bundled original index.
-            let version = match (input, key, version) {
-                ("official", "ehentai", "1.1.8") | ("official", "lanraragi", "1.1.0") => "1.2.0",
-                ("official", "manwaba", "1.0.2") => "1.0.3",
-                _ => version,
-            };
-            out.push(json!({"name":name,"version":version,"key":key,"url":url.as_str()}));
-        }
-    }
-    if out.is_empty() {
-        return Err("invalid_source");
-    }
-    Ok(Value::Array(out))
+    let rows = crate::source_catalog(data, Some(base.into()), false).map_err(|e| match e {
+        crate::SourceCatalogError::Limit => "limit",
+        _ => "invalid_source",
+    })?;
+    Ok(json!(rows))
 }
 
 // Only literal metadata is inspected before confirmation. On commit the runtime

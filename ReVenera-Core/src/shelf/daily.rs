@@ -99,6 +99,15 @@ impl SourceShelf {
         .collect();
         let inner = self.finish(&name, &token)?;
         for origin in &r.origins {
+            let i = inner.registry.lookup(&origin.key, self.external)?;
+            let current = &inner.registry.items[i];
+            if current.enabled
+                && origin.logged
+                && !current.logged()
+                && current.script_digest() == origin.script_digest
+            {
+                return Err("login_expired");
+            }
             origin.check(&inner, self.external)?;
         }
         result

@@ -14,6 +14,8 @@ mod package;
 pub use package::*;
 mod reader;
 pub use reader::*;
+mod source_catalog;
+pub use source_catalog::*;
 mod source_browse;
 pub use source_browse::*;
 mod source_media;

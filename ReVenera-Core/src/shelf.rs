@@ -534,7 +534,20 @@ impl SourceShelf {
         if !current.enabled || current.script != item.script {
             return Err("stale");
         }
-        if matches!(result, Err("login_expired")) {
+        let action = match (&result, text(req, "op")) {
+            (Err("login_expired"), _) => "expired",
+            (_, "probe" | "rank" | "settings") => "data",
+            (_, op) => op,
+        };
+        let plan = crate::source_write(
+            action.to_owned(),
+            item.script_digest(),
+            current.script_digest(),
+            true,
+            vec![],
+        )
+        .ok_or("stale")?;
+        if action == "expired" {
             inner.cancel(&item.key);
             inner.media.revoke(&item.key);
             current.session.reset();
@@ -546,7 +559,7 @@ impl SourceShelf {
         if text(req, "op") == "settings" {
             return Ok(response);
         }
-        if matches!(text(req, "op"), "login" | "cookies" | "web" | "setting") {
+        if plan.rotate_media {
             inner.cancel(&item.key);
             inner.media.revoke(&item.key);
         }

@@ -18,7 +18,7 @@ required-features = ["cli"]
 [features]
 default = ["comics"]
 sources = ["dep:cc"]
-shelf = ["sources", "dep:image", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:regex-lite"]
+shelf = ["sources", "dep:image", "dep:ureq", "dep:rustls", "dep:cookie_store", "dep:regex-lite"]
 comics = ["dep:image", "dep:sevenz-rust2", "dep:zip"]
 ffi = ["dep:uniffi"]
 cli = ["ffi", "uniffi/cli", "uniffi/cargo-metadata"]
@@ -26,7 +26,7 @@ cli = ["ffi", "uniffi/cli", "uniffi/cargo-metadata"]
 [dependencies]
 ureq = { version = "3.6", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["std", "ring", "tls12"] }
-url = { version = "2", optional = true }
+url = "2"
 cookie_store = { version = "0.22", optional = true, default-features = false, features = ["serde_json"] }
 ring = "0.17"
 crc32fast = "1"

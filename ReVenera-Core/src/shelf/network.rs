@@ -244,7 +244,7 @@ impl Transport {
     }
     pub fn web(&self, website: &str, current: &str, header: &str) -> Result<()> {
         let url = self.scoped(current)?;
-        if url.origin() != self.scoped(website)?.origin() {
+        if !crate::source_web_allowed(website.into(), current.into(), None) {
             return Err("invalid_origin");
         }
         if header.len() > 64 * 1024 || header.contains(['\r', '\n']) {

@@ -60,3 +60,59 @@ fn request_boundary_preserves_opaque_keys_and_rejects_non_protocol_calls() {
         );
     }
 }
+
+#[test]
+fn both_catalog_snapshots_resolve_the_same_files() {
+    for (data,url,count) in [
+        (include_str!("../../core/jsengine/src/main/assets/catalogs/venera.json"),"https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json",33),
+        (include_str!("../../core/jsengine/src/main/assets/catalogs/community.json"),"https://raw.githubusercontent.com/Souitou-iop/venerax-configs-enhanced/main/index.json",48)
+    ] {
+        let desktop=source_catalog(data.into(),Some(url.into()),false).unwrap();
+        assert_eq!(desktop.len(),count);
+        let android=source_catalog(data.into(),Some(url.into()),true).unwrap();
+        assert_eq!(serde_json::to_string(&desktop).unwrap(),serde_json::to_string(&android).unwrap());
+        assert_eq!(source_catalog(data.into(),None,true).unwrap().len(),count);
+    }
+}
+#[test]
+fn login_plan_does_not_publish_refusals_or_old_writes() {
+    let plan = |op: &str, expected: &str, accepted: bool| {
+        source_write(op.into(), expected.into(), "B".into(), accepted, vec![])
+    };
+    assert!(plan("login", "A", true).is_none());
+    assert!(plan("web", "B", false).is_none());
+    for (op, account) in [
+        ("logout", "delete"),
+        ("cookies", "marker"),
+        ("web", "marker"),
+        ("login", "credentials"),
+    ] {
+        let p = plan(op, "B", true).unwrap();
+        assert_eq!(p.account, account);
+        assert!(p.rotate_media && p.clear_session);
+    }
+    assert!(source_relogin("search.load".into(), true, true, false));
+    assert!(!source_relogin("search.load".into(), true, true, true));
+    assert!(!source_relogin("account.login".into(), true, true, false));
+    assert!(!source_relogin("search.load".into(), true, false, false));
+    let allowed = |url: &str, c: Option<&str>| {
+        source_web_allowed(
+            "https://demo.invalid/start".into(),
+            url.into(),
+            c.map(str::to_string),
+        )
+    };
+    assert!(allowed("https://DEMO.invalid:443/done", None));
+    assert!(!allowed(
+        "https://DEMO.invalid:443/done",
+        Some("https://other.invalid")
+    ));
+    for url in [
+        "http://demo.invalid",
+        "https://demo.invalid:444/done",
+        "https://demo.invalid.evil.invalid/done",
+        "https://other@demo.invalid",
+    ] {
+        assert!(!allowed(url, None));
+    }
+}

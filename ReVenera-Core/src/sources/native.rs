@@ -59,6 +59,17 @@ impl Call<'_> {
         if request["method"] == "app_version" {
             return Some(crate::source_host::app_accepts(request["minimum"].as_str()?).to_string());
         }
+        if request["method"] == "relogin" {
+            return Some(
+                crate::source_relogin(
+                    request["operation"].as_str()?.into(),
+                    request["expired"] == true,
+                    request["password"] == true,
+                    false,
+                )
+                .to_string(),
+            );
+        }
         let host = self.transport?;
         let url = request["url"].as_str()?;
         if !url.starts_with("https://") && !url.starts_with("http://") {

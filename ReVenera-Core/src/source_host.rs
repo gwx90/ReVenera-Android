@@ -126,3 +126,72 @@ pub(crate) fn validate(operation: &str, args: &[Value]) -> Result<(), &'static s
     };
     valid.then_some(()).ok_or("invalid_arguments")
 }
+
+/// A native adapter may own credentials and script objects. Only the kinds
+/// of fields touched, not their values, cross this decision boundary.
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[derive(Debug, PartialEq)]
+pub struct SourceWrite {
+    pub clear_session: bool,
+    pub rotate_media: bool,
+    pub account: String,
+}
+
+/// The handle must still belong to the mounting or account transaction
+/// which began the operation. Rejected callbacks must publish nothing.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn source_write(
+    action: String,
+    expected: String,
+    current: String,
+    accepted: bool,
+    fields: Vec<String>,
+) -> Option<SourceWrite> {
+    if expected.is_empty() || expected != current || !accepted {
+        return None;
+    }
+    let account = match action.as_str() {
+        "login" => "credentials",
+        "cookies" | "web" => "marker",
+        "logout" | "expired" => "delete",
+        "data" | "init" | "setting" => "keep",
+        _ => return None,
+    };
+    let clear_session = account != "keep";
+    let rotate_media = clear_session
+        || action == "setting"
+        || fields
+            .iter()
+            .any(|s| matches!(s.as_str(), "account" | "_localStorage" | "settings"));
+    Some(SourceWrite {
+        clear_session,
+        rotate_media,
+        account: account.into(),
+    })
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn source_relogin(
+    operation: String,
+    expired: bool,
+    password_login: bool,
+    retried: bool,
+) -> bool {
+    expired
+        && password_login
+        && !retried
+        && !operation.is_empty()
+        && !matches!(
+            operation.split('.').next(),
+            Some(
+                "account"
+                    | "loadData"
+                    | "saveData"
+                    | "deleteData"
+                    | "#cookies"
+                    | "#web"
+                    | "#setting"
+                    | "#snapshot"
+            )
+        )
+}

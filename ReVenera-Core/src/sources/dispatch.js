@@ -228,8 +228,10 @@
             return await fn.apply(receiver, args);
         } catch (error) {
             const saved = data.get("account");
-            if (!/login expired/i.test(String(error)) || !Array.isArray(saved) ||
-                saved.length !== 2 || typeof source.account?.login !== "function") throw error;
+            const password = Array.isArray(saved) && saved.length === 2 &&
+                saved.every(s => typeof s === "string") && typeof source.account?.login === "function";
+            if (exchange(stringify({method:"relogin",operation,expired:/login expired/i.test(String(error)),password})) !== "true")
+                throw error;
             // Android retries once, and only for a source that explicitly
             // reported an expired session and supports credential login.
             let ok;
