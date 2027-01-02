@@ -87,7 +87,16 @@ impl Item {
 
     fn script_digest(&self) -> String {
         use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(self.script.as_bytes()))
+        if self.builtin.is_empty() {
+            return format!("{:x}", Sha256::digest(self.script.as_bytes()));
+        }
+        // Bundled sources have no stored script. A server change, including
+        // a different Komga base path on the same host, invalidates open forms.
+        let mut digest = Sha256::new();
+        digest.update(catalog::script(self, true).unwrap_or_default());
+        digest.update([0]);
+        digest.update(&self.server);
+        format!("{:x}", digest.finalize())
     }
 
     fn summary(&self) -> Value {

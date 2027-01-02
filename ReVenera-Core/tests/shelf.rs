@@ -1377,3 +1377,22 @@ fn a_web_login_started_before_a_same_version_edit_cannot_reach_the_new_source() 
     );
     assert_eq!(ok(&s, json!({"op":"state"}))["items"][0]["logged"], true);
 }
+
+#[test]
+fn replacing_komga_base_rejects_open_login_form_even_on_the_same_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, false, vec![]);
+    let server = |base: &str| {
+        install(
+            &s,
+            json!({"op":"prepare","builtin":"komga","server":format!("https://books.invalid/{base}")}),
+        )
+    };
+    let old = server("first");
+    let new = server("second");
+    let digest = &old["items"][0]["scriptDigest"];
+    assert_ne!(digest, &new["items"][0]["scriptDigest"]);
+    let request = json!({"op":"login", "key":"komga", "username":"reader", "password":"fixture",
+                         "scriptDigest":digest});
+    assert_eq!(call(&s, request)["error"], "stale");
+}

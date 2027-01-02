@@ -259,14 +259,13 @@ pub(super) fn updates(
         if token.is_cancelled() {
             return Err("cancelled");
         }
-        let check = prepare(backend, &json!({"key":key,"url":url}), token).and_then(|candidate| {
+        let check = prepare(backend, &json!({"key":key,"url":url}), token).map(|candidate| {
             let newer = crate::source_newer(candidate.version.clone(), version);
             if newer {
                 items.push(
                     json!({"key":key,"name":candidate.name,"version":candidate.version,"url":url}),
                 );
             }
-            Ok(())
         });
         if check.is_err() {
             failed.push(key);
