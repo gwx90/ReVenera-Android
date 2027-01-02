@@ -54,6 +54,7 @@ class CategoryComicsViewModel @Inject constructor(
     val state: StateFlow<CategoryComicsUiState> = _state.asStateFlow()
 
     private var sourceKey: String = ""
+    private var scriptDigest: String? = null
     private var category: String = ""
     private var param: String? = null
     private var pendingOptions: List<String>? = null
@@ -80,7 +81,9 @@ class CategoryComicsViewModel @Inject constructor(
         job = viewModelScope.launch {
             _state.update { CategoryComicsUiState() }
             manager.initialize()
+            if (request != requestNumber) return@launch
             val source = manager.find(sourceKey)
+            scriptDigest = source?.scriptDigest
             if (source == null || !source.categoryComicsDeclared()) {
                 if (request == requestNumber) {
                     _state.update { it.copy(loading = false, error = "该源不支持分类漫画") }
@@ -139,6 +142,7 @@ class CategoryComicsViewModel @Inject constructor(
 
     fun reload() {
         pendingOptions?.let { return load(sourceKey, category, param, it) }
+        if (scriptDigest != manager.find(sourceKey)?.scriptDigest) return load(sourceKey, category, param)
         job?.cancel()
         val request = ++requestNumber
         job = viewModelScope.launch {
@@ -178,6 +182,7 @@ class CategoryComicsViewModel @Inject constructor(
 
     private suspend fun fetch(page: Int, append: Boolean, request: Int) {
         val source = manager.find(sourceKey) ?: error("源不存在")
+        check(source.scriptDigest == scriptDigest) { "漫画源已更新，请重新加载" }
         val current = _state.value
         val result = if (current.periods.isEmpty()) {
             source.categoryComics(category, param, current.selection, page)
@@ -185,6 +190,7 @@ class CategoryComicsViewModel @Inject constructor(
             source.rankingPage(current.selection.single(), page, current.next)
         }
         if (request != requestNumber) return
+        check(manager.find(sourceKey)?.scriptDigest == scriptDigest) { "漫画源已更新，请重新加载" }
         _state.update {
             it.copy(
                 loading = false,

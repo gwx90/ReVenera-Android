@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.feature.details.data
 
 import com.github.gwx90.revenera.core.jsengine.ComicSource
+import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
 import com.github.gwx90.revenera.core.jsengine.JsValues
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.rustbridge.browseRequest
@@ -39,7 +40,7 @@ private fun ComicSource.member(name: String): Map<*, *>? = metadata[name] as? Ma
 fun ComicSource.searchOptionGroups(): List<OptionGroup> =
     ComicMapping.optionGroups(member("search")?.get("optionList"))
 
-fun ComicSource.searchUsesLoadNext(): Boolean = member("search")?.get("loadNext") != null
+fun ComicSource.searchUsesLoadNext(): Boolean = member("search")?.get("loadNext") is JsCallbackRef
 
 fun ComicSource.categoryComicsOptionGroups(): List<OptionGroup>? {
     val declared = member("categoryComics") ?: return null
@@ -48,9 +49,9 @@ fun ComicSource.categoryComicsOptionGroups(): List<OptionGroup>? {
 }
 
 fun ComicSource.categoryComicsHasOptionLoader(): Boolean =
-    member("categoryComics")?.get("optionLoader") != null
+    member("categoryComics")?.get("optionLoader") is JsCallbackRef
 
-fun ComicSource.supportsClickTag(): Boolean = member("comic")?.get("onClickTag") != null
+fun ComicSource.supportsClickTag(): Boolean = member("comic")?.get("onClickTag") is JsCallbackRef
 
 fun ComicSource.supportsLike(): Boolean = member("comic")?.get("likeComic") != null
 
@@ -67,7 +68,7 @@ internal fun browseOperation(
 
 fun ComicSource.exploreUsesLoadNext(index: Int): Boolean {
     val entry = (metadata["explore"] as? List<*>)?.getOrNull(index) as? Map<*, *> ?: return false
-    return entry["loadNext"] != null
+    return entry["loadNext"] is JsCallbackRef
 }
 
 suspend fun ComicSource.exploreBlocks(index: Int): List<ExploreBlock> =

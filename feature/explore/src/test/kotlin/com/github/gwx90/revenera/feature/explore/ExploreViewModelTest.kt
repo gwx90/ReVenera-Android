@@ -54,6 +54,17 @@ class ExploreViewModelTest {
     private fun newViewModel(): ExploreViewModel =
         ExploreViewModel(environment.manager, environment.settings).also { created += it }
 
+    @Test fun replacingOnlyTheScriptReloadsItsDiscoveryPage() = runBlocking {
+        environment.settings.update { it.copy(explorePages = listOf("demo#2")) }
+        val vm = newViewModel()
+        fun title() = vm.state.value.tabs.singleOrNull()?.comics?.singleOrNull()?.title
+        awaitUntil { title() == "p1" }
+        val source = requireNotNull(environment.manager.find("demo"))
+        environment.manager.replace(source, SCRIPT.replace("title: 'p' + page", "title: 'updated' + page"))
+        awaitUntil { title() == "updated1" }
+        assertEquals(1, vm.state.value.tabs.single().page)
+    }
+
     @Test fun pagingDuringRefresh() = overlap(true, false)
     @Test fun pagingDuringFailedRefresh() = overlap(true, true)
     @Test fun refreshDuringPaging() = overlap(false, false)

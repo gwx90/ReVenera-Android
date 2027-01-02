@@ -8,7 +8,9 @@ import com.github.gwx90.revenera.feature.details.data.exploreEntries
 internal val clearedExploreTabs = listOf("#none")
 
 /** One configured explore tab: a source plus one of its explore pages. */
-data class ExploreTab(val sourceKey: String, val sourceName: String, val entry: ExploreEntry) {
+data class ExploreTab(
+    val sourceKey: String, val sourceName: String, val entry: ExploreEntry, val scriptDigest: String = "",
+) {
     val id: String get() = sourceKey + "#" + entry.index
 }
 
@@ -18,30 +20,20 @@ data class ExploreTab(val sourceKey: String, val sourceName: String, val entry: 
  */
 fun resolveExploreTabs(configured: List<String>, sources: List<ComicSource>): List<ExploreTab> {
     if (configured == clearedExploreTabs) return emptyList()
-    val available = sources.mapNotNull { source ->
-        val entries = source.exploreEntries()
-        if (entries.isEmpty()) null else source.key to (source.name to entries)
-    }.toMap()
-    if (available.isEmpty()) return emptyList()
-    if (configured.isEmpty()) {
-        return available.map { (key, value) ->
-            ExploreTab(key, value.first, value.second.first())
-        }
-    }
+    val available = allExploreTabs(sources).groupBy { it.sourceKey }
+    if (configured.isEmpty()) return available.values.map { it.first() }
     return configured.distinct().mapNotNull { id ->
         val separator = id.lastIndexOf('#')
         if (separator <= 0) return@mapNotNull null
         val sourceKey = id.substring(0, separator)
         val index = id.substring(separator + 1).toIntOrNull() ?: return@mapNotNull null
-        val value = available[sourceKey] ?: return@mapNotNull null
-        val entry = value.second.firstOrNull { it.index == index } ?: return@mapNotNull null
-        ExploreTab(sourceKey, value.first, entry)
+        available[sourceKey]?.firstOrNull { it.entry.index == index }
     }
 }
 
 /** Every explore page of every installed source, used by the tab manager. */
 fun allExploreTabs(sources: List<ComicSource>): List<ExploreTab> = sources.flatMap { source ->
-    source.exploreEntries().map { entry -> ExploreTab(source.key, source.name, entry) }
+    source.exploreEntries().map { entry -> ExploreTab(source.key, source.name, entry, source.scriptDigest) }
 }
 
 /** Hidden pages follow the current visible order and keep their place while toggled. */

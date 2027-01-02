@@ -257,6 +257,52 @@ class SearchViewModelTest {
         assertFalse(viewModel.state.value.hasMore)
     }
 
+    @Test fun nonCallableCursorFlagCannotDisplaceThePageLoader() = runBlocking {
+        environment.manager.install("""
+            class Pages extends ComicSource {
+                key='simple'; name='Simple'; version='1.0.0';
+                search={loadNext:false, load(q, filters, page) {
+                    return {comics:[{id:'first',title:q+page}],maxPage:1};
+                }};
+            }
+        """.trimIndent(), "simple.js")
+        val vm = newViewModel()
+        vm.start("simple", "x")
+        awaitUntil { vm.state.value.results.singleOrNull()?.title == "x1" }
+        assertFalse(vm.state.value.hasMore)
+    }
+
+    @Test fun missingTagSourceCannotSendItsKeywordToTheDefaultSource() = runBlocking {
+        val vm = newViewModel()
+        vm.start("removed", "only-here")
+        awaitUntil { vm.state.value.sources.isNotEmpty() && vm.state.value.error != null }
+        assertEquals("", vm.state.value.sourceKey)
+        assertEquals("only-here", vm.state.value.query)
+        assertFalse(vm.state.value.submitted)
+        assertEquals("undefined", environment.manager.evaluateDebugJs("typeof globalThis.lastKeyword"))
+        vm.selectSource("paged")
+        vm.submit()
+        awaitUntil { vm.state.value.results.singleOrNull()?.title == "only-here-1" }
+    }
+
+    @Test fun aSameVersionReplacementCannotReceiveTheOldCursor() = runBlocking {
+        val vm = newViewModel()
+        vm.start("nhentai", "before")
+        awaitUntil { vm.state.value.next == "cursor-2" }
+        val previous = requireNotNull(environment.manager.find("nhentai"))
+        val script = NHENTAI_SCRIPT.replace("globalThis.lastKeyword = keyword;",
+            "globalThis.replacementQuery = keyword;")
+        environment.manager.replace(previous, script)
+        vm.loadMore()
+        awaitUntil { vm.state.value.error != null }
+        assertEquals(1, vm.state.value.page)
+        assertEquals("undefined", environment.manager.evaluateDebugJs("typeof globalThis.replacementQuery"))
+        vm.selectSource("nhentai")
+        vm.setQuery("after")
+        vm.submit()
+        awaitUntil { vm.state.value.results.singleOrNull()?.title == "after" }
+    }
+
     @Test fun retryUsesTheCommittedCursorAndStopsOnAThreePageCycle() = runBlocking {
         environment.manager.install("""
             class Cycle extends ComicSource {

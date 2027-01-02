@@ -111,7 +111,15 @@ class SearchViewModel @Inject constructor(
         val sourceKey: String,
         val keyword: String,
         val selection: List<String>,
+        val scripts: Map<String, String>,
     )
+
+    /** Never pass a submitted query or a cursor to a replacement with the same source key. */
+    private fun SearchSnapshot.current(key: String): ComicSource {
+        val source = manager.find(key) ?: error("源不存在")
+        check(scripts[key] == source.scriptDigest) { "漫画源已更新，请重新搜索" }
+        return source
+    }
 
     private var variant = TagVariant.SIMPLIFIED
     private var suggestionJob: Job? = null
@@ -174,6 +182,13 @@ class SearchViewModel @Inject constructor(
                 keys.mapNotNull { key -> sources.find { it.key == key } }
             } ?: sources
             fun available(key: String) = key == AGGREGATED || sources.any { it.key == key }
+            if (!initialSourceKey.isNullOrBlank() && !available(initialSourceKey)) {
+                _state.update {
+                    SearchUiState(sources = sources, language = preferences.language, query = initialQuery,
+                        history = it.history, error = "指定的漫画源不可用，请选择搜索源")
+                }
+                return@launch
+            }
             val preferred = initialSourceKey?.takeIf(::available)
                 ?: preferences.defaultSearchTarget?.takeIf(::available)
                 ?: sources.firstOrNull()?.key.orEmpty()
@@ -287,7 +302,8 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch { settings.addSearchHistory(query) }
         // Paging follows the submitted query and filters, even while the user edits a draft.
         val keyword = applyLanguageFilterKeyword(state.sourceKey, query, languageFilter)
-        val committed = SearchSnapshot(state.sourceKey, keyword, state.selection)
+        val committed = SearchSnapshot(state.sourceKey, keyword, state.selection,
+            manager.all().associate { it.key to it.scriptDigest })
         snapshot = committed
         if (state.sourceKey != AGGREGATED) return requestPage(committed, page = 1, cursor = null)
         val request = requestNumber
@@ -299,28 +315,33 @@ class SearchViewModel @Inject constructor(
             val sections = aggregateSources.filterNot { it.key in disabled }.map { SearchSection(it) }
             _state.update { it.copy(submitted = true, loading = false, sections = sections) }
             supervisorScope {
-                sections.forEach { row -> launch { preview(row, query, request) } }
+                sections.forEach { row -> launch { preview(row, committed, request) } }
             }
         }
     }
 
     fun retry(row: SearchSection) {
-        val query = snapshot?.takeIf { it.sourceKey == AGGREGATED }?.keyword ?: return
+        val committed = snapshot?.takeIf { it.sourceKey == AGGREGATED } ?: return
         if (row.error == null || state.value.sections.none { it == row }) return
         val request = requestNumber
         val key = row.source.key
         if (retries[key]?.isActive == true) return
-        retries[key] = viewModelScope.launch { preview(row, query, request) }
+        retries[key] = viewModelScope.launch { preview(row, committed, request) }
     }
 
     fun expand(sourceKey: String) {
         val committed = snapshot ?: return
+        val source = manager.find(sourceKey)
+        if (source == null || source.scriptDigest != committed.scripts[sourceKey]) {
+            _state.update { it.copy(error = "漫画源已变更，请重新搜索") }
+            return
+        }
         selectSource(sourceKey)
         _state.update { it.copy(query = committed.keyword) }
         submit()
     }
 
-    private suspend fun preview(row: SearchSection, query: String, request: Int) {
+    private suspend fun preview(row: SearchSection, search: SearchSnapshot, request: Int) {
         val key = row.source.key
         fun publish(next: SearchSection) {
             if (request != requestNumber) return
@@ -339,6 +360,7 @@ class SearchViewModel @Inject constructor(
         try {
             if (row.error != null) {
                 if (!available()) return
+                search.current(key)
                 publish(SearchSection(row.source))
             }
             row.challenge?.let {
@@ -348,13 +370,14 @@ class SearchViewModel @Inject constructor(
             }
             val result = permits.withPermit {
                 if (!available()) return
-                val source = manager.find(key) ?: error("源不存在")
+                val source = search.current(key)
                 val options = ComicMapping.defaultSelection(source.searchOptionGroups())
-                val keyword = applyLanguageFilterKeyword(key, query, languageFilter)
+                val keyword = applyLanguageFilterKeyword(key, search.keyword, languageFilter)
                 if (source.searchUsesLoadNext()) source.searchNextPage(keyword, options, null)
                 else source.searchPage(keyword, options, 1)
             }
             currentCoroutineContext().ensureActive()
+            search.current(key)
             publish(SearchSection(row.source, result.comics.take(20), loading = false))
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -388,14 +411,16 @@ class SearchViewModel @Inject constructor(
         }
         requestJob = viewModelScope.launch {
             try {
-                val source = manager.find(search.sourceKey) ?: error("源不存在")
+                val source = search.current(search.sourceKey)
                 val cursorPaged = source.searchUsesLoadNext()
                 val result = if (cursorPaged) {
                     source.searchNextPage(search.keyword, search.selection, cursor, page)
                 } else {
                     source.searchPage(search.keyword, search.selection, page)
                 }
+                currentCoroutineContext().ensureActive()
                 if (request != requestNumber || search.sourceKey != _state.value.sourceKey) return@launch
+                search.current(search.sourceKey)
                 _state.update {
                     it.copy(
                         loading = false,

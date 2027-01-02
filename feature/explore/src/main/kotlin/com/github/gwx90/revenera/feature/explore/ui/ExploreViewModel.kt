@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -66,8 +67,8 @@ class ExploreViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             manager.initialize()
-            settings.settings.map { it.explorePages }.distinctUntilChanged().collect { ids ->
-                val tabs = resolveExploreTabs(ids, manager.all())
+            val configured = settings.settings.map { it.explorePages }.distinctUntilChanged()
+            configured.combine(manager.installedScripts) { ids, _ -> resolveExploreTabs(ids, manager.all()) }.collect { tabs ->
                 val previous = _state.value
                 if (!previous.loading && previous.tabs.map { it.tab } == tabs) return@collect
                 val previousId = previous.tabs.getOrNull(previous.selected)?.tab?.id
@@ -102,7 +103,7 @@ class ExploreViewModel @Inject constructor(
         val entry = tab.tab.entry
         if (tab.loading || tab.refreshing || tab.loadingMore || !tab.hasMore) return
         if (entry.kind != ExploreKind.MULTI_PAGE_LIST && entry.kind != ExploreKind.MIXED) return
-        val source = manager.find(tab.tab.sourceKey) ?: return
+        val source = manager.find(tab.tab.sourceKey)?.takeIf { it.scriptDigest == tab.tab.scriptDigest } ?: return
         val cursorPaged = entry.kind == ExploreKind.MULTI_PAGE_LIST && source.exploreUsesLoadNext(entry.index)
         val tabId = tab.tab.id
         val request = nextRequest(tabId)
@@ -166,7 +167,8 @@ class ExploreViewModel @Inject constructor(
     private fun targetIndex(tabId: String, request: Int, requestEpoch: Int): Int? {
         if (requestEpoch != epoch || requests[tabId] != request) return null
         val index = _state.value.tabs.indexOfFirst { it.tab.id == tabId }
-        return index.takeIf { it >= 0 }
+        val tab = _state.value.tabs.getOrNull(index)?.tab ?: return null
+        return index.takeIf { manager.find(tab.sourceKey)?.scriptDigest == tab.scriptDigest }
     }
 
     private fun nextRequest(tabId: String): Int {
@@ -181,7 +183,7 @@ class ExploreViewModel @Inject constructor(
     private fun load(index: Int, refreshing: Boolean = false) {
         val current = _state.value.tabs.getOrNull(index) ?: return
         if (current.loading || current.refreshing || current.loadingMore) return
-        val source = manager.find(current.tab.sourceKey) ?: return
+        val source = manager.find(current.tab.sourceKey)?.takeIf { it.scriptDigest == current.tab.scriptDigest } ?: return
         val hasContent = current.blocks.isNotEmpty()
         val tabId = current.tab.id
         val request = nextRequest(tabId)
