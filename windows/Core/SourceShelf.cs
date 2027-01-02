@@ -116,7 +116,8 @@ internal sealed partial class SourceShelf : SafeHandleZeroOrMinusOneIsInvalid
     // Local JSON over a pinned buffer only. Escaping every CJK code unit can
     // push a valid UTF-8 script beyond the transport limit.
     private readonly JsonSerializerOptions requestOptions;
-    internal volatile string? UiLanguage;
+    // Headless clients omit uiLanguage and use the core's default locale.
+    internal volatile string? UiLanguage = null;
 
     // Apply the window's language to command envelopes only. Source options,
     // backup contents and the independent search language filter are untouched.
