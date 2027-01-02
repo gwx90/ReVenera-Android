@@ -84,9 +84,30 @@ class HomeAcceptanceTest {
                     checkPosition(1, 1)
                     tap("设置")
                     tap("应用")
-                    choose("导入跨平台书库", asset("v1/reading.json"))
-                    expect("合并跨平台书库？")
-                    checkPosition(1, 1)
+                    fun review(history: Boolean) {
+                        tap("跨平台传输范围")
+                        toggle("阅读记录", !history)
+                        tap("阅读记录")
+                        toggle("阅读记录", history)
+                        tap("保存")
+                        val others = "收藏与文件夹、本地图片书签、按章下载计划、通用偏好"
+                        expect(if (history) "阅读记录、$others" else others)
+                        choose("导入跨平台书库", asset("v1/reading.json"))
+                        expect("合并跨平台书库？")
+                        val count = if (history) 1 else 0
+                        await("preview scoped positions") { nodes ->
+                            nodes.any { node ->
+                                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
+                                    it.text.contains("匹配本地漫画 $count 本，在线记录 $count 本")
+                                }
+                            }
+                        }
+                        checkPosition(1, 1)
+                    }
+                    review(false)
+                    tap("取消")
+                    await("close preview") { nodes -> nodes.none { it.matches("合并跨平台书库？") } }
+                    review(true)
                     tap("合并")
                     checkPosition(2, 2)
                 }

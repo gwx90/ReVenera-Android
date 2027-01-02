@@ -110,7 +110,7 @@ jobs:
           python3 -B compatibility/gradle_ci.py ./gradlew --max-workers=2 \
             :core:rustbridge:testDebugUnitTest \
             :core:model:testDebugUnitTest \
-            :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' --tests '*FavoriteBackupTest*' --tests '*ComicPagesTest*' \
+            :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' --tests '*LegacyRecoveryTest*' --tests '*FavoriteBackupTest*' --tests '*ComicPagesTest*' \
             :feature:settings:testDebugUnitTest \
             :core:jsengine:testDebugUnitTest \
             :feature:details:testDebugUnitTest \
