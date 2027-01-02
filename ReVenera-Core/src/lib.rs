@@ -5,6 +5,8 @@ mod library;
 pub use backup::{backup_plan, BackupError, BackupPlan};
 mod archive;
 pub use archive::*;
+mod backup_match;
+pub use backup_match::*;
 #[cfg(feature = "comics")]
 mod comics;
 #[cfg(feature = "comics")]

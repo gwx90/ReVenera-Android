@@ -91,6 +91,32 @@ class PortableBackupTest {
         Unit
     }
 
+    @Test fun ambiguousCopiesOrReplacedFilesCannotReceiveReviewedProgress() = runBlocking {
+        suspend fun add(id: String): File {
+            val dir = context.filesDir.resolve("local/$id").apply { mkdirs() }
+            val archive = File(requireNotNull(System.getProperty("reading.fixture"))).copyTo(dir.resolve("book.cbz"))
+            dir.resolve("record.json").writeText("""{"title":"$id"}""")
+            db.localComicDao().upsert(LocalComicEntity(id, "local", id, directory = dir.path, cover = "", createdAt = 0))
+            return archive
+        }
+        val one = add("first")
+        val reviewed = preview()
+        assertEquals(1, reviewed.local)
+        val original = one.readBytes()
+        one.writeBytes(original + 1.toByte())
+        assertTrue(runCatching { backup.applyPortable(reviewed) }.exceptionOrNull() is BackupProblem)
+        assertTrue(db.historyDao().observeAll().first().isEmpty())
+        assertTrue(db.favoriteDao().observeAllItems().first().isEmpty())
+        one.writeBytes(original)
+        add("second")
+        val ambiguous = preview()
+        assertEquals(0, ambiguous.local)
+        assertEquals(1, ambiguous.favorites)
+        assertTrue(ambiguous.skipped > 0)
+        assertNull(ambiguous.replacement())
+        Unit
+    }
+
     @Test fun portableRoundTripOmitsDeviceStateAndDetectsChangesBeforeCommit() = runBlocking {
         val row = HistoryEntity("same", "jm", "作品", cover = "https://secret/cover", updatedAt = 7, ep = 3,
             chapterGroup = 2, eid = "a/b", page = 4, readEpisodes = "2-1,2-3")

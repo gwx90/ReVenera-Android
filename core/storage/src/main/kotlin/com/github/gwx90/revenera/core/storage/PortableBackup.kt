@@ -91,14 +91,9 @@ internal class PortableBackup(
         file.outputStream().use { input.transfer(it, TEXT_LIMIT, checkActive = job::ensureActive) }
         val data = file.backupObject()
         data.validatePortable()
-        val marks = data.getValue("host").jsonObject.rows("local").associateBy { it.str("id") }
-        val localIds = data.rows("favorites").map { it.getValue("book").jsonObject }
-            .filter { it.str("key") == LOCAL }.map { it.str("id") }
         val stamp = db.withTransaction { revision() }
         val books = PortableBooks(context, local.bySource(SourceKeys.LOCAL), job)
-        val map = (marks.keys + localIds).mapNotNull { name ->
-            books.match(name, marks[name]?.str("digest").orEmpty())?.let { name to it }
-        }.toMap()
+        val map = books.matches(data)
         return PortablePreview(data, stamp, map, settings.current(), remoteTag)
     }
 
@@ -213,6 +208,7 @@ internal class PortableBackup(
     /** The journal is private and exists only until both Room and DataStore commit. */
     suspend fun apply(plan: PortablePreview, previous: File, pending: File) {
         val job = currentCoroutineContext().job
+        plan.mapped.values.forEach { it.verify(job) }
         val dbRows = setOf("history", "favorite_folders", "favorite_items")
         val overrides = mutableMapOf<String, String>()
         val marks = plan.host.rows("local")

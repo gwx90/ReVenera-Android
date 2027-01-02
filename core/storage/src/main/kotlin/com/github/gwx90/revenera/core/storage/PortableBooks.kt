@@ -4,8 +4,11 @@ import android.content.Context
 import com.github.gwx90.revenera.core.database.entity.*
 import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.datastore.*
-import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.SourceKeys
+import com.github.gwx90.revenera.core.rustbridge.BackupCopy
+import com.github.gwx90.revenera.core.rustbridge.BackupPageRef
+import com.github.gwx90.revenera.core.rustbridge.backupCopyPlan
+import com.github.gwx90.revenera.core.rustbridge.backupPages
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.Job
@@ -50,6 +53,12 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
     }
     internal inner class Copy(val row: LocalComicEntity, val name: String, val file: File) {
         val digest by lazy { file.digest(job) }
+        fun verify(current: Job) {
+            if (!file.isFile || file.canonicalFile != file || file.digest(current) != digest) {
+                throw BackupProblem("本地漫画已变化，请重新预览后导入")
+            }
+        }
+
         private fun <T> read(action: (ComicPages) -> T) = ShelfFiles(context).use { shelf ->
             shelf.open(file.parentFile!!).use(action)
         }
@@ -69,10 +78,8 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
         }
 
         fun history(mark: JsonObject, now: Long, old: HistoryEntity?): HistoryEntity = read { book ->
-            val pageKey = mark.str("pageKey")
-            val page = if (pageKey.isNotEmpty()) {
-                ReaderRules.bookmark(book.pages.map(Part::path), pageKey)?.plus(1) ?: 0
-            } else mark.number("page")!!
+            val spot = BackupPageRef(mark.str("pageKey"), mark.number("page")!!)
+            val page = backupPages(book.pages.map(Part::path), book.count, listOf(spot)).single() + 1
             if (page !in 1..book.count) throw BackupProblem("未找到原始漫画页，请核对本机文件")
             val index = book.chapters.indexOfFirst { page in it.start..it.end }
             val chapter = book.chapters.getOrNull(index)
@@ -91,10 +98,32 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
         if (names[it.name]?.size != 1) throw BackupProblem("书库中有同名漫画，请先区分文件名再导出")
     }
 
-    fun match(name: String, digest: String): Copy? {
-        val named = names[name].orEmpty()
-        if (digest.isEmpty()) return named.singleOrNull()
-        return named.singleOrNull { it.digest == digest } ?: files.singleOrNull { it.digest == digest }
+    fun matches(data: JsonObject, fileHints: Map<String, String> = emptyMap()): Map<String, Copy> {
+        val host = data.getValue("host").jsonObject
+        val entries = buildList {
+            for (row in host.rows("local") + host.rows("pictures")) {
+                add(BackupCopy(row.str("id"), row.str("digest")))
+            }
+            for (item in data.rows("favorites")) {
+                val book = item.getValue("book").jsonObject
+                if (book.str("key") == LOCAL) add(BackupCopy(book.str("id"), ""))
+            }
+            for ((name, hash) in fileHints) add(BackupCopy(name, hash))
+        }
+        if (entries.isEmpty()) return emptyMap()
+        val copies = files.map { BackupCopy(it.name, "") }.toMutableList()
+        while (true) {
+            val plan = backupCopyPlan(entries, copies)
+            if (plan.fingerprint.isEmpty()) return buildMap {
+                plan.targets.forEachIndexed { i, target ->
+                    files.getOrNull(target)?.let { put(entries[i].id, it) }
+                }
+            }
+            for (index in plan.fingerprint) {
+                val copy = files[index]
+                copies[index] = BackupCopy(copy.name, copy.digest)
+            }
+        }
     }
 }
 
