@@ -66,7 +66,7 @@ internal sealed record HomeFeed(string Id, LocalSource Source = LocalSource.Book
     };
 }
 
-internal sealed record HomePage<T>(T[] Books, bool CanShuffle);
+internal sealed record HomePage<T>(T[] Books, bool CanShuffle, bool More = false, int Total = 0);
 
 internal sealed partial class Library
 {
@@ -90,6 +90,14 @@ internal sealed partial class Library
         Save(state with { Layout = layout, Feeds = [.. feeds] });
     }
 
+    internal void RevokeObsoleteFeeds(string key, SourceItem? source)
+    {
+        bool Obsolete(HomeFeed feed) => feed.Online is { Granted: true } origin && origin.Key == key &&
+            (source is not { Enabled: true } || source.ScriptDigest != origin.ScriptDigest);
+        if (!ReadOnly && state.Feeds.Any(Obsolete))
+            Configure(state.Layout, state.Feeds.Select(feed => Obsolete(feed) ? feed.WithGrant(false) : feed).ToArray());
+    }
+
     internal bool Permits(HomeFeed feed, string action, bool editing = false)
     {
         var saved = state.Feeds.FirstOrDefault(item => item.Id == feed.Id);
@@ -109,7 +117,7 @@ internal sealed partial class Library
         if (feed.Online != null || !Permits(feed, "read")) return new([], false);
         var ids = Books;
         var order = SelectLocal(feed, ids, date, batch, seed);
-        return new(order.Indices.Select(i => ids[i]).ToArray(), !feed.IsRanking && order.Total > feed.Limit);
+        return new(order.Indices.Select(i => ids[i]).ToArray(), !feed.IsRanking && order.Total > feed.Limit, Total: order.Total);
     }
 
     // A book may leave Favorites or acquire its first read mark while its menu is open.

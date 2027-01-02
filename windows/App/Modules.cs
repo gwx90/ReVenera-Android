@@ -52,6 +52,14 @@ internal sealed partial class ReaderWindow
             page.Children.Add(ActionButton(L("配置模块", "Configure module"), "\uE713", Configure, "edit." + feed.Id));
             return;
         }
+        if (feed.Online != null)
+        {
+            var area = new StackPanel { Spacing = 12 };
+            page.Children.Add(ActionButton(L("配置模块", "Configure module"), "\uE713", Configure, "edit." + feed.Id));
+            page.Children.Add(area);
+            new SourcePane(this, token, true).HomeSection(area, feed, date);
+            return;
+        }
         var picks = library.LocalPicks(feed, date, dailyBatch);
         var titles = picks.Books;
         var actions = Row(ActionButton(feed.Id == HomeFeed.Daily ? L("选择来源", "Choose source") : L("配置排行", "Configure ranking"),
@@ -85,7 +93,7 @@ internal sealed partial class ReaderWindow
             rank: feed.Id == HomeFeed.Daily ? 0 : index + 1, carousel: feed.View == FeedView.Carousel, feed: feed)).ToArray();
         if (feed.View == FeedView.Carousel)
         {
-            Carousel(feed.Id, $"{kind} · {source}", titles, cards);
+            Carousel(page, feed.Id, $"{kind} · {source}", titles, cards);
             return;
         }
         var grid = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
@@ -94,7 +102,7 @@ internal sealed partial class ReaderWindow
         page.Children.Add(grid);
     }
 
-    private void Carousel(string id, string title, string[] books, Button[] cards)
+    private void Carousel(StackPanel area, string id, string title, string[] books, Button[] cards)
     {
         // Let the native FlipView handle horizontal swipe, arrow keys and mouse.
         // The current book is keyed by file name so reordering never changes it.
@@ -109,7 +117,7 @@ internal sealed partial class ReaderWindow
             view.Items.Add(card);
         }
         view.SelectedIndex = selected;
-        page.Children.Add(view);
+        area.Children.Add(view);
         if (cards.Length == 1) return;
         var pager = Identify(new PipsPager
         {
@@ -130,7 +138,7 @@ internal sealed partial class ReaderWindow
             if (!token.IsCancellationRequested && index >= 0 && index < books.Length && view.SelectedIndex != index)
                 view.SelectedIndex = index;
         };
-        page.Children.Add(pager);
+        area.Children.Add(pager);
     }
 
     private void Settings()
@@ -215,6 +223,21 @@ internal sealed partial class ReaderWindow
                     ToolTipService.SetToolTip(copy, L("复制排行，需单独授权", "Duplicate ranking with access turned off"));
                     row.Children.Add(copy);
                 }
+                var online = ActionButton(feed.IsRanking ? L("选择漫画源和排行", "Choose source and ranking")
+                    : L("选择漫画源和栏目", "Choose source and feed"), "\uE774", async () =>
+                    {
+                        var current = feeds[id];
+                        if (await ChooseHomeSource(current) is not { } origin || !feeds.TryGetValue(id, out current)) return;
+                        feeds[id] = current.From(origin);
+                        Refresh("grant." + id);
+                        controls["grant." + id].StartBringIntoView();
+                    }, "online." + id);
+                online.IsEnabled = !library.ReadOnly;
+                group.Children.Add(online);
+                if (feed.Online != null)
+                    group.Children.Add(Text(feed.IsRanking
+                        ? L("另需在漫画源设置中允许排行榜读取此来源。", "Also allow rankings to access this source under Sources.")
+                        : L("在线推荐会排除已读、已下载和已屏蔽的漫画。", "Online picks exclude read, downloaded and blocked comics.")));
                 var grant = Identify(new ToggleSwitch
                 {
                     Header = L("允许此模块访问选定来源", "Allow this module to access the selected source"), OnContent = L("已授权", "Allowed"), OffContent = L("未授权", "Blocked"), IsOn = feed.Allowed
@@ -222,7 +245,7 @@ internal sealed partial class ReaderWindow
                 controls["grant." + id] = grant;
                 grant.Toggled += (_, _) => feeds[id] = feeds[id].WithGrant(grant.IsOn);
                 CheckBox? unread = null;
-                if (id == HomeFeed.Daily)
+                if (id == HomeFeed.Daily && feed.Online == null)
                 {
                     unread = Identify(new CheckBox
                     {
@@ -233,9 +256,13 @@ internal sealed partial class ReaderWindow
                     group.Children.Add(unread);
                 }
                 var fields = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
-                fields.Children.Add(Choice("source." + id, L("来源", "Source"), SourceNames, (int)feed.Source, selected =>
+                string[] names = feed.Online == null ? SourceNames : [.. SourceNames, feed.Online.Label];
+                fields.Children.Add(Choice("source." + id, L("来源", "Source"), names,
+                    feed.Online == null ? (int)feed.Source : names.Length - 1, selected =>
                 {
+                    if (selected >= SourceNames.Length) return;
                     feeds[id] = feeds[id].From((LocalSource)selected);
+                    if (feed.Online != null) { Refresh("source." + id); return; }
                     grant.IsOn = feeds[id].Allowed;
                     if (unread != null)
                     {

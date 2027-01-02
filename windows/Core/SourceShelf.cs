@@ -10,7 +10,7 @@ namespace ReVenera;
 internal sealed record SourceItem(
     string Key, string Name, string Version, string Url, bool Enabled, bool Granted, bool Logged,
     bool Login, string[] Cookies, string Website, string Register, string[] Ranking, bool Search,
-    string Builtin, string[] Origins)
+    string Builtin, string[] Origins, string ScriptDigest = "")
 {
     internal bool HasAccount => Login || Cookies.Length != 0 || Website.Length != 0;
     internal string AccountStatus => !Enabled ? "已停用" : Logged ? "已登录" : HasAccount ? "未登录" : "无需登录";

@@ -257,6 +257,27 @@ internal sealed partial class ReaderWindow
         script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "browse.js"));
         preview = await shelf.Run<InstallPreview>(new { op = "prepare", script }, change.Token);
         await shelf.Run<ShelfState>(new { op = "commit", ticket = preview.Ticket }, change.Token);
+        var sources = await shelf.Browse<ShelfState>(new { op = "grant", key = "f5_a", value = true }, change.Token);
+        var example = sources.Items.Single(item => item.Key == "f5_a");
+        var discovery = await shelf.Browse<BrowseInfo>(new { op = "browseInfo", key = example.Key, kind = "discover" }, change.Token);
+        var daily = (HomeFeed.Recommendations() with { Limit = 1 })
+            .From(new HomeOrigin(example.Key, example.ScriptDigest, discovery.Discover[0].Id, "云帆 · 编辑推荐")).WithGrant(true);
+        var chart = (HomeFeed.Ranking() with { Limit = 1 })
+            .From(new HomeOrigin(example.Key, example.ScriptDigest, "day", "云帆 · 日榜")).WithGrant(true);
+        var original = library.State;
+        library.Configure(new(1, [daily.Id, chart.Id, .. Library.Modules.Select(m => m.Id)], []), daily, chart);
+        Select(Section.Home);
+        const string card = "home.local.daily.book.0";
+        var before = Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(await Ready(card));
+        await Invoke(await Ready("home.local.daily.shuffle"));
+        Require(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(await Ready(card)) != before, "Online Home changes batch");
+        await Invoke(await Ready("home." + chart.Id + ".more"));
+        await Invoke(await Ready("home." + chart.Id + ".book.1"));
+        await Ready("online.read");
+        Require(here.Online?.Book is { Key: "f5_a", Id: "卷/二" }, "Home opens the selected ranking result");
+        library.Configure(original.Layout, original.Feeds);
+        await shelf.Browse<ShelfState>(new { op = "grant", key = "f5_a", value = false }, change.Token);
+        Review.Log("PASS Home recommendations, ranking pagination and selected source detail");
         const string first = "online.book.f5_a.0";
         const string next = "online.next.f5_a";
         Select(Section.Categories);

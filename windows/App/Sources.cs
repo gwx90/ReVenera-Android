@@ -103,6 +103,7 @@ internal sealed partial class ReaderWindow
             var state = await shelf.Run<ShelfState>(request, token, key);
             token.ThrowIfCancellationRequested();
             owner.sourceRevision[key] = owner.sourceRevision.GetValueOrDefault(key) + 1;
+            owner.library.RevokeObsoleteFeeds(key, state.Items.FirstOrDefault(item => item.Key == key));
             if (owner.here.Reading) { owner.Show(owner.here); return; }
             await Redraw(state);
         }

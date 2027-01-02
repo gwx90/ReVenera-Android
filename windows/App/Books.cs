@@ -64,7 +64,8 @@ internal sealed partial class ReaderWindow
     private void Home()
     {
         page.Children.Add(ActionButton(L("自定义首页", "Customize Home"), "\uE713", () => Select(Section.Settings), "customize"));
-        if (library.Books.Length == 0)
+        if (library.Books.Length == 0 && !library.State.Feeds.Any(feed =>
+                feed.Online != null && library.Permits(feed, "read")))
         {
             var welcome = new StackPanel
             {
