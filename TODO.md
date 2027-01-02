@@ -49,6 +49,19 @@
 - **图片**　[共享规则](./ReVenera-Core/src/source_media.rs)处理方法、请求头、重试上限、裁剪和缓存键。[宿主测试](./ReVenera-Core/src/shelf/tests/images.rs)覆盖带请求体的取图、更换地址、字节回调、拼图、越界、账号切换和迟到响应。更新阅读次数不影响正在加载的图片。
 - **验证范围**　用公开 xkcd 检查真实请求，用离线模拟源和临时 HTTPS 站点验证登录，不使用私人账号。外部脚本沿用[渠道限制](./docs/distribution.md)。第三方站点兼容、真机以及各渠道安装验收仍按 [C6](#客户端功能与验收) 单独跟踪。
 
+#### Rust 4 各端验证
+
+[实现版本 60d47c5](https://github.com/gwx90/ReVenera-Android/commit/60d47c5d2ed40ba9f1ed4fd60fc6a75b4a5267b7) 在 Android 重导入时复用原安装文件。回归曾发现注销误删脚本的初始化标记、运行时对象丢失后无法重导入。保留原断言，增加重载后只有一份脚本、无重复授权以及取消登录后不能再写回账号的检查。
+
+- **[共享核心](https://github.com/gwx90/ReVenera-Android/actions/runs/53267663623)**　完整构建通过 115 项离线测试，精简构建通过 46 项。Linux 单独通过公开 xkcd 联网用例。格式、Clippy 和 64 项脚本、协议及兼容性检查通过。Android 绑定再次核对 14 组布局样例和 10,000 组随机输入，结果一致。
+- **Android**　在 Mac 运行 FOSS 调试版全量单测，1,290 项通过，零跳过。Linux 针对漫画源、网络、取图、搜索、发现、详情、首页和绑定复查 472 项。FOSS、FCM 的 arm64-v8a 和 x86_64 四个调试包均检查了 35 个绑定类、JNA 和 42 个 Rust 导出函数。打包检查还会拒绝包含第二套 SourceSession 构造函数的 Rust 库。
+- **[Android 发布包检查](./scripts/build-release.sh)**　FOSS、FCM 各构建两套图标和两种架构，共 8 个未签名 APK。R8 优化后检查了绑定与导出函数、72 个随包动态库及对应的剥离符号前文件、ZIP 和 ELF 的 16 KiB 对齐、图标及 SHA-256。检查通过，未发布新版本。
+- **Android 13**　[联网模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53267670500)搜索 xkcd 第 614 期，阅读、收藏、下载、清缓存，离线冷启动后分别从收藏和本地打开，再重连。[另一台模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53267673220)从 `25871f7` 覆盖升级，复查布局、模块授权、分卷续读和两个来源的登录隔离。
+- **[iPhone](https://github.com/gwx90/ReVenera-Android/actions/runs/53267663549/job/164960746997) 与 [iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53267663549/job/164960747026)**　两台模拟器各通过 19 项界面测试。新增用例从《风眼》点「冒险」，确认倒序分类首项为《风向》，且仍有下一页。此次未跑 Apple 公网专项。真机测试暂缓。
+- **[Mac](https://github.com/gwx90/ReVenera-Android/actions/runs/53267663549/job/164960746772)**　Debug、Release、原生窗口与阅读器检查通过。Swift 还复查了 38 个协议用例、网络回调、账号过期、脚本更新、分类排序和两个同名标签的不同目标。[设备和模拟器框架](https://github.com/gwx90/ReVenera-Android/actions/runs/53267663623/job/164960746934)均成功链接。
+- **[Windows](https://github.com/gwx90/ReVenera-Android/actions/runs/53267663544)**　x64 和 ARM64 各通过 8 项桥接测试、13 个回放场景和 WinUI 窗口验证。从详情标签进入分类后保持倒序。安装、覆盖升级、回滚、恢复候选版本以及 xkcd 离线重开与重连均通过，两个架构读到相同页面哈希。
+- **[Linux](./linux/README.md#验收)**　49 项单测及 29 个 Sway 浏览检查点通过，其中包含在 420 × 800 的 Adwaita 窗口区分同名标签。另分组通过来源管理 13 项、混合推荐 9 项和 [WebKitGTK 登录](./linux/tests/wayland.sh) 2 项。临时 HTTPS 站点验证 HttpOnly Cookie、路径与网页存储，新开窗口没有保留上次数据。
+
 ### 复跑 Rust 4
 
 在仓库根目录执行。第三条会连接 xkcd，最后一条需要 Linux 的 Sway 和 WebKitGTK 测试环境。Android 验证脚本还会构建两种调试包并检查导出的绑定。
