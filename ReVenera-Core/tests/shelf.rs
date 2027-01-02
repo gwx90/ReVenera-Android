@@ -1414,3 +1414,30 @@ fn replacing_komga_base_rejects_open_login_form_even_on_the_same_host() {
                          "scriptDigest":digest});
     assert_eq!(call(&s, request)["error"], "stale");
 }
+
+#[test]
+fn restore_confirmation_binds_scope_and_contents_and_skips_unmatched_stars() {
+    let dir = tempfile::tempdir().unwrap();
+    let shelf = open(&dir, false, vec![]);
+    let content = include_str!("../../protocol/library/v1/reading.json");
+    let preview = ok(
+        &shelf,
+        json!({"op":"backupInspect","content":content,"exclude":["history"]}),
+    );
+    assert!(preview["host"]["local"].is_null());
+    assert_eq!(
+        preview["fileHints"]["chapters.cbz"],
+        "82222b9152c434029faddda653da23b0555f58e7c227c6a6641e6945fbaf1ac9"
+    );
+    assert_eq!(preview["omitsData"], true);
+    let mut apply =
+        json!({"op":"backupApply","content":content,"localMap":{},"revision":preview["revision"]});
+    assert_eq!(call(&shelf, apply.clone())["error"], "conflict");
+    apply["exclude"] = json!(["history"]);
+    apply["content"] = json!(content.replace("风眼", "替换"));
+    assert_eq!(call(&shelf, apply.clone())["error"], "conflict");
+    apply["content"] = json!(content);
+    let result = ok(&shelf, apply);
+    assert_eq!(result["favorites"].as_array().unwrap().len(), 1);
+    assert_eq!(result["favorites"][0]["book"]["key"], "f5_a");
+}

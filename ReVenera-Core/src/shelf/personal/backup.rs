@@ -1,220 +1,7 @@
-//! Portable data has a different schema from the local manifest. In
-//! particular, never deserialize a file path, a Blob, a login or a Job.
 use super::*;
+use crate::backup::{exclude, id, Archive, Entry, Page, Transfer, FORMAT, INVALID, MAX};
 use crate::shelf::{media, network};
 use base64::{engine::general_purpose::STANDARD, Engine};
-const MAX: usize = 16 << 20;
-const FORMAT: &str = "revenera.portable";
-const INVALID: &str = "invalid_arguments";
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    folder: String,
-    book: Book,
-    #[serde(default)]
-    updated: bool,
-    #[serde(default)]
-    latest: String,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Transfer {
-    book: Book,
-    chapter: Chapter,
-    position: usize,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Page {
-    book: Book,
-    chapter: Chapter,
-    page: usize, // one-based in the exchange file
-    image: String,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Archive {
-    format: String,
-    version: u32,
-    host: Value,
-    #[serde(default)]
-    folders: Vec<String>,
-    #[serde(default)]
-    favorites: Vec<Entry>,
-    #[serde(default)]
-    downloads: Vec<Transfer>,
-    #[serde(default)]
-    pictures: Vec<Page>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    order: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    insert: Option<String>,
-}
-
-fn id(s: &str) -> bool {
-    !s.trim().is_empty()
-        && s.len() <= 1024
-        && !matches!(s, "." | "..")
-        && !s.contains(['/', '\\', ':'])
-        && !s.chars().any(char::is_control)
-}
-fn digest(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-fn only(v: &Value, names: &[&str]) -> Result<()> {
-    let object = v.as_object().ok_or(INVALID)?;
-    if object.keys().any(|k| !names.contains(&k.as_str())) {
-        return Err(INVALID);
-    }
-    Ok(())
-}
-fn optional(v: &Value, field: &str, allowed: &[&str]) -> Result<()> {
-    if !v[field].is_null() && !v[field].as_str().is_some_and(|s| allowed.contains(&s)) {
-        return Err(INVALID);
-    }
-    Ok(())
-}
-const MODES: &[&str] = &[
-    "",
-    "ltr",
-    "rtl",
-    "vertical",
-    "spread",
-    "spread-rtl",
-    "paged-vertical",
-    "scroll-ltr",
-    "scroll-rtl",
-];
-// Android keeps 1-based group and chapter ordinals in Room. Optional
-// metadata allows an Android restore before the source is installed.
-fn android_metadata(row: &Value) -> Result<()> {
-    let a = &row["android"];
-    only(a, &["key", "id", "title", "eid", "ep", "group", "read"])?;
-    for field in ["key", "id", "title", "eid", "read"] {
-        let s = a[field].as_str().ok_or(INVALID)?;
-        if s.len() > if field == "read" { 262144 } else { 8192 } || s.contains('\0') {
-            return Err(INVALID);
-        }
-    }
-    let positive = |n: &Value| n.as_u64().is_some_and(|v| v > 0 && v <= i32::MAX as u64);
-    use crate::reader::pair;
-    if !positive(&a["ep"])
-        || (!a["group"].is_null() && !positive(&a["group"]))
-        || text(a, "id").trim().is_empty()
-        || matches!(text(a, "key").trim(), "" | "@local" | "local")
-        || pair(text(a, "key"), text(a, "id")) != text(row, "book")
-        || pair("", text(a, "eid")) != text(row, "chapter")
-    {
-        return Err(INVALID);
-    }
-    Ok(())
-}
-fn host(v: &Value) -> Result<()> {
-    only(v, &["local", "online", "pictures", "preferences"])?;
-    if !v["preferences"].is_null() {
-        let p = &v["preferences"];
-        only(p, &["start", "mode", "theme"])?;
-        optional(
-            p,
-            "start",
-            &[
-                "",
-                "home",
-                "favorites",
-                "explore",
-                "categories",
-                "follow",
-                "library",
-                "history",
-            ],
-        )?;
-        optional(p, "mode", MODES)?;
-        optional(p, "theme", &["", "system", "light", "dark"])?;
-    }
-    for name in ["local", "pictures", "online"] {
-        if v[name].is_null() {
-            continue;
-        }
-        let rows = v[name].as_array().ok_or(INVALID)?;
-        let online = name == "online";
-        if rows.len() > if online { 2048 } else { 10000 } {
-            return Err("limit");
-        }
-        for row in rows {
-            let page = row["page"].as_u64().ok_or(INVALID)?;
-            let total = if row["total"].is_null() {
-                0
-            } else {
-                row["total"].as_u64().ok_or(INVALID)?
-            };
-            if page == 0
-                || page > i32::MAX as u64
-                || total > i32::MAX as u64
-                || (total != 0 && page > total)
-            {
-                return Err(INVALID);
-            }
-            if online {
-                only(row, &["book", "chapter", "page", "total", "android"])?;
-                if !row["android"].is_null() {
-                    android_metadata(row)?;
-                }
-                if !digest(text(row, "book")) || !digest(text(row, "chapter")) {
-                    return Err(INVALID);
-                }
-            } else {
-                only(
-                    row,
-                    &[
-                        "id", "digest", "title", "page", "total", "pageKey", "group", "chapter",
-                        "mode",
-                    ],
-                )?;
-                optional(row, "mode", MODES)?;
-                if !id(text(row, "id")) {
-                    return Err(INVALID);
-                }
-                for k in ["digest", "title", "pageKey", "group", "chapter"] {
-                    if row[k].is_null() {
-                        continue;
-                    }
-                    let s = row[k].as_str().ok_or(INVALID)?;
-                    if s.len() > 8192
-                        || s.contains('\0')
-                        || (k == "digest" && !s.is_empty() && !digest(s))
-                    {
-                        return Err(INVALID);
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn exclude(req: &Value) -> Result<HashSet<&str>> {
-    if req["exclude"].is_null() {
-        return Ok(HashSet::new());
-    }
-    req["exclude"]
-        .as_array()
-        .ok_or(INVALID)?
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .filter(|s| {
-                    matches!(
-                        *s,
-                        "preferences" | "history" | "pictures" | "downloads" | "favorites"
-                    )
-                })
-                .ok_or(INVALID)
-        })
-        .collect()
-}
 fn remap(mut b: Book, map: &Value) -> Result<Book> {
     if b.key == "@local" && !map.is_null() {
         if let Some(to) = map.as_object().ok_or(INVALID)?.get(&b.id) {
@@ -225,124 +12,16 @@ fn remap(mut b: Book, map: &Value) -> Result<Book> {
 }
 
 impl Archive {
-    fn filter(&mut self, excluded: &HashSet<&str>) -> Result<()> {
-        let host = self.host.as_object_mut().ok_or(INVALID)?;
-        if excluded.contains("history") {
-            host.remove("online");
-            host.remove("local");
-        }
-        if excluded.contains("preferences") {
-            host.remove("preferences");
-            for key in ["local", "pictures"] {
-                for row in host
-                    .get_mut(key)
-                    .and_then(Value::as_array_mut)
-                    .into_iter()
-                    .flatten()
-                {
-                    if let Some(row) = row.as_object_mut() {
-                        row.remove("mode");
-                    }
-                }
-            }
-            self.order = None;
-            self.insert = None;
-        }
-        if excluded.contains("favorites") {
-            self.folders.clear();
-            self.favorites.clear();
-        }
-        if excluded.contains("pictures") {
-            host.remove("pictures");
-            self.pictures.clear();
-        }
-        if excluded.contains("downloads") {
-            self.downloads.clear();
-        }
-        Ok(())
-    }
-    fn validate(&self) -> Result<()> {
-        host(&self.host)?;
-        if self.folders.len() > 4096
-            || self.favorites.len() > 100000
-            || self.downloads.len() > 65536
-            || self.pictures.len() > 10000
-        {
-            return Err("limit");
-        }
-        if !matches!(
-            self.order.as_deref(),
-            None | Some("keep" | "first" | "last")
-        ) || !matches!(self.insert.as_deref(), None | Some("first" | "last"))
-        {
-            return Err(INVALID);
-        }
-        let mut names = HashSet::new();
-        for f in &self.folders {
-            if f.trim().is_empty()
-                || f.trim() != f
-                || f.encode_utf16().count() > 128
-                || f.chars().any(char::is_control)
-                || !names.insert(f)
-            {
-                return Err(INVALID);
-            }
-        }
-        let check = |b: &Book| -> Result<()> {
-            book(&json!({"book":b}))?;
-            if b.key == "@local" && !id(&b.id) {
-                return Err(INVALID);
-            }
-            Ok(())
-        };
-        let mut seen = HashSet::new();
-        for f in &self.favorites {
-            check(&f.book)?;
-            if !names.contains(&f.folder)
-                || f.latest.len() > 8192
-                || !seen.insert((&f.folder, &f.book.key, &f.book.id))
-            {
-                return Err(INVALID);
-            }
-        }
-        for d in &self.downloads {
-            check(&d.book)?;
-            if d.book.key == "@local" || d.position >= 65536 || !d.chapter.valid() {
-                return Err(INVALID);
-            }
-        }
+    fn validate_images(&self) -> Result<()> {
         for p in &self.pictures {
-            check(&p.book)?;
-            if p.book.key == "@local"
-                || !p.chapter.valid()
-                || p.page == 0
-                || p.page > i32::MAX as usize
-            {
-                return Err(INVALID);
-            }
             media::response(STANDARD.decode(&p.image).map_err(|_| INVALID)?)?;
         }
         Ok(())
     }
-    fn parse(content: &str, excluded: &HashSet<&str>) -> Result<Self> {
-        if content.len() > MAX {
-            return Err("limit");
-        }
-        let raw: Value = serde_json::from_str(content).map_err(|_| INVALID)?;
-        if raw["version"] != 1 || raw["format"] != FORMAT {
-            return Err("unsupported");
-        }
-        let mut archive: Self = serde_json::from_value(raw).map_err(|_| INVALID)?;
-        archive.filter(excluded)?;
-        archive.validate()?;
+    fn reviewed(content: &str, excluded: &HashSet<&str>) -> Result<Self> {
+        let archive = Self::parse(content, excluded)?;
+        archive.validate_images()?;
         Ok(archive)
-    }
-    fn content(&self) -> Result<String> {
-        let content = serde_json::to_string(self).map_err(|_| INVALID)?;
-        if content.len() > MAX {
-            return Err("limit");
-        }
-        Ok(content)
     }
     fn preview(&self, revision: u64) -> Value {
         let count = |name: &str| self.host[name].as_array().map_or(0, Vec::len);
@@ -352,7 +31,8 @@ impl Archive {
             .filter(|f| f.book.key == "@local")
             .map(|f| &f.book.id)
             .collect();
-        json!({"host":self.host,"revision":revision,"localFavorites":local,
+        json!({"host":self.host,"revision":revision,"omitsData":self.omits_data(),
+                "fileHints":self.file_hints,"skipped":self.skipped,"rollback":self.rollback(),"localFavorites":local,
         "summary":{"local":count("local"),"online":count("online"),"folders":self.folders.len(),
         "favorites":self.favorites.len(),"downloads":self.downloads.len(),"pictures":self.pictures.len()+count("pictures")}})
     }
@@ -372,6 +52,8 @@ impl Store {
             favorites: vec![],
             downloads: vec![],
             pictures: vec![],
+            skipped: 0,
+            file_hints: HashMap::new(),
         };
         if !excluded.contains("favorites") {
             for f in &db.favorites {
@@ -412,8 +94,9 @@ impl Store {
             }
         }
         drop(work);
-        a.filter(excluded)?;
+        a.select(excluded)?;
         a.validate()?;
+        a.validate_images()?;
         Ok(a)
     }
 
@@ -437,6 +120,10 @@ impl Store {
             .map(|f| (f.folder.clone(), f.book.key.clone(), f.book.id.clone()))
             .collect();
         for f in archive.favorites {
+            // A host-supplied map contains only explicitly matched local copies.
+            if f.book.key == "@local" && map.is_object() && map.get(&f.book.id).is_none() {
+                continue;
+            }
             let b = remap(f.book, map)?;
             if present.insert((f.folder.clone(), b.key.clone(), b.id.clone())) {
                 let mut entry = Favorite::new(b, &f.folder, state.revision + 1, false);
@@ -510,7 +197,7 @@ impl SourceShelf {
         if matches!(op, "syncPull" | "syncPush") {
             let push = op == "syncPush";
             let body = if push {
-                Archive::parse(text(req, "content"), &excluded)?.content()?
+                Archive::reviewed(text(req, "content"), &excluded)?.content()?
             } else {
                 String::new()
             };
@@ -521,16 +208,21 @@ impl SourceShelf {
             if push {
                 return Ok(json!({"etag":etag}));
             }
-            let content = Archive::parse(&data, &excluded)?.content()?;
+            let content = Archive::reviewed(&data, &excluded)?.content()?;
             return Ok(json!({"etag":etag,"content":content}));
         }
-        let archive = Archive::parse(text(req, "content"), &excluded)?;
+        let archive = Archive::reviewed(text(req, "content"), &excluded)?;
         let cache = self.cache_size()?;
         let mut work = self.personal.lock()?;
+        let revision = crate::backup::review_revision(
+            work.library().revision,
+            text(req, "content"),
+            &excluded,
+        );
         if op == "backupInspect" {
-            return Ok(archive.preview(work.library().revision));
+            return Ok(archive.preview(revision));
         }
-        if req["revision"].as_u64() != Some(work.library().revision) {
+        if req["revision"].as_u64() != Some(revision) {
             return Err("conflict");
         }
         // All imported pages are staged under fresh random names. A failed

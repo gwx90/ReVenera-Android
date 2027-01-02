@@ -51,34 +51,11 @@ pub(super) fn handles(op: &str) -> bool {
     )
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Book {
-    key: String,
-    id: String,
-    title: String,
-    #[serde(default)]
-    subtitle: String,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default = "yes")]
-    details: bool,
-}
-fn yes() -> bool {
-    true
-}
-
+use crate::library::{Book, Chapter};
 fn book(req: &Value) -> Result<Book> {
     let book: Book =
         serde_json::from_value(req["book"].clone()).map_err(|_| "invalid_arguments")?;
-    if [&book.key, &book.id, &book.title]
-        .iter()
-        .any(|s| s.trim().is_empty() || s.len() > 8192)
-        || book.subtitle.len() > 8192
-        || book.tags.len() > 256
-        || book.tags.iter().any(|s| s.len() > 1024)
-    {
-        return Err("invalid_arguments");
-    }
+    book.validate()?;
     Ok(book)
 }
 impl Book {
@@ -95,22 +72,6 @@ impl Book {
         let mut b = json!(self);
         b["cover"] = json!("");
         b
-    }
-}
-#[derive(Clone, Serialize, Deserialize)]
-struct Chapter {
-    id: String,
-    #[serde(default)]
-    group: String,
-    #[serde(default)]
-    title: String,
-}
-impl Chapter {
-    fn same(&self, other: &Self) -> bool {
-        self.id == other.id && self.group == other.group
-    }
-    fn valid(&self) -> bool {
-        self.id.len() <= 8192 && self.group.len() <= 8192 && self.title.len() <= 8192
     }
 }
 fn chapters(v: &Value) -> Result<Vec<Chapter>> {

@@ -1,5 +1,8 @@
 //! Layout and content rules operate on snapshots. Optional features read
 //! host-selected books or run a source with host-provided I/O.
+mod backup;
+mod library;
+pub use backup::{backup_plan, BackupError, BackupPlan};
 mod archive;
 pub use archive::*;
 #[cfg(feature = "comics")]

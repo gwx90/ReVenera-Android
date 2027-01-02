@@ -1,0 +1,97 @@
+use revenera_core::{backup_plan, BackupError};
+use serde_json::{json, Value};
+
+const SAMPLE: &str = include_str!("../../protocol/library/v1/reading.json");
+fn sample() -> Value {
+    serde_json::from_str(SAMPLE).unwrap()
+}
+
+#[test]
+fn portable_replay_matches_an_empty_shelf_without_losing_positions() {
+    let first = backup_plan(SAMPLE.into(), vec![], true).unwrap();
+    let restored = backup_plan(first.content.clone(), vec![], false).unwrap();
+    assert_eq!(first.content, restored.content);
+    assert_eq!(first.skipped, 0);
+    assert_eq!(
+        (first.local, first.online, first.favorites, first.downloads),
+        (1, 1, 2, 1)
+    );
+    let value: Value = serde_json::from_str(&first.content).unwrap();
+    assert_eq!(value["host"], sample()["host"]);
+    assert_eq!(value["downloads"][0]["chapter"]["group"], "下卷");
+}
+
+#[test]
+fn same_names_preserve_fingerprints_when_positions_are_not_selected() {
+    let plan = backup_plan(
+        SAMPLE.into(),
+        vec!["history".into(), "preferences".into()],
+        true,
+    )
+    .unwrap();
+    let data: Value = serde_json::from_str(&plan.content).unwrap();
+    assert_eq!(data["host"], json!({}));
+    assert!(data.get("insert").is_none() && data.get("order").is_none());
+    assert_eq!(
+        plan.file_hints["chapters.cbz"],
+        sample()["host"]["local"][0]["digest"]
+    );
+    assert_eq!(plan.rollback, ["favorites", "downloads"]);
+    assert!(plan.skipped > 0);
+    assert!(!plan.content.contains("10.png") && !plan.content.contains("82222b91"));
+    assert!(backup_plan(SAMPLE.into(), vec!["typo".into()], true).is_err());
+}
+
+#[test]
+fn first_point_wins_per_identity_and_only_single_position_hosts_collapse_chapters() {
+    let mut v = sample();
+    let mut older = v["host"]["online"][0].clone();
+    older["page"] = json!(1);
+    v["host"]["online"]
+        .as_array_mut()
+        .unwrap()
+        .push(older.clone());
+    older["chapter"] = json!("1".repeat(64));
+    v["host"]["online"].as_array_mut().unwrap().push(older);
+    let download = v["downloads"][0].clone();
+    v["downloads"].as_array_mut().unwrap().push(download);
+    let multi = backup_plan(v.to_string(), vec![], false).unwrap();
+    assert_eq!((multi.online, multi.downloads, multi.skipped), (2, 1, 2));
+    let single = backup_plan(v.to_string(), vec![], true).unwrap();
+    assert_eq!((single.online, single.downloads, single.skipped), (1, 1, 3));
+    let data: Value = serde_json::from_str(&single.content).unwrap();
+    assert_eq!(data["host"]["online"][0]["page"], 2);
+}
+
+#[test]
+fn validation_is_shared_before_any_storage_or_authorization() {
+    for broken in [
+        json!({"id":"a.cbz","title":"only"}),
+        json!({"id":"..","page":1}),
+        json!({"id":"a.cbz","page":1,"total":0,"token":"secret"}),
+        json!({"id":"a.cbz","page":2,"total":1}),
+        json!({"id":"a","page":1,"mode":null}),
+    ] {
+        let mut v = sample();
+        v["host"]["local"][0] = broken;
+        assert!(matches!(
+            backup_plan(v.to_string(), vec![], true),
+            Err(BackupError::Invalid)
+        ));
+    }
+    let mut v = sample();
+    v["favorites"][0]["book"]["password"] = json!("secret");
+    assert!(backup_plan(v.to_string(), vec![], true).is_err());
+    assert!(matches!(
+        backup_plan(" ".repeat((16 << 20) + 1), vec![], true),
+        Err(BackupError::Limit)
+    ));
+    assert!(matches!(
+        backup_plan(
+            SAMPLE.replace("\"version\": 1", "\"version\": 2"),
+            vec![],
+            true
+        ),
+        Err(BackupError::Unsupported)
+    ));
+}
