@@ -97,3 +97,72 @@ fn a_rendered_card_does_not_authorize_itself() {
         true
     ));
 }
+
+fn row(source: &str, id: &str) -> RuleComic {
+    RuleComic {
+        key: RuleBookKey {
+            source_key: source.into(),
+            id: id.into(),
+        },
+        title: id.into(),
+        subtitle: String::new(),
+        description: String::new(),
+        tags: vec![],
+    }
+}
+#[test]
+fn online_keeps_source_rank_and_daily_does_not_resurface_downloads() {
+    let books = || {
+        vec![
+            row("a", "4"),
+            row("a", "2"),
+            row("b", "2"),
+            row("a", "3"),
+            row("a", "4"),
+            row("a", "5"),
+            row("a", "6"),
+            row("a", "blocked"),
+        ]
+    };
+    let read = vec![row("a", "2").key];
+    let downloads = vec![row("a", "4").key];
+    let select = |rank, batch, count| {
+        home_online(
+            books(),
+            vec!["a".into(), "b".into()],
+            vec!["Blocked".into()],
+            read.clone(),
+            downloads.clone(),
+            rank,
+            20000,
+            1,
+            count,
+            batch,
+        )
+    };
+    assert_eq!(select(true, 0, 10).indices, [0, 1, 2, 3, 5, 6]);
+    let all = select(false, 0, 10);
+    assert_eq!(all.total, 4);
+    let mut ids = all.indices.clone();
+    ids.sort();
+    assert_eq!(ids, [2, 3, 5, 6]);
+    assert_eq!(all, select(false, 0, 10));
+    assert_eq!(all.indices[0..2], select(false, 0, 2).indices);
+    assert_eq!(all.indices[2..], select(false, 1, 2).indices);
+    assert_eq!(
+        home_online(
+            books(),
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            false,
+            20000,
+            0,
+            10,
+            0
+        )
+        .total,
+        0
+    );
+}

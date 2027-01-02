@@ -4,6 +4,11 @@ use std::collections::HashSet;
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[derive(Clone, Debug)]
+#[cfg_attr(
+    feature = "shelf",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
 pub struct HomeBook {
     pub source: String,
     pub id: String,
@@ -15,6 +20,11 @@ pub struct HomeBook {
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[derive(Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "shelf",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
 pub struct HomeSelection {
     pub indices: Vec<i32>,
     pub total: i32,
@@ -75,6 +85,11 @@ pub fn home_local(
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "shelf",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
 pub struct ModuleAccess {
     pub instance: String,
     pub revision: String,
@@ -119,6 +134,12 @@ pub fn home_permits(
     match rendered.capability.as_str() {
         "local.daily" => local && matches!(action.as_str(), "read" | "open-details" | "refresh"),
         "local.ranking" => local && matches!(action.as_str(), "read" | "open-details"),
+        "online.daily" | "online.ranking" => {
+            !crate::rules::blank(&rendered.scope)
+                && rendered.scope != "local"
+                && (matches!(action.as_str(), "read" | "refresh" | "open-details")
+                    || (rendered.capability == "online.ranking" && action == "query-ranking"))
+        }
         cap => {
             external_allowed
                 && provider_policy(cap)
@@ -129,5 +150,55 @@ pub fn home_permits(
                     rendered.scope.is_empty()
                 }
         }
+    }
+}
+
+use crate::{RuleBookKey, RuleComic};
+
+/// Filter by the source-qualified key before applying a display limit. Remote
+/// charts already carry the provider's rank, so never re-sort them by title.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn home_online(
+    books: Vec<RuleComic>,
+    allowed: Vec<String>,
+    blocked: Vec<String>,
+    read: Vec<RuleBookKey>,
+    downloaded: Vec<RuleBookKey>,
+    ranking: bool,
+    day: i32,
+    seed: i32,
+    limit: i32,
+    batch: i32,
+) -> HomeSelection {
+    if limit <= 0 || batch < 0 {
+        return HomeSelection::default();
+    }
+    let keys: Vec<_> = books.iter().map(|b| b.key.clone()).collect();
+    let mut excluded: HashSet<_> = if ranking {
+        HashSet::new()
+    } else {
+        read.into_iter().chain(downloaded).collect()
+    };
+    let mut indices: Vec<_> = crate::daily_eligible(books, allowed, blocked, vec![])
+        .into_iter()
+        .filter_map(|index| {
+            excluded
+                .insert(keys[index as usize].clone())
+                .then_some(index as usize)
+        })
+        .collect();
+    let total = indices.len() as i32;
+    if !ranking && total > 0 {
+        crate::rules::shuffle(&mut indices, day.wrapping_mul(0x045d9f3b) ^ seed);
+        indices.rotate_left((i64::from(batch) * i64::from(limit) % i64::from(total)) as usize);
+    }
+    HomeSelection {
+        indices: indices
+            .into_iter()
+            .take(limit as usize)
+            .map(|index| index as i32)
+            .collect(),
+        total,
     }
 }

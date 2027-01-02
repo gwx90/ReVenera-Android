@@ -72,12 +72,14 @@ impl Item {
     }
 
     fn summary(&self) -> Value {
+        use sha2::{Digest, Sha256};
         json!({
             "key":self.key, "name":self.name, "version":self.version, "url":self.url,
             "enabled":self.enabled, "granted":self.granted, "logged":self.logged(),
             "login":self.login, "cookies":self.cookies, "website":self.website,
             "register":self.register, "ranking":self.ranking, "search":self.search,
-            "builtin":self.builtin, "origins":self.origins
+            "builtin":self.builtin, "origins":self.origins,
+            "scriptDigest":format!("{:x}",Sha256::digest(self.script.as_bytes()))
         })
     }
 

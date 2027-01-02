@@ -4,12 +4,22 @@ use std::collections::HashSet;
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(
+    feature = "shelf",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
 pub struct RuleBookKey {
     pub source_key: String,
     pub id: String,
 }
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[cfg_attr(
+    feature = "shelf",
+    derive(serde::Deserialize, serde::Serialize),
+    serde(deny_unknown_fields)
+)]
 pub struct RuleComic {
     pub key: RuleBookKey,
     pub title: String,
@@ -27,7 +37,7 @@ pub struct RuleChapter {
 
 // Match shuffled(Random(seed: Int)) on Android. Fisher-Yates uses Kotlin's
 // XorWow generator and bounded draws, including its power-of-two fast path.
-fn shuffle(order: &mut [usize], seed: i32) {
+pub(crate) fn shuffle(order: &mut [usize], seed: i32) {
     let low = seed as u32;
     let high = (seed >> 31) as u32;
     let mut state = [low, high, 0, 0, !low];
