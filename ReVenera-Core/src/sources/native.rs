@@ -130,10 +130,28 @@ pub(super) struct Engine<'a> {
     transport: Option<&'a dyn SourceTransport>,
 }
 
+/// Run modifyImage on the existing source worker, using the same linked
+/// engine but an ephemeral context with no source session or HTTP bridge.
+pub(super) fn canvas(message: &str, cancel: Arc<SourceCancellation>) -> Result<String> {
+    const CANVAS: &str = concat!(include_str!("canvas.js"), "\0");
+    let mut vm = Engine::with_boot("", None, CANVAS).ok_or(SourceError::SourceError)?;
+    vm.execute(message, cancel)
+}
+
 impl<'a> Engine<'a> {
     pub(super) fn new(key: &'a str, transport: Option<&'a dyn SourceTransport>) -> Option<Self> {
-        // SAFETY: JS_Eval requires an additional NUL after the supplied length.
-        let raw = unsafe { rv_source_create(BOOT.as_ptr().cast(), BOOT.len() - 1, stop, exchange) };
+        Self::with_boot(key, transport, BOOT)
+    }
+
+    fn with_boot(
+        key: &'a str,
+        transport: Option<&'a dyn SourceTransport>,
+        boot: &'static str,
+    ) -> Option<Self> {
+        // SAFETY: Only the two trusted built-in programs reach JS_Eval.
+        // Each includes the required additional NUL after the supplied length.
+        let len = boot.strip_suffix('\0')?.len();
+        let raw = unsafe { rv_source_create(boot.as_ptr().cast(), len, stop, exchange) };
         Some(Self {
             vm: NonNull::new(raw)?,
             key,

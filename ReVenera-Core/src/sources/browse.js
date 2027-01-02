@@ -145,7 +145,8 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
             config = await source.comic?.onImageLoad?.(key, id, chapter || null);
         }
         config ??= {};
-        if (typeof config !== 'object' || config.modifyImage) throw denied;
+        if (typeof config !== 'object' ||
+            (config.modifyImage != null && typeof config.modifyImage !== 'string')) throw denied;
         pending = {config, key};
         const headers = Object.create(null);
         for (const [name, value] of entries(config.headers)) {
@@ -157,7 +158,8 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
         if (binary) data = bytes(data);
         if (json) data = JSON.stringify(data);
         return {url: config.url ?? key, method: config.method ?? 'GET', headers, data, binary, json,
-            transform: callable(config.onResponse), retry: callable(config.onLoadFailed)};
+            transform: callable(config.onResponse), retry: callable(config.onLoadFailed),
+            modify: config.modifyImage || null};
     }
 
     return async (operation, args) => {

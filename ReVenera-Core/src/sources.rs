@@ -75,6 +75,7 @@ pub trait SourceTransport: Send + Sync {
 }
 
 struct Request {
+    canvas: bool,
     message: String,
     cancel: Arc<SourceCancellation>,
     reply: SyncSender<Result<String>>,
@@ -171,7 +172,11 @@ impl SourceSession {
                     return;
                 }
                 while let Ok(request) = rx.recv() {
-                    let result = vm.execute(&request.message, request.cancel);
+                    let result = if request.canvas {
+                        native::canvas(&request.message, request.cancel)
+                    } else {
+                        vm.execute(&request.message, request.cancel)
+                    };
                     if request.reply.send(result).is_err() || vm.has_pending_jobs() {
                         // An interrupted runaway microtask chain cannot be
                         // allowed to run in a subsequent invocation.
@@ -198,6 +203,7 @@ impl SourceSession {
         let (reply, result) = sync_channel(0);
         sender
             .send(Request {
+                canvas: operation == "#canvas",
                 message,
                 cancel,
                 reply,

@@ -1,5 +1,7 @@
 // Source-provided URLs, request headers and page IDs stay in the core.
 // The client holds a short-lived reference, never a generic fetch capability.
+mod canvas;
+
 use super::{network::Transport, storage, Item, Result, SourceCancellation};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -56,13 +58,7 @@ impl Media {
             return Err("source_error");
         }
         let tile = image.crop_imm(x, y, right - x, bottom - y);
-        let mut out = Cursor::new(Vec::new());
-        tile.write_to(&mut out, image::ImageFormat::Png)
-            .map_err(|_| "source_error")?;
-        if out.position() > MAX_IMAGE as u64 {
-            return Err("limit");
-        }
-        Ok(json!({"bytes":STANDARD.encode(out.into_inner())}))
+        png(tile)
     }
 
     pub fn load(
@@ -100,7 +96,16 @@ impl Media {
                         .decode(result.as_str().ok_or("source_error")?)
                         .map_err(|_| "source_error")?;
                 }
-                response(bytes)
+                let Some(script) = config["modify"].as_str().filter(|s| !s.trim().is_empty())
+                else {
+                    return response(bytes);
+                };
+                if script.len() > 1 << 20 {
+                    return Err("limit");
+                }
+                let (_, image) = decode(&bytes)?;
+                let plan = invoke("#canvas", json!([script, image.width(), image.height()]))?;
+                png(canvas::draw(image, plan, token)?)
             });
             match result {
                 Err(err @ ("source_error" | "timeout" | "offline"))
@@ -254,38 +259,46 @@ impl Batch {
     }
 }
 
-pub(super) fn response(bytes: Vec<u8>) -> Result<Value> {
+fn decode(bytes: &[u8]) -> Result<(image::ImageFormat, image::DynamicImage)> {
     if bytes.len() > MAX_IMAGE {
         return Err("limit");
     }
-    let format = image::guess_format(&bytes).map_err(|_| "source_error")?;
+    let format = image::guess_format(bytes).map_err(|_| "source_error")?;
     // Some compressed inputs have tiny payloads but enormous decoded
     // surfaces. Bound pixel count even for decoders with partial limit support.
-    let (w, h) = image::ImageReader::with_format(Cursor::new(&bytes), format)
+    let (w, h) = image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_dimensions()
         .map_err(|_| "source_error")?;
     if w > 32_768 || h > 32_768 || u64::from(w) * u64::from(h) > 32 * 1024 * 1024 {
         return Err("limit");
     }
-    let mut reader = image::ImageReader::with_format(Cursor::new(&bytes), format);
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(128 << 20);
     limits.max_image_width = Some(32_768);
     limits.max_image_height = Some(32_768);
     reader.limits(limits);
     let decoded = reader.decode().map_err(|_| "source_error")?;
-    let data = if matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
+    Ok((format, decoded))
+}
+
+fn png(image: image::DynamicImage) -> Result<Value> {
+    let mut out = Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, image::ImageFormat::Png)
+        .map_err(|_| "source_error")?;
+    if out.position() > MAX_IMAGE as u64 {
+        return Err("limit");
+    }
+    Ok(json!({"bytes":STANDARD.encode(out.into_inner())}))
+}
+
+pub(super) fn response(bytes: Vec<u8>) -> Result<Value> {
+    let (format, decoded) = decode(&bytes)?;
+    if matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
         drop(decoded);
-        bytes
+        Ok(json!({"bytes":STANDARD.encode(bytes)}))
     } else {
-        let mut out = Cursor::new(Vec::new());
-        decoded
-            .write_to(&mut out, image::ImageFormat::Png)
-            .map_err(|_| "source_error")?;
-        if out.position() > MAX_IMAGE as u64 {
-            return Err("limit");
-        }
-        out.into_inner()
-    };
-    Ok(json!({"bytes":STANDARD.encode(data)}))
+        png(decoded)
+    }
 }

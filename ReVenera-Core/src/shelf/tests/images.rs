@@ -185,3 +185,50 @@ fn deferred_cover_uses_the_source_thumbnail_handler_and_crops_only_after_loading
     // One fetch for the cover and one for both cells of a different source's sheet.
     assert_eq!(attempts.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn isolated_modifier_can_mix_crop_rotate_and_fill_without_exposing_a_session() {
+    let (_dir, s) = setup(|_, _| Ok(Response::new(png())));
+    script(
+        &s,
+        "drawing",
+        r#"onImageLoad: () => ({url:"https://img.invalid/sheet",
+        modifyImage: `function modifyImage(i) {
+            if (typeof __sourceExchange !== "undefined" || typeof Network !== "undefined" ||
+                typeof ComicSource !== "undefined" || typeof sendMessage !== "undefined") throw Error()
+            const rotated = i.copyRange(0, 0, i.width, i.height).copyAndRotate90()
+            const out = Image.empty(rotated.width, rotated.height)
+            out.fillImageAt(0, 0, rotated)
+            out.fillImageRangeAt(0, 0, i, 1, 1, 1, 1)
+            return out
+        }`})"#,
+    );
+    let image = s.execute(&request(&s, "drawing", "01")).unwrap();
+    let bytes = STANDARD.decode(text(&image, "bytes")).unwrap();
+    let bitmap = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    assert_eq!(bitmap.dimensions(), (3, 2));
+    assert_eq!(bitmap.get_pixel(0, 0).0, [255, 255, 0]); // overwritten yellow
+    assert_eq!(bitmap.get_pixel(1, 0).0, [0, 0, 255]); // rotated blue
+    assert_eq!(bitmap.get_pixel(2, 0).0, [255, 0, 0]); // rotated red
+}
+
+#[test]
+fn modifiers_cannot_allocate_huge_surfaces_or_read_outside_the_source() {
+    let (_dir, s) = setup(|_, _| Ok(Response::new(png())));
+    for (body, reason) in [
+        ("Image.empty(100000,100000)", "limit"),
+        ("i.copyRange(1,0,2,3)", "source_error"),
+        ("i.copyRange(4294967295,1,2,1)", "source_error"),
+        ("Image.empty(0,1)", "limit"),
+    ] {
+        script(
+            &s,
+            "invalid",
+            &format!(
+                r#"onImageLoad: () => ({{url:"https://img.invalid/sheet",
+            modifyImage: "function modifyImage(i) {{ return {body} }}"}})"#
+            ),
+        );
+        assert_eq!(s.execute(&request(&s, "invalid", "01")), Err(reason));
+    }
+}
