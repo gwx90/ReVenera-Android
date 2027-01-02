@@ -166,3 +166,42 @@ fn online_keeps_source_rank_and_daily_does_not_resurface_downloads() {
         0
     );
 }
+
+#[test]
+fn manual_refresh_fills_from_unseen_books_after_filter_changes() {
+    let items = (0..24)
+        .map(|n| row("x", &n.to_string()))
+        .collect::<Vec<_>>();
+    let repeated = home_online(
+        (0..24).map(|n| row("x", &n.to_string())).collect(),
+        vec!["x".into()],
+        vec![],
+        vec![],
+        vec![],
+        false,
+        42,
+        0,
+        10,
+        0,
+    )
+    .indices;
+    let previous = repeated
+        .iter()
+        .map(|&i| items[i as usize].key.clone())
+        .collect::<Vec<_>>();
+    let next = daily_refresh(
+        items,
+        vec!["x".into()],
+        vec![],
+        previous[..3].to_vec(),
+        vec![],
+        false,
+        42,
+        0,
+        10,
+        1,
+        previous,
+    );
+    assert_eq!(next.indices.len(), 10);
+    assert!(next.indices.iter().all(|i| !repeated.contains(i)));
+}

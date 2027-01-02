@@ -4,10 +4,14 @@
 mod comics;
 #[cfg(feature = "comics")]
 pub use comics::{comic_from_folder, comic_index, comic_page, ComicError};
+mod daily;
+pub use daily::*;
 mod home;
 pub use home::*;
 mod layout_editor;
 pub use layout_editor::*;
+mod package;
+pub use package::*;
 mod reader;
 pub use reader::*;
 mod rules;

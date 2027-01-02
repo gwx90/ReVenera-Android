@@ -101,7 +101,7 @@ pub(crate) fn blank(s: &str) -> bool {
 }
 
 // Kotlin's ignoreCase uses simple case mappings, not multi-character expansions.
-fn folded(s: &str) -> String {
+pub(crate) fn folded(s: &str) -> String {
     s.chars()
         .map(|c| {
             let mut upper = c.to_uppercase();

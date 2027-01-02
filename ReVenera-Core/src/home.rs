@@ -1,5 +1,6 @@
 //! Home feeds consume snapshots only. The host keeps file handles, consent UI,
 //! clocks, credentials and the final navigation or network operation.
+use crate::{RuleBookKey, RuleComic};
 use std::collections::HashSet;
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -153,8 +154,6 @@ pub fn home_permits(
     }
 }
 
-use crate::{RuleBookKey, RuleComic};
-
 /// Filter by the source-qualified key before applying a display limit. Remote
 /// charts already carry the provider's rank, so never re-sort them by title.
 #[allow(clippy::too_many_arguments)]
@@ -170,6 +169,38 @@ pub fn home_online(
     seed: i32,
     limit: i32,
     batch: i32,
+) -> HomeSelection {
+    daily_refresh(
+        books,
+        allowed,
+        blocked,
+        read,
+        downloaded,
+        ranking,
+        day,
+        seed,
+        limit,
+        batch,
+        vec![],
+    )
+}
+
+/// On a manual refresh the allowed pool may have changed since the last
+/// snapshot. Prefer unseen titles even when rotation alone would overlap.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn daily_refresh(
+    books: Vec<RuleComic>,
+    allowed: Vec<String>,
+    blocked: Vec<String>,
+    read: Vec<RuleBookKey>,
+    downloaded: Vec<RuleBookKey>,
+    ranking: bool,
+    day: i32,
+    seed: i32,
+    limit: i32,
+    batch: i32,
+    previous: Vec<RuleBookKey>,
 ) -> HomeSelection {
     if limit <= 0 || batch < 0 {
         return HomeSelection::default();
@@ -192,6 +223,10 @@ pub fn home_online(
     if !ranking && total > 0 {
         crate::rules::shuffle(&mut indices, day.wrapping_mul(0x045d9f3b) ^ seed);
         indices.rotate_left((i64::from(batch) * i64::from(limit) % i64::from(total)) as usize);
+        if !previous.is_empty() {
+            let seen: HashSet<_> = previous.into_iter().collect();
+            indices.sort_by_key(|&index| seen.contains(&keys[index]));
+        }
     }
     HomeSelection {
         indices: indices

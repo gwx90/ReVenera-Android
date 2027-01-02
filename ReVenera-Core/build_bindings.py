@@ -55,7 +55,7 @@ def generate(output, android, sources=False, shelf=False):
     generator = TARGET / "debug" / ("uniffi-bindgen.exe" if os.name == "nt" else "uniffi-bindgen")
     for language in ("kotlin", "swift"):
         subprocess.run([generator, "generate", "--library", lib, "--language", language,
-                        "--no-format", "--out-dir", output / language], check=True, cwd=ROOT, env=CARGO_ENV)
+                        "--no-format", "--metadata-no-deps", "--out-dir", output / language], check=True, cwd=ROOT, env=CARGO_ENV)
 
 
 def main():
