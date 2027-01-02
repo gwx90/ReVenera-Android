@@ -217,6 +217,7 @@ internal static class BackupChecks
             fixture.SetExclude(["favorites", "history", "preferences", "pictures"]);
             plan = await fixture.Inspect(shelf, portable, default);
             Check(plan.Data.Summary is { Local: 0, Online: 0, Favorites: 0, Downloads: 1 });
+            Check(plan.Data.OmitsData && plan.Data.Skipped > 0);
             var permission = new WebDavReview();
             async Task Merge(string document)
             {
@@ -265,6 +266,22 @@ internal static class BackupChecks
             Check(await shelf.Network(new(true, 5)) == new NetworkSettings(true, 5));
             Check(await shelf.Network(new(false, 20)) == new NetworkSettings(false, 20));
             Check((await shelf.Collection(new { op = "library" })).Downloads.Single().Status == "paused");
+        }
+        if (Environment.GetEnvironmentVariable("REVENERA_TEST_EXCHANGE") is string exchange)
+        {
+            var fresh = new Library(Path.Combine(root, "跨端往返"));
+            var original = await fresh.ImportAsync(file, _ => Task.FromResult(false), default);
+            using var shelf = new SourceShelf(fresh.SourceRoot, false, key);
+            var input = File.ReadAllText(Path.Combine(exchange, "android.json"));
+            var plan = await fresh.Inspect(shelf, input, default);
+            var state = await fresh.Restore(shelf, plan, default);
+            var resumed = fresh.Index(original, default);
+            Check(resumed.Resume == 3 && resumed.Pages[resumed.Resume] == page);
+            Check(fresh.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
+            Check(state.Favorites.Length == 2 && state.Downloads.Single() is { Status: "paused", Chapter.Id: "e/2" });
+            var output = await fresh.Export(shelf, [], default);
+            using var stream = File.Open(Path.Combine(exchange, "returned.json"), FileMode.CreateNew);
+            stream.Write(Encoding.UTF8.GetBytes(output));
         }
         var android = new Library(Path.Combine(root, "来自 Android"));
         using (var shelf = new SourceShelf(android.SourceRoot, false, key))

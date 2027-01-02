@@ -50,12 +50,16 @@ class PortableBackupTest {
         dir.resolve("record.json").writeText("""{"title":"改名"}""")
         db.localComicDao().upsert(LocalComicEntity("id", "local", "改名", directory = dir.path, cover = "", createdAt = 0))
         settings.update { it.copy(authorizationRequired = true, webdav = listOf("secret")) }
-        val plan = preview()
+        // The optional relay imports the other client's actual bytes in a fresh Room store.
+        val exchange = System.getenv("REVENERA_TEST_EXCHANGE")?.let { File(it) }
+        val returned = exchange?.resolve("returned.json")?.takeIf { it.isFile }
+        val content = returned?.readText() ?: sample
+        val plan = preview(content)
         assertEquals(2, plan.favorites)
         assertNull(plan.replacement())
         assertEquals(1, plan.downloads)
         assertTrue(db.favoriteDao().observeAllItems().first().isEmpty())
-        repeat(2) { backup.applyPortable(if (it == 0) plan else preview()) }
+        repeat(2) { backup.applyPortable(if (it == 0) plan else preview(content)) }
         assertEquals(2, db.favoriteDao().observeAllItems().first().size)
         assertNotNull(db.favoriteDao().findItem("默认收藏", "id", "local"))
         val local = requireNotNull(db.historyDao().find("id", "local"))
@@ -70,7 +74,13 @@ class PortableBackupTest {
         assertEquals("PAUSED", task.status)
         assertEquals("""["e/2"]""", task.requestedChaptersJson)
         assertNull(task.imagesMapJson)
-        val planRow = Json.parseToJsonElement(backup.portableContent()).jsonObject.rows("downloads").single()
+        val exported = backup.portableContent()
+        if (exchange != null && returned == null) {
+            val first = exchange.resolve("android.json")
+            check(first.createNewFile())
+            first.writeText(exported)
+        }
+        val planRow = Json.parseToJsonElement(exported).jsonObject.rows("downloads").single()
         assertEquals(1, planRow.number("position"))
         assertEquals("下卷", planRow.getValue("chapter").jsonObject.str("group"))
         assertEquals("归途", planRow.getValue("chapter").jsonObject.str("title"))
@@ -305,7 +315,7 @@ class PortableBackupTest {
         dir.resolve("record.json").writeText("""{"title":"改名"}""")
         db.localComicDao().upsert(LocalComicEntity("new", "local", "改名", directory = dir.path, cover = "", createdAt = 0,
             chaptersJson = """{"1":"第一话","2":"第十话"}""", downloadedChaptersJson = """["1","2"]"""))
-        val mark = Json.parseToJsonElement(sample).jsonObject.getValue("host").jsonObject.rows("local").single()
+        val mark = JsonObject(Json.parseToJsonElement(sample).jsonObject.getValue("host").jsonObject.rows("local").single() - "mode")
         val raw = """{"format":"revenera.portable","version":1,"host":{"pictures":[$mark,$mark]}}"""
         settings.setPortableExclusions(setOf("history", "preferences", "downloads", "favorites"))
         val plan = preview(raw)
