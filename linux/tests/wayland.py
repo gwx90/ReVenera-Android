@@ -17,10 +17,11 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi, GLib
 
 BINARY, WORK = map(Path, sys.argv[1:])
+WEB_LOGIN = BINARY.name == "web_login.py"
 RUN = Path(os.environ["XDG_RUNTIME_DIR"])
 DATA = Path(os.environ["XDG_DATA_HOME"]) / "io.github.gwx90.ReVenera"
 FILES = Path.home() / "input"
-REPORT = WORK.parent / "Review"
+REPORT = (WORK if WEB_LOGIN else WORK.parent) / "Review"
 REPORT.mkdir(exist_ok=True)
 LOG = REPORT / "reader.log"
 screen = "HEADLESS-1"
@@ -2250,6 +2251,53 @@ def xkcd_review():
     stop()
 
 
+def web_login_review():
+    """Use the same helper and arguments as the WebKitGTK login window."""
+    import http.server
+    import ssl
+    import threading
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            if self.path == "/signin":
+                self.send_header("Set-Cookie", "session=fixture; Secure; HttpOnly; Path=/")
+                self.send_header("Set-Cookie", "other=excluded; Secure; HttpOnly; Path=/other")
+            self.end_headers()
+            self.wfile.write(b"<title>Done</title>")
+            if self.path == "/signin":
+                self.wfile.write(b"<script>localStorage.setItem('token','accepted');</script>")
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(WORK / "local.pem", WORK / "local.key")
+        site.socket = context.wrap_socket(site.socket, server_side=True)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        try:
+            def confirm(path, cookies, storage):
+                url = f"https://127.0.0.1:{site.server_port}/{path}"
+                command = ["/usr/bin/python3", "-I", "-B", "-c", BINARY.read_text()]
+                with sp.Popen(command, stdin=sp.PIPE, stdout=sp.PIPE) as window:
+                    try:
+                        window.stdin.write(url.encode())
+                        window.stdin.close()
+                        control("button", "完成登录", Atspi.StateType.SENSITIVE)
+                        press("完成登录")
+                        if window.wait(timeout=10):
+                            raise RuntimeError("WebKitGTK login helper exited unexpectedly")
+                        return json.load(window.stdout) == dict(url=url, title="Done", cookies=cookies, storage=storage)
+                    finally:
+                        if window.poll() is None:
+                            window.terminate()
+
+            check(confirm("signin", "session=fixture", {"token": "accepted"}),
+                  "WebKit returns the current URI's HttpOnly cookie and local storage only")
+            check(confirm("fresh", "", {}), "a new WebKit login has no state from the previous window")
+        finally:
+            site.shutdown()
+
+
 def main():
     LOG.write_text("")
     config = WORK / "sway.conf"
@@ -2262,7 +2310,9 @@ def main():
                                             "Wayland display")
         keyboard = sp.Popen(["wtype", "-s", "1200000"])
         count = int(os.environ.get("REVENERA_COLD_STARTS", "0"))
-        if os.environ.get("REVENERA_INSTALLED"):
+        if WEB_LOGIN:
+            web_login_review()
+        elif os.environ.get("REVENERA_INSTALLED"):
             installed_review()
         elif os.environ.get("REVENERA_C6_LOCAL_ONLY"):
             fresh_offline_review()

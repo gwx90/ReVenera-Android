@@ -167,6 +167,8 @@ linux/verify.sh --wayland
 
 [测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。可用 `REVENERA_SOURCES_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"` 单独运行漫画源用例，使用[离线协议样例](../protocol/source/v1)和测试账号。检查双目录、取消和确认安装、连接、授权、登录失败与原榜单重试、同 ID 分源、更新、停用、移除、重启、手动预览、脚本编辑和源设置。
 
+执行 `linux/tests/wayland.sh --web-login` 可单独验证 WebKitGTK 登录窗口。另需安装 `bubblewrap`、`openssl` 和上文的 WebKitGTK 6 绑定。脚本只在临时挂载命名空间内信任本次生成的环回 HTTPS 证书，检查用户确认后返回的 HttpOnly Cookie、路径限制、站点存储以及新窗口的会话隔离。退出时移除临时证书、私钥和数据。
+
 只检查找书、详情与在线阅读时可执行以下命令。使用[云帆](../protocol/source/v1/browse.js)和[另一个书架](../protocol/source/v1/second.js)的离线协议样例，封面和章节图为便于复核像素的色块。测试不会使用个人书库或账号。
 
 ```sh
