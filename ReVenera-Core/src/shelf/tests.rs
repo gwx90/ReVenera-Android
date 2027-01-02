@@ -19,8 +19,14 @@ where
         + 'static,
 {
     let dir = tempfile::tempdir().unwrap();
-    let mut s = SourceShelf::new(dir.path().display().to_string(), true, vec![42; 32]).unwrap();
-    Arc::get_mut(&mut s).unwrap().backend = Arc::new(TestBackend(f));
+    let s = SourceShelf::with_adapters(
+        dir.path().to_path_buf(),
+        true,
+        vec![42; 32],
+        Arc::new(storage::FileStore(dir.path().join("registry.json"))),
+        Arc::new(TestBackend(f)),
+    )
+    .unwrap();
     (dir, s)
 }
 fn reply(body: &str) -> Result<Response<Vec<u8>>> {

@@ -14,6 +14,10 @@ mod package;
 pub use package::*;
 mod reader;
 pub use reader::*;
+mod source_browse;
+pub use source_browse::*;
+mod source_media;
+pub use source_media::*;
 mod source_host;
 pub use source_host::*;
 mod rules;
@@ -146,4 +150,6 @@ pub use sources::{SourceCancellation, SourceError, SourceSession, SourceTranspor
 #[cfg(feature = "shelf")]
 mod shelf;
 #[cfg(feature = "shelf")]
-pub use shelf::SourceShelf;
+pub use shelf::{
+    SourceHttpRequest, SourceHttpResponse, SourceNetwork, SourceRegistryStore, SourceShelf,
+};

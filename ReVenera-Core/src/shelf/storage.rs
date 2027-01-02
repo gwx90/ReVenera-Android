@@ -40,15 +40,39 @@ fn context(item: &Item) -> Aad<Vec<u8>> {
     )
 }
 
+/// The host stores the entire versioned registry. Credentials have already
+/// been sealed by the core. A failed replace must leave the previous bytes
+/// readable. Returning None is only valid for a missing registry.
+pub trait SourceRegistryStore: Send + Sync {
+    fn read(&self, maximum: usize) -> std::io::Result<Option<Vec<u8>>>;
+    fn replace(&self, bytes: &[u8]) -> std::io::Result<()>;
+}
+
+pub(super) struct FileStore(pub PathBuf);
+
+impl SourceRegistryStore for FileStore {
+    fn read(&self, maximum: usize) -> std::io::Result<Option<Vec<u8>>> {
+        let file = match fs::File::open(&self.0) {
+            Ok(f) => f,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.take(maximum as u64 + 1).read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+    fn replace(&self, bytes: &[u8]) -> std::io::Result<()> {
+        atomic(&self.0, bytes).map_err(std::io::Error::other)
+    }
+}
+
 pub(super) struct Vault {
-    pub(super) path: PathBuf,
+    store: std::sync::Arc<dyn SourceRegistryStore>,
     key: Option<LessSafeKey>,
 }
+
 impl Vault {
-    pub fn open(directory: String, key: Vec<u8>) -> Result<Self> {
-        if directory.is_empty() {
-            return Err("storage");
-        }
+    pub fn open(store: std::sync::Arc<dyn SourceRegistryStore>, key: Vec<u8>) -> Result<Self> {
         let key = if key.is_empty() {
             None
         } else {
@@ -56,32 +80,19 @@ impl Vault {
                 UnboundKey::new(&AES_256_GCM, &key).map_err(|_| "storage")?,
             ))
         };
-        let path = PathBuf::from(directory);
-        fs::create_dir_all(&path).map_err(|_| "storage")?;
-        Ok(Self {
-            path: path.join("registry.json"),
-            key,
-        })
+        Ok(Self { store, key })
     }
     pub fn persistent(&self) -> bool {
         self.key.is_some()
     }
     pub fn read(&self) -> Result<Registry> {
-        let file = match fs::File::open(&self.path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                return Ok(Registry {
-                    version: 1,
-                    items: vec![],
-                    selected: String::new(),
-                })
-            }
-            _ => return Err("storage"),
+        let Some(bytes) = self.store.read(LIMIT).map_err(|_| "storage")? else {
+            return Ok(Registry {
+                version: 1,
+                items: vec![],
+                selected: String::new(),
+            });
         };
-        let mut bytes = Vec::new();
-        file.take(1 + LIMIT as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "storage")?;
         if bytes.len() > LIMIT {
             return Err("limit");
         }
@@ -130,7 +141,7 @@ impl Vault {
         if bytes.len() > LIMIT {
             return Err("limit");
         }
-        atomic(&self.path, &bytes)
+        self.store.replace(&bytes).map_err(|_| "storage")
     }
 }
 

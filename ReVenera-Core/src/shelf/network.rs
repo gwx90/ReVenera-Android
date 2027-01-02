@@ -26,7 +26,9 @@ pub(super) fn https(input: &str) -> Result<Url> {
     Ok(url)
 }
 
-pub(super) trait Backend: Send + Sync {
+/// Trusted host adapter. Send one request without automatic redirects, retries
+/// or an ambient cookie jar. Only stable error codes may cross the boundary.
+pub trait Backend: Send + Sync {
     fn configure(&self, _req: &Value) -> Result<Value> {
         Err("unsupported")
     }

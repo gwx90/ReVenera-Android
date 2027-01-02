@@ -9,12 +9,15 @@ mod personal;
 mod storage;
 
 use crate::{SourceCancellation, SourceError, SourceSession};
+pub use network::Backend as SourceNetwork;
 use network::{Backend, Http, Transport};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+pub use storage::SourceRegistryStore;
 use storage::Vault;
+pub use ureq::http::{Request as SourceHttpRequest, Response as SourceHttpResponse};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const MAX_SCRIPT: usize = 4 << 20;
@@ -177,21 +180,9 @@ impl SourceShelf {
         external: bool,
         vault_key: Vec<u8>,
     ) -> std::result::Result<Arc<Self>, SourceError> {
-        let vault = Vault::open(directory, vault_key).map_err(|_| SourceError::SourceError)?;
-        let mut registry = vault.read().map_err(|_| SourceError::SourceError)?;
-        registry.select_available(external);
-        Ok(Arc::new(Self {
-            external,
-            personal: personal::Store::new(vault.path.with_file_name("personal")),
-            vault,
-            backend: Arc::new(Http::new()),
-            inner: Mutex::new(Inner {
-                registry,
-                media: media::References::default(),
-                pending: HashMap::new(),
-                active: HashMap::new(),
-            }),
-        }))
+        let directory = std::path::PathBuf::from(directory);
+        let store = Arc::new(storage::FileStore(directory.join("registry.json")));
+        Self::with_adapters(directory, external, vault_key, store, Arc::new(Http::new()))
     }
 
     /// All errors are stable codes. Never propagate credentials, URLs or script diagnostics.
@@ -233,6 +224,36 @@ impl SourceShelf {
 }
 
 impl SourceShelf {
+    /// The profile still owns its local collection and downloads. Source
+    /// storage and transport can independently be supplied by a native host.
+    pub fn with_adapters(
+        directory: std::path::PathBuf,
+        external: bool,
+        vault_key: Vec<u8>,
+        store: Arc<dyn SourceRegistryStore>,
+        backend: Arc<dyn SourceNetwork>,
+    ) -> std::result::Result<Arc<Self>, SourceError> {
+        if directory.as_os_str().is_empty() {
+            return Err(SourceError::SourceError);
+        }
+        std::fs::create_dir_all(&directory).map_err(|_| SourceError::SourceError)?;
+        let vault = Vault::open(store, vault_key).map_err(|_| SourceError::SourceError)?;
+        let mut registry = vault.read().map_err(|_| SourceError::SourceError)?;
+        registry.select_available(external);
+        Ok(Arc::new(Self {
+            external,
+            personal: personal::Store::new(directory.join("personal")),
+            vault,
+            backend,
+            inner: Mutex::new(Inner {
+                registry,
+                media: media::References::default(),
+                pending: HashMap::new(),
+                active: HashMap::new(),
+            }),
+        }))
+    }
+
     fn summary(&self, registry: &Registry) -> Value {
         let items: Vec<_> = registry
             .items
