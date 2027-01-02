@@ -680,6 +680,7 @@ dependencies = [
  "base64 0.22.1",
  "cc",
  "cookie_store",
+ "crc32fast",
  "image",
  "regex-lite",
  "ring",

@@ -17,9 +17,9 @@ required-features = ["cli"]
 
 [features]
 default = ["comics"]
-sources = ["dep:cc", "dep:serde_json"]
-shelf = ["sources", "dep:image", "dep:serde", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:ring", "dep:semver", "dep:regex-lite"]
-comics = ["dep:image", "dep:serde", "dep:serde_json", "dep:sevenz-rust2", "dep:zip"]
+sources = ["dep:cc"]
+shelf = ["sources", "dep:image", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:semver", "dep:regex-lite"]
+comics = ["dep:image", "dep:sevenz-rust2", "dep:zip"]
 ffi = ["dep:uniffi"]
 cli = ["ffi", "uniffi/cli", "uniffi/cargo-metadata"]
 
@@ -28,13 +28,14 @@ ureq = { version = "3.6", optional = true, default-features = false, features = 
 rustls = { version = "0.23", optional = true, default-features = false, features = ["std", "ring", "tls12"] }
 url = { version = "2", optional = true }
 cookie_store = { version = "0.22", optional = true, default-features = false, features = ["serde_json"] }
-ring = { version = "0.17", optional = true }
+ring = "0.17"
+crc32fast = "1"
 base64 = "0.22"
 semver = { version = "1", optional = true }
 regex-lite = { version = "0.1", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"], optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["deflate"], optional = true }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 thiserror = "2"
@@ -49,6 +50,5 @@ opt-level = "s"
 strip = "debuginfo"
 
 [dev-dependencies]
-serde_json = "1"
 tempfile = "3"
 sevenz-rust2 = { version = "0.20.2", default-features = false, features = ["compress"] }

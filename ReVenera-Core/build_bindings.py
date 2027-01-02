@@ -29,7 +29,10 @@ def build_android(ndk, api, output):
         if not linker.is_file():
             raise SystemExit(f"Missing NDK linker {linker}")
         key = "CARGO_TARGET_" + target.upper().replace("-", "_")
+        # The package signature verifier also needs the target C toolchain.
+        archiver = tools / ("llvm-ar.exe" if os.name == "nt" else "llvm-ar")
         env = {**CARGO_ENV, key + "_LINKER": str(linker),
+               "CC_" + target: str(linker), "AR_" + target: str(archiver),
                key + "_RUSTFLAGS": "-C link-arg=-Wl,-z,max-page-size=16384"}
         cargo("build", "--release", "--no-default-features", "--lib", "--features", "ffi", "--target", target, env=env)
         dest = output / "jni" / abi
