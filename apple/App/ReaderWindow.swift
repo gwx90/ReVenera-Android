@@ -218,7 +218,10 @@ private struct HomeOptions: View {
                     Text("另一个窗口已更改首页，请重新载入后再编辑。")
                     Button("重新载入") { original = library.layout; draft = library.layout }
                 }
-                ModuleForm(layout: $draft)
+                if !library.canEditLayout {
+                    Text("无法读取已存布局，暂用默认布局。原布局已保留。")
+                }
+                ModuleForm(layout: $draft).disabled(!library.canEditLayout)
             }
             .navigationTitle("首页模块")
             .navigationBarTitleDisplayMode(.inline)
@@ -230,7 +233,7 @@ private struct HomeOptions: View {
                     Button("完成") {
                         library.modules(draft)
                         dismiss()
-                    }.accessibilityIdentifier("edit.done").disabled(original != library.layout)
+                    }.accessibilityIdentifier("edit.done").disabled(!library.canEditLayout || original != library.layout)
                 }
             }
         }

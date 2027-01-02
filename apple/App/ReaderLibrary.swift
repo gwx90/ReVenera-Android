@@ -37,9 +37,20 @@ final class ReaderLibrary: ObservableObject {
     private let preferencesKey = "reader.library.v1"
     private let directory: URL?
     private let defaults: UserDefaults?
+    private var preservedLayout: Any?
+    var canEditLayout: Bool { preservedLayout == nil }
     @Published private var preferences = LibraryPreferences() {
         didSet {
-            if let data = try? JSONEncoder().encode(preferences) { defaults?.set(data, forKey: preferencesKey) }
+            guard var data = try? JSONEncoder().encode(preferences) else { return }
+            if let preservedLayout {
+                // The layout shares a document with history and favorites. Keep
+                // an unsupported version intact when those fields are updated.
+                guard var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+                object["layout"] = preservedLayout
+                guard let merged = try? JSONSerialization.data(withJSONObject: object) else { return }
+                data = merged
+            }
+            defaults?.set(data, forKey: preferencesKey)
         }
     }
     @Published private(set) var books: [ShelfTitle] = []
@@ -73,9 +84,18 @@ final class ReaderLibrary: ObservableObject {
         isDemo = false
         self.defaults = defaults
         self.directory = directory
-        if let data = defaults.data(forKey: preferencesKey),
-           let stored = try? JSONDecoder().decode(LibraryPreferences.self, from: data) {
-            preferences = stored
+        if let data = defaults.data(forKey: preferencesKey) {
+            let decoder = JSONDecoder()
+            if let stored = try? decoder.decode(LibraryPreferences.self, from: data), stored.layout?.valid != false {
+                preferences = stored
+            } else if var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let unknown = object.removeValue(forKey: "layout") {
+                preservedLayout = unknown
+                if let rest = try? JSONSerialization.data(withJSONObject: object),
+                   let stored = try? decoder.decode(LibraryPreferences.self, from: rest) {
+                    preferences = stored
+                }
+            }
         }
         if let directory, let files = try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
@@ -114,15 +134,13 @@ final class ReaderLibrary: ObservableObject {
     var recent: [ShelfTitle] { preferences.history.compactMap(book) }
     var favorites: [ShelfTitle] { visible.filter { isFavorite($0.id) } }
     var layout: LocalLayout {
-        if let saved = preferences.layout, saved.valid { return saved }
-        return LocalLayout([LocalModule(.shortcuts, enabled: preferences.shortcuts),
-                            LocalModule(.recent, enabled: preferences.recent)])
+        preferences.layout ?? LocalLayout(shortcuts: preferences.shortcuts, recent: preferences.recent)
     }
     var showsShortcuts: Bool { layout.visible.contains { $0.kind == .shortcuts } }
     var showsRecent: Bool { layout.visible.contains { $0.kind == .recent } }
 
     func modules(_ value: LocalLayout) {
-        if value.valid { preferences.layout = value }
+        if canEditLayout && value.valid { preferences.layout = value }
     }
 
     func titles(in slot: LocalModule, day: Date, rotation: Int) -> [ShelfTitle] {
@@ -237,7 +255,7 @@ final class ReaderLibrary: ObservableObject {
     }
 
     func configure(shortcuts: Bool, recent: Bool) {
-        modules(LocalLayout([LocalModule(.shortcuts, enabled: shortcuts), LocalModule(.recent, enabled: recent)]))
+        modules(LocalLayout(shortcuts: shortcuts, recent: recent))
     }
 
     func clearProgress(_ ids: Set<TitleID>) {

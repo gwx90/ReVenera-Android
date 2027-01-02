@@ -173,4 +173,16 @@ let portableText = String(decoding: portable, as: UTF8.self)
 precondition(!portableText.contains("grant") && !portableText.contains(slots.slots[3].id))
 let preview = try refreshed.importDraft(portable)
 precondition(preview.modules.slots[3].authorized && !preview.modules.slots[4].authorized)
+var removed = preview
+var remaining = preview.modules
+for id in MacLayoutDraft.personalIDs { remaining.remove(id) }
+removed.configure(remaining)
+precondition(removed.order == MacLayoutDraft.personalIDs && removed.hidden == Set(MacLayoutDraft.personalIDs))
+precondition(removed.visibleIDs == remaining.visible.map(\.id))
+for _ in remaining.slots.count..<LocalLayout.maximumInstances { remaining.add(.ranking) }
+removed.configure(remaining)
+var full = refreshed
+try full.save(removed)
+rejects({ _ = try full.importDraft(portable) }, as: .invalid)
+precondition(full.current.modules == remaining)
 print("Mac modules: private grants persist and are excluded from placement exchange")

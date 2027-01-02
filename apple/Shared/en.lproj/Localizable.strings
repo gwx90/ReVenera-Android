@@ -241,6 +241,7 @@
 "无法打开漫画，请检查 PDF 文件或重新导入。" = "Unable to open comic. Check the PDF or import it again.";
 "无法显示此图片，原文件可能已更改。" = "Unable to show image. The file may have changed.";
 "无法访问备份，请检查文件权限和可用空间。" = "Cannot access backup. Check permissions and available space.";
+"无法读取已存布局，暂用默认布局。原布局已保留。" = "The saved layout is unavailable. Your original layout is preserved while the default layout is displayed.";
 "无法读取目录，请检查书库副本。" = "Unable to read contents. Check the local copy.";
 "日语" = "Japanese";
 "显示收藏状态" = "Show favorite status";

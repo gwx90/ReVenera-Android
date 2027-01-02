@@ -20,13 +20,36 @@ layout.slots[2].collection = .library
 precondition(!layout.slots[2].authorized && layout.slots[4].authorized)
 layout.slots[2].authorize(true)
 layout.slots[2].authorize(false)
-layout.slots[2].enabled = false
+layout.setEnabled(false, for: first)
 let saved = try JSONEncoder().encode(layout)
 let restored = try JSONDecoder().decode(LocalLayout.self, from: saved)
 precondition(restored == layout && restored.visible.count == 4)
 precondition(restored.slots[4].style == .grid && restored.slots[4].collection == .history)
+var copy = restored
+copy.duplicate(second)
+let duplicate = copy.slots.last!
+precondition(duplicate.id != second && duplicate.style == .grid && duplicate.collection == .history)
+precondition(!duplicate.authorized && copy.slots[4].authorized)
+copy.setEnabled(false, for: second)
+copy.move(duplicate.id, by: -5)
+copy.remove(first)
+precondition(copy.slots.first?.id == duplicate.id && !copy.visible.contains { $0.id == second })
+precondition(!copy.slots.contains { $0.id == first } && copy.slots.last?.authorized == true)
+copy.remove(duplicate.id)
+copy.setEnabled(true, for: second)
+precondition(copy.visible.last?.id == second && copy.visible.last?.authorized == true)
+var legacy = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
+legacy.removeValue(forKey: "schemaVersion")
+let older = try JSONDecoder().decode(LocalLayout.self, from: JSONSerialization.data(withJSONObject: legacy))
+precondition(older.visible == restored.visible && older.valid)
+legacy["schemaVersion"] = 99
+var newer = try JSONDecoder().decode(LocalLayout.self, from: JSONSerialization.data(withJSONObject: legacy))
+newer.remove(first)
+newer.setEnabled(false, for: second)
+newer.add(.ranking)
+precondition(!newer.valid && !newer.canAdd(.ranking) && newer.slots == restored.slots)
 precondition(!LocalLayout([layout.slots[0], layout.slots[0]]).valid)
-for index in layout.slots.indices { layout.slots[index].enabled = false }
+for slot in layout.slots { layout.setEnabled(false, for: slot.id) }
 precondition(layout.visible.isEmpty)
 for _ in 0...LocalLayout.maximumInstances { layout.add(.ranking) }
 precondition(layout.slots.count == 128 && !layout.canAdd(.ranking) && layout.valid)

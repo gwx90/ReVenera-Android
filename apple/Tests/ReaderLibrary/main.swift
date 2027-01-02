@@ -22,6 +22,17 @@ struct ReaderLibraryCheck {
         let library = ReaderLibrary(directory: shelf, defaults: defaults)
         precondition(!library.showsShortcuts && library.showsRecent)
         precondition(library.visible.isEmpty && library.recent.isEmpty && library.favorites.isEmpty)
+        // Opening or editing other library data cannot erase a newer module format.
+        let old = defaults.data(forKey: "reader.library.v1")
+        let newer = #"{"favorites":[],"history":[],"shortcuts":true,"recent":false,"layout":{"schemaVersion":7,"future":true}}"#
+        defaults.set(Data(newer.utf8), forKey: "reader.library.v1")
+        let protected = ReaderLibrary(directory: shelf, defaults: defaults)
+        precondition(!protected.canEditLayout && protected.showsShortcuts && !protected.showsRecent)
+        protected.modules(LocalLayout())
+        protected.clearProgress([])
+        let retained = try JSONSerialization.jsonObject(with: defaults.data(forKey: "reader.library.v1")!) as! [String: Any]
+        precondition((retained["layout"] as? [String: Any])?["future"] as? Bool == true)
+        defaults.set(old, forKey: "reader.library.v1")
 
         let url = folder.appendingPathComponent("测试书.pdf")
         let document = PDFDocument()
@@ -107,6 +118,8 @@ struct ReaderLibraryCheck {
         precondition(ranked == [comic], "Reconstructed shelf title must match the imported title")
         let point = launched.mark(comic, page: 2, key: key, label: label)
         launched.toggleMark(point)
+        precondition(launched.marked(launched.mark(comic, page: 3, key: key)))
+        precondition(!launched.marked(launched.mark(comic, page: 2, key: "other")))
         launched.rename(comic.id, to: " 修订版 ")
         let edited = ReaderLibrary(directory: shelf, defaults: defaults)
         let rename = edited.book(comic.id)!

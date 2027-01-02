@@ -5,10 +5,11 @@ struct ModuleForm: View {
     @Binding var layout: LocalLayout
 
     var body: some View {
+        let canAddRanking = layout.canAdd(.ranking)
         Form {
             Section {
                 Menu {
-                    ForEach(LocalModule.Kind.allCases, id: \.self) { kind in
+                    ForEach(LocalLayout.registered, id: \.self) { kind in
                         Button(kind.label) { layout.add(kind) }.disabled(!layout.canAdd(kind))
                     }
                 } label: { Label("添加模块", systemImage: "plus") }
@@ -21,7 +22,7 @@ struct ModuleForm: View {
             }
             ForEach($layout.slots) { $slot in
                 Section {
-                    Toggle(slot.heading, isOn: $slot.enabled)
+                    Toggle(slot.heading, isOn: Binding(get: { slot.enabled }, set: { layout.setEnabled($0, for: slot.id) }))
                         .accessibilityIdentifier("edit." + slot.kind.rawValue)
                     if slot.kind == .ranking || slot.kind == .daily {
                         Picker("来源", selection: $slot.collection) {
@@ -46,9 +47,13 @@ struct ModuleForm: View {
                             Label("下移", systemImage: "arrow.down").frame(minWidth: Metric.target, minHeight: Metric.target)
                         }.disabled(layout.slots.last?.id == slot.id)
                         Spacer()
+                        if slot.kind == .ranking {
+                            Button { layout.duplicate(slot.id) } label: {
+                                Label("复制", systemImage: "doc.on.doc").frame(minWidth: Metric.target, minHeight: Metric.target)
+                            }.disabled(!slot.enabled || !canAddRanking)
+                        }
                         Button(role: .destructive) {
-                            let id = slot.id
-                            layout.slots.removeAll { $0.id == id }
+                            layout.remove(slot.id)
                         } label: {
                             Label("移除", systemImage: "trash").frame(minWidth: Metric.target, minHeight: Metric.target)
                         }

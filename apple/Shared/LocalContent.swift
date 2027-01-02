@@ -6,6 +6,16 @@ struct LocalModule: Identifiable, Codable, Equatable {
     enum Kind: String, Codable, CaseIterable {
         case shortcuts, recent, daily, ranking
 
+        var moduleID: String { "local." + rawValue }
+
+        fileprivate var defaultOrder: Int32? {
+            switch self {
+            case .shortcuts: return 0
+            case .recent: return 1
+            case .daily, .ranking: return nil
+            }
+        }
+
         var label: String {
             switch self {
             case .shortcuts: return "快捷入口"
@@ -35,7 +45,7 @@ struct LocalModule: Identifiable, Codable, Equatable {
     private var grant: Collection?
 
     init(_ kind: Kind, enabled: Bool = true) {
-        id = kind == .ranking ? UUID().uuidString : "local." + kind.rawValue
+        id = kind == .ranking ? UUID().uuidString : kind.moduleID
         self.kind = kind
         self.enabled = enabled
         if kind == .daily { style = .carousel }
@@ -52,34 +62,107 @@ struct LocalModule: Identifiable, Codable, Equatable {
     }
 }
 
-struct LocalLayout: Codable, Equatable {
-    // Keep the same total (including hidden instances) as Android HomeLayoutConfig.
-    static let maximumInstances = 128
-    var slots: [LocalModule]
-
-    init(_ slots: [LocalModule] = [LocalModule(.shortcuts), LocalModule(.recent)]) {
-        self.slots = slots
+// All Apple editors pass native slot IDs to the same placement API. Only
+// rendering needs dotted catalog IDs, so saved UUIDs and grants stay intact.
+extension LayoutConfig {
+    func editing(_ change: LayoutChange, id: String, target: String = "", removable: [String] = []) -> LayoutConfig {
+        editLayout(config: self, editable: orderedIds, removable: removable,
+                   change: change, id: id, target: target)
     }
 
-    var visible: [LocalModule] { slots.filter(\.enabled) }
+    func moving(_ id: String, by offset: Int) -> LayoutConfig {
+        guard let index = orderedIds.firstIndex(of: id),
+              offset >= -index, offset < orderedIds.count - index else { return self }
+        return editing(.move, id: id, target: orderedIds[index + offset])
+    }
+}
+
+struct LocalLayout: Codable, Equatable {
+    static let maximumInstances = Int(layoutLimit())
+    static let registered: [LocalModule.Kind] = {
+        let kinds = LocalModule.Kind.allCases
+        let registry = registerLayout(candidates: kinds.map {
+            LayoutCandidate(id: $0.moduleID, apiVersion: 1, defaultOrder: $0.defaultOrder, builtIn: true)
+        })
+        return registry.registered.map { kinds[Int($0)] }
+    }()
+
+    // Layouts written before the schema field was added also use v1 placement.
+    private var schemaVersion: Int32? = 1
+    var slots: [LocalModule]
+
+    init(_ slots: [LocalModule]? = nil) {
+        self.slots = slots ?? Self.registered.filter { $0.defaultOrder != nil }.map { LocalModule($0) }
+    }
+
+    init(shortcuts: Bool, recent: Bool) {
+        self.init()
+        setEnabled(shortcuts, for: LocalModule.Kind.shortcuts.moduleID)
+        setEnabled(recent, for: LocalModule.Kind.recent.moduleID)
+    }
+
+    private var config: LayoutConfig {
+        LayoutConfig(schemaVersion: schemaVersion ?? 1, orderedIds: slots.map(\.id),
+                     hiddenIds: slots.filter { !$0.enabled }.map(\.id), isCustomized: true)
+    }
+
     var valid: Bool {
-        slots.count <= Self.maximumInstances && Set(slots.map(\.id)).count == slots.count && slots.allSatisfy { slot in
-            slot.kind == .ranking ? UUID(uuidString: slot.id) != nil : slot.id == "local." + slot.kind.rawValue
+        layoutValid(config: config, expected: slots.map(\.id)) && slots.allSatisfy { slot in
+            Self.registered.contains(slot.kind) &&
+                (slot.kind == .ranking ? UUID(uuidString: slot.id) != nil : slot.id == slot.kind.moduleID)
         }
     }
 
+    var visible: [LocalModule] {
+        guard valid else { return [] }
+        let entries = slots.map {
+            LayoutEntry(id: $0.kind == .ranking ? "local.ranking." + $0.id : $0.id, hiddenByDefault: !$0.enabled)
+        }
+        guard let resolved = try? resolveLayout(entries: entries, config: nil) else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: zip(entries.map(\.id), slots))
+        return resolved.visibleIds.compactMap { byID[$0] }
+    }
+
     func canAdd(_ kind: LocalModule.Kind) -> Bool {
-        slots.count < Self.maximumInstances && (kind == .ranking || !slots.contains { $0.kind == kind })
+        Self.registered.contains(kind) && valid &&
+            layoutCanAdd(config: config, id: kind.moduleID, repeatable: kind == .ranking)
+    }
+
+    private mutating func apply(_ updated: LayoutConfig, adding new: LocalModule? = nil) {
+        guard valid else { return }
+        var byID = Dictionary(uniqueKeysWithValues: slots.map { ($0.id, $0) })
+        if let new { byID[new.id] = new }
+        let hidden = Set(updated.hiddenIds)
+        slots = updated.orderedIds.compactMap { id in
+            guard var slot = byID[id] else { return nil }
+            slot.enabled = !hidden.contains(id)
+            return slot
+        }
     }
 
     mutating func add(_ kind: LocalModule.Kind) {
-        if canAdd(kind) { slots.append(LocalModule(kind)) }
+        guard canAdd(kind) else { return }
+        let slot = LocalModule(kind)
+        apply(config.editing(.add, id: slot.id), adding: slot)
     }
 
-    mutating func move(_ id: String, by offset: Int) {
-        guard let index = slots.firstIndex(where: { $0.id == id }),
-              offset >= -index, offset < slots.count - index else { return }
-        slots.swapAt(index, index + offset)
+    mutating func duplicate(_ id: String) {
+        guard let source = slots.first(where: { $0.id == id }), source.kind == .ranking else { return }
+        // A new ranking needs its own grant, even for the same collection.
+        var copy = LocalModule(.ranking)
+        copy.collection = source.collection
+        copy.style = source.style
+        apply(config.editing(.copy, id: id, target: copy.id, removable: config.orderedIds), adding: copy)
+    }
+
+    mutating func move(_ id: String, by offset: Int) { apply(config.moving(id, by: offset)) }
+
+    mutating func setEnabled(_ enabled: Bool, for id: String) {
+        apply(config.editing(enabled ? .show : .hide, id: id))
+    }
+
+    mutating func remove(_ id: String) {
+        apply(config.editing(.remove, id: id, removable: config.orderedIds))
     }
 }
 

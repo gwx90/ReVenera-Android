@@ -29,7 +29,7 @@ private struct StoredModules: Codable {
 
 struct MacLayoutDraft: Equatable {
     private var local: LocalLayout?
-    static let personalIDs = ["local.shortcuts", "local.recent"]
+    static let personalIDs = LocalLayout().slots.map(\.id)
 
     var modules: LocalLayout {
         if let local { return local }
@@ -40,10 +40,15 @@ struct MacLayoutDraft: Equatable {
 
     mutating func configure(_ layout: LocalLayout) {
         guard defaults == Self.personalIDs, layout.valid else { return }
+        // The closed v1 exchange format retains removed slots as hidden.
+        let present = layout.slots.filter { defaults.contains($0.id) }
+        let config = LayoutConfig(schemaVersion: 1, orderedIds: present.map(\.id),
+                                  hiddenIds: present.filter { !$0.enabled }.map(\.id), isCustomized: true)
+        let entries = defaults.map { LayoutEntry(id: $0, hiddenByDefault: true) }
+        guard let resolved = try? resolveLayout(entries: entries, config: config), resolved.canSave else { return }
         local = layout
-        let present = layout.slots.map(\.id).filter(defaults.contains)
-        order = present + defaults.filter { !present.contains($0) }
-        hidden = Set(defaults).subtracting(layout.visible.map(\.id))
+        order = resolved.order
+        hidden = Set(resolved.hidden)
     }
 
     fileprivate func storedData() throws -> Data {
@@ -71,26 +76,26 @@ struct MacLayoutDraft: Equatable {
         order = defaults
     }
 
+    private var placement: LayoutConfig {
+        LayoutConfig(schemaVersion: 1, orderedIds: order, hiddenIds: Array(hidden), isCustomized: true)
+    }
+
     mutating func move(_ id: String, by offset: Int) {
         if var local {
             local.move(id, by: offset)
             configure(local)
             return
         }
-        guard let index = order.firstIndex(of: id), offset >= -index, offset < order.count - index else { return }
-        order.remove(at: index)
-        order.insert(id, at: index + offset)
+        order = placement.moving(id, by: offset).orderedIds
     }
 
     mutating func setHidden(_ value: Bool, for id: String) {
-        if var local, let index = local.slots.firstIndex(where: { $0.id == id }) {
-            local.slots[index].enabled = !value
+        if var local {
+            local.setEnabled(!value, for: id)
             configure(local)
             return
         }
-        guard order.contains(id) else { return }
-        if value { hidden.insert(id) }
-        else { hidden.remove(id) }
+        hidden = Set(placement.editing(value ? .hide : .show, id: id).hiddenIds)
     }
 
     mutating func reset() {
@@ -108,12 +113,12 @@ struct MacLayoutDraft: Equatable {
     var visibleIDs: [String] {
         if let local { return local.visible.map(\.id) }
         let entries = defaults.map { LayoutEntry(id: $0, hiddenByDefault: false) }
-        let config = LayoutConfig(schemaVersion: 1, orderedIds: order, hiddenIds: Array(hidden), isCustomized: true)
-        guard let result = try? resolveLayout(entries: entries, config: config) else { return [] }
+        guard let result = try? resolveLayout(entries: entries, config: placement) else { return [] }
         return result.visibleIds
     }
 
     func encoded() throws -> Data {
+        guard layoutValid(config: placement, expected: defaults) else { throw MacLayoutError.invalid }
         let document = LayoutDocument(schemaVersion: 1, orderedIds: order, hiddenIds: order.filter(hidden.contains))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -128,12 +133,13 @@ struct MacLayoutDraft: Equatable {
         // required fields and only the registered ASCII slot IDs, which cannot contain colons.
         guard let doc = try? JSONDecoder().decode(LayoutDocument.self, from: data),
               data.filter({ $0 == UInt8(ascii: ":") }).count == 3 else { throw MacLayoutError.invalid }
-        guard doc.schemaVersion == 1 else { throw MacLayoutError.unsupportedVersion }
-        let ids = Set(defaults), off = Set(doc.hiddenIds)
-        guard doc.orderedIds.count == ids.count, Set(doc.orderedIds) == ids,
-              doc.hiddenIds.count == off.count, off.isSubset(of: ids) else { throw MacLayoutError.invalid }
-        order = doc.orderedIds
-        hidden = off
+        let config = LayoutConfig(schemaVersion: doc.schemaVersion, orderedIds: doc.orderedIds,
+                                  hiddenIds: doc.hiddenIds, isCustomized: true)
+        guard layoutValid(config: config, expected: defaults) else {
+            throw doc.schemaVersion == 1 ? MacLayoutError.invalid : MacLayoutError.unsupportedVersion
+        }
+        order = config.orderedIds
+        hidden = Set(config.hiddenIds)
         if var local {
             let previous = local.slots
             var placements = order.makeIterator()
@@ -145,6 +151,7 @@ struct MacLayoutDraft: Equatable {
                 return legacy(id)
             }
             while let id = placements.next() { local.slots.append(legacy(id)) }
+            guard local.valid else { throw MacLayoutError.invalid }
             configure(local)
         }
     }
