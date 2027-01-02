@@ -119,3 +119,14 @@ fn respect_pages_tags_and_search_opt_out_before_network() {
     assert_eq!(first, daily_requests(many.clone(), config(), 0));
     assert_ne!(first, daily_requests(many, config(), 1));
 }
+
+#[test]
+fn daily_input_is_bounded_even_for_a_large_source() {
+    assert_eq!(daily_sample(3, 20000, 17, 99), [0, 1, 2]);
+    let a = daily_sample(i32::MAX, -1, 0, 0);
+    assert_eq!(a.len(), 24);
+    assert_eq!(a[0], i32::MAX - 1);
+    assert_eq!(a[1], 0);
+    assert_ne!(a, daily_sample(i32::MAX, -1, 0, 1));
+    assert!(daily_sample(-1, 0, 0, 0).is_empty());
+}

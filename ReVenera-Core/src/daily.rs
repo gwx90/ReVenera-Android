@@ -171,3 +171,21 @@ pub fn daily_requests(
     }
     jobs
 }
+
+/// Avoid marshalling an arbitrarily large provider page. Keep short pages in
+/// provider order and advance a deterministic window on longer pages.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn daily_sample(count: i32, day: i32, seed: i32, batch: i32) -> Vec<i32> {
+    if count <= 0 || batch < 0 {
+        return vec![];
+    }
+    let count = i64::from(count);
+    let start = if count <= 24 {
+        0
+    } else {
+        (i64::from(day) + i64::from(seed) + i64::from(batch) * 10).rem_euclid(count)
+    };
+    (0..count.min(24))
+        .map(|offset| ((start + offset) % count) as i32)
+        .collect()
+}

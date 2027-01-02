@@ -121,11 +121,9 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(manifest["hostApiVersion"]["const"], home["hostApi"])
         self.assertEqual(layout["layoutVersion"]["const"], home["layout"])
         self.assertEqual(acceptance.VERSION, home["suite"])
-        android = "core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/HomePackage.kt"
-        for field, key in (("manifestVersion", "manifest"), ("hostApiVersion", "hostApi")):
-            self.check_values(android, rf'tree\["{field}"\] == JsonPrimitive\((\d+)\)', home[key])
-        self.check_values("core/datastore/src/main/kotlin/com/github/gwx90/revenera/core/datastore/RvpArchive.kt",
-                          r"ReVenera RVP v(\d+)", home["rvp"])
+        for field, key in (("manifest_version", "manifest"), ("host_api_version", "hostApi")):
+            self.check_values("ReVenera-Core/src/package.rs", rf"doc\.{field} != (\d+)", home[key])
+        self.check_values("ReVenera-Core/src/package/archive.rs", r"ReVenera RVP v(\d+)", home["rvp"])
         self.check_values(HOME / "sign.py", r"ReVenera RVP v(\d+)", home["rvp"])
         engine = ROOT / "core/jsengine/src/main/cpp/third_party/quickjs-ng"
         self.check_values("ReVenera-Core/build.rs", r'let qjs = "([^"]+)";', "../" + engine.relative_to(ROOT).as_posix())

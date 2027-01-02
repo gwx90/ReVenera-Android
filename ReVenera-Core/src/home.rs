@@ -59,12 +59,15 @@ pub fn home_local(
                 "history" => book.history,
                 _ => false,
             };
-            (included
-                && !(unread_only && book.read)
-                && !book.source.is_empty()
-                && !book.id.is_empty()
-                && seen.insert((&book.source, &book.id)))
-            .then_some(index as i32)
+            if !included
+                || (unread_only && book.read)
+                || book.source.is_empty()
+                || book.id.is_empty()
+            {
+                return None;
+            }
+            seen.insert((&book.source, &book.id))
+                .then_some(index as i32)
         })
         .collect();
     indices.sort_unstable_by_key(|&index| {
