@@ -133,11 +133,24 @@ impl Selection<'_> {
             seed: r.seed,
         };
         let mut endpoints = vec![];
-        let mut menus = vec![];
+        let wanted: HashSet<_> = config
+            .tags
+            .iter()
+            .map(|tag| crate::rules::folded(tag))
+            .collect();
+        let mut category_ids = vec![];
         let mut failure = None;
         for (i, origin) in r.origins.iter().enumerate() {
             let kind = if tagged { "category" } else { "discover" };
-            let menu = match self.fetch(i, 0, json!({"op":"browseInfo","kind":kind})) {
+            let menu = self.fetch(i, 0, json!({"op":"browseInfo","kind":kind}));
+            // A dynamic category listing may be offline while search still works.
+            let menu = match menu {
+                Err("source_error" | "network" | "offline" | "timeout") if tagged => {
+                    self.fetch(i, 0, json!({"op":"browseInfo","kind":"search"}))
+                }
+                other => other,
+            };
+            let menu = match menu {
                 Ok(value) => value,
                 Err(code @ ("cancelled" | "stale" | "disabled" | "no_source")) => return Err(code),
                 Err(code) => {
@@ -152,13 +165,19 @@ impl Selection<'_> {
                 categories: vec![],
                 searchable: menu["search"] == true,
             };
+            let mut ids = vec![];
             if tagged {
-                endpoint.categories = menu["categories"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|v| text(v, "title").into())
-                    .collect();
+                // Do not retain every source's filters or up to 1,024 category
+                // payloads per source. The planner only uses the first match.
+                let mut matched = HashSet::new();
+                for option in menu["categories"].as_array().into_iter().flatten() {
+                    let title = text(option, "title");
+                    let key = crate::rules::folded(title.trim());
+                    if wanted.contains(&key) && matched.insert(key) {
+                        endpoint.categories.push(title.to_owned());
+                        ids.push(text(option, "id").to_owned());
+                    }
+                }
             } else {
                 let choices = menu["discover"].as_array().into_iter().flatten();
                 for choice in choices {
@@ -176,7 +195,7 @@ impl Selection<'_> {
                 }
             }
             endpoints.push(endpoint);
-            menus.push(menu);
+            category_ids.push(ids);
         }
 
         let jobs = daily_requests(endpoints.clone(), config.clone(), r.batch);
@@ -197,7 +216,7 @@ impl Selection<'_> {
                     } else if let Some(category) = job.category {
                         (
                             "category",
-                            text(&menus[index]["categories"][category as usize], "id").into(),
+                            category_ids[index][category as usize].clone(),
                             "",
                         )
                     } else {

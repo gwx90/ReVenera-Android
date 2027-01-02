@@ -317,6 +317,23 @@ fn different_windows_and_covers_do_not_cancel_search_but_a_new_query_does() {
     assert!(s.execute(&request("replacement", "one")).is_ok());
     release.send(()).unwrap();
     assert_eq!(first.join().unwrap(), Err("cancelled"));
+
+    // Home jobs may issue several requests per instance. Only the matching
+    // lane should be discarded when a new batch supersedes a slow request.
+    let digest = s.execute(&json!({"op":"state"})).unwrap()["items"][0]["scriptDigest"].clone();
+    let daily = |tag: &str, lane: &str| {
+        json!({"op":"homeDaily","origins":[{
+        "key":"concurrent","scriptDigest":digest,"channel":"","logged":false
+    }],"lane":lane,"day":0,"seed":0,"batch":0,"tags":[tag]})
+    };
+    let request = daily("old", "card");
+    let pending = s.clone();
+    let old = thread::spawn(move || pending.execute(&request));
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(s.execute(&daily("other", "sibling")).is_ok());
+    assert!(s.execute(&daily("new", "card")).is_ok());
+    release.send(()).unwrap();
+    assert_eq!(old.join().unwrap(), Err("cancelled"));
 }
 
 #[test]
@@ -388,6 +405,10 @@ fn unavailable_dynamic_categories_do_not_block_search_or_discovery() {
         assert_eq!(info["search"], true);
         assert_eq!(info["discover"][0]["title"], "New");
     }
+    let digest = s.execute(&json!({"op":"state"})).unwrap()["items"][0]["scriptDigest"].clone();
+    let daily = json!({"op":"homeDaily","tags":["example"],"day":1234,"seed":0,"batch":0,
+        "origins":[{"key":"library","scriptDigest":digest,"logged":false}]});
+    assert_eq!(s.execute(&daily).unwrap()["comics"], json!([]));
     let grid = json!({"op":"browseInfo","key":"library","kind":"category"});
     assert_eq!(s.execute(&grid), Err("source_error"));
     // Reading the filters of an already selected category must not fetch the list again.
