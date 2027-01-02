@@ -109,7 +109,7 @@ jobs:
         run: |
           python3 -B compatibility/gradle_ci.py ./gradlew --max-workers=2 \
             :core:rustbridge:testDebugUnitTest \
-            :core:model:testDebugUnitTest --tests '*ContentRulesTest*' \
+            :core:model:testDebugUnitTest \
             :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' \
             :feature:settings:testDebugUnitTest \
             :core:jsengine:testDebugUnitTest \
@@ -124,13 +124,13 @@ jobs:
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
             --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
             --tests '*offlineFavoriteUsesPhysicalOrder*' --tests '*directReadingResolvesImportedChapter*' \
-            :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
+            :feature:home:testDebugUnitTest -PverifyRustLayout=true \
+            --tests '*HomeLayoutContractTest*' --tests '*HomeModuleRegistryTest*' --tests '*HomePackageIntegrationTest*' \
+            --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
             --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*' \
             --tests '*HomeViewModelTest*routeSignedCopiesKeep*' --tests '*recentBooksRetainTheirOwnSource*'
-      - name: Build both ABIs with default and Rust home layouts
+          cat feature/home/build/reports/home-layout/result.txt
+      - name: Build and verify both Android ABIs with shared content, layout and reading
         run: |
           ./gradlew --max-workers=2 :app:assembleFossDebug :app:assembleFossDebugAndroidTest
           python3 -B scripts/android_bridge.py foss
-          ./gradlew --max-workers=2 -PreveneraRustLayout=true \
-            :app:assembleFossDebug :app:assembleFossDebugAndroidTest
-          python3 -B scripts/android_bridge.py --rust foss

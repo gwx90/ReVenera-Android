@@ -4,6 +4,8 @@ import runpy
 import struct
 import unittest
 
+from android_bridge import BRIDGE_CLASSES
+
 release = runpy.run_path(str(Path(__file__).with_name("verify-release.py")))
 
 
@@ -19,21 +21,14 @@ class ReleaseTest(unittest.TestCase):
                 with self.subTest(abi=abi, libs=libs):
                     self.assertFalse(has_bridge(libs, abi))
 
-    def test_both_layouts_require_the_unobfuscated_uniffi_and_jna_classes(self):
+    def test_all_apks_require_unobfuscated_uniffi_and_jna_classes(self):
         dex = release["ApkDex"]()
-        types = {release["APP"] + ".core.rustbridge." + name for name in
-                 ("Revenera_coreKt", "RuleBookKey", "RuleComic", "RuleChapter", "LayoutEntry")}
-        types.add("com.sun.jna.Native")
-        for rust_layout in (False, True):
-            dex.rust_layout = rust_layout
-            dex.defined = types
-            dex.check_bridge(rust_layout)
-            with self.assertRaisesRegex(ValueError, "home layout"):
-                dex.check_bridge(not rust_layout)
-            for missing in types:
-                dex.defined = types - {missing}
-                with self.subTest(layout=rust_layout, missing=missing), self.assertRaisesRegex(ValueError, missing):
-                    dex.check_bridge(rust_layout)
+        dex.defined = BRIDGE_CLASSES
+        dex.check_bridge()
+        for missing in BRIDGE_CLASSES:
+            dex.defined = BRIDGE_CLASSES - {missing}
+            with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
+                dex.check_bridge()
 
     def test_misaligned_load_segment_and_wrong_machine_fail(self):
         for abi, machine in release["ABIS"].items():

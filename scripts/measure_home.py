@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from android_bridge import check_apk
 
 
-def package_sizes(root, rust):
+def package_sizes(root):
     sizes = {}
     for flavor in ("foss", "fcm"):
         for abi in ("arm64-v8a", "x86_64"):
@@ -22,17 +22,17 @@ def package_sizes(root, rust):
                 raise ValueError(f"expected one split for {name} under {root}")
             apk = files[0]
             with ZipFile(apk) as z:
-                check_apk(z, abi, rust_layout=rust)
+                check_apk(z, abi)
             sizes[apk.name] = apk.stat().st_size
     return sizes
 
 
-def compare(kotlin, rust):
-    before = package_sizes(kotlin, rust=False)
-    after = package_sizes(rust, rust=True)
+def compare(baseline, current):
+    before = package_sizes(baseline)
+    after = package_sizes(current)
     if before.keys() != after.keys():
         raise ValueError("use matching APK names and signing configurations")
-    return {apk: {"kotlin": size, "rust": after[apk], "deltaBytes": after[apk] - size}
+    return {apk: {"before": size, "after": after[apk], "deltaBytes": after[apk] - size}
             for apk, size in before.items()}
 
 
@@ -73,7 +73,7 @@ def first_frame_time(events, stats, component, pid, since):
     return duration
 
 
-def measure(serial, flavor, runs, rust, frame=False):
+def measure(serial, flavor, runs, frame=False):
     if runs < 1:
         raise ValueError("expected at least one run")
 
@@ -105,37 +105,26 @@ def measure(serial, flavor, runs, rust, frame=False):
                 if time.monotonic() >= deadline:
                     raise ValueError("no first frame of the main activity")
                 time.sleep(1)
-        deadline = time.monotonic() + 90
-        while True:
-            status = shell("logcat", "-d", "--pid=" + pid, "-s", "ReVeneraLayout:I")
-            if "UNAVAILABLE" in status or "MISMATCH" in status or "SHADOW_MATCH" in status:
-                raise ValueError("unexpected layout fallback or debug comparison")
-            if ("RUST_ACTIVE" in status) == rust:
-                break
-            if not rust or time.monotonic() >= deadline:
-                raise ValueError("could not confirm the selected layout implementation")
-            time.sleep(1)
         if shell("pidof", "-s", package) != pid:
             raise ValueError("app restarted during the check")
         times.append(duration)
     metric = "processToFirstFrameMs" if frame else "totalTimeMs"
-    return {"package": package, "rust": rust, "android": shell("getprop", "ro.build.version.release"),
+    return {"package": package, "android": shell("getprop", "ro.build.version.release"),
             "abi": shell("getprop", "ro.product.cpu.abi"), metric: times, "medianMs": median(times)}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    sizes = commands.add_parser("sizes", help="compare Kotlin and Rust home layouts")
-    sizes.add_argument("kotlin", type=Path)
-    sizes.add_argument("rust", type=Path)
+    sizes = commands.add_parser("sizes", help="compare release splits with the current Rust bridge")
+    sizes.add_argument("baseline", type=Path)
+    sizes.add_argument("current", type=Path)
     cold = commands.add_parser("cold", help="force-stop and launch an installed test build")
     cold.add_argument("--serial", required=True)
     cold.add_argument("--flavor", choices=["foss", "fcm"], default="foss")
     cold.add_argument("--runs", type=int, default=3)
-    cold.add_argument("--rust", action="store_true", help="expect the Rust home layout")
     cold.add_argument("--frame", action="store_true", help="measure process start to first frame instead of TotalTime")
     args = parser.parse_args()
-    result = (compare(args.kotlin, args.rust) if args.command == "sizes"
-              else measure(args.serial, args.flavor, args.runs, args.rust, args.frame))
+    result = (compare(args.baseline, args.current) if args.command == "sizes"
+              else measure(args.serial, args.flavor, args.runs, args.frame))
     print(json.dumps(result, indent=2))

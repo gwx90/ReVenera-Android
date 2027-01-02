@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
-# Exercise the mandatory Android rules bridge with both home layouts.
+# Exercise the mandatory content, layout and reader bridge.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 -B -m unittest discover -s scripts
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi
 checks=(
     :feature:home:testDebugUnitTest
-    --tests '*HomeLayoutRolloutTest' --tests '*HomeLayoutContractTest' --tests '*HomeModuleRegistryTest'
+    --tests '*HomePackageIntegrationTest' --tests '*HomeModuleRegistryTest'
     --tests '*HomeViewModelTest.savedVisibilitySharesAndStopsSubscriptionsWithoutPreviewLoads'
     --tests '*HomeViewModelTest.restoringDailyDuringAnOpenMenuRunsOneDeferredCheckEvenWithoutToggles'
     --tests '*HomeViewModelTest.conflictingLayoutRequiresExplicitRebaseOrReloadBeforeRetry'
 )
-apks=(:app:assembleFossDebug :app:assembleFcmDebug)
 
-./gradlew "$@" -PreveneraRustLayout=shadow "${checks[@]}"
-./gradlew "$@" -PreveneraRustLayout=true "${checks[@]}"
-scripts/verify-home.sh "$@" -PreveneraRustLayout=true \
-    :core:rustbridge:testDebugUnitTest :core:rustbridge:assembleRelease "${apks[@]}"
-python3 -B scripts/android_bridge.py --rust foss fcm
-
-# Switching the home layout back to Kotlin must retain the Rust content rules in every split.
-./gradlew "$@" -PreveneraRustLayout=false "${checks[@]}" :core:model:testDebugUnitTest "${apks[@]}"
+./gradlew "$@" "${checks[@]}" :core:model:testDebugUnitTest :core:datastore:testDebugUnitTest \
+    --tests '*HomeLayoutMigrationTest' --tests '*HomePackageStoreTest'
+scripts/verify-home.sh "$@" :core:rustbridge:testDebugUnitTest :core:rustbridge:assembleRelease \
+    :app:assembleFossDebug :app:assembleFcmDebug
 python3 -B scripts/android_bridge.py foss fcm

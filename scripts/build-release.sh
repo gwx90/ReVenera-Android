@@ -1,22 +1,13 @@
 #!/usr/bin/env bash
-# Usage: scripts/build-release.sh [--rust] [output directory]
-# --rust enables the Rust home layout. Content rules always use Rust.
+# Usage: scripts/build-release.sh [output directory]
 # Unsigned by default. For signing, export REVENERA_KEYSTORE, REVENERA_STORE_PASSWORD,
 # REVENERA_KEY_ALIAS and REVENERA_KEY_PASSWORD together. Gradle reads them directly.
 set +x
 set -euo pipefail
 cd "$(dirname "$0")/.."
-rust_layout=false
 default=app/build/phase5-release
-verify=()
-if [[ ${1:-} == --rust ]]; then
-    shift
-    rust_layout=true
-    default+=-rust
-    verify+=(--rust)
-fi
 if [[ $# -gt 1 || ${1:-} == -* ]]; then
-    echo 'Usage: scripts/build-release.sh [--rust] [output directory]' >&2
+    echo 'Usage: scripts/build-release.sh [output directory]' >&2
     exit 2
 fi
 out=${1:-$default}
@@ -29,7 +20,7 @@ for mode in default no-dragon; do
     dragon=true
     if [[ $mode == no-dragon ]]; then dragon=false; fi
     gradle=(./gradlew --offline --no-configuration-cache --console=plain
-            "-PreveneraDragonIcon=$dragon" "-PreveneraRustLayout=$rust_layout")
+            "-PreveneraDragonIcon=$dragon")
     "${gradle[@]}" :verifyShiftLeft :app:assembleFossRelease :app:assembleFcmRelease
     for flavor in foss fcm; do
         dir="$stage/$mode/$flavor"
@@ -40,7 +31,7 @@ for mode in default no-dragon; do
     "${gradle[@]}" -q :app:dependencies --configuration fossReleaseRuntimeClasspath > "$stage/$mode/foss/runtime.txt"
 done
 (cd "$stage" && shasum -a 256 */*/*.apk */*/mapping.txt */foss/runtime.txt > SHA256SUMS)
-python3 -B scripts/verify-release.py "${verify[@]}" "$stage"
+python3 -B scripts/verify-release.py "$stage"
 # Only replace known release artifacts after both configurations have passed.
 for mode in default no-dragon; do
     for flavor in foss fcm; do

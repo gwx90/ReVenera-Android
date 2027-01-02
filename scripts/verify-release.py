@@ -13,7 +13,7 @@ import zlib
 from itertools import product
 from pathlib import Path
 
-from android_bridge import ApkDex, has_bridge
+from android_bridge import ApkDex, check_core, has_bridge
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = 'com.github.gwx90.revenera'
@@ -82,6 +82,10 @@ def native_libs(apk, z, flavor, abi):
     for lib in ('librevenera_qjs.so', 'librevenera_7z.so'):
         require(f'lib/{abi}/{lib}' in libs, f'{abi} {lib}')
     require(any(n.startswith(f'lib/{abi}/libcronet.') for n in libs), f'{abi} Cronet')
+    try:
+        check_core(z.read(f'lib/{abi}/librevenera_core.so'))
+    except ValueError as error:
+        raise SystemExit(f'FAIL: {apk.name}: {error}') from error
     # Inspect the pre-strip linker outputs separately from what actually shipped.
     tree = ROOT / 'app/build/intermediates/merged_native_libs' / f'{flavor}Release'
     merged = next(tree.glob('*/out'))
@@ -181,7 +185,7 @@ def dump_profile(z, apk, dex):
     return classes, hot
 
 
-def check_dex(apk, z, mapping, icons, dragon, rust_layout):
+def check_dex(apk, z, mapping, icons, dragon):
     dex = sorted((n for n in z.namelist() if n.endswith('.dex')), key=lambda n: (len(n), n))
     require(dex and all(re.fullmatch(r'classes\d*\.dex', n) for n in dex), 'unexpected DEX layout')
     classes, hot = dump_profile(z, apk, dex)
@@ -196,7 +200,7 @@ def check_dex(apk, z, mapping, icons, dragon, rust_layout):
         if icons is not None:
             require(b'material-icons-extended' not in data, 'extended icons')
     try:
-        apk_dex.check_bridge(rust_layout)
+        apk_dex.check_bridge()
     except ValueError as error:
         raise SystemExit(f'FAIL: {apk.name} after R8: {error}') from error
     types = apk_dex.types
@@ -258,7 +262,7 @@ def check_dex(apk, z, mapping, icons, dragon, rust_layout):
           f'profile={len(app_classes)} app classes, {len(targets)} mapped hot entries')
 
 
-def verify(out, rust_layout=False):
+def verify(out):
     native_flags()
     expected = {}
     artwork = set()
@@ -288,22 +292,19 @@ def verify(out, rust_layout=False):
                     signing.add(re.search(r'certificate SHA-256 digest: (\w+)', signature)[1])
                 total += native_libs(apk, z, flavor, abi)
                 check_resources(apk, z, flavor, mode == 'default', artwork)
-                check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default', rust_layout)
+                check_dex(apk, z, mapping, icons if flavor == 'foss' else None, mode == 'default')
     require(len(signing) == 1, 'inconsistent signing')
     apks = {out / name for name in expected if name.endswith('.apk')}
     require(set(out.glob('*/*/*.apk')) == apks, 'unexpected release APK')
     sums = (out / 'SHA256SUMS').read_text().splitlines()
     require(sorted(sums) == sorted(f'{v}  {p}' for p, v in expected.items()), 'invalid SHA256SUMS')
-    print(f'PASS: {len(apks)} APKs ({signing.pop()}, Rust rules, Rust layout={rust_layout}), '
+    print(f'PASS: {len(apks)} APKs ({signing.pop()}, Rust content, layout and reader), '
           f'{total} packaged + {total} pre-strip ELF64, '
           'ZIP/ELF 16 KiB, FOSS DEX & graphs clean, stdlib 2.4.21, icons, network, profiles and SHA-256')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--rust', action='store_true',
-                        help='Expect the Rust home layout. All APKs require Rust content rules and JNA.')
     parser.add_argument('out', type=Path, nargs='?')
     args = parser.parse_args()
-    default = 'phase5-release-rust' if args.rust else 'phase5-release'
-    verify(args.out.resolve() if args.out else ROOT / 'app/build' / default, args.rust)
+    verify(args.out.resolve() if args.out else ROOT / 'app/build/phase5-release')

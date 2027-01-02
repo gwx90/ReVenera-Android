@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from android_bridge import BRIDGE_CLASSES
+from android_bridge import BRIDGE_CLASSES, CORE_EXPORTS
 from measure_home import cold_time, compare, first_frame_time, measure, package_sizes
 
 
@@ -25,15 +25,15 @@ def dex_table(names, define=True):
     return data
 
 
-def write_split(apk, abi, rust_layout, jna=True, define=True):
+def write_split(apk, abi, jna=True, define=True, exports=CORE_EXPORTS):
     with ZipFile(apk, "w") as z:
-        z.writestr(f"lib/{abi}/librevenera_core.so", b"core")
+        symbols = b"".join(b"uniffi_revenera_core_fn_func_" + name.encode() + b"\0" for name in exports)
+        z.writestr(f"lib/{abi}/librevenera_core.so", symbols)
         if jna:
             z.writestr(f"lib/{abi}/libjnidispatch.so", b"jna")
         native = {"com.sun.jna.Native"}
-        z.writestr("classes.dex", dex_table(BRIDGE_CLASSES - native) + b"ReVeneraLayoutKt;\0")
-        tag = b"\x0eReVeneraLayout\0" if rust_layout else b""
-        z.writestr("classes2.dex", dex_table(native, define) + tag)
+        z.writestr("classes.dex", dex_table(BRIDGE_CLASSES - native))
+        z.writestr("classes2.dex", dex_table(native, define))
 
 
 class MeasurementTest(unittest.TestCase):
@@ -62,16 +62,15 @@ class MeasurementTest(unittest.TestCase):
         component = package + "/com.github.gwx90.revenera.MainActivity"
         launch = f"Status: ok\nLaunchState: COLD\nActivity: {component}\nTotalTime: 870\nComplete"
         with patch("measure_home.subprocess.check_output",
-                   side_effect=[launch, "55", "RUST_ACTIVE", "55", "13", "x86_64"]) as adb:
-            report = measure("test", "foss", 1, True)
+                   side_effect=[launch, "55", "55", "13", "x86_64"]) as adb:
+            report = measure("test", "foss", 1)
             self.assertEqual(870, report["medianMs"])
             self.assertEqual(["adb", "-s", "test", "shell", "am", "start", "-W", "-S",
                               "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
                               "-n", package + "/.LauncherWrite"], adb.call_args_list[0].args[0])
-        for replies in ([launch, "55", "UNAVAILABLE"], [launch, "55", "RUST_ACTIVE", "56"],
-                        [launch, "55", "SHADOW_MATCH"]):
+        for replies in ([launch, ""], [launch, "55", "56"]):
             with patch("measure_home.subprocess.check_output", side_effect=replies), self.assertRaises(ValueError):
-                measure("test", "foss", 1, True)
+                measure("test", "foss", 1)
 
     def test_only_completed_cold_launches_for_the_requested_activity_count(self):
         component = "com.github.gwx90.revenera.foss/com.github.gwx90.revenera.MainActivity"
@@ -82,26 +81,27 @@ class MeasurementTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cold_time(invalid, component)
 
-    def test_size_comparison_requires_the_bridge_in_both_layouts_and_rejects_mixed_splits(self):
+    def test_size_comparison_checks_every_split_and_rejects_stale_native_exports(self):
         with tempfile.TemporaryDirectory() as folder:
-            kotlin, rust = Path(folder) / "kotlin", Path(folder) / "rust"
-            for root, rust_layout in ((kotlin, False), (rust, True)):
+            before, after = Path(folder) / "before", Path(folder) / "after"
+            for root in (before, after):
                 root.mkdir()
                 for flavor in ("foss", "fcm"):
                     for abi in ("arm64-v8a", "x86_64"):
                         apk = root / f"app-{flavor}-{abi}-release-unsigned.apk"
-                        write_split(apk, abi, rust_layout)
-            self.assertEqual(4, len(compare(kotlin, rust)))
-            with self.assertRaisesRegex(ValueError, "home layout"):
-                compare(rust, kotlin)
-            for root, rust_layout in ((kotlin, False), (rust, True)):
+                        write_split(apk, abi)
+            self.assertEqual(4, len(compare(before, after)))
+            for root in (before, after):
                 apk = root / "app-fcm-x86_64-release-unsigned.apk"
-                write_split(apk, "x86_64", rust_layout, define=False)
+                write_split(apk, "x86_64", exports=[key for key in CORE_EXPORTS if key != "edit_slots"])
+                with self.assertRaisesRegex(ValueError, "edit_slots"):
+                    package_sizes(root)
+                write_split(apk, "x86_64", define=False)
                 with self.assertRaisesRegex(ValueError, "com.sun.jna.Native"):
-                    package_sizes(root, rust=rust_layout)
-                write_split(apk, "x86_64", rust_layout, jna=False)
+                    package_sizes(root)
+                write_split(apk, "x86_64", jna=False)
                 with self.assertRaisesRegex(ValueError, "bridge libraries"):
-                    package_sizes(root, rust=rust_layout)
+                    package_sizes(root)
                 apk.unlink()
                 with self.assertRaisesRegex(ValueError, "expected one split"):
-                    package_sizes(root, rust=rust_layout)
+                    package_sizes(root)
