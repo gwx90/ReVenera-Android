@@ -147,12 +147,12 @@ linux/tests/wayland.sh "$PWD/linux/target/unpacked/usr/bin/revenera"
 
 ## 验收
 
-首页模块实窗回归可单独运行。每组使用独立的临时书库，漫画源为离线测试脚本。
+Rust 3 调试版在 Sway 下通过 85 项实窗检查，含本地阅读与批量导入 49 项、在线浏览和单源模块 28 项、多源推荐与标签 8 项。以下各组均可单独运行，每组使用独立的临时书库，漫画源为离线测试脚本。
 
 ```sh
-REVENERA_LOCAL_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera
-REVENERA_BROWSE_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera
-REVENERA_MIXED_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera
+REVENERA_LOCAL_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
+REVENERA_BROWSE_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
+REVENERA_MIXED_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"
 ```
 
 `linux/verify.sh` 检查格式、Clippy、Rust 单元测试、[Android 入口覆盖](../scripts/test_client_coverage.py)、桌面文件、Release 构建和 [C1 重放](examples/replay.rs)。重放沿用[校验输入的脚本](../apple/prepare_samples.py)，只把剔除了预期结果的输入交给 Rust，由独立验收程序比较 13 个场景。程序本身不附带重放工具、示例漫画或测试数据。
@@ -165,7 +165,7 @@ sudo apt install sway grim wtype dbus-daemon dbus-bin libglib2.0-bin at-spi2-cor
 linux/verify.sh --wayland
 ```
 
-[测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。可用 `REVENERA_SOURCES_ONLY=1 linux/tests/wayland.sh linux/target/release/revenera` 单独运行漫画源用例，使用[离线协议样例](../protocol/source/v1)和测试账号。检查双目录、取消和确认安装、连接、授权、登录失败与原榜单重试、同 ID 分源、更新、停用、移除、重启、手动预览、脚本编辑和源设置。
+[测试脚本](tests/wayland.sh)启动独立的 D-Bus、Sway 无头合成器与临时用户目录。只操作这个 Wayland 会话。用虚拟键盘和 AT-SPI 驱动实际窗口，截图和应用日志保存在 `linux/target/Review/`。重跑会更新同名截图。可用 `REVENERA_SOURCES_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/release/revenera"` 单独运行漫画源用例，使用[离线协议样例](../protocol/source/v1)和测试账号。检查双目录、取消和确认安装、连接、授权、登录失败与原榜单重试、同 ID 分源、更新、停用、移除、重启、手动预览、脚本编辑和源设置。
 
 只检查找书、详情与在线阅读时可执行以下命令。使用[云帆](../protocol/source/v1/browse.js)和[另一个书架](../protocol/source/v1/second.js)的离线协议样例，封面和章节图为便于复核像素的色块。测试不会使用个人书库或账号。
 
@@ -269,10 +269,10 @@ linux/tests/upgrade.sh "$previous" "$current"
 
 ```sh
 sudo apt install kwin-wayland kwin-x11 xvfb xauth x11-utils xdotool imagemagick
-linux/tests/kwin.sh linux/target/release/revenera
+linux/tests/kwin.sh "$PWD/linux/target/release/revenera"
 ```
 
-KWin 6.3.6 两种后端都已检查打开书库、取消文件选择、翻页、全屏、鼠标静置隐藏、移动唤回、单击切换、打开设置与退出。两种后端也通过了从文件安装云帆、分类进入详情、键盘跨卷翻页、返回详情核对进度、加入收藏、全选章节下载以及离线打开第二卷。两种后端还复查了设备偏好的保存、重置和备份操作入口。复查使用 GTK 文件选择器。完整 Plasma 会话下的 KDE 文件门户授权与撤销、主题切换仍待验收。桌面运行无需设置 `GDK_BACKEND` 或 `XDG_CURRENT_DESKTOP`，这些环境变量仅用于隔离测试。
+Rust 3 调试版在 KWin 6.3.6 的 Wayland 和 X11 下各通过 13 项检查。两种后端都已检查打开书库、取消文件选择、翻页、全屏、鼠标静置隐藏、移动唤回、单击切换、打开设置与退出。两种后端也通过了从文件安装云帆、分类进入详情、快捷键仅在当前卷内切章、用键盘手动选卷和翻页、返回详情核对进度、加入收藏、全选章节下载以及离线打开第二卷。两种后端还复查了设备偏好的保存、重置和备份操作入口。复查使用 GTK 文件选择器。完整 Plasma 会话下的 KDE 文件门户授权与撤销、主题切换仍待验收。桌面运行无需设置 `GDK_BACKEND` 或 `XDG_CURRENT_DESKTOP`，这些环境变量仅用于隔离测试。
 
 ## 数据与发布边界
 
