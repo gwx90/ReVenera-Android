@@ -4,10 +4,23 @@ using System.Text.Json;
 namespace ReVenera;
 
 internal sealed record Slot(string Id, bool Hidden = false);
-internal sealed record Placement(int SchemaVersion, string[] OrderedIds, string[] HiddenIds);
+internal enum LayoutChange { Hide, Show, Move, Add, Copy, Remove }
+internal sealed record Placement(int SchemaVersion, string[] OrderedIds, string[] HiddenIds)
+{
+    internal bool Valid(IEnumerable<string> expected) =>
+        SharedRules.Call<bool>(new { op = "layoutValid", saved = this, expected });
+
+    internal bool CanAdd(string id, bool repeatable = false) =>
+        SharedRules.Call<bool>(new { op = "canAdd", saved = this, id, repeatable });
+
+    internal Placement Edit(LayoutChange change, string id, IEnumerable<string> removable, string target = "") =>
+        SharedRules.Call<Placement>(new { op = "edit", saved = this, removable, change = change.ToString(), id, target });
+}
 
 internal static partial class Layout
 {
+    internal static Placement Default(Slot[] entries) => SharedRules.Call<Placement>(new { op = "layoutDefault", entries });
+
     [LibraryImport("revenera_windows", EntryPoint = "rv_layout_v1")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
     private static unsafe partial int Resolve(byte* json, nuint size, byte* output, nuint capacity);

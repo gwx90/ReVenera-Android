@@ -1,7 +1,8 @@
-//! Layout, local archive and source operations for the WinUI host.
+//! Layout, reading, local archive and source operations for the WinUI host.
 mod comic;
+mod rules;
 mod sources;
-use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry, LayoutError};
+use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry, LayoutError, ResolvedLayout};
 use serde::Deserialize;
 use std::panic::catch_unwind;
 
@@ -32,29 +33,38 @@ struct Saved {
     hidden_ids: Vec<String>,
 }
 
-fn resolve(bytes: &[u8]) -> Result<Vec<u8>, i32> {
-    let request: Request = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-    let config = request.saved.map(|s| LayoutConfig {
-        schema_version: s.schema_version,
-        ordered_ids: s.ordered_ids,
-        hidden_ids: s.hidden_ids,
-        is_customized: true,
-    });
-    let entries = request
-        .entries
+impl From<Saved> for LayoutConfig {
+    fn from(saved: Saved) -> Self {
+        Self {
+            schema_version: saved.schema_version,
+            ordered_ids: saved.ordered_ids,
+            hidden_ids: saved.hidden_ids,
+            is_customized: true,
+        }
+    }
+}
+
+fn layout(entries: Vec<Entry>, saved: Option<Saved>) -> Result<ResolvedLayout, i32> {
+    let entries = entries
         .into_iter()
         .map(|entry| LayoutEntry {
             id: entry.id,
             hidden_by_default: entry.hidden,
         })
         .collect();
-    let result = resolve_layout(entries, config).map_err(|e| match e {
+    let result = resolve_layout(entries, saved.map(Into::into)).map_err(|e| match e {
         LayoutError::InvalidId { .. } => INVALID_ID,
         LayoutError::DuplicateId { .. } => DUPLICATE,
     })?;
     if !result.can_save {
         return Err(FUTURE);
     }
+    Ok(result)
+}
+
+fn resolve(bytes: &[u8]) -> Result<Vec<u8>, i32> {
+    let request: Request = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+    let result = layout(request.entries, request.saved)?;
     serde_json::to_vec(&result.visible_ids).map_err(|_| INTERNAL)
 }
 
@@ -71,12 +81,24 @@ pub unsafe extern "C" fn rv_layout_v1(
     output: *mut u8,
     capacity: usize,
 ) -> i32 {
-    if input.is_null() || !(1..=LIMIT).contains(&length) || (capacity > 0 && output.is_null()) {
+    unsafe { respond(input, length, output, capacity, LIMIT, resolve) }
+}
+
+// Both pure entry points share rv_layout_v1's caller-owned buffer contract.
+unsafe fn respond(
+    input: *const u8,
+    length: usize,
+    output: *mut u8,
+    capacity: usize,
+    limit: usize,
+    run: fn(&[u8]) -> Result<Vec<u8>, i32>,
+) -> i32 {
+    if input.is_null() || !(1..=limit).contains(&length) || (capacity > 0 && output.is_null()) {
         return INVALID;
     }
     catch_unwind(|| {
         // SAFETY: validated length and the call's readable-buffer contract.
-        match resolve(unsafe { std::slice::from_raw_parts(input, length) }) {
+        match run(unsafe { std::slice::from_raw_parts(input, length) }) {
             Ok(bytes) => {
                 if capacity >= bytes.len() {
                     // SAFETY: caller supplies non-overlapping storage of at least capacity.

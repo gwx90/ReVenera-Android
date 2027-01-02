@@ -110,7 +110,7 @@ internal static class BackupChecks
             Check(reopened.State.Network == new NetworkSettings() && reopened.State.DownloadThreads == 1);
             Check(reopened.State.Layout!.HiddenIds.Single() == "local.shortcuts");
             Check(reopened.Effective(Library.ReaderKey(renamed)) is { Mode: ReaderMode.Spread, Direction: ReaderDirection.RightToLeft });
-            Check(reopened.LastChapter(detail) == 1 && reopened.OnlinePageFor(detail.Book, detail.Chapters[1]) == 1);
+            Check(reopened.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
             var next = reopened.Index(renamed, default);
             Check(next.Resume == 3 && next.Pages[next.Resume] == page && reopened.State.LocalPictures.Single().Key == page.Key);
             Check(Archive.Image(reopened.FileFor(renamed), next.Pages[next.Resume].Key, default)
@@ -186,7 +186,7 @@ internal static class BackupChecks
             Check(shared.Favorites.Length == 2 && shared.Downloads.Single() is { Status: "paused", Chapter.Id: "e/2" });
             Check(fixture.Index(id, default).Resume == 3 && fixture.State.PageKeys[id] == "卷二/第10话/10.png");
             Check(fixture.Effective(Library.ReaderKey(id)).Direction == ReaderDirection.RightToLeft);
-            Check(fixture.LastChapter(detail) == 1 && fixture.OnlinePageFor(detail.Book, detail.Chapters[1]) == 1);
+            Check(fixture.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
             fixture.SetExclude(["favorites", "history", "preferences", "pictures"]);
             plan = await fixture.Inspect(shelf, portable, default);
             Check(plan.Data.Summary is { Local: 0, Online: 0, Favorites: 0, Downloads: 1 });
@@ -253,10 +253,11 @@ internal static class BackupChecks
             var plan = await android.Inspect(shelf, json.ToJsonString(), default);
             await android.Restore(shelf, plan, default);
             var reopened = new Library(Path.Combine(root, "来自 Android"));
-            Check(reopened.LastChapter(detail) == 1 && reopened.OnlinePageFor(detail, detail.Chapters[1]) == 1);
+            Check(reopened.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
             var other = detail.Chapters[1] with { Group = "另一卷" };
             var ambiguous = detail with { Chapters = [.. detail.Chapters, other] };
-            Check(reopened.LastChapter(ambiguous) == -1 && reopened.OnlinePageFor(ambiguous, other) == 0);
+            Check(reopened.Target(ambiguous, complete: true).Kind == ReaderTargetKind.Missing &&
+                reopened.Target(ambiguous, complete: true, selected: ambiguous.Chapters.Length - 1).Page == 0);
         }
         Console.WriteLine("Windows backup: merge, portable bookmarks, chapter bytes, stale revision rollback, device boundaries and late originals passed");
     }

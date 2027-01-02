@@ -92,8 +92,9 @@ internal sealed class PageStrip
         foreach (uint number in order)
         {
             var image = new Image { Source = images[number], Stretch = Stretch.Uniform };
+            var visible = Reading.Number(number);
             ReaderWindow.Identify(image, number == selected ? "page" : "page." + number,
-                                  ReaderWindow.L($"第 {number + 1} 页，共 {reading.Total} 页", $"Page {number + 1} of {reading.Total}"));
+                                  ReaderWindow.L($"第 {visible} 页，共 {reading.Total} 页", $"Page {visible} of {reading.Total}"));
             shown.Add(number, image);
             strip.Children.Add(image);
         }

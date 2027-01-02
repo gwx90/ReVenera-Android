@@ -126,8 +126,12 @@ internal sealed partial class Library
                 string mode = "";
                 if (prefs && snapshot.PerBook.TryGetValue(ReaderKey(name), out var layer) &&
                     (layer.Mode != null || layer.Direction != null))
-                    mode = WriteMode(layer.Mode ?? snapshot.Mode, layer.Direction ?? snapshot.Direction);
-                local.Add(new(name, checked(number + 1), await Fingerprint(name), Title(name),
+                {
+                    // Device preferences do not travel with a portable book.
+                    var portable = layer.Over(snapshot.Global);
+                    mode = WriteMode(portable.Mode!.Value, portable.Direction!.Value);
+                }
+                local.Add(new(name, Reading.Number(number), await Fingerprint(name), Title(name),
                     PageKey: snapshot.PageKeys.GetValueOrDefault(name, ""), Mode: mode));
             }
             var present = local.Select(p => p.Id).ToHashSet();
@@ -137,11 +141,11 @@ internal sealed partial class Library
         if (pictures)
         {
             foreach (var p in snapshot.LocalPictures.Where(p => known.Contains(p.Book)))
-                bookmarks.Add(new(p.Book, checked(p.Page + 1), await Fingerprint(p.Book), Title(p.Book), PageKey: p.Key));
+                bookmarks.Add(new(p.Book, Reading.Number(p.Page), await Fingerprint(p.Book), Title(p.Book), PageKey: p.Key));
             bookmarks.AddRange(snapshot.PendingImages);
         }
         var online = history ? snapshot.OnlineMarks.Where(m => PortableHash(m.Book) && PortableHash(m.Chapter))
-            .Select(m => m with { Page = checked(m.Page + 1) }).ToArray() : [];
+            .Select(m => m with { Page = Reading.Number(m.Page) }).ToArray() : [];
         var settings = new Dictionary<string, string>();
         if (prefs)
         {
@@ -201,7 +205,7 @@ internal sealed partial class Library
         foreach (var row in local)
         {
             if (!matches.TryGetValue(row.Id, out var name)) continue;
-            pages[name] = checked(row.Page - 1);
+            pages[name] = Reading.Index(row.Page);
             keys[name] = row.PageKey ?? "";
             labels[name] = string.Join(" · ", new[] { row.Group, row.Chapter }.Where(s => !string.IsNullOrWhiteSpace(s)));
             if (row.Title is { Length: > 0 and <= 120 } && !row.Title.Any(char.IsControl)) titles[name] = row.Title;
@@ -215,16 +219,16 @@ internal sealed partial class Library
         }
         foreach (var row in pictures)
             if (matches.TryGetValue(row.Id, out var name))
-                restored.Add(new(name, row.PageKey ?? "", checked(row.Page - 1), string.Join(" · ",
+                restored.Add(new(name, row.PageKey ?? "", Reading.Index(row.Page), string.Join(" · ",
                     new[] { row.Group, row.Chapter }.Where(s => !string.IsNullOrWhiteSpace(s)))));
         return before with
         {
             History = [.. order.Concat(before.History).Distinct()], Titles = titles, PerBook = layers,
             Pages = pages, PageKeys = keys, Chapters = labels,
-            LocalPictures = [.. restored.Concat(before.LocalPictures).DistinctBy(p => (p.Book, p.Key, p.Key == "" ? p.Page : 0))],
+            LocalPictures = [.. restored.Concat(before.LocalPictures).DistinctBy(p => p.Identity)],
             Pending = [.. local.Concat(before.Pending).Where(p => !matches.ContainsKey(p.Id)).DistinctBy(p => p.Id)],
             PendingImages = [.. pictures.Concat(before.PendingImages).Where(p => !matches.ContainsKey(p.Id))
-                .DistinctBy(p => (p.Id, p.PageKey, p.Page))]
+                .DistinctBy(p => Reading.BookmarkKey(p.Id, p.PageKey ?? "", Reading.Index(p.Page)))]
         };
     }
 
@@ -260,7 +264,7 @@ internal sealed partial class Library
         bool Available(string id) => map.ContainsKey(id) || !indexed.Contains(id) && known.Contains(id);
         var missing = indexed.Union(favorites).Count(id => !Available(id));
         var next = MergePages(before, local, pictures, map);
-        var online = (host.Online ?? []).Select(m => m with { Page = checked(m.Page - 1) });
+        var online = (host.Online ?? []).Select(m => m with { Page = Reading.Index(m.Page) });
         var restored = favorites.Where(Available).Select(id => map.GetValueOrDefault(id, id)).Distinct().ToArray();
         next = next with
         {

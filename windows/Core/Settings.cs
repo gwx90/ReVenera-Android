@@ -11,9 +11,8 @@ internal sealed record ReaderLayer(ReaderMode? Mode = null, ReaderDirection? Dir
     internal bool Valid => (Mode == null || Enum.IsDefined(Mode.Value)) &&
         (Direction == null || Enum.IsDefined(Direction.Value)) && Seconds is null or >= 2 and <= 120;
 
-    internal ReaderLayer Over(ReaderLayer lower) =>
-        new(Mode ?? lower.Mode, Direction ?? lower.Direction, Numbers ?? lower.Numbers,
-            DoubleTap ?? lower.DoubleTap, Seconds ?? lower.Seconds);
+    internal ReaderLayer Over(ReaderLayer global, ReaderLayer? device = null) =>
+        SharedRules.Call<ReaderLayer>(new { op = "preferences", global, device = device ?? new(), book = this });
 }
 
 internal partial record Preferences
@@ -73,7 +72,7 @@ internal sealed partial class Library
         new[] { book.Title, book.Subtitle }.Concat(book.Tags).Any(t => t.Contains(word, StringComparison.OrdinalIgnoreCase)));
 
     internal ReaderLayer Effective(string id) => state.PerBook.GetValueOrDefault(id, new())
-        .Over(state.Device).Over(state.Global);
+        .Over(state.Global, state.Device);
 
     internal void SetLayer(string? id, ReaderLayer options)
     {

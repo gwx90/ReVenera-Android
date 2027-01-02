@@ -14,23 +14,30 @@ internal readonly record struct PageAxis(ReaderMode Mode, ReaderDirection Direct
     internal double LogicalOffset(double physical, double range) => Reverse ? range - physical : physical;
 }
 
+internal sealed record PageTurns(uint Count, int? Previous, int? Next, int Automatic);
+internal sealed record ChapterTurns(int? Previous, int? Next);
+
 internal sealed record Reading(uint Total, ComicIndex? Comic)
 {
+    internal int[] Starts { get; } = Comic?.Chapters.ToArray() ?? [];
     internal ComicPage? Entry(uint page) => Comic?.Pages[page];
 
-    private bool SameChapter(uint a, uint b) => Comic == null ||
-        (Comic.Pages[a].Group, Comic.Pages[a].Chapter) == (Comic.Pages[b].Group, Comic.Pages[b].Chapter);
+    internal PageTurns Turns(uint page, ReaderMode mode, bool canPrevious = false, bool canNext = false) =>
+        SharedRules.Call<PageTurns>(new { op = "turns", page, Total, Starts, columns = mode == ReaderMode.Spread ? 2 : 1,
+            canPrevious, canNext });
 
-    internal uint Span(uint start, ReaderMode mode) =>
-        mode == ReaderMode.Spread && start + 1 < Total && SameChapter(start, start + 1) ? 2u : 1u;
+    internal static ChapterTurns Adjacent(OnlineChapter[] chapters, int index) =>
+        SharedRules.Call<ChapterTurns>(new { op = "adjacent", index, groups = chapters.Select(ch => ch.Group) });
 
-    internal uint Previous(uint start, ReaderMode mode)
-    {
-        if (start == 0) return 0;
-        if (mode != ReaderMode.Spread || start == 1 || !SameChapter(start - 2, start - 1)) return start - 1;
-        // Preserve odd final pages when stepping back across a chapter boundary.
-        if (Comic != null && !SameChapter(start - 1, start) &&
-            (start - Comic.Chapters.Last(n => n < start)) % 2 != 0) return start - 1;
-        return start - 2;
-    }
+    internal static uint Clamp(uint page, uint total) =>
+        SharedRules.Call<uint>(new { op = "page", page = Math.Min(page, int.MaxValue), total });
+
+    internal static uint Number(uint page) =>
+        SharedRules.Call<uint>(new { op = "number", page, fromOne = false, toOne = true });
+
+    internal static uint Index(uint page) =>
+        SharedRules.Call<uint>(new { op = "number", page, fromOne = true, toOne = false });
+
+    internal static string BookmarkKey(string book, string key, uint page) =>
+        SharedRules.Call<string>(new { op = "bookmarkKey", book, key, page });
 }

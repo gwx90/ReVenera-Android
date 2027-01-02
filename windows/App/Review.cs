@@ -290,6 +290,8 @@ internal sealed partial class ReaderWindow
         await Invoke(await Ready("online.chapter.1"));
         await Ready("jump");
         Require(here is { Reading: true, Chapter: { Id: "e/2", Group: "下卷" } }, "Selected volume and chapter");
+        Require(!controls["chapter.previous"].IsEnabled && !controls["chapter.next"].IsEnabled,
+            "Chapter buttons stop at volume boundaries");
         await Capture("OnlineReader");
         await Invoke(await Ready("next"));
         await Ready("jump");
@@ -577,15 +579,17 @@ internal sealed partial class ReaderWindow
         Select(Section.Settings);
         await Invoke(controls["add.daily"]);
         await Invoke(controls["add.rank"]);
-        await Invoke(controls["add.rank"]);
         const string grant = "grant.";
+        string original = controls.Keys.Single(id => id.StartsWith(grant + "local.rank.", StringComparison.Ordinal))[grant.Length..];
+        ((ToggleSwitch)controls[grant + original]).IsOn = true;
+        await Invoke(controls["copy." + original]);
         var ranks = controls.Keys.Where(id => id.StartsWith(grant + "local.rank.", StringComparison.Ordinal))
             .Select(id => id[grant.Length..]).ToArray();
         Require(ranks.Length == 2, "Two editable local rankings");
-        var first = ranks[0];
-        var second = ranks[1];
-        ((ToggleSwitch)controls[grant + first]).IsOn = true;
+        var first = original;
+        var second = ranks.Single(id => id != first);
         var access = (ToggleSwitch)controls[grant + second];
+        Require(!access.IsOn && ((ToggleSwitch)controls[grant + first]).IsOn, "Duplicated rankings start without grants");
         access.IsOn = true;
         ((ComboBox)controls["source." + second]).SelectedIndex = (int)LocalSource.History;
         Require(!access.IsOn, "Changing source clears the old grant");

@@ -104,11 +104,11 @@ internal static class BrowseChecks
         library.RememberSearch("风");
         var restored = new Library(directory);
         Check(restored.State.Searches.SequenceEqual(["风", "海洋"]));
-        Check(restored.LastChapter(detail) == 1 && restored.OnlinePageFor(detail.Book, detail.Chapters[1]) == 1);
-        Check(restored.LastChapter(detail with { Book = second.Books[0] }) == -1);
-        Check(restored.OnlinePageFor(second.Books[0], detail.Chapters[1]) == 0);
-        Check(restored.OnlinePageFor(detail.Book, detail.Chapters[1] with { Group = "上卷" }) == 0);
-        Check(restored.OnlinePageFor(detail.Book, detail.Chapters[0]) == 0);
+        Check(restored.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 1 });
+        Check(restored.Target(detail with { Book = second.Books[0] }, complete: true) is { Kind: ReaderTargetKind.Unread, Page: 0 });
+        var otherVolume = detail with { Chapters = [detail.Chapters[1] with { Group = "上卷" }] };
+        Check(restored.Target(otherVolume, complete: true, selected: 0).Page == 0);
+        Check(restored.Target(detail, complete: true, selected: 0).Page == 0);
         restored.ClearSearches();
         Check(new Library(directory).State.Searches.Length == 0);
 

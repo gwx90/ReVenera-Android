@@ -75,8 +75,11 @@ internal sealed partial class Library
                 || saved is not { Titles: not null, PageKeys: not null, Chapters: not null, OpenCounts: not null }
                 || saved.RemovedStars == null || saved.RemovedStars.Any(name => name == null || !IsBookName(name))
                 || saved.DefaultFavoriteFolder == null || saved.FollowFolder == null
-                || saved.LocalPictures == null || saved.LocalPictures.Any(p => p is not { Book: not null, Key: not null, Label: not null } || !IsBookName(p.Book))
-                || saved.OnlineMarks == null || saved.OnlineMarks.Any(m => m == null)
+                || saved.Pages.Values.Any(page => page > int.MaxValue)
+                || saved.LocalPictures == null || saved.LocalPictures.Any(p =>
+                    p is not { Book: not null, Key: not null, Label: not null, Page: <= int.MaxValue } || !IsBookName(p.Book))
+                || saved.OnlineMarks == null || saved.OnlineMarks.Any(m =>
+                    m is not { Book: not null, Chapter: not null, Page: <= int.MaxValue })
                 || saved.SearchScope is not { Target: not null, Keys: not null } || saved.SearchScope.Keys.Any(string.IsNullOrEmpty)
                 || saved.Searches == null || saved.Searches.Any(string.IsNullOrEmpty)
                 || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode) || !Enum.IsDefined(saved.Direction)
@@ -195,7 +198,8 @@ internal sealed partial class Library
         localize ??= (zh, _) => zh;
         if (!state.Pages.TryGetValue(book, out uint index)) return localize("本地漫画", "Local comic");
         var label = state.Chapters.GetValueOrDefault(book);
-        return (string.IsNullOrEmpty(label) ? "" : label + " · ") + localize($"第 {index + 1} 页", $"Page {index + 1}");
+        var number = Reading.Number(index);
+        return (string.IsNullOrEmpty(label) ? "" : label + " · ") + localize($"第 {number} 页", $"Page {number}");
     }
 
     internal void Record(string book, uint page, ComicPage? entry = null, bool opened = false)

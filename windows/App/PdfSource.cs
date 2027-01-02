@@ -55,7 +55,7 @@ internal static partial class PdfSource
         string path, uint requested, uint width, CancellationToken token)
     {
         var raster = await Task.Run(() => WithDocument(path, token, (document, count) =>
-            Draw(document, Math.Min(requested, count - 1), count, width, token)), token);
+            Draw(document, Reading.Clamp(requested, count), count, width, token)), token);
         token.ThrowIfCancellationRequested();
         var image = new WriteableBitmap(raster.Width, raster.Height);
         using var output = image.PixelBuffer.AsStream();

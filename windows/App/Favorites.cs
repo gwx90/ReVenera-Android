@@ -221,7 +221,8 @@ internal sealed partial class ReaderWindow
                     if (!CollectionState.Matches(book, owner.picturesQuery)) continue;
                     string id = $"saved.picture.{grid.Children.Count}";
                     var card = new StackPanel { Spacing = 8 };
-                    var caption = string.Join(" · ", new[] { L("本地漫画", "Local comics"), p.Label, L($"第 {p.Page + 1} 页", $"Page {p.Page + 1}") }.Where(v => v != ""));
+                    var number = Reading.Number(p.Page);
+                    var caption = string.Join(" · ", new[] { L("本地漫画", "Local comics"), p.Label, L($"第 {number} 页", $"Page {number}") }.Where(v => v != ""));
                     if (missing)
                         card.Children.Add(BookCard(book, caption + L(" · 未找到本地副本", " · Missing local copy"), id, owner.Pick, Icon("\uE8B7")));
                     else card.Children.Add(BookCard(book, caption, id, () => owner.Navigate(new(Section.Pictures, Book: p.Book,
@@ -252,7 +253,8 @@ internal sealed partial class ReaderWindow
                 {
                     string id = $"saved.picture.{grid.Children.Count}";
                     var card = new StackPanel { Spacing = 8 };
-                    var caption = $"{SourceName(sources, p.Book)} · {p.Chapter.Label} · " + L($"第 {p.Page + 1} 页", $"Page {p.Page + 1}");
+                    var number = Reading.Number(p.Page);
+                    var caption = $"{SourceName(sources, p.Book)} · {p.Chapter.Label} · " + L($"第 {number} 页", $"Page {number}");
                     card.Children.Add(BookCard(p.Book, caption, id, () => OpenSaved(p.Book, id, true,
                         state.Downloaded(p.Book, p.Chapter), p.Chapter, p.Page), Artwork(p.Book.Key, p.Cover, 100, active)));
                     var actions = new Grid { RowSpacing = 8, ColumnSpacing = 8 };

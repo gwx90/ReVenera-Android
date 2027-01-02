@@ -57,7 +57,8 @@ internal static class NetworkReview
             await shelf.Network(new(false, 10));
             var online = await shelf.Browse<OnlineDetails>(new { op = "detail", key, id }, default);
             var reopened = new Library(Path.GetDirectoryName(library.SourceRoot)!);
-            if (reopened.LastChapter(online) != 0 || reopened.OnlinePageFor(online, chapter) != 0 || !(await Page(shelf, false, chapter)).SequenceEqual(expected))
+            if (reopened.Target(online, complete: true) is not { Kind: ReaderTargetKind.Resumed, Index: 0, Page: 0 } ||
+                !(await Page(shelf, false, chapter)).SequenceEqual(expected))
                 throw new InvalidDataException("Reconnected with incorrect progress or content");
         }
         Console.WriteLine("PASS reconnected, same xkcd issue and page hash " + Convert.ToHexString(SHA256.HashData(expected)));

@@ -41,6 +41,32 @@ Reject<InvalidDataException>(() => Layout.Visible([new("a." + new string('x', 65
 Reject<InvalidDataException>(() => Layout.Visible(slots, new Placement(2, [], [])));
 Reject<OperationCanceledException>(() => Layout.Visible(slots, token: new CancellationToken(true)));
 Parallel.For(0, 128, _ => Check(Layout.Visible(slots).Length == 2));
+var draft = Layout.Default(slots);
+Check(draft.OrderedIds.SequenceEqual(["local.a", "local.b", "local.c"]) && draft.HiddenIds.SequenceEqual(["local.b"]));
+Check(!draft.CanAdd("local.a") && draft.CanAdd("local.a", repeatable: true));
+draft = draft.Edit(LayoutChange.Show, "local.b", []).Edit(LayoutChange.Copy, "local.b", ["local.b"], "local.d");
+Check(draft.OrderedIds.Last() == "local.d" && draft.HiddenIds.Length == 0);
+draft = draft.Edit(LayoutChange.Move, "local.d", [], "local.a").Edit(LayoutChange.Hide, "local.b", []);
+Check(draft.OrderedIds.SequenceEqual(["local.d", "local.a", "local.b", "local.c"]));
+draft = draft.Edit(LayoutChange.Remove, "local.a", ["local.b"]).Edit(LayoutChange.Remove, "local.b", ["local.b"]);
+Check(draft.OrderedIds.SequenceEqual(["local.d", "local.a", "local.c"]) && draft.HiddenIds.Length == 0);
+var future = draft with { SchemaVersion = 2 };
+Check(!future.CanAdd("local.e") && future.Edit(LayoutChange.Hide, "local.a", []).HiddenIds.Length == 0);
+
+var spread = ReaderMode.Spread;
+var pages = new Reading(5, new("", "", 0, [
+    new("a", "", "1"), new("b", "", "1"), new("c", "", "1"), new("d", "", "2"), new("e", "", "2")]));
+Check(pages.Turns(2, spread) is { Count: 1, Next: 3, Automatic: -1 });
+Check(pages.Turns(3, spread) is { Previous: 2, Count: 2, Next: null, Automatic: -1 });
+OnlineChapter[] volumes = [new("1", "", "A"), new("2", "", "A"), new("1", "", "B")];
+Check(Reading.Adjacent(volumes, 1) is { Previous: 0, Next: null });
+Check(Reading.Adjacent(volumes, 2) is { Previous: null, Next: null });
+var single = new Reading(1, null);
+Check(single.Turns(0, spread, canPrevious: true, canNext: true) is { Previous: -1, Next: 1, Automatic: -1 });
+Check(single.Turns(0, spread) is { Previous: null, Next: null });
+Check(Reading.Number(0) == 1 && Reading.Index(1) == 0 && Reading.Clamp(25, 4) == 3);
+Check(Reading.BookmarkKey("comic", "page", 1) == Reading.BookmarkKey("comic", "page", 3));
+Check(Reading.BookmarkKey("comic", "", 1) != Reading.BookmarkKey("comic", "", 3));
 new Replay(args[0]).Run(args[1]);
 var root = Directory.CreateTempSubdirectory();
 try
@@ -128,8 +154,8 @@ try
     Reject<InvalidDataException>(() => Archive.Image(path, "../not-a-page", default));
     Reject<OperationCanceledException>(() => Archive.Image(path, page.Key, new CancellationToken(true)));
     var reading = new Reading(4, comic);
-    Check(reading.Span(0, ReaderMode.Spread) == 2 && reading.Span(1, ReaderMode.Spread) == 1);
-    Check(reading.Previous(2, ReaderMode.Spread) == 0 && reading.Previous(2, ReaderMode.Scroll) == 1);
+    Check(reading.Turns(0, ReaderMode.Spread).Count == 2 && reading.Turns(1, ReaderMode.Spread).Count == 1);
+    Check(reading.Turns(2, ReaderMode.Spread).Previous == 0 && reading.Turns(2, ReaderMode.Scroll).Previous == 1);
     foreach (var direction in Enum.GetValues<ReaderDirection>())
     foreach (var mode in Enum.GetValues<ReaderMode>())
     {
@@ -216,7 +242,12 @@ try
     var full = Enumerable.Range(0, Library.MaxInstances - modules.Length).Select(_ => HomeFeed.Ranking()).ToArray();
     var ids = modules.Concat(full.Select(feed => feed.Id)).ToArray();
     restore.Configure(new(1, ids, []), full);
-    Check(restore.VisibleModules().Length == 128);
+    Check(restore.VisibleModules().Length == 128 && !restore.State.Layout!.CanAdd("", repeatable: true));
+    var fullDraft = restore.State.Layout!.Edit(LayoutChange.Hide, ids[^1], ids);
+    Check(fullDraft.OrderedIds.SequenceEqual(ids) && fullDraft.HiddenIds.Single() == ids[^1]);
+    Reject<InvalidDataException>(() => restore.Configure(new(1, modules, [modules[0], modules[0]])));
+    Reject<InvalidDataException>(() => restore.Configure(new(1, modules, ["local.not-installed"])));
+    Reject<InvalidDataException>(() => restore.Configure(new(2, modules, [])));
     var overflow = HomeFeed.Ranking();
     Reject<InvalidDataException>(() => restore.Configure(new(1, [.. ids, overflow.Id], []), [.. full, overflow]));
     restore.Configure(null);
@@ -237,7 +268,9 @@ try
     File.WriteAllText(Path.Combine(dir, "Library.json"), """{"Version":1,"Pages":{"远行.pdf":6}}""");
     var legacy = new Library(dir);
     Check(!legacy.ReadOnly && legacy.State.Pages[name] == 6 && legacy.VisibleModules().Length == 2);
-    foreach (string data in new[] { "{", "{\"Version\":2}", "{\"Pages\":null}", "{\"Layout\":{}}", "{\"Feeds\":[null]}", "{\"OpenCounts\":null}" })
+    foreach (string data in new[] { "{", "{\"Version\":2}", "{\"Pages\":null}", "{\"Layout\":{}}", "{\"Feeds\":[null]}", "{\"OpenCounts\":null}",
+        """{"Layout":{"SchemaVersion":2,"OrderedIds":["local.shortcuts","local.recent"],"HiddenIds":[]}}""",
+        """{"Pages":{"invalid.pdf":4294967295}}""" })
     {
         var json = Path.Combine(dir, "Library.json");
         File.WriteAllText(json, data);

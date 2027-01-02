@@ -237,9 +237,10 @@ internal sealed partial class ReaderWindow
         private void OpenReader(StackPanel body, Work work, SourceItem? item)
         {
             var detail = work.Detail!;
-            int index = owner.here.Chapter is { } chapter
-                ? Array.FindIndex(detail.Chapters, c => c.Same(chapter))
-                : owner.library.LastChapter(detail, startIfUnread: true);
+            int? selected = owner.here.Chapter is { } chapter
+                ? Array.FindIndex(detail.Chapters, c => c.Same(chapter)) : null;
+            var target = owner.library.Target(detail, complete: !work.Offline, selected);
+            int index = target.Index;
             if (index < 0 && owner.here.Chapter == null && detail.Chapters.Length > 0)
             {
                 owner.Show(owner.here with { Reading = false });
@@ -251,7 +252,7 @@ internal sealed partial class ReaderWindow
                 return;
             }
             owner.here = owner.here with { Chapter = detail.Chapters[index] };
-            owner.Reader(detail.Book.Title, new OnlineReader(shelf, detail, index, owner.here.FromEnd, work.Offline, error =>
+            owner.Reader(detail.Book.Title, new OnlineReader(shelf, detail, index, target.Page, owner.here.FromEnd, work.Offline, error =>
             {
                 body.Children.Clear();
                 if (item != null && error is SourceFailure { Code: "login_required" or "login_expired" } failure)
@@ -287,22 +288,22 @@ internal sealed partial class ReaderWindow
         {
             void Open(int index, string id) => owner.Navigate(
                 owner.here with { Chapter = detail.Chapters[index], Reading = true }, id);
-            int resume = owner.library.LastChapter(detail);
+            var target = owner.library.Target(detail, complete: !work.Offline);
             bool standalone = detail.Chapters.Length == 1 && detail.Chapters[0].Id.Length == 0;
             string title = L("开始阅读", "Start reading");
-            if (resume >= 0)
+            if (target.Kind == ReaderTargetKind.Resumed)
             {
-                var episode = detail.Chapters[resume];
+                var episode = detail.Chapters[target.Index];
                 var label = standalone ? "" : episode.Label + " · ";
-                var pageNumber = owner.library.OnlinePageFor(detail, episode) + 1;
+                var pageNumber = Reading.Number(target.Page);
                 title = L($"继续阅读 · {label}第 {pageNumber} 页", $"Continue reading · {label}Page {pageNumber}");
             }
-            bool missing = resume < 0 && owner.library.LastChapter(detail, startIfUnread: true) < 0;
+            bool missing = target.Kind == ReaderTargetKind.Missing;
             if (missing)
                 body.Children.Add(Text(L("当前目录中找不到上次阅读的章节，已保留原进度。请选择要打开的章节。",
                     "Your last chapter is unavailable here. Your position is saved. Choose a chapter to read.")));
             if (!missing || standalone)
-                body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(Math.Max(0, resume), "online.read"),
+                body.Children.Add(owner.ButtonFor(Text(title), title, () => Open(missing ? 0 : target.Index, "online.read"),
                     "online.read", "AccentButtonStyle"));
             if (standalone) return;
             var chapters = new StackPanel { Spacing = 12 };

@@ -1,7 +1,10 @@
 namespace ReVenera;
 
 internal sealed record SavedBook(OnlineBook Book, string Folder, bool Updated, string Latest, bool Following);
-internal sealed record LocalPicture(string Book, string Key, uint Page, string Label);
+internal sealed record LocalPicture(string Book, string Key, uint Page, string Label)
+{
+    internal string Identity => Reading.BookmarkKey(Book, Key, Page);
+}
 internal sealed record SavedPicture(OnlineBook Book, OnlineChapter Chapter, uint Page, string Cover);
 internal sealed record DownloadJob(string Job, OnlineBook Book, OnlineChapter Chapter, string Status,
                                     int Done, int Total, string Error, long Bytes);
@@ -50,8 +53,9 @@ internal sealed partial class Library
     {
         _ = FileFor(book);
         var picture = new LocalPicture(book, entry?.Key ?? "", page, entry?.Label ?? "");
+        var identity = picture.Identity;
         Save(state with { LocalPictures = [picture, .. state.LocalPictures.Where(p =>
-            p.Book != book || (entry == null ? page != p.Page : entry.Key != p.Key))] });
+            p.Book != book || p.Identity != identity)] });
     }
 
     internal void RemovePicture(LocalPicture picture) =>

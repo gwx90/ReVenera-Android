@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 // Includes JSON escaping for a 16 MiB backup or favorites file. The core
 // enforces the smaller per-operation limits after parsing this envelope.
-const REQUEST_LIMIT: usize = 40 * 1024 * 1024;
+pub(super) const REQUEST_LIMIT: usize = 40 * 1024 * 1024;
 
 unsafe fn text(bytes: *const u8, length: usize) -> Option<String> {
     if bytes.is_null() || !(1..=REQUEST_LIMIT).contains(&length) {

@@ -6,12 +6,11 @@ namespace ReVenera;
 
 internal sealed partial class ReaderWindow
 {
-    private sealed record OnlineReader(SourceShelf Shelf, OnlineDetails Detail, int Index, bool FromEnd, bool Offline,
+    private sealed record OnlineReader(SourceShelf Shelf, OnlineDetails Detail, int Index, uint Page, bool FromEnd, bool Offline,
                                        Action<Exception?> Report)
     {
         internal OnlineChapter Chapter => Detail.Chapters[Index];
-        internal bool HasPrevious => Index > 0;
-        internal bool HasNext => Index + 1 < Detail.Chapters.Length;
+        internal ChapterTurns Nearby { get; } = Reading.Adjacent(Detail.Chapters, Index);
         private string[] images = [];
 
         internal async Task<Reading> Open(CancellationToken token)
@@ -37,14 +36,14 @@ internal sealed partial class ReaderWindow
         var token = change.Token;
         var path = online == null ? library.FileFor(book) : "";
         var destination = here;
-        var index = destination.GoToPage ?? (online == null ? library.State.Pages.GetValueOrDefault(book)
-            : library.OnlinePageFor(online.Detail, online.Chapter));
+        var index = destination.GoToPage ?? online?.Page ?? library.State.Pages.GetValueOrDefault(book);
         var key = online == null ? Library.ReaderKey(book) : Library.ReaderKey(online.Detail.Book);
         var settings = library.Effective(key);
         var mode = settings.Mode!.Value;
         var direction = settings.Direction!.Value;
         bool busy = false, opened = false;
         Reading? reading = null;
+        PageTurns? turns = null;
         uint? missing = null;
         int[] starts = [];
         var strip = new PageStrip();
@@ -74,11 +73,11 @@ internal sealed partial class ReaderWindow
         var chapters = Identify(new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch,
             Visibility = Visibility.Collapsed }, "chapter", L("分组与章节", "Volume and chapter"));
         controls["chapter"] = chapters;
-        void SwitchChapter(int chapter, bool fromEnd = false)
+        void SwitchChapter(int? target, bool fromEnd = false, bool fromStart = false)
         {
-            if (token.IsCancellationRequested || online == null || chapter < 0 ||
+            if (token.IsCancellationRequested || online == null || target is not int chapter || chapter < 0 ||
                 chapter >= online.Detail.Chapters.Length || chapter == online.Index) return;
-            Show(here with { Chapter = online.Detail.Chapters[chapter], FromEnd = fromEnd, GoToPage = null });
+            Show(here with { Chapter = online.Detail.Chapters[chapter], FromEnd = fromEnd, GoToPage = fromStart ? 0u : null });
         }
         if (online != null)
         {
@@ -100,10 +99,10 @@ internal sealed partial class ReaderWindow
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             toolbar.ColumnDefinitions.Add(new ColumnDefinition());
             toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var earlier = Tool("chapter.previous", L("上一章", "Previous chapter"), "\uE892", () => SwitchChapter(online.Index - 1));
-            var later = Tool("chapter.next", L("下一章", "Next chapter"), "\uE893", () => SwitchChapter(online.Index + 1));
-            earlier.IsEnabled = online.HasPrevious;
-            later.IsEnabled = online.HasNext;
+            var earlier = Tool("chapter.previous", L("上一章", "Previous chapter"), "\uE892", () => SwitchChapter(online.Nearby.Previous));
+            var later = Tool("chapter.next", L("下一章", "Next chapter"), "\uE893", () => SwitchChapter(online.Nearby.Next));
+            earlier.IsEnabled = online.Nearby.Previous.HasValue;
+            later.IsEnabled = online.Nearby.Next.HasValue;
             Grid.SetColumn(chapters, 1);
             Grid.SetColumn(later, 2);
             toolbar.Children.Add(earlier);
@@ -119,17 +118,19 @@ internal sealed partial class ReaderWindow
         jump.ValueChanged += (_, args) =>
         {
             if (busy || reading == null) return;
-            if (!double.IsFinite(args.NewValue)) { jump.Value = index + 1; return; }
-            uint target = (uint)Math.Clamp(Math.Round(args.NewValue), 1, reading.Total) - 1;
+            uint current = Reading.Number(index);
+            if (!double.IsFinite(args.NewValue)) { jump.Value = current; return; }
+            uint target = Reading.Index((uint)Math.Clamp(Math.Round(args.NewValue), 1, reading.Total));
             if (target != index) Turn(target);
-            else if (args.NewValue != index + 1) jump.Value = index + 1;
+            else if (args.NewValue != current) jump.Value = current;
         };
         void Move(bool forward)
         {
-            if (busy || reading == null) return;
-            uint target = forward ? index + reading.Span(index, mode) : reading.Previous(index, mode);
-            if (target != index && target < reading.Total) Turn(target);
-            else if (online != null) SwitchChapter(online.Index + (forward ? 1 : -1), !forward);
+            if (busy || reading == null || turns == null) return;
+            if ((forward ? turns.Next : turns.Previous) is not int target) return;
+            if (target < 0) SwitchChapter(online?.Nearby.Previous, fromEnd: true);
+            else if (target == reading.Total) SwitchChapter(online?.Nearby.Next, fromStart: true);
+            else Turn((uint)target);
         }
         strip.Turn += Move;
         Button Tool(string id, string label, string glyph, Action invoke)
@@ -193,17 +194,20 @@ internal sealed partial class ReaderWindow
             var target = index;
             try
             {
-                if (reading.Span(index, mode) == 2)
+                if (turns?.Count == 2)
                 {
+                    var first = Reading.Number(index);
+                    var second = Reading.Number(index + 1);
                     var choose = new ComboBox { Header = L("选择页面", "Select page"),
-                        ItemsSource = new[] { L($"第 {index + 1} 页", $"Page {index + 1}"), L($"第 {index + 2} 页", $"Page {index + 2}") } };
+                        ItemsSource = new[] { L($"第 {first} 页", $"Page {first}"), L($"第 {second} 页", $"Page {second}") } };
                     choose.SelectedIndex = 0;
                     if (!await Ask(L("收藏图片", "Save picture"), choose, L("收藏", "Favorites"), token)) return;
                     target += (uint)choose.SelectedIndex;
                 }
                 if (online == null) library.SavePicture(book, target, reading.Entry(target));
                 else await online.Save(target, token);
-                if (!token.IsCancellationRequested) Inform(L($"已收藏第 {target + 1} 页。", $"Saved page {target + 1}."));
+                var number = Reading.Number(target);
+                if (!token.IsCancellationRequested) Inform(L($"已收藏第 {number} 页。", $"Saved page {number}."));
             }
             catch (Exception e) { if (!token.IsCancellationRequested) Warn(SourceMessage(e)); }
         }
@@ -230,8 +234,8 @@ internal sealed partial class ReaderWindow
         timer.Tick += (_, _) =>
         {
             if (busy) return;
-            if (inactive || picking || covered || token.IsCancellationRequested || !next.IsEnabled) Toggle();
-            else Move(true);
+            if (inactive || picking || covered || token.IsCancellationRequested || turns is not { Automatic: >= 0 }) Toggle();
+            else Turn((uint)turns.Automatic);
         };
         viewport.Unloaded += (_, _) => timer.Stop();
         var settingsButton = Tool("reader.preferences", L("本书阅读偏好", "This book"), "\uE713", () => EditReading(false, key));
@@ -258,7 +262,7 @@ internal sealed partial class ReaderWindow
                     if (online != null)
                     {
                         source = await online.Open(token);
-                        requested = online.FromEnd && reading == null ? source.Total - 1 : Math.Min(requested, source.Total - 1);
+                        requested = Reading.Clamp(online.FromEnd && reading == null ? source.Total : requested, source.Total);
                     }
                     else if (Library.IsPdf(book))
                     {
@@ -287,7 +291,8 @@ internal sealed partial class ReaderWindow
                     return source.Entry(page) is { } entry ? await ComicSource.Render(path, entry.Key, token)
                                                            : (await PdfSource.Render(path, page, 2048, token)).Image;
                 }
-                uint span = source.Span(requested, mode);
+                var planned = source.Turns(requested, mode, online?.Nearby.Previous != null, online?.Nearby.Next != null);
+                uint span = planned.Count;
                 if (!images.ContainsKey(requested)) images[requested] = await Load(requested);
                 if (span == 2) images[requested + 1] = await Load(requested + 1);
                 if (mode == ReaderMode.Scroll)
@@ -306,18 +311,19 @@ internal sealed partial class ReaderWindow
                 token.ThrowIfCancellationRequested();
                 if (source != reading && source.Comic is { } archive)
                 {
-                    starts = archive.Chapters.ToArray();
+                    starts = source.Starts;
                     chapters.ItemsSource = starts.Select(i => archive.Pages[i].Label).ToArray();
                     chapters.Visibility = Visibility.Visible;
                 }
                 online?.Report(null);
                 strip.Display(source, requested, images, new(mode, direction), offset);
                 reading = source;
+                turns = planned;
                 index = requested;
                 jump.Maximum = reading.Total;
-                jump.Value = index + 1;
+                jump.Value = Reading.Number(index);
                 chapters.SelectedIndex = online?.Index ?? Array.FindLastIndex(starts, n => n <= index);
-                status.Text = (span == 2 ? $"–{index + 2} " : "") + $"/ {reading.Total}";
+                status.Text = (span == 2 ? $"–{Reading.Number(index + 1)} " : "") + $"/ {reading.Total}";
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 bool firstPage = !opened;
                 opened = true;
@@ -345,7 +351,7 @@ internal sealed partial class ReaderWindow
                 if (token.IsCancellationRequested) return;
                 if (reading != null)
                 {
-                    jump.Value = index + 1;
+                    jump.Value = Reading.Number(index);
                     chapters.SelectedIndex = online?.Index ?? Array.FindLastIndex(starts, n => n <= index);
                 }
                 status.Text = L("加载失败", "Loading failed");
@@ -360,8 +366,8 @@ internal sealed partial class ReaderWindow
             {
                 if (!token.IsCancellationRequested)
                 {
-                    previous.IsEnabled = reading != null && (index > 0 || online?.HasPrevious == true);
-                    next.IsEnabled = reading != null && (index + reading.Span(index, mode) < reading.Total || online?.HasNext == true);
+                    previous.IsEnabled = turns?.Previous != null;
+                    next.IsEnabled = turns?.Next != null;
                     jump.IsEnabled = reading != null;
                     picture.IsEnabled = reading != null && missing != index;
                     chapters.IsEnabled = reading != null || online != null;

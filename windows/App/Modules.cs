@@ -129,27 +129,30 @@ internal sealed partial class ReaderWindow
         page.Children.Add(entries);
         page.Children.Add(Heading(L("首页模块", "Home modules"), true));
         page.Children.Add(Text(L("调整后选择保存。每份排行单独授权，更换来源后需要重新授权。关闭所有模块仍可打开书库和设置。", "Save to apply changes. Grant access separately for each ranking and after changing its source. You can access Library and Settings even with all modules hidden.")));
-        var order = library.State.Layout?.OrderedIds.ToList() ?? Library.Modules.Select(slot => slot.Id).ToList();
-        var hidden = library.State.Layout?.HiddenIds.ToHashSet() ?? [];
+        var draft = library.State.Layout ?? Layout.Default(Library.Modules);
         var feeds = library.State.Feeds.ToDictionary(f => f.Id);
         var group = new StackPanel { Spacing = 16 };
 
-        void Add(HomeFeed feed)
+        void Add(HomeFeed feed, string? copyOf = null)
         {
-            if (order.Count >= Library.MaxInstances) { Warn(L($"首页最多容纳 {Library.MaxInstances} 个模块。", $"Home supports up to {Library.MaxInstances} modules.")); return; }
+            var edited = copyOf == null ? draft.Edit(LayoutChange.Add, feed.Id, feeds.Keys)
+                : draft.Edit(LayoutChange.Copy, copyOf, feeds.Keys, feed.Id);
+            if (edited.OrderedIds.Length == draft.OrderedIds.Length) return;
+            draft = edited;
             feeds.Add(feed.Id, feed);
-            order.Add(feed.Id);
             Refresh(feed.Id);
         }
-        Button daily = null!;
+        Button daily = null!, rank = null!;
         daily = ActionButton(L("每日推荐", "Daily picks"), "\uE710", () => Add(new(HomeFeed.Daily)), "add.daily");
-        var rank = ActionButton(L("阅读排行", "Most read"), "\uE710", () => Add(HomeFeed.Ranking()), "add.rank");
+        rank = ActionButton(L("阅读排行", "Most read"), "\uE710", () => Add(HomeFeed.Ranking()), "add.rank");
         page.Children.Add(Row(daily, rank));
 
         void Refresh(string? focus = null)
         {
-            daily.IsEnabled = !feeds.ContainsKey(HomeFeed.Daily);
+            daily.IsEnabled = !library.ReadOnly && draft.CanAdd(HomeFeed.Daily);
+            rank.IsEnabled = !library.ReadOnly && draft.CanAdd("", repeatable: true);
             group.Children.Clear();
+            var order = draft.OrderedIds;
             int ranking = 0;
             foreach (var id in order)
             {
@@ -158,38 +161,45 @@ internal sealed partial class ReaderWindow
                     "local.shortcuts" => L("快捷入口", "Shortcuts"), "local.recent" => L("继续阅读", "Continue reading"),
                     HomeFeed.Daily => L("每日推荐", "Daily picks"), _ => L("阅读排行 ", "Most read ") + ++ranking
                 };
-                int index = order.IndexOf(id);
-                var visible = Identify(new CheckBox { Content = label, IsChecked = !hidden.Contains(id) }, id, label);
+                int index = Array.IndexOf(order, id);
+                var visible = Identify(new CheckBox { Content = label, IsChecked = !draft.HiddenIds.Contains(id), IsEnabled = !library.ReadOnly }, id, label);
                 controls[id] = visible;
                 visible.Click += (_, _) =>
                 {
-                    if (visible.IsChecked == true) hidden.Remove(id);
-                    else hidden.Add(id);
+                    draft = draft.Edit(visible.IsChecked == true ? LayoutChange.Show : LayoutChange.Hide, id, feeds.Keys);
+                    Refresh(id);
                 };
                 void Move(int delta)
                 {
-                    order.RemoveAt(index);
-                    order.Insert(index + delta, id);
+                    draft = draft.Edit(LayoutChange.Move, id, feeds.Keys, order[index + delta]);
                     Refresh(id);
                 }
                 var up = ButtonFor(Icon("\uE74A"), L("上移", "Move up") + label, () => Move(-1), "up." + id);
-                up.IsEnabled = index > 0;
+                up.IsEnabled = !library.ReadOnly && index > 0;
                 ToolTipService.SetToolTip(up, L("上移", "Move up"));
                 var down = ButtonFor(Icon("\uE74B"), L("下移", "Move down") + label, () => Move(1), "down." + id);
-                down.IsEnabled = index < order.Count - 1;
+                down.IsEnabled = !library.ReadOnly && index < order.Length - 1;
                 ToolTipService.SetToolTip(down, L("下移", "Move down"));
                 var row = Row(visible, up, down);
                 group.Children.Add(row);
                 if (!feeds.TryGetValue(id, out var feed)) continue;
                 var remove = ButtonFor(Icon("\uE74D"), L("移除", "Remove") + label, () =>
                 {
-                    order.Remove(id);
-                    hidden.Remove(id);
+                    draft = draft.Edit(LayoutChange.Remove, id, feeds.Keys);
+                    if (draft.OrderedIds.Contains(id)) return;
                     feeds.Remove(id);
-                    Refresh(order[Math.Min(index, order.Count - 1)]);
+                    Refresh(draft.OrderedIds[Math.Min(index, draft.OrderedIds.Length - 1)]);
                 }, "remove." + id);
                 ToolTipService.SetToolTip(remove, L("移除", "Remove"));
                 row.Children.Add(remove);
+                if (id != HomeFeed.Daily)
+                {
+                    var copy = ButtonFor(Icon("\uE8C8"), L("复制", "Duplicate ") + label,
+                        () => Add(feeds[id] with { Id = HomeFeed.Ranking().Id, Granted = false }, id), "copy." + id);
+                    copy.IsEnabled = rank.IsEnabled && visible.IsChecked == true;
+                    ToolTipService.SetToolTip(copy, L("复制排行，需单独授权", "Duplicate ranking with access turned off"));
+                    row.Children.Add(copy);
+                }
                 var grant = Identify(new ToggleSwitch
                 {
                     Header = L("允许此模块访问选定来源", "Allow this module to access the selected source"), OnContent = L("已授权", "Allowed"), OffContent = L("未授权", "Blocked"), IsOn = feed.Granted
@@ -235,7 +245,7 @@ internal sealed partial class ReaderWindow
             try
             {
                 var previous = library.State.Feeds;
-                library.Configure(new(1, order.ToArray(), hidden.ToArray()), feeds.Values.ToArray());
+                library.Configure(draft, feeds.Values.ToArray());
                 foreach (var feed in previous)
                 {
                     if (feeds.GetValueOrDefault(feed.Id) == feed) continue;
@@ -248,11 +258,11 @@ internal sealed partial class ReaderWindow
         }, "save", true);
         var reset = ActionButton(L("恢复默认", "Reset"), "\uE777", () =>
         {
-            order = Library.Modules.Select(slot => slot.Id).ToList();
-            hidden.Clear();
+            draft = Layout.Default(Library.Modules);
             feeds.Clear();
             Refresh();
         }, "reset");
+        save.IsEnabled = reset.IsEnabled = !library.ReadOnly;
         page.Children.Add(Row(save, reset, ButtonFor(L("取消", "Cancel"), L("取消更改", "Discard changes"), () => Show(here), "cancel")));
         page.Children.Add(Heading(L("外观", "Appearance"), true));
         var theme = Choice("theme", L("应用主题", "App theme"), [L("跟随系统", "System"), L("浅色", "Light"), L("深色", "Dark")], (int)library.State.Theme, selected =>

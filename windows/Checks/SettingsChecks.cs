@@ -34,6 +34,8 @@ internal static class SettingsChecks
         Check(shelf.Effective(other) is { Mode: ReaderMode.Scroll, Direction: ReaderDirection.RightToLeft, Numbers: false });
         shelf.Adjust(key, ReaderMode.Spread, null);
         Check(shelf.Effective(key).Mode == ReaderMode.Spread && shelf.Effective(other).Mode == ReaderMode.Scroll);
+        shelf.SetLayer(key, new(ReaderMode.Single, Numbers: true, DoubleTap: false, Seconds: 2));
+        Check(shelf.Effective(key) is { Mode: ReaderMode.Single, Numbers: true, DoubleTap: false, Seconds: 2 });
         shelf.SetLayer(key, new());
         Check(shelf.Effective(key) == shelf.Effective(other));
         shelf.SetLayer(null, new());
@@ -55,7 +57,7 @@ internal static class SettingsChecks
         var data = shelf.State with { OnlineMarks = [new(Legacy(online.Key, online.Id), Legacy(chapter.Group, chapter.Id), 4)] };
         File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(data));
         shelf = new Library(directory);
-        Check(shelf.LastChapter(detail) == 0 && shelf.OnlinePageFor(online, chapter) == 4);
+        Check(shelf.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 0, Page: 4 });
         shelf.RecordOnline(online, chapter, 4);
         var migrated = new Library(directory).State.OnlineMarks.Single();
         Check(migrated.Book == "70bca23d840ba932db71013fbe1235e3bf6ad127c5b150418af00e6aedff55f0");
@@ -64,19 +66,31 @@ internal static class SettingsChecks
         File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(
             shelf.State with { OnlineMarks = [android] }));
         shelf = new Library(directory);
-        Check(shelf.LastChapter(detail) == 0 && shelf.OnlinePageFor(detail, chapter) == 2);
+        Check(shelf.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 0, Page: 2 });
+        // A downloaded subset cannot establish that an ungrouped identifier is unique.
+        Check(shelf.Target(detail, complete: false).Kind == ReaderTargetKind.Missing);
+        Check(shelf.Target(detail, complete: false, selected: 0) is { Kind: ReaderTargetKind.Manual, Index: 0, Page: 0 });
         var ambiguous = detail with { Chapters = [chapter with { Group = "上卷" }, chapter] };
-        Check(shelf.LastChapter(ambiguous) < 0 && shelf.OnlinePageFor(ambiguous, chapter) == 0);
-        Check(shelf.LastChapter(ambiguous, startIfUnread: true) < 0);
+        Check(shelf.Target(ambiguous, complete: true, selected: 1).Page == 0);
+        Check(shelf.Target(ambiguous, complete: true).Kind == ReaderTargetKind.Missing);
         var gone = detail with { Chapters = [chapter with { Id = "gone" }] };
-        Check(shelf.LastChapter(gone, startIfUnread: true) < 0 && shelf.State.OnlineMarks.Single() == android);
+        Check(shelf.Target(gone, complete: true).Kind == ReaderTargetKind.Missing && shelf.State.OnlineMarks.Single() == android);
         var unread = detail with { Book = online with { Id = "no-history" } };
-        Check(shelf.LastChapter(unread, startIfUnread: true) == 0);
-        Check(shelf.LastChapter(unread with { Chapters = [] }, startIfUnread: true) < 0);
+        Check(shelf.Target(unread, complete: true) is { Kind: ReaderTargetKind.Unread, Index: 0, Page: 0 });
+        Check(shelf.Target(unread, complete: false) is { Kind: ReaderTargetKind.Unread, Index: 0, Page: 0 });
+        Check(shelf.Target(unread with { Chapters = [] }, complete: true).Kind == ReaderTargetKind.Missing);
         File.WriteAllBytes(Path.Combine(directory, "Library.json"), JsonSerializer.SerializeToUtf8Bytes(
             shelf.State with { OnlineMarks = [android, migrated] }));
         shelf = new Library(directory);
-        Check(shelf.OnlinePageFor(detail, chapter) == 4);
+        Check(shelf.Target(detail, complete: true, selected: 0).Page == 4);
+        Check(shelf.Target(detail, complete: true) is { Kind: ReaderTargetKind.Resumed, Index: 0, Page: 4 });
+        Check(shelf.Target(detail, complete: false, selected: 0).Page == 4);
+        shelf.RecordOnline(online, chapter, 7);
+        Check(shelf.Target(ambiguous, complete: false) is { Kind: ReaderTargetKind.Resumed, Index: 1, Page: 7 });
+        Check(shelf.Target(ambiguous, complete: true, selected: 0).Page == 0);
+        var reordered = detail with { Chapters = [chapter, chapter with { Group = "上卷" }] };
+        Check(shelf.Target(reordered, complete: true) is { Index: 0, Page: 7 });
+        Check(Library.Identity("a:b", "c") != Library.Identity("a", "b:c"));
         Console.WriteLine("Windows settings: launch, network, scope inheritance, reset, v1 reader codes and legacy progress passed");
     }
 }
