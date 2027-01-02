@@ -599,6 +599,15 @@ internal sealed partial class ReaderWindow
         bool HasBook(string id) => controls.ContainsKey(id + ".book." + book);
         Require(library.State.Feeds.Length == 3 && !HasBook(HomeFeed.Daily) && HasBook(first) && HasBook(second),
                 "Only granted modules list the book");
+        // Keep both real buttons mounted while the saved instance changes.
+        var previous = library.State.Feeds;
+        library.Configure(library.State.Layout, previous.Select(feed => feed.Id == first ? feed.WithGrant(false) : feed).ToArray());
+        await Invoke(controls[first + ".book." + book]);
+        Require(here.Book == null, "A stale ranking card cannot use a revoked grant");
+        await Invoke(controls[second + ".book." + book]);
+        Require(here.Book == book, "The sibling ranking remains usable");
+        library.Configure(library.State.Layout, previous);
+        Back();
         await Invoke(controls["edit." + first]);
         ((ToggleSwitch)controls[grant + first]).IsOn = false;
         await Invoke(controls["save"]);

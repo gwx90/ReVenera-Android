@@ -8,7 +8,18 @@ internal sealed partial class ReaderWindow
     private static string[] SourceNames => [L("本地书库", "Local library"), L("收藏", "Favorites"), L("阅读历史", "History")];
     private int dailyBatch;
     private readonly Dictionary<string, string> carouselSelection = [];
-    private static readonly int[] Limits = [1, 3, 6, 9];
+    private DateOnly dailyDate;
+    private DateOnly HomeDate()
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        if (today != dailyDate)
+        {
+            dailyDate = today;
+            dailyBatch = 0;
+            carouselSelection.Remove(HomeFeed.Daily);
+        }
+        return today;
+    }
 
     private ComboBox Choice(string id, string label, string[] choices, int selected, Action<int> changed)
     {
@@ -25,7 +36,9 @@ internal sealed partial class ReaderWindow
     private void Feed(HomeFeed feed)
     {
         string kind = feed.Id == HomeFeed.Daily ? L("每日推荐", "Daily picks") : L("阅读排行", "Most read");
-        string source = SourceNames[(int)feed.Source];
+        string source = feed.Online?.Label ?? SourceNames[(int)feed.Source];
+        var token = change.Token;
+        var date = HomeDate();
         page.Children.Add(Heading($"{kind} · {source}", true));
         void Configure()
         {
@@ -33,26 +46,28 @@ internal sealed partial class ReaderWindow
             if (controls.TryGetValue("source." + feed.Id, out var box))
                 box.Loaded += (_, _) => { box.Focus(FocusState.Keyboard); box.StartBringIntoView(); };
         }
-        if (!feed.Granted)
+        if (!library.Permits(feed, "read"))
         {
             page.Children.Add(Text(L($"此模块尚未获准访问{source}。", $"This module needs permission to access {source}.")));
             page.Children.Add(ActionButton(L("配置模块", "Configure module"), "\uE713", Configure, "edit." + feed.Id));
             return;
         }
-        var titles = library.Picks(feed.Id, DateOnly.FromDateTime(DateTime.Today), dailyBatch).ToArray();
+        var picks = library.LocalPicks(feed, date, dailyBatch);
+        var titles = picks.Books;
         var actions = Row(ActionButton(feed.Id == HomeFeed.Daily ? L("选择来源", "Choose source") : L("配置排行", "Configure ranking"),
             "\uE713", Configure, "edit." + feed.Id));
-        if (feed.Id == HomeFeed.Daily && library.CanShuffle(feed))
+        if (picks.CanShuffle)
         {
             actions.Children.Add(ActionButton(L("换一批", "Shuffle"), "\uE72C", () =>
             {
-                dailyBatch++;
+                if (token.IsCancellationRequested || !library.Permits(feed, "refresh")) return;
+                dailyBatch = dailyBatch == int.MaxValue ? 0 : dailyBatch + 1;
                 carouselSelection.Remove(feed.Id);
                 double position = scroll.VerticalOffset;
                 Show(here);
                 scroll.UpdateLayout();
                 scroll.ChangeView(null, position, null, true);
-                controls["shuffle"].Focus(FocusState.Keyboard);
+                controls.GetValueOrDefault("shuffle")?.Focus(FocusState.Keyboard);
             }, "shuffle"));
         }
         page.Children.Add(actions);
@@ -67,16 +82,16 @@ internal sealed partial class ReaderWindow
             return;
         }
         var cards = titles.Select((book, index) => BookButton(book, prefix: feed.Id + ".",
-            rank: feed.Id == HomeFeed.Daily ? 0 : index + 1, carousel: feed.View == FeedView.Carousel)).ToArray();
+            rank: feed.Id == HomeFeed.Daily ? 0 : index + 1, carousel: feed.View == FeedView.Carousel, feed: feed)).ToArray();
         if (feed.View == FeedView.Carousel)
         {
             Carousel(feed.Id, $"{kind} · {source}", titles, cards);
             return;
         }
-        var picks = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
-        foreach (var card in cards) picks.Children.Add(card);
-        Arrange(picks, 272, feed.View == FeedView.Grid ? 3 : 1);
-        page.Children.Add(picks);
+        var grid = new Grid { RowSpacing = 12, ColumnSpacing = 12 };
+        foreach (var card in cards) grid.Children.Add(card);
+        Arrange(grid, 272, feed.View == FeedView.Grid ? 3 : 1);
+        page.Children.Add(grid);
     }
 
     private void Carousel(string id, string title, string[] books, Button[] cards)
@@ -143,7 +158,7 @@ internal sealed partial class ReaderWindow
             Refresh(feed.Id);
         }
         Button daily = null!, rank = null!;
-        daily = ActionButton(L("每日推荐", "Daily picks"), "\uE710", () => Add(new(HomeFeed.Daily)), "add.daily");
+        daily = ActionButton(L("每日推荐", "Daily picks"), "\uE710", () => Add(HomeFeed.Recommendations()), "add.daily");
         rank = ActionButton(L("阅读排行", "Most read"), "\uE710", () => Add(HomeFeed.Ranking()), "add.rank");
         page.Children.Add(Row(daily, rank));
 
@@ -195,17 +210,17 @@ internal sealed partial class ReaderWindow
                 if (id != HomeFeed.Daily)
                 {
                     var copy = ButtonFor(Icon("\uE8C8"), L("复制", "Duplicate ") + label,
-                        () => Add(feeds[id] with { Id = HomeFeed.Ranking().Id, Granted = false }, id), "copy." + id);
+                        () => Add(feeds[id].WithGrant(false) with { Id = HomeFeed.Ranking().Id }, id), "copy." + id);
                     copy.IsEnabled = rank.IsEnabled && visible.IsChecked == true;
                     ToolTipService.SetToolTip(copy, L("复制排行，需单独授权", "Duplicate ranking with access turned off"));
                     row.Children.Add(copy);
                 }
                 var grant = Identify(new ToggleSwitch
                 {
-                    Header = L("允许此模块访问选定来源", "Allow this module to access the selected source"), OnContent = L("已授权", "Allowed"), OffContent = L("未授权", "Blocked"), IsOn = feed.Granted
+                    Header = L("允许此模块访问选定来源", "Allow this module to access the selected source"), OnContent = L("已授权", "Allowed"), OffContent = L("未授权", "Blocked"), IsOn = feed.Allowed
                 }, "grant." + id, L("允许", "Allow ") + label + L("访问选定来源", " to access selected source"));
                 controls["grant." + id] = grant;
-                grant.Toggled += (_, _) => feeds[id] = feeds[id] with { Granted = grant.IsOn };
+                grant.Toggled += (_, _) => feeds[id] = feeds[id].WithGrant(grant.IsOn);
                 CheckBox? unread = null;
                 if (id == HomeFeed.Daily)
                 {
@@ -221,7 +236,7 @@ internal sealed partial class ReaderWindow
                 fields.Children.Add(Choice("source." + id, L("来源", "Source"), SourceNames, (int)feed.Source, selected =>
                 {
                     feeds[id] = feeds[id].From((LocalSource)selected);
-                    grant.IsOn = feeds[id].Granted;
+                    grant.IsOn = feeds[id].Allowed;
                     if (unread != null)
                     {
                         unread.IsEnabled = feeds[id].Source != LocalSource.History;
@@ -230,8 +245,8 @@ internal sealed partial class ReaderWindow
                 }));
                 fields.Children.Add(Choice("view." + id, L("视图", "Layout"), [L("网格", "Grid"), L("列表", "List"), L("横向轮播", "Carousel")], (int)feed.View,
                     selected => feeds[id] = feeds[id] with { View = (FeedView)selected }));
-                fields.Children.Add(Choice("limit." + id, L("显示数量", "Items to show"), Limits.Select(n => n + L(" 本", " items")).ToArray(),
-                    Array.IndexOf(Limits, feed.Limit), selected => feeds[id] = feeds[id] with { Limit = Limits[selected] }));
+                fields.Children.Add(Choice("limit." + id, L("显示数量", "Items to show"), HomeFeed.Limits.Select(n => n + L(" 本", " items")).ToArray(),
+                    Array.IndexOf(HomeFeed.Limits, feed.Limit), selected => feeds[id] = feeds[id] with { Limit = HomeFeed.Limits[selected] }));
                 fields.Children.Add(grant);
                 Arrange(fields, 172, 4);
                 group.Children.Add(fields);

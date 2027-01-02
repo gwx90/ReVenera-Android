@@ -207,6 +207,20 @@ try
         Check(!File.ReadAllText(oldLayout).Contains("\"Grid\""));
         Check(new Library(feedDir).State.Feeds.Single().View == oldFeed.State.Feeds.Single().View);
     }
+    // Compare local calendar days, full batches and tied ranks with the common Rust fixture.
+    var sample = Path.Combine(root.FullName, "HomeRules");
+    var samples = Directory.CreateDirectory(Path.Combine(sample, "Books"));
+    foreach (string id in new[] { "d", "a", "c", "b" }) File.WriteAllBytes(Path.Combine(samples.FullName, id + ".pdf"), []);
+    var picks = new Library(sample);
+    var example = new DateOnly(2024, 10, 4);
+    var one = new HomeFeed(HomeFeed.Daily, Granted: true, Limit: 1);
+    picks.Configure(new(1, [.. modules, one.Id], []), one);
+    Check(picks.LocalPicks(one, example, seed: 1).Books.SequenceEqual(["b.pdf"]));
+    Check(picks.LocalPicks(one, example, batch: 1, seed: 1).Books.SequenceEqual(["c.pdf"]));
+    var tied = HomeFeed.Ranking().WithGrant(true);
+    picks.Configure(new(1, [.. modules, tied.Id], []), tied);
+    Check(picks.LocalPicks(tied, example).Books.SequenceEqual(["a.pdf", "b.pdf", "c.pdf", "d.pdf"]));
+    Check(!picks.Permits(tied, "open-details", editing: true) && !picks.Permits(tied, "refresh"));
     var daily = new HomeFeed(HomeFeed.Daily, Granted: true, Limit: 1, View: FeedView.Carousel);
     var rank = HomeFeed.Ranking() with { Granted = true };
     var second = HomeFeed.Ranking() with { Source = LocalSource.Favorites, View = FeedView.List, Granted = true };
@@ -214,21 +228,25 @@ try
     var today = new DateOnly(2026, 6, 1);
     reopened.Configure(new(1, order, []), daily, rank, second);
     Check(reopened.VisibleModules().SequenceEqual(order));
-    Check(reopened.Picks(daily.Id, today).Single() != reopened.Picks(daily.Id, today.AddDays(1)).Single());
-    Check(reopened.Picks(daily.Id, today, 1).Single() != reopened.Picks(daily.Id, today).Single());
-    Check(reopened.Picks(second.Id, today).Single() == name && reopened.Picks(rank.Id, today).First() == book);
+    Check(reopened.LocalPicks(daily, today).Books.Single() != reopened.LocalPicks(daily, today.AddDays(1)).Books.Single());
+    Check(reopened.LocalPicks(daily, today, 1).Books.Single() != reopened.LocalPicks(daily, today).Books.Single());
+    Check(reopened.LocalPicks(second, today).Books.Single() == name && reopened.LocalPicks(rank, today).Books.First() == book);
     Check(reopened.State.OpenCounts[book] == 1);
     Check(!rank.From(LocalSource.History).Granted);
-    Check(reopened.CanShuffle(daily));
+    Check(reopened.LocalPicks(daily, today).CanShuffle);
+    Check(reopened.CanOpen(rank, book) && reopened.CanOpen(second, name));
+    Check(!reopened.CanOpen(second, book) && !reopened.CanOpen(rank, "gone.cbz"));
     var unread = daily with { UnreadOnly = true };
     reopened.Configure(new(1, order, []), unread, rank, second);
-    Check(!reopened.Picks(unread.Id, today).Any() && !reopened.CanShuffle(unread));
+    Check(!reopened.LocalPicks(unread, today).Books.Any() && !reopened.LocalPicks(unread, today).CanShuffle);
+    Check(!reopened.CanOpen(daily, name) && !reopened.CanOpen(unread, name));
     Check(!unread.From(LocalSource.History).UnreadOnly);
     reopened.ClearProgress([name]);
-    Check(reopened.Picks(unread.Id, today).Single() == name);
+    Check(reopened.LocalPicks(unread, today).Books.Single() == name);
     reopened.Configure(new(1, order, []), daily, rank with { Granted = false }, second);
+    Check(!reopened.CanOpen(rank, book) && reopened.CanOpen(second, name));
     var restore = new Library(dir);
-    Check(!restore.Picks(rank.Id, today).Any() && restore.Picks(second.Id, today).Single() == name);
+    Check(!restore.LocalPicks(rank, today).Books.Any() && restore.LocalPicks(second, today).Books.Single() == name);
     Check(restore.State.Feeds.Single(feed => feed.Id == second.Id).View == FeedView.List);
     Check(restore.State.Feeds.Single(feed => feed.Id == daily.Id).View == FeedView.Carousel);
     Check(restore.State.Feeds.Single(feed => feed.Id == rank.Id).View == FeedView.Grid);
@@ -238,7 +256,8 @@ try
     Reject<InvalidDataException>(() => restore.Configure(new(1, order, []), daily, rank, rank));
     restore.Configure(new(1, order, order), daily, rank, second);
     restore = new Library(dir);
-    Check(!restore.VisibleModules().Any() && restore.Books.Length == 2 && !restore.Picks(second.Id, today).Any());
+    Check(!restore.CanOpen(second, name));
+    Check(!restore.VisibleModules().Any() && restore.Books.Length == 2 && !restore.LocalPicks(second, today).Books.Any());
     var full = Enumerable.Range(0, Library.MaxInstances - modules.Length).Select(_ => HomeFeed.Ranking()).ToArray();
     var ids = modules.Concat(full.Select(feed => feed.Id)).ToArray();
     restore.Configure(new(1, ids, []), full);
@@ -252,7 +271,7 @@ try
     Reject<InvalidDataException>(() => restore.Configure(new(1, [.. ids, overflow.Id], []), [.. full, overflow]));
     restore.Configure(null);
     Check(restore.State.Feeds.Length == 0 && restore.VisibleModules().Length == 2);
-    Console.WriteLine("Home: view migration, carousel, daily rotation, independent grants, limits, hide and reset passed");
+    Console.WriteLine("Home: migration, carousel, Rust batches and ties, stale actions, independent grants, limits, hide and reset passed");
 
     restore.ClearProgress([book, name]);
     Check(!restore.History.Any() && !restore.State.Pages.Any() && !restore.State.PageKeys.Any());

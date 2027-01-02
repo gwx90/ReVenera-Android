@@ -152,7 +152,7 @@ internal sealed partial class ReaderWindow
         page.Children.Add(grid);
     }
 
-    private Button BookButton(string book, bool resume = false, string prefix = "", int rank = 0, bool carousel = false)
+    private Button BookButton(string book, bool resume = false, string prefix = "", int rank = 0, bool carousel = false, HomeFeed? feed = null)
     {
         string name = library.Title(book);
         string id = resume ? "resume" : prefix + "book." + book;
@@ -181,31 +181,36 @@ internal sealed partial class ReaderWindow
         body.Children.Add(Cover(book, resume || carousel ? 108 : 72));
         Grid.SetColumn(text, 1);
         body.Children.Add(text);
-        void Open(bool read) => Navigate(here with { Book = book, Reading = read }, id);
+        var token = change.Token;
+        bool Allowed() => !token.IsCancellationRequested && (feed == null || library.CanOpen(feed, book));
+        void Open(bool read)
+        {
+            if (Allowed()) Navigate(here with { Book = book, Reading = read }, id);
+        }
         var button = ButtonFor(body, $"{(resume ? L("继续阅读", "Continue reading") : L("打开", "Open"))} {name}，{caption}" + (saved ? L("，已收藏", ", favorite") : ""),
                                () => Open(resume), id, "ShelfCard");
         var menu = new MenuFlyout();
         var read = new MenuFlyoutItem { Text = L("阅读", "Read"), Icon = Icon("\uE8F1") };
         read.Click += (_, _) => Open(true);
         var favorite = new MenuFlyoutItem { Text = saved ? L("取消收藏", "Remove from favorites") : L("加入收藏", "Add to favorites"), Icon = Icon("\uE734") };
-        favorite.Click += (_, _) => Toggle(book);
+        favorite.Click += (_, _) => { if (Allowed()) Toggle(book); };
         menu.Items.Add(read);
         menu.Items.Add(favorite);
         var save = new MenuFlyoutItem { Text = L("收藏到文件夹…", "Add to folder…"), Icon = Icon("\uE8B7") };
-        save.Click += (_, _) => ChooseFolder(library.LocalBook(book), []);
+        save.Click += (_, _) => { if (Allowed()) ChooseFolder(library.LocalBook(book), []); };
         menu.Items.Add(save);
         var rename = new MenuFlyoutItem { Text = L("编辑书名", "Edit title"), Icon = Icon("\uE70F") };
-        rename.Click += (_, _) => Rename(book);
+        rename.Click += (_, _) => { if (Allowed()) Rename(book); };
         menu.Items.Add(rename);
         menu.Items.Add(new MenuFlyoutSeparator());
         if (library.State.Pages.ContainsKey(book))
         {
             var clear = new MenuFlyoutItem { Text = L("清除阅读记录", "Clear reading history"), Icon = Icon("\uE81C") };
-            clear.Click += (_, _) => Confirm(book);
+            clear.Click += (_, _) => { if (Allowed()) Confirm(book); };
             menu.Items.Add(clear);
         }
         var remove = new MenuFlyoutItem { Text = L("从书库移除", "Remove from library"), Icon = Icon("\uE74D") };
-        remove.Click += (_, _) => Confirm(book, remove: true);
+        remove.Click += (_, _) => { if (Allowed()) Confirm(book, remove: true); };
         menu.Items.Add(remove);
         button.ContextFlyout = menu;
         return button;

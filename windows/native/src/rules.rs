@@ -1,9 +1,11 @@
 //! Translate the WinUI wire format to the same typed calls used by UniFFI clients.
 use super::{layout, respond, Entry, Saved, INTERNAL, INVALID};
 use revenera_core::{
-    edit_layout, layout_can_add, layout_limit, layout_valid, reader_adjacent, reader_bookmark_key,
-    reader_identity, reader_layers, reader_page, reader_page_number, reader_spread, reader_step,
-    reader_target, LayoutChange, LayoutConfig, ReaderChapter, ReaderMark, ReaderTargetKind,
+    edit_layout, home_local, home_online, home_permits, layout_can_add, layout_limit, layout_valid,
+    reader_adjacent, reader_bookmark_key, reader_identity, reader_layers, reader_page,
+    reader_page_number, reader_spread, reader_step, reader_target, HomeBook, LayoutChange,
+    LayoutConfig, ModuleAccess, ReaderChapter, ReaderMark, ReaderTargetKind, RuleBookKey,
+    RuleComic,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -36,6 +38,34 @@ struct Mark {
 enum Request {
     LayoutDefault {
         entries: Vec<Entry>,
+    },
+    HomePermits {
+        rendered: Box<ModuleAccess>,
+        current: Option<Box<ModuleAccess>>,
+        editing: bool,
+        action: String,
+    },
+    HomeLocal {
+        books: Vec<HomeBook>,
+        scope: String,
+        unread_only: bool,
+        ranking: bool,
+        day: i32,
+        seed: i32,
+        limit: i32,
+        batch: i32,
+    },
+    HomeOnline {
+        books: Vec<RuleComic>,
+        allowed: Vec<String>,
+        blocked: Vec<String>,
+        read: Vec<RuleBookKey>,
+        downloaded: Vec<RuleBookKey>,
+        ranking: bool,
+        day: i32,
+        seed: i32,
+        limit: i32,
+        batch: i32,
     },
     LayoutLimit,
     LayoutValid {
@@ -103,6 +133,53 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, i32> {
             let resolved = layout(entries, None)?;
             json!({"schemaVersion": 1, "orderedIds": resolved.order, "hiddenIds": resolved.hidden})
         }
+        // Both Windows channels currently ship only built-in Home modules.
+        // The permission for installing external comic sources is unrelated.
+        Request::HomePermits {
+            rendered,
+            current,
+            editing,
+            action,
+        } => json!(home_permits(
+            *rendered,
+            current.map(|c| *c),
+            editing,
+            action,
+            false
+        )),
+        Request::HomeLocal {
+            books,
+            scope,
+            unread_only,
+            ranking,
+            day,
+            seed,
+            limit,
+            batch,
+        } => json!(home_local(
+            books,
+            scope,
+            unread_only,
+            ranking,
+            day,
+            seed,
+            limit,
+            batch
+        )),
+        Request::HomeOnline {
+            books,
+            allowed,
+            blocked,
+            read,
+            downloaded,
+            ranking,
+            day,
+            seed,
+            limit,
+            batch,
+        } => json!(home_online(
+            books, allowed, blocked, read, downloaded, ranking, day, seed, limit, batch
+        )),
         Request::LayoutLimit => json!(layout_limit()),
         Request::LayoutValid { saved, expected } => json!(layout_valid(saved.into(), expected)),
         Request::CanAdd {
@@ -269,5 +346,48 @@ fn malformed_or_unknown_request_does_not_write() {
             INVALID
         );
         assert_eq!(output, [77; 16]);
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    fn call(request: Value) -> Value {
+        serde_json::from_slice(&run(&serde_json::to_vec(&request).unwrap()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn daily_batches_and_rank_ties_share_the_local_fixture() {
+        let books: Vec<_> = ["d", "a", "c", "b"]
+            .into_iter()
+            .map(|id| {
+                json!({
+                    "source":"local", "id":id, "favorite":id!="a", "history":id=="a" || id=="c",
+                    "read":id=="a" || id=="c", "opens": if id=="d" {1} else {2}
+                })
+            })
+            .collect();
+        let mut request = json!({"op":"homeLocal","books":books,"scope":"library","unreadOnly":false,
+            "ranking":false,"day":20000,"seed":1,"limit":2,"batch":0});
+        assert_eq!(call(request.clone()), json!({"indices":[3,2],"total":4}));
+        request["batch"] = json!(1);
+        assert_eq!(call(request.clone())["indices"], json!([0, 1]));
+        request["ranking"] = json!(true);
+        request["limit"] = json!(10);
+        assert_eq!(call(request.clone())["indices"], json!([1, 3, 2, 0]));
+        request["scope"] = json!("favorites");
+        assert_eq!(call(request)["indices"], json!([3, 2, 0]));
+    }
+
+    #[test]
+    fn built_in_only_bridge_cannot_be_switched_to_packages_by_the_request() {
+        let module = json!({"instance":"a","capability":"data.source-ranking","scope":"src","revision":"1",
+            "actions":["query-ranking"], "enabled":true,"granted":true});
+        let mut request = json!({"op":"homePermits","rendered":module,"current":module,
+            "editing":false, "action":"query-ranking"});
+        assert_eq!(call(request.clone()), json!(false));
+        request["externalAllowed"] = json!(true);
+        assert_eq!(run(&serde_json::to_vec(&request).unwrap()), Err(INVALID));
     }
 }
