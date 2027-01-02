@@ -139,9 +139,9 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 - [x] **B2**　[漫画源接口 v1](./protocol/source/v1/README.md)用两个离线模拟源验证搜索、分页、排行、章节和登录。Android、Rust 和 Swift 通过同一批 38 个用例。F4 在此基础上增加有站点限制的网络请求和账号存储。
 - [x] **B3**　[阅读、下载与存储](./ReVenera-Core/README.md#收藏与离线存储)。Apple、Windows 和 Linux 共享逐页保存、断点恢复、网络重试和图片缓存。各端保留自己的文件选择、阅读手势、任务调度和通知。
 - [x] **B4**　[书库交换 v1](./protocol/library/v1/README.md)迁移阅读进度、收藏、下载计划和可移植偏好。Android 的数据库仍由 Room 独占写入。发生冲突时重新预览，写入失败时回退。
-- [ ] **B5**　[稳定版本兼容性](./compatibility/README.md)。[Android 13](https://github.com/gwx90/ReVenera-Android/actions/runs/53205731906) 已核对 FOSS 正式签名包从 v0.1.0 到 v0.2.0 的覆盖升级。Android 调试版、iPhone 和 iPad 模拟器、Mac、Windows 和 Linux 已复查书库升级与回退。保留旧版读取路径和回退开关。
-  - [x] [基础测试](./compatibility/README.md)覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](https://github.com/gwx90/ReVenera-Android/actions/runs/53203462866)同时检查规则和漫画源。
-  - [x] [Android 离线切换测试](./compatibility/README.md#android-模拟器切换测试)已验证两个模拟源及各自登录状态在覆盖安装后仍能恢复。现有脚本还会在切换首页布局前后分别调用八项 Rust 规则。
+- [ ] **B5**　[稳定版本兼容性](./compatibility/README.md)。[Android 13](https://github.com/gwx90/ReVenera-Android/actions/runs/53205731906) 已核对 FOSS 正式签名包从 v0.1.0 到 v0.2.0 的覆盖升级。Android 调试版、iPhone 和 iPad 模拟器、Mac、Windows 和 Linux 已复查书库升级与回退。保留旧版数据读取路径和 Android 首页布局的回退开关。
+  - [x] [基础测试](./compatibility/README.md)覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](https://github.com/gwx90/ReVenera-Android/actions/runs/53217837476)同时检查规则和漫画源。
+  - [x] [Android 13 离线实测](https://github.com/gwx90/ReVenera-Android/actions/runs/53217841495/job/164801266321)在切换首页布局前后都通过了八项 Rust 规则检查。覆盖安装后两个模拟源及各自登录状态均可恢复。[复跑步骤](./compatibility/README.md#android-模拟器切换测试)。
 - [ ] **S1–S2**　如果现有组件无法满足实际需求，再评估带权限隔离的自定义脚本。
 
 欢迎在 [Issues](https://github.com/gwx90/ReVenera-Android/issues) 分享你想放在首页的内容、使用的平台和具体阅读场景。

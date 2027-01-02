@@ -236,6 +236,7 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 
 - [x] **B1 纯规则。** [内容规则 v1](./protocol/rules/v1/README.md)覆盖每日推荐的候选去重、屏蔽词、已读和下载过滤、搜索源与选项、语言过滤、分页和分组章节定位。Android 通过 UniFFI 调用共享 Rust 实现，已移除 Kotlin 副本、切换开关和运行时回退。网络、缓存和用户数据仍由宿主负责。
   - [x] [回归测试](./core/model/src/test/kotlin/com/github/gwx90/revenera/core/model/ContentRulesTest.kt)核对固定样例，重放 1,000 轮随机输入并比对迁移前 Kotlin 的输出摘要。另核对取样和缓存上限。
+  - [x] **Android 打包。** [桥接检查](./scripts/verify-rustbridge.sh)在启用 Rust 首页布局和切回默认布局后分别验证 FOSS、FCM 的 ARM64 与 x86_64 调试包。每次 4 个包都包含八项规则及 JNA。[发布脚本](./scripts/build-release.sh)另对默认首页布局下两套图标配置的 8 个未签名发布包逐个检查，R8 保留的绑定类、动态库架构、16 KB 对齐和 SHA-256 校验均通过。
 - [x] **B2 漫画源。** [Android 宿主](./core/jsengine/SOURCE-HOST.md)和[可选的跨平台宿主](./protocol/source/v1/README.md)使用同一份 QuickJS-NG 和初始化脚本。Android、Rust、Swift 通过 38 个顺序用例，覆盖搜索、页码和游标、排行、详情、章节、登录退出、错误及取消。两个源中同为 `007` 的作品与账号状态分别隔离。B2 用例保持离线，真实数据、授权与页面恢复见 [F4](./docs/sources.md)。
 - [x] **B3 阅读、下载与存储。** 在 F3 的归档校验、章节排序和位置恢复基础上，[共享层](./ReVenera-Core/README.md#收藏与离线存储)负责网络重试、逐页写入、进度恢复和缓存上限。各端保留手势、渲染、文件授权、调度和通知。已验证超时、断网、重启、暂停时的迟到响应、来源停用、写入限额、图片损坏和大图内存占用。Android 保留 Room 与现有下载服务。
 - [x] **B4 数据迁移和写入边界。** [书库交换 v1](./protocol/library/v1/README.md)采用数据副本迁移，Room 独占 [revenera.db v3][db] 写入，其他端在自己的应用目录合并。每个数据库只有一个迁移负责人。
@@ -245,8 +246,8 @@ F1–F3 使用本机真实书目，F4–F7 接入按来源授权的在线数据�
 - [ ] **B5 稳定版本。** 跨端结果与回退方案验收后，再逐项删除重复实现。
   - [x] **基础测试。** [版本矩阵](./compatibility/matrix.json)核对核心、绑定、协议、引擎与各端构建目标。模块 SDK 尚未独立发布。[持续集成](./.github/workflows/shared-core.yml)运行离线协议、规则对照、漫画源、Swift 和 Android 回归。
   - [x] **模块包与配置迁移。** [复跑说明](./compatibility/README.md)记录协议矩阵检查和 27 项 Android 测试。当前实现可安装周榜 1.2.0，A3 可安装 1.3.0。升级需重新授权。A3 无法读取新版分实例配置，尝试写入后原文件仍逐字节相同，切回新版可恢复。
-  - [x] **同版本切换。** 迁移前已在断网的 Android 13 x86_64 模拟器上验证同版覆盖安装的源脚本与登录隔离。迁移后的用例先安装默认 FOSS 调试包，再覆盖安装同版本的 Rust 首页布局包。两次都在启动首页前调用八项 Rust 规则。见[设备复跑步骤](./compatibility/README.md#android-模拟器切换测试)。
-  - [x] **Android 跨主机复查。** Apple 芯片 Mac 上用 JDK 25、SDK 37 重跑 c1201fb 的全部库模块和 FOSS Debug，1,281 项通过，未跳过。公共 [共享核心检查](https://github.com/gwx90/ReVenera-Android/actions/runs/53203462866)另覆盖 Android 双 ABI、Swift 和 Rust。
+  - [x] **同版本切换。** [Android 13 x86_64 离线实测](https://github.com/gwx90/ReVenera-Android/actions/runs/53217841495/job/164801266321)先安装默认 FOSS 调试包，再覆盖安装同版本的 Rust 首页布局包。两次均在启动首页前通过八项 Rust 规则检查，重启后两个源及各自的登录状态均正确恢复。见[设备复跑步骤](./compatibility/README.md#android-模拟器切换测试)。
+  - [x] **Android 跨主机复查。** Linux 和 Apple 芯片 Mac 均用 JDK 25、SDK 37 重跑 [`e470c53`](https://github.com/gwx90/ReVenera-Android/commit/e470c534088a7ecb47fe11841b5e84f8ba33863c) 的全部库模块和 FOSS Debug。两台主机各通过 1,281 项测试，未跳过。Rust 版本分别为 1.89 和 1.95。[Android CI](https://github.com/gwx90/ReVenera-Android/actions/runs/53217837476/job/164801247319)另通过 27 项存储兼容测试，检查了两种首页布局下的 ARM64 和 x86_64 FOSS 调试包。
   - [x] **Android 正式签名包升级。** Android 13 x86_64 模拟器断网，从 FOSS v0.1.0 升级到 v0.2.0。核对签名证书、已安装 APK 摘要、版本与应用 UID。正式版只查覆盖安装，未执行降级。见[复跑方法](./compatibility/README.md#android-历史安装包和跨版本恢复)。
   - [x] **Android 调试包回退。** [五次启动](https://github.com/gwx90/ReVenera-Android/actions/runs/53205731906/job/164762903725)验证旧版导入、新版合并前后页码、冷启动、换回旧版和再升级。后三次均由首页打开第二话第 2 页。
   - [x] **书库格式与桌面回退。** [对照矩阵](./compatibility/matrix.json)固定书库文件、Room schema 和历史基线。Windows 与 Linux 验证旧程序升级、新程序打开和旧程序配套副本回退。
