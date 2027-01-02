@@ -5,6 +5,7 @@ import com.github.gwx90.revenera.core.rustbridge.ReaderMark
 import com.github.gwx90.revenera.core.rustbridge.RuleChapter as NativeChapter
 import com.github.gwx90.revenera.core.rustbridge.readerAdjacent
 import com.github.gwx90.revenera.core.rustbridge.readerBookmark
+import com.github.gwx90.revenera.core.rustbridge.readerCurrent
 import com.github.gwx90.revenera.core.rustbridge.readerIdentity
 import com.github.gwx90.revenera.core.rustbridge.readerIsRead
 import com.github.gwx90.revenera.core.rustbridge.readerMarkId
@@ -12,6 +13,7 @@ import com.github.gwx90.revenera.core.rustbridge.readerMarkRead
 import com.github.gwx90.revenera.core.rustbridge.readerPage
 import com.github.gwx90.revenera.core.rustbridge.readerPageNumber
 import com.github.gwx90.revenera.core.rustbridge.readerPreferences
+import com.github.gwx90.revenera.core.rustbridge.readerRepeatedIds
 import com.github.gwx90.revenera.core.rustbridge.readerScreen
 import com.github.gwx90.revenera.core.rustbridge.readerScreenStart
 import com.github.gwx90.revenera.core.rustbridge.readerShelf
@@ -31,10 +33,28 @@ object ReaderRules {
 
     fun bookmark(ids: List<String>, saved: String) = readerBookmark(ids, saved)
 
+    internal fun repeatedIds(ids: List<String>) = readerRepeatedIds(ids).toSet()
+
+    fun current(record: HistoryRecord, chapter: RuleChapter, repeated: Boolean) =
+        readerCurrent(NativeChapter(record.eid, record.ep, record.chapterGroup), chapter.native(), repeated)
+
+    fun locate(directory: ComicChapters?, saved: HistoryRecord): RuleChapter? {
+        val id = saved.eid?.takeIf { it.isNotBlank() } ?: return null
+        val entries = when (directory) {
+            is ComicChapters.Flat -> directory.chapterIds.mapIndexed { i, eid -> RuleChapter(eid, i + 1, null) }
+            is ComicChapters.Grouped -> directory.groups.values.flatMapIndexed { group, chapters ->
+                chapters.keys.mapIndexed { i, eid -> RuleChapter(eid, i + 1, group + 1) }
+            }
+            null -> return null
+        }
+        return ContentRules.locateChapter(entries, id, saved.ep, saved.chapterGroup)?.let(entries::get)
+    }
+
     internal fun markId(id: String?, group: Int?) = readerMarkId(id, group)
 
-    internal fun isRead(record: HistoryRecord, chapter: RuleChapter, repeated: Boolean,
-                        stableMark: Boolean, savedMark: Boolean): Boolean {
+    internal fun isRead(
+        record: HistoryRecord, chapter: RuleChapter, repeated: Boolean, stableMark: Boolean, savedMark: Boolean,
+    ): Boolean {
         val ordinal = ReadEpisodesCodec.position(chapter.ep, chapter.group)
         return readerIsRead(
             NativeChapter(record.eid, record.ep, record.chapterGroup), chapter.native(), repeated,
@@ -75,6 +95,7 @@ object ReaderRules {
     }
 
     fun preference(global: JsonElement, device: JsonElement?, book: JsonElement?): JsonElement {
+        if (device == null && book == null) return global
         val value = readerPreferences(listOf(global.toString()), listOf(device?.toString()), listOf(book?.toString()))
         return Json.parseToJsonElement(checkNotNull(value.single()))
     }

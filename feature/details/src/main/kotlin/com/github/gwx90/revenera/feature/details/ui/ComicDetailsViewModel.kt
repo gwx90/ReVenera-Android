@@ -19,6 +19,7 @@ import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.FavoriteFolder
 import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.feature.details.data.ChapterItem
 import com.github.gwx90.revenera.feature.details.data.TagGroup
 import com.github.gwx90.revenera.feature.details.data.TagJump
@@ -51,21 +52,8 @@ internal fun ReadingPoint.atThumbnail(index: Int) = copy(page = index + 1)
 
 /** Source order can change after a visit, including the order of chapter groups. */
 private fun HistoryRecord.pointIn(directory: ComicChapters?): ReadingPoint {
-    val saved = ReadingPoint(ep, page, chapterGroup)
-    val id = eid?.takeIf { it.isNotBlank() } ?: return saved
-    when (directory) {
-        is ComicChapters.Flat -> {
-            val index = directory.chapters.keys.indexOf(id)
-            if (index >= 0) return ReadingPoint(index + 1, page)
-        }
-        is ComicChapters.Grouped -> {
-            val matches = directory.groups.values.withIndex().filter { id in it.value }
-            val match = matches.singleOrNull() ?: matches.find { it.index + 1 == chapterGroup } ?: return saved
-            return ReadingPoint(match.value.keys.indexOf(id) + 1, page, match.index + 1)
-        }
-        null -> Unit
-    }
-    return saved
+    val chapter = ReaderRules.locate(directory, this) ?: return ReadingPoint(ep, page, chapterGroup)
+    return ReadingPoint(chapter.ep, page, chapter.group)
 }
 
 /** Keep the online directory and raw tags in memory. Only the identity and position belong in navigation. */

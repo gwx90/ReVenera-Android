@@ -330,7 +330,7 @@ pub fn reader_shelf(
         return None;
     }
     let index = saved.and_then(|old| {
-        if let Some(id) = old.id.filter(|s| !s.trim().is_empty()) {
+        if let Some(id) = old.id.filter(|s| !crate::rules::blank(s)) {
             crate::locate_chapter(chapters, Some(id), old.ep, old.group)
         } else if old.group.is_some() {
             chapters
@@ -360,9 +360,36 @@ pub fn reader_shelf(
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn reader_mark_id(id: Option<String>, duplicate_group: Option<i32>) -> Option<String> {
     use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
-    let id = id.filter(|id| !id.trim().is_empty())?;
+    let id = id.filter(|id| !crate::rules::blank(id))?;
     let group = duplicate_group.map(|g| g.to_string()).unwrap_or_default();
     Some(format!("eid:{group}:{}", STANDARD_NO_PAD.encode(id)))
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_repeated_ids(ids: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut repeated = std::collections::BTreeSet::new();
+    for id in ids {
+        if seen.contains(&id) {
+            repeated.insert(id);
+        } else {
+            seen.insert(id);
+        }
+    }
+    repeated.into_iter().collect()
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_current(
+    saved: crate::RuleChapter,
+    chapter: crate::RuleChapter,
+    repeated: bool,
+) -> bool {
+    if saved.id.as_deref().is_none_or(crate::rules::blank) {
+        saved.group == chapter.group && saved.ep == chapter.ep
+    } else {
+        saved.id == chapter.id && (!repeated || saved.group == chapter.group)
+    }
 }
 
 /// Membership probes are performed by the host so rendering N rows doesn't
@@ -379,11 +406,11 @@ pub fn reader_is_read(
     if stable_mark {
         return true;
     }
-    if !saved_mark || saved.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+    if !saved_mark || saved.id.as_deref().is_none_or(crate::rules::blank) {
         return ordinal_mark;
     }
-    (saved.id == chapter.id && (!repeated || saved.group == chapter.group))
-        || (ordinal_mark && (saved.group != chapter.group || saved.ep != chapter.ep))
+    (ordinal_mark && (saved.group != chapter.group || saved.ep != chapter.ep))
+        || reader_current(saved, chapter, repeated)
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export)]

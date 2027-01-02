@@ -7,6 +7,8 @@ import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.LanguageFilter
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
+import com.github.gwx90.revenera.core.model.ReaderRules
+import com.github.gwx90.revenera.core.model.RuleChapter
 import com.github.gwx90.revenera.core.model.repeatedChapterIds
 
 /** Explore page shape declared by a source script. */
@@ -308,11 +310,8 @@ fun chapterItems(chapters: ComicChapters, groupIndex: Int?): List<ChapterItem> =
 }
 
 /** Fall back to the group and position only when history has no chapter ID. */
-fun ChapterItem.isCurrent(record: HistoryRecord?): Boolean = when {
-    record == null -> false
-    !record.eid.isNullOrBlank() -> record.eid == id && (!repeated || group == record.chapterGroup)
-    else -> record.ep == ep && record.chapterGroup == group
-}
+fun ChapterItem.isCurrent(record: HistoryRecord?): Boolean =
+    record != null && ReaderRules.current(record, RuleChapter(id, ep, group), repeated)
 
 /** Marked read when this chapter's key is in the history read set. */
 fun ChapterItem.isRead(record: HistoryRecord?): Boolean =

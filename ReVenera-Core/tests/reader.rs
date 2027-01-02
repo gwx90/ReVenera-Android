@@ -249,3 +249,17 @@ fn preference_fields_inherit_independently() {
         vec![set("off"), set("0"), set("LTR"), set("")]
     );
 }
+
+#[test]
+fn current_matches_the_details_directory_and_preserves_legacy_ordinals() {
+    assert_eq!(
+        reader_repeated_ids(vec!["a".into(), "b".into(), "b".into(), "b".into()]),
+        ["b"]
+    );
+    let old = || entry("same", 1, Some(2));
+    assert!(reader_current(old(), entry("same", 3, Some(1)), false));
+    assert!(!reader_current(old(), entry("same", 3, Some(1)), true));
+    assert!(!reader_current(old(), entry("new", 1, Some(2)), false));
+    assert!(reader_current(entry("", 1, Some(2)), old(), true));
+    assert!(!reader_current(entry("", 1, Some(1)), old(), true));
+}

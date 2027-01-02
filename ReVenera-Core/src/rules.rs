@@ -86,7 +86,7 @@ fn space(c: char) -> bool {
     matches!(c, '\u{1c}'..='\u{1f}') || c != '\u{85}' && c.is_whitespace()
 }
 
-fn blank(s: &str) -> bool {
+pub(crate) fn blank(s: &str) -> bool {
     s.chars().all(space)
 }
 

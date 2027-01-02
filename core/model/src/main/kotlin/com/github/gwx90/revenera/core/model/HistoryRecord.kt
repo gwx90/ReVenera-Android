@@ -42,7 +42,7 @@ data class HistoryRecord(
  * so globally unique IDs can follow chapters across group reordering.
  */
 fun ComicChapters?.repeatedChapterIds(): Set<String> =
-    if (this is ComicChapters.Grouped) chapterIds.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+    if (this is ComicChapters.Grouped) ReaderRules.repeatedIds(chapterIds)
     else emptySet()
 
 /**
