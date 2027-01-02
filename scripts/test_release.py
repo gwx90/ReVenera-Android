@@ -1,4 +1,4 @@
-"""Negative checks for both Android release paths. Requires the Android SDK."""
+"""Negative checks for both Android release paths. Synthetic inputs need no Android SDK."""
 from pathlib import Path
 import runpy
 import struct
@@ -29,6 +29,12 @@ class ReleaseTest(unittest.TestCase):
             dex.defined = BRIDGE_CLASSES - {missing}
             with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, missing):
                 dex.check_bridge()
+
+    def test_complete_bridge_must_not_ship_test_fixtures(self):
+        dex = release["ApkDex"]()
+        dex.defined = BRIDGE_CLASSES | {"com.github.gwx90.revenera.testing.source.SourceTestEnvironment"}
+        with self.assertRaisesRegex(ValueError, "test fixtures in APK"):
+            dex.check_bridge()
 
     def test_misaligned_load_segment_and_wrong_machine_fail(self):
         for abi, machine in release["ABIS"].items():

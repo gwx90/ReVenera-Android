@@ -97,15 +97,7 @@ class HomeModuleRegistryTest {
         assertEquals(listOf(EXTRA), shown.restoreDefaults().addableIds)
     }
 
-    @Test fun malformedDataFallsBackButANewerVersionCannotBeOverwritten() {
-        for (broken in listOf(
-            registry.resolveLayout(HomeLayoutConfig(1, emptyList(), isCustomized = true)),
-            registry.resolveLayout(HomeLayoutConfig(1, listOf("", " ", "bad id"), isCustomized = true)),
-            registry.resolveLayout(HomeLayoutConfig(0, defaults.reversed(), isCustomized = true)),
-        )) {
-            assertTrue(broken.canSave)
-            assertEquals(defaults, broken.visibleIds)
-        }
+    @Test fun futureDraftIgnoresLocalEdits() {
         val future = registry.resolveLayout(HomeLayoutConfig(2, defaults.reversed(), defaults.toSet(), true))
         assertFalse(future.canSave)
         assertEquals(defaults, future.visibleIds)

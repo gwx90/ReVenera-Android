@@ -41,6 +41,21 @@ fn keeps_missing_slots_and_filters_malformed_saved_ids() {
 }
 
 #[test]
+fn empty_or_invalid_custom_order_restores_editable_defaults() {
+    for ordered_ids in [vec![], vec!["".into(), " ".into(), "bad id".into()]] {
+        let saved = LayoutConfig {
+            schema_version: 1,
+            ordered_ids,
+            hidden_ids: vec![],
+            is_customized: true,
+        };
+        let layout = resolve_layout(vec![entry("home.daily", false)], Some(saved)).unwrap();
+        assert!(layout.can_save);
+        assert_eq!(layout.visible_ids, ["home.daily"]);
+    }
+}
+
+#[test]
 fn rejects_bad_catalogs_with_the_offending_id_and_index() {
     assert!(matches!(resolve_layout(vec![entry("中文", false)], None),
         Err(LayoutError::InvalidId { index: 0, id }) if id == "中文"));

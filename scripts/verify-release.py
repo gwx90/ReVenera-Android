@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 import zlib
+from functools import cache
 from itertools import product
 from pathlib import Path
 
@@ -28,19 +29,23 @@ def require(condition, message):
         raise SystemExit(f'FAIL: {message}')
 
 
+@cache
 def sdk_home():
     local = ROOT / 'local.properties'
     if local.exists():
         match = re.search(r'^sdk.dir=(.+)$', local.read_text(), re.M)
         if match:
             return Path(match[1].strip())
-    return Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    require(sdk, 'Set ANDROID_HOME or sdk.dir to run Android packaging checks')
+    return Path(sdk)
 
 
-SDK = sdk_home()
-TOOLS = max((p for p in (SDK / 'build-tools').iterdir() if re.fullmatch(r'\d+\.\d+\.\d+', p.name)),
-            key=lambda p: tuple(map(int, p.name.split('.'))))
-PROFGEN = SDK / 'cmdline-tools/latest/bin/profgen'
+@cache
+def build_tools():
+    versions = (sdk_home() / 'build-tools').iterdir()
+    return max((p for p in versions if re.fullmatch(r'\d+\.\d+\.\d+', p.name)),
+               key=lambda p: tuple(map(int, p.name.split('.'))))
 
 
 def run(*args):
@@ -75,7 +80,7 @@ def check_elf(data, name):
 
 
 def native_libs(apk, z, flavor, abi):
-    run(TOOLS / 'zipalign', '-c', '-P', '16', '4', apk)
+    run(build_tools() / 'zipalign', '-c', '-P', '16', '4', apk)
     libs = {n for n in z.namelist() if n.endswith('.so')}
     require(has_bridge(libs, abi), f'{apk.name} missing or wrong-ABI Rust/JNA libraries')
     require({n.split('/')[1] for n in libs if n.startswith('lib/')} == {abi}, f'{apk.name} ABI')
@@ -114,10 +119,10 @@ def check_scanner(manifest):
 
 def check_resources(apk, z, flavor, dragon, artwork):
     def xml(name):
-        return run(TOOLS / 'aapt2', 'dump', 'xmltree', apk, '--file', name)
+        return run(build_tools() / 'aapt2', 'dump', 'xmltree', apk, '--file', name)
 
     manifest = xml('AndroidManifest.xml')
-    res = run(TOOLS / 'aapt2', 'dump', 'resources', apk)
+    res = run(build_tools() / 'aapt2', 'dump', 'resources', apk)
     package = f'{APP}.{flavor}'
     require(f'package="{package}"' in manifest and ':debuggable(' not in manifest, package)
     aliases = set(re.findall(re.escape(package) + r'\.(Launcher\w+)"', manifest))
@@ -178,7 +183,7 @@ def dump_profile(z, apk, dex):
     with tempfile.TemporaryDirectory(dir=ROOT / 'app/build') as tmp:
         binary, text = Path(tmp) / 'baseline.prof', Path(tmp) / 'dump.txt'
         binary.write_bytes(prof)
-        run(PROFGEN, 'dumpProfile', '-p', binary, '-a', apk, '-o', text)
+        run(sdk_home() / 'cmdline-tools/latest/bin/profgen', 'dumpProfile', '-p', binary, '-a', apk, '-o', text)
         rules = text.read_text().replace('/', '.')
     classes = set(re.findall(r'^L([^;]+);$', rules, re.M))
     hot = set(re.findall(r'^H[SP]*L([^;]+);->([^(]+)\(', rules, re.M))
@@ -288,7 +293,7 @@ def verify(out):
                             'unexpected JAR signing')
                     signing.add('unsigned')
                 else:
-                    signature = run(TOOLS / 'apksigner', 'verify', '--print-certs', apk)
+                    signature = run(build_tools() / 'apksigner', 'verify', '--print-certs', apk)
                     signing.add(re.search(r'certificate SHA-256 digest: (\w+)', signature)[1])
                 total += native_libs(apk, z, flavor, abi)
                 check_resources(apk, z, flavor, mode == 'default', artwork)

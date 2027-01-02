@@ -5,13 +5,15 @@ import org.junit.Test
 
 class SpreadLayoutTest {
     @Test fun orientationChangeKeepsOriginalAndFooterHasNoImage() {
-        for (columns in 1..5) for (single in listOf(true, false)) for (count in listOf(1, 2, 13, 24)) {
-            val layout = SpreadLayout(count, columns, single, comments = true)
-            assertEquals((1..count).toList(), (1..layout.screens).flatMap(layout::images))
-            if (single) assertEquals(1..1, layout.images(1))
-            assertNull(layout.at(layout.screens, 0.5f))
-            for (anchor in 1..count) assertTrue(anchor in layout.images(layout.screenFor(anchor)))
-        }
+        // The core covers the full grid. Here page numbers start at one and the footer is a screen.
+        val portrait = SpreadLayout(13, columns = 1, comments = true)
+        val landscape = portrait.copy(columns = 3, firstSingle = true)
+        val page = portrait.images(12).single()
+        assertEquals(1..1, landscape.images(1))
+        assertEquals(11..13, landscape.images(landscape.screenFor(page)))
+        assertEquals(6, landscape.screens)
+        assertTrue(landscape.images(landscape.screens).isEmpty())
+        assertNull(landscape.at(landscape.screens, 0.5f))
     }
 
     @Test fun rtlMirrorsCellsIncludingShortFinalScreen() {

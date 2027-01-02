@@ -266,7 +266,7 @@ try
     var full = Enumerable.Range(0, Library.MaxInstances - modules.Length).Select(_ => HomeFeed.Ranking()).ToArray();
     var ids = modules.Concat(full.Select(feed => feed.Id)).ToArray();
     restore.Configure(new(1, ids, []), full);
-    Check(restore.VisibleModules().Length == 128 && !restore.State.Layout!.CanAdd("", repeatable: true));
+    Check(restore.VisibleModules().Length == Library.MaxInstances && !restore.State.Layout!.CanAdd("", repeatable: true));
     var fullDraft = restore.State.Layout!.Edit(LayoutChange.Hide, ids[^1], ids);
     Check(fullDraft.OrderedIds.SequenceEqual(ids) && fullDraft.HiddenIds.Single() == ids[^1]);
     Reject<InvalidDataException>(() => restore.Configure(new(1, modules, [modules[0], modules[0]])));

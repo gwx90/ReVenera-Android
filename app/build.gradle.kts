@@ -219,6 +219,8 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // The full Robolectric navigation suite loads several Android SDKs and graphics modes.
+    maxHeapSize = "2g"
     val weekly = rootProject.file("protocol/home/v1/signed/weekly-ranking-1.2.0.rvp")
     inputs.file(weekly)
     systemProperty("home.package.weekly", weekly.absolutePath)

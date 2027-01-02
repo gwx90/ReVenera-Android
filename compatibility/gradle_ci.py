@@ -30,6 +30,12 @@ def download_error(output, reports):
     return network or bool(throttled)
 
 
+def android_reports(root):
+    # FOSS navigation tests are one directory closer to the root than library tests.
+    for modules in ("app", "core/*", "feature/*"):
+        yield from root.glob(f"{modules}/build/test-results/*/TEST-*.xml")
+
+
 def main(command):
     lines = []
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -37,9 +43,7 @@ def main(command):
         for line in process.stdout:
             print(line, end="", flush=True)
             lines.append(line)
-    if process.returncode and download_error(
-        "".join(lines), Path(".").glob("*/*/build/test-results/*/TEST-*.xml")
-    ):
+    if process.returncode and download_error("".join(lines), android_reports(Path("."))):
         print("Maven download failed. Waiting 60 seconds before a single retry.", flush=True)
         time.sleep(60)
         return subprocess.call(command)

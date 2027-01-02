@@ -9,4 +9,4 @@ python3 -B protocol/home/v1/validate.py protocol/home/v1/examples/manifest.json 
 python3 -B protocol/home/v1/acceptance.py --pack build/home-acceptance-v1.zip
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --no-default-features --test layout --test layout_editor
 ./gradlew "$@" :feature:home:testDebugUnitTest --tests '*HomeLayoutContractTest' \
-    --tests '*HomeViewModelTest.routeSignedShared*' -PcaptureHomeScreens=true
+    --tests '*HomePackageRouteTest.routeSignedShared*' -PcaptureHomeScreens=true

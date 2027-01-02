@@ -227,11 +227,21 @@ fn spreads_preserve_an_odd_tail_and_never_pair_across_chapters() {
                     page = row.next;
                 }
             }
-            for image in 0..45 {
-                let screen = reader_screen(image, columns, single);
-                let start = reader_screen_start(screen, columns, single);
-                let row = reader_spread(start, 45, vec![], columns, single);
-                assert!((start..start + row.count).contains(&image));
+            for total in [1, 2, 13, 24, 45] {
+                let last = reader_screen(total - 1, columns, single);
+                let mut pages = Vec::new();
+                for screen in 0..=last {
+                    let start = reader_screen_start(screen, columns, single);
+                    let row = reader_spread(start, total, vec![], columns, single);
+                    if single && screen == 0 {
+                        assert_eq!(row.count, 1);
+                    }
+                    for image in start..start + row.count {
+                        assert_eq!(reader_screen(image, columns, single), screen);
+                        pages.push(image);
+                    }
+                }
+                assert_eq!(pages, (0..total).collect::<Vec<_>>());
             }
         }
     }

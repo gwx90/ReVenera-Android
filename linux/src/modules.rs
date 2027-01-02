@@ -818,12 +818,12 @@ mod tests {
             layout.add(false);
         }
         layout.add(true);
-        assert_eq!(layout.order.len(), 128);
+        assert_eq!(layout.order.len(), MAX_INSTANCES);
         assert!(layout.valid());
         assert!(!layout.modules.contains_key(DAILY));
         layout.remove("local.ranking.3");
         layout.add(true);
-        assert_eq!(layout.order.len(), 128);
+        assert_eq!(layout.order.len(), MAX_INSTANCES);
         assert!(layout.modules.contains_key(DAILY));
         layout
             .modules

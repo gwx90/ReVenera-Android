@@ -68,6 +68,7 @@ fn move_copy_hide_and_delete_are_instance_scoped() {
 
 #[test]
 fn every_slot_counts_towards_capacity() {
+    assert_eq!(layout_limit(), 128);
     let full = || LayoutConfig {
         ordered_ids: (0..layout_limit()).map(|n| n.to_string()).collect(),
         hidden_ids: vec!["1".into()],

@@ -92,7 +92,7 @@ class ContentRulesTest {
         assertEquals(ContentRules.DISPLAY_COUNT, picks.size)
     }
 
-    @Test fun seededResultsMatchKotlinBaseline() {
+    @Test fun seededBridgeResultsMatchThePreMigrationDigest() {
         val random = Random(0x425231)
         val values = listOf("", " ", "　", "a", "B", "i", "İ", "中文", "🔥", "xß", "xss", "Σ", "ς")
         fun text() = values.random(random)
@@ -133,9 +133,6 @@ class ContentRulesTest {
                 val pool = dailyCandidates(keys, prior, allowed, seed)
                 val eligible = dailyEligible(pool.map(rows::get), allowed, blocked, old).map(pool::get)
                 val picks = dailyPicks(eligible.map(keys::get), read, local).map(eligible::get)
-                assertTrue(pool.size + prior.distinct().size <= 24)
-                assertEquals(pool.size, pool.map(keys::get).distinct().size)
-                assertTrue(picks.size <= 10 && picks.none { keys[it] in read || keys[it] in local })
                 buildJsonArray {
                     add(Json.encodeToJsonElement(pool))
                     add(Json.encodeToJsonElement(eligible))

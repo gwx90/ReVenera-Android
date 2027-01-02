@@ -1,4 +1,4 @@
-//! The Android rules tests consume the same vectors through the Kotlin reference and UniFFI.
+//! Shared v1 vectors also exercise the Android adapter through UniFFI.
 use revenera_core::*;
 use serde_json::{json, Value};
 
@@ -145,6 +145,56 @@ fn shared_chapter_rules() {
                 optional!(q[2]),
             );
             assert_eq!(json!(found), q[3], "{} {q}", f["name"]);
+        }
+    }
+}
+
+#[test]
+fn daily_caps_count_distinct_books_and_exclude_read_and_downloaded_before_picking() {
+    use std::collections::HashSet;
+
+    // Repeated waves and the same id from different sources. Include full and
+    // overfull selections so subtracting the previous selection cannot wrap.
+    let books: Vec<_> = (0..40)
+        .map(|i| RuleBookKey {
+            source_key: if i % 2 == 0 { "a" } else { "b" }.into(),
+            id: (i / 2).to_string(),
+        })
+        .collect();
+    let wave = [books.as_slice(), books.as_slice()].concat();
+    for seed in -500i32..500 {
+        let previous = &books[..seed.rem_euclid(27) as usize];
+        let selected = [previous, previous].concat();
+        let indices = daily_candidates(wave.clone(), selected, vec!["a".into(), "b".into()], seed);
+        let candidates: Vec<_> = indices.iter().map(|&i| wave[i as usize].clone()).collect();
+        let distinct: HashSet<_> = candidates.iter().collect();
+        assert_eq!(distinct.len(), candidates.len(), "seed {seed}");
+        assert_eq!(
+            distinct.len(),
+            24usize.saturating_sub(previous.len()),
+            "seed {seed}"
+        );
+        assert!(
+            previous.iter().all(|key| !distinct.contains(key)),
+            "seed {seed}"
+        );
+
+        let picked = daily_picks(
+            candidates.clone(),
+            books[2..5].to_vec(),
+            books[5..9].to_vec(),
+        );
+        let eligible = candidates
+            .iter()
+            .filter(|key| !books[2..9].contains(key))
+            .count();
+        assert_eq!(picked.len(), eligible.min(10), "seed {seed}");
+        assert!(picked.windows(2).all(|w| w[0] < w[1]), "seed {seed}");
+        for i in picked {
+            assert!(
+                !books[2..9].contains(&candidates[i as usize]),
+                "seed {seed}"
+            );
         }
     }
 }

@@ -19,7 +19,15 @@ fn local_calendar_batches_filters_and_ties() {
     let pick = |scope: &str, unread, rank, limit, batch| {
         home_local(local(), scope.into(), unread, rank, 20000, 1, limit, batch)
     };
-    assert_eq!(pick("library", false, false, 2, 0).indices, [3, 2]);
+    let first = pick("library", false, false, 2, 0);
+    assert_eq!(first.total, 4);
+    assert_eq!(first.indices, [3, 2]);
+    assert_eq!(pick("library", false, false, 1, 0).indices, [3]);
+    assert_eq!(pick("library", false, false, 1, 1).indices, [2]);
+    assert_eq!(pick("library", false, false, 3, 0).indices, [3, 2, 0]);
+    assert_eq!(pick("library", false, false, 3, 1).indices, [1, 3, 2]);
+    let next_day = home_local(local(), "library".into(), false, false, 20002, 0, 3, 0);
+    assert_eq!(next_day.indices, [2, 0, 1]);
     assert_eq!(pick("library", false, false, 2, 1).indices, [0, 1]);
     assert_eq!(pick("library", false, true, 10, 0).indices, [1, 3, 2, 0]);
     assert_eq!(pick("favorites", false, true, 10, 99).indices, [3, 2, 0]);

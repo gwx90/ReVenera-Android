@@ -83,6 +83,9 @@ class ApkDex:
         missing = BRIDGE_CLASSES - self.defined
         if missing:
             raise ValueError(f"missing bridge classes in DEX: {sorted(missing)}")
+        fixtures = [name for name in self.defined if name.startswith("com.github.gwx90.revenera.testing.")]
+        if fixtures:
+            raise ValueError(f"test fixtures in APK: {sorted(fixtures)}")
 
 
 def check_apk(apk, abi):

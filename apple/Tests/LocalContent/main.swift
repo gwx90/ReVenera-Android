@@ -64,12 +64,12 @@ precondition(!LocalLayout([layout.slots[0], layout.slots[0]]).valid)
 for slot in layout.slots { layout.setEnabled(false, for: slot.id) }
 precondition(layout.visible.isEmpty)
 for _ in 0...LocalLayout.maximumInstances { layout.add(.ranking) }
-precondition(layout.slots.count == 128 && !layout.canAdd(.ranking) && layout.valid)
+precondition(layout.slots.count == LocalLayout.maximumInstances && !layout.canAdd(.ranking) && layout.valid)
 layout.slots.append(LocalModule(.ranking))
 precondition(!layout.valid)
-print("Local modules: order, grants, source switches, restart, all hidden and 128-slot cap passed")
+print("Local modules: order, grants, source switches, restart, all hidden and shared slot limit passed")
 
-// Each host replays these same source IDs, counts, date, seed and batch numbers.
+// Check the native calendar, collection, grant and view settings passed to the shared selector.
 let books = ["d", "a", "c", "b"].map { id -> HomeBook in
     let read = id == "a" || id == "c"
     return HomeBook(source: "local", id: id, favorite: id != "a", history: read, read: read, opens: id == "d" ? 1 : 2)
@@ -82,13 +82,7 @@ var daily = LocalModule(.daily)
 precondition(!daily.authorized)
 daily.authorize(true)
 precondition(LocalLayout([daily]).permits("refresh", for: daily))
-let selection = homeLocal(books: books, scope: daily.collection.scope, unreadOnly: false, ranking: false,
-                          day: 20_000, seed: 1, limit: 2, batch: 0)
-precondition(selection.indices == [3, 2] && selection.total == 4)
-precondition(homeLocal(books: books, scope: "library", unreadOnly: false, ranking: false,
-                       day: 20_000, seed: 1, limit: 2, batch: 1).indices == [0, 1])
 daily.limit = 3
-precondition(daily.selection(books, day: 20_000, batch: 0, seed: 1).indices == [3, 2, 0])
 precondition(daily.selection(books, day: 20_000, batch: 1, seed: 1).indices == [1, 3, 2])
 daily.unreadOnly = true
 precondition(daily.selection(books, day: 20_000, batch: 0).indices == [3, 0])
