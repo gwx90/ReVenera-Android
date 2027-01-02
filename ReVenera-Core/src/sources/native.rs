@@ -54,9 +54,12 @@ impl Call<'_> {
     }
 
     fn dispatch(&self, bytes: &[u8]) -> Option<String> {
-        let host = self.transport?;
         self.check().ok()?;
         let request: Value = serde_json::from_slice(bytes).ok()?;
+        if request["method"] == "app_version" {
+            return Some(crate::source_host::app_accepts(request["minimum"].as_str()?).to_string());
+        }
+        let host = self.transport?;
         let url = request["url"].as_str()?;
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return None;

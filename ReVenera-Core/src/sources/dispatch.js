@@ -47,15 +47,7 @@
     };
 
     function supportedVersion(version) {
-        if (!version) return true;
-        const [major, minor, patch, suffix] = version.split("+")[0].split(/[.-]/);
-        const requested = [major, minor, patch].map(Number);
-        const current = appVersion.split(".").map(Number);
-        if (!requested.every(Number.isInteger)) return false;
-        for (let i = 0; i < 3; i++) {
-            if (requested[i] !== current[i]) return requested[i] < current[i];
-        }
-        return suffix !== "hotfix";
+        return !version || exchange(stringify({method:"app_version", minimum:version})) === "true";
     }
 
     async function mount(expected, text, saved) {

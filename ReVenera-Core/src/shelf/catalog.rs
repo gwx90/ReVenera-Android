@@ -2,8 +2,8 @@ use super::{
     network::{fetch, https},
     text, Backend, Item, Registry, Result, SourceCancellation, MAX_SCRIPT,
 };
+use crate::source_host::valid_source_key;
 use regex_lite::Regex;
-use semver::Version;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use url::Url;
@@ -20,13 +20,6 @@ fn location(s: &str) -> Result<Url> {
         return Err("invalid_origin");
     }
     Ok(url)
-}
-
-fn valid_key(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 256
-        && s != "__proto__"
-        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 pub(super) fn list(
@@ -72,9 +65,9 @@ pub(super) fn list(
             || path.contains('\\')
             || path.starts_with("//")
             || (explicit.is_empty() && Url::parse(path).is_ok())
-            || !valid_key(key)
+            || !valid_source_key(key)
             || name.trim().is_empty()
-            || parse(version).is_err()
+            || crate::source_host::version(version).is_none()
         {
             continue;
         }
@@ -212,41 +205,51 @@ pub(super) fn prepare(
     item.name = literal(&content, "name")?;
     item.version = literal(&content, "version")?;
     if item.name.trim().is_empty()
-        || !valid_key(&item.key)
+        || !valid_source_key(&item.key)
         || (builtin.is_empty() && matches!(item.key.as_str(), "xkcd" | "komga"))
     {
         return Err("invalid_source");
     }
-    let expected = text(req, "key");
-    if !expected.is_empty() && expected != item.key {
-        return Err("wrong_source");
-    }
-    let minimum = text(req, "minimum");
-    if !minimum.is_empty()
-        && parse(&item.version)?
-            .cmp_precedence(&parse(minimum)?)
-            .is_lt()
-    {
-        return Err("older_version");
-    }
+    let field = |name| {
+        req[name]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    check_install(&item, None, field("key"), field("minimum"))?;
     Ok(item)
 }
 
-fn parse(v: &str) -> Result<Version> {
-    Version::parse(v.trim_start_matches('v')).map_err(|_| "invalid_source")
+fn check_install(
+    item: &Item,
+    old: Option<&Item>,
+    key: Option<String>,
+    minimum: Option<String>,
+) -> Result<()> {
+    match crate::source_install(
+        item.key.clone(),
+        item.version.clone(),
+        String::new(),
+        old.map(|i| i.key.clone()),
+        old.map(|i| i.version.clone()),
+        key,
+        minimum,
+    )
+    .as_deref()
+    {
+        None => Ok(()),
+        Some("wrong_source") => Err("wrong_source"),
+        Some("older_version") => Err("older_version"),
+        _ => Err("invalid_source"),
+    }
 }
 
 pub(super) fn check_version(registry: &Registry, item: &Item) -> Result<()> {
-    let next = parse(&item.version)?;
-    if let Some(old) = registry.items.iter().find(|i| i.key == item.key) {
-        if old.builtin != item.builtin {
-            return Err("wrong_source");
-        }
-        if next.cmp_precedence(&parse(&old.version)?).is_lt() {
-            return Err("older_version");
-        }
+    let old = registry.items.iter().find(|i| i.key == item.key);
+    if old.is_some_and(|i| i.builtin != item.builtin) {
+        return Err("wrong_source");
     }
-    Ok(())
+    check_install(item, old, None, None)
 }
 
 pub(super) fn metadata(item: &mut Item, encoded: &str) -> Result<()> {
@@ -309,9 +312,7 @@ pub(super) fn updates(
             return Err("cancelled");
         }
         let check = prepare(backend, &json!({"key":key,"url":url}), token).and_then(|candidate| {
-            let newer = parse(&candidate.version)?
-                .cmp_precedence(&parse(&version)?)
-                .is_gt();
+            let newer = crate::source_newer(candidate.version.clone(), version);
             if newer {
                 items.push(
                     json!({"key":key,"name":candidate.name,"version":candidate.version,"url":url}),

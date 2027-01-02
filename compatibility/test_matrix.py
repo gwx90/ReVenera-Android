@@ -133,6 +133,7 @@ class Compatibility(unittest.TestCase):
             self.check_values(engine / "quickjs.h", rf"^#define QJS_VERSION_{name} (\d+)", number)
         parser = "core/jsengine/src/main/kotlin/com/github/gwx90/revenera/core/jsengine/ComicSourceParser.kt"
         self.check_values(parser, r'const val DEFAULT_APP_VERSION\s*=\s*"([^"]+)"', MATRIX["sourceAppVersion"])
+        self.check_values("ReVenera-Core/src/source_host.rs", r'const APP_VERSION: &str = "([^"]+)"', MATRIX["sourceAppVersion"])
         self.check_values("ReVenera-Core/src/sources/native.rs",
                           r"globalThis\.appVersion\s*=\s*'([^']+)'", MATRIX["sourceAppVersion"])
         for suite, rust_test, module in (("rules", "rules", "model"), ("source", "sources", "jsengine")):

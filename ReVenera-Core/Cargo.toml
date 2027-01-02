@@ -18,7 +18,7 @@ required-features = ["cli"]
 [features]
 default = ["comics"]
 sources = ["dep:cc"]
-shelf = ["sources", "dep:image", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:semver", "dep:regex-lite"]
+shelf = ["sources", "dep:image", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:regex-lite"]
 comics = ["dep:image", "dep:sevenz-rust2", "dep:zip"]
 ffi = ["dep:uniffi"]
 cli = ["ffi", "uniffi/cli", "uniffi/cargo-metadata"]
@@ -31,7 +31,7 @@ cookie_store = { version = "0.22", optional = true, default-features = false, fe
 ring = "0.17"
 crc32fast = "1"
 base64 = "0.22"
-semver = { version = "1", optional = true }
+semver = "1"
 regex-lite = { version = "0.1", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"], optional = true }
 serde = { version = "1", features = ["derive"] }

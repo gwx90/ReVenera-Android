@@ -1188,3 +1188,30 @@ fn daily_rejects_unavailable_modified_and_malformed_scopes() {
     let restricted = open(&dir, false, vec![7; 32]);
     assert_eq!(call(&restricted, request)["error"], "no_source");
 }
+
+#[test]
+fn a_web_login_started_before_a_same_version_edit_cannot_reach_the_new_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![42; 32]);
+    let script = include_str!("../../protocol/source/v1/web.js");
+    let state = install(&s, json!({"op":"prepare","script":script}));
+    let old = &state["items"][0]["scriptDigest"];
+    let changed = install(
+        &s,
+        json!({"op":"prepare","script":format!("{script}\n// edit")}),
+    );
+    let new = &changed["items"][0]["scriptDigest"];
+    assert_ne!(new, old);
+    let mut web = json!({"op":"web","key":"sample","scriptDigest":old,
+        "url":"https://login.example.invalid/done","title":"Done",
+        "cookies":"","storage":{"token":"accepted"}});
+    assert_eq!(call(&s, web.clone())["error"], "stale");
+    assert_eq!(ok(&s, json!({"op":"state"}))["items"][0]["logged"], false);
+    web["scriptDigest"] = new.clone();
+    assert_eq!(ok(&s, web)["items"][0]["logged"], true);
+    assert_eq!(
+        call(&s, json!({"op":"logout","key":"sample","scriptDigest":old}))["error"],
+        "stale"
+    );
+    assert_eq!(ok(&s, json!({"op":"state"}))["items"][0]["logged"], true);
+}

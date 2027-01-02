@@ -125,7 +125,10 @@ impl SourceSession {
         }
         let args: Vec<Value> =
             serde_json::from_str(&arguments_json).map_err(|_| SourceError::InvalidArguments)?;
-        validate(&operation, &args)?;
+        crate::source_host::validate(&operation, &args).map_err(|code| match code {
+            "unsupported" => SourceError::Unsupported,
+            _ => SourceError::InvalidArguments,
+        })?;
         self.send(&operation, Value::Array(args), cancel)
     }
 }
@@ -139,14 +142,7 @@ impl SourceSession {
         saved: Value,
         cancel: Arc<SourceCancellation>,
     ) -> Result<Arc<Self>> {
-        if source_key.is_empty()
-            || source_key == "__proto__"
-            || source_key.len() > 256
-            || !source_key
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            || script.len() > MAX_INPUT
-        {
+        if !crate::source_host::valid_source_key(&source_key) || script.len() > MAX_INPUT {
             return Err(SourceError::InvalidSource);
         }
         let (tx, rx) = sync_channel::<Request>(0);
@@ -209,27 +205,4 @@ impl SourceSession {
             .map_err(|_| SourceError::SourceError)?;
         result.recv().map_err(|_| SourceError::SourceError)?
     }
-}
-
-fn validate(operation: &str, args: &[Value]) -> Result<()> {
-    let text = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-    let page = |v: &Value| {
-        v.as_i64()
-            .is_some_and(|n| (1..=i32::MAX as i64).contains(&n))
-    };
-    let cursor = |v: &Value| v.is_null() || v.is_string();
-    let valid = match operation {
-        "isLogged" | "account.logout" => args.is_empty(),
-        "account.login" => args.len() == 2 && args.iter().all(Value::is_string),
-        "comic.loadInfo" => matches!(args, [id] if text(id)),
-        "comic.loadEp" => matches!(args, [id, ep] if text(id) && (ep.is_null() || text(ep))),
-        "search.load" | "search.loadNext" => matches!(args, [term, options, position]
-            if term.is_string() && options.as_array().is_some_and(|a| a.iter().all(Value::is_string))
-            && if operation == "search.load" { page(position) } else { cursor(position) }),
-        "categoryComics.ranking.load" | "categoryComics.ranking.loadWithNext" => {
-            matches!(args, [period, position] if text(period) && if operation.ends_with(".load") { page(position) } else { cursor(position) })
-        }
-        _ => return Err(SourceError::Unsupported),
-    };
-    valid.then_some(()).ok_or(SourceError::InvalidArguments)
 }

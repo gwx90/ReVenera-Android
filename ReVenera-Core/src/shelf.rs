@@ -321,6 +321,13 @@ impl SourceShelf {
             return Err("denied");
         }
         let index = inner.registry.lookup(key, self.external)?;
+        // Web and other forms may outlive an update in a different window.
+        // Check the code identity under the same lock as the session snapshot.
+        if let Some(expected) = req.get("scriptDigest") {
+            if expected.as_str() != Some(&inner.registry.items[index].script_digest()) {
+                return Err("stale");
+            }
+        }
         if matches!(op, "script" | "settings" | "setting")
             && !inner.registry.items[index].builtin.is_empty()
         {
