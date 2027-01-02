@@ -882,7 +882,7 @@ impl Reader {
         if let Some(remote) = &self.remote {
             let next = remote.borrow().adjacent(if forward { 1 } else { -1 });
             if let Some(i) = next {
-                self.go_to(i, 0);
+                self.go_to(i, if forward { 0 } else { pages::LAST_PAGE });
             }
             return;
         }

@@ -65,6 +65,10 @@ impl Mode {
     }
 }
 
+// Transient request for a backwards chapter turn. Only the renderer knows
+// the page count after fetching the new chapter. Never save this as progress.
+pub(super) const LAST_PAGE: u32 = u32::MAX;
+
 pub struct Batch {
     pub index: Option<Arc<Index>>,
     pub current: u32,
@@ -110,6 +114,11 @@ impl Batch {
             )?;
             urls = Arc::new(pages.images);
         }
+        let page = if page == LAST_PAGE {
+            revenera_core::reader_page(i32::MAX, urls.len() as i32) as u32
+        } else {
+            page
+        };
         let batch = Self::render(None, page, false, mode, |p, width| {
             let url = urls.get(p as usize).ok_or("missing_page")?;
             browse::raster(shelf, &work.key, url, width, p, urls.len() as u32)
@@ -302,6 +311,9 @@ mod online_tests {
             [1, 0]
         );
         assert_eq!(batch.surfaces().unwrap()[0].surface.width(), 144);
+        let (previous, _) =
+            Batch::online(&shelf, &reading, LAST_PAGE, Mode::Paged, urls.clone()).unwrap();
+        assert_eq!(previous.current, 1);
         let (batch, _) = Batch::online(&shelf, &reading, 1, Mode::Vertical, urls.clone()).unwrap();
         assert_eq!(batch.images.len(), 2);
         assert!(
