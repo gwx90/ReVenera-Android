@@ -521,4 +521,118 @@ class ComicSourceContractTest {
         assertTrue(manager.installedScripts.value.isComplete)
         assertTrue(directory.resolve("ignored.txt").isFile)
     }
+
+    @Test
+    fun rejectedLoginAndFailedInitCannotPublishScriptWrites() = runBlocking {
+        val guarded = script.replace("this.attempts++;", """
+            this.attempts++;
+            ComicSource.sources.contract.saveData('account', [user, password]);
+            ComicSource.sources.contract.saveData('draft', user);
+            if (ComicSource.sources.contract.loadData('draft') !== user) throw Error('staged read');
+        """.trimIndent())
+        val source = manager.install(guarded, "contract.js")
+        assertEquals(false, source.login("denied", "bad"))
+        assertEquals(null, source.loadData("draft"))
+        assertFalse(source.isLogged())
+        assertEquals(true, source.login("reader", "pass"))
+        val session = source.mediaSession
+        assertEquals("reader", source.loadData("draft"))
+        val failed = guarded.replace("await Promise.resolve();", """
+            this.saveData('draft', 'failed');
+            throw Error('no init');
+        """.trimIndent())
+        assertTrue(runCatching { manager.replace(source, failed) }.isFailure)
+        assertEquals("reader", source.loadData("draft"))
+        assertEquals(session, source.mediaSession)
+        assertTrue(source.isLogged())
+        val updated = manager.replace(source, guarded + "\n// edit")
+        assertTrue(runCatching { source.login("reader", "pass") }.isFailure)
+        assertTrue(runCatching { source.invoke("search.load") }.isFailure)
+        assertTrue(updated !== source)
+        updated.saveData("readerPreference", "keep")
+        updated.logout()
+        assertEquals(null, updated.loadData("draft"))
+        assertEquals("keep", updated.loadData("readerPreference"))
+    }
+
+    @Test
+    fun cancelledLoginCannotWriteFromItsLatePromise() = runBlocking {
+        val source = manager.install(script, "contract.js")
+        runtime.eval("""
+            ComicSource.sources.contract.account.login = async () => {
+                await new Promise(resolve => globalThis.finishLogin = resolve);
+                ComicSource.sources.contract.saveData("account", "cancelled");
+                return true;
+            };
+            void 0
+        """.trimIndent())
+        val login = launch { source.login("reader", "pass") }
+        withTimeout(5_000) {
+            while (runtime.eval("typeof finishLogin") != "function") yield()
+        }
+        login.cancelAndJoin()
+        runtime.eval("finishLogin(true)")
+        assertFalse(source.isLogged())
+    }
+
+    @Test
+    fun logoutWinsOverAPreviouslyStartedSignIn() = runBlocking {
+        val source = manager.install(script, "contract.js")
+        runtime.eval("""
+            ComicSource.sources.contract.account.login = () => new Promise(resolve => globalThis.finishLogin = resolve);
+            void 0
+        """.trimIndent())
+        val pending = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val login = launch { pending.complete(runCatching { source.login("reader", "pass") }.isFailure) }
+        withTimeout(5_000) {
+            while (runtime.eval("typeof finishLogin") != "function") yield()
+        }
+        source.logout()
+        runtime.eval("finishLogin(true)")
+        withTimeout(5_000) { login.join() }
+        assertTrue(pending.await())
+        assertFalse(source.isLogged())
+    }
+
+    @Test
+    fun webFixtureRejectsCrossOriginBeforeCallingTheScriptAndExpiresOnlyItsOwnAccount() = runBlocking {
+        val sample = java.io.File(System.getProperty("source.fixture"), "web.js").readText()
+        val source = manager.install(sample, "sample.js")
+        val other = manager.install(script, "contract.js")
+        assertEquals(true, other.login("reader", "pass"))
+        assertEquals(false, source.checkWebViewLoginStatus("https://other.invalid/done", "Done"))
+        assertEquals(true, source.checkWebViewLoginStatus("https://login.example.invalid/done", "Done"))
+        assertEquals(false, source.onWebViewLoginSuccess(mapOf("token" to "refused")))
+        assertEquals(null, source.loadData("_localStorage"))
+        assertEquals(true, source.onWebViewLoginSuccess(mapOf("token" to "accepted")))
+        assertTrue(source.isLogged())
+        val failure = runCatching {
+            source.sourceRequest("categoryComics.ranking.load", listOf("day", 1))
+        }.exceptionOrNull()
+        assertEquals(SourceError.LOGIN_REQUIRED, (failure as? SourceRequestException)?.error)
+        assertFalse(source.isLogged())
+        assertEquals(null, source.loadData("_localStorage"))
+        assertTrue(other.isLogged())
+    }
+
+    @Test
+    fun lateSourceReadCannotRestoreASignedOutAccount() = runBlocking {
+        val source = manager.install(script, "contract")
+        source.login("reader", "pass")
+        runtime.eval("""
+            ComicSource.sources.contract.pendingRead = async function() {
+                await new Promise(resolve => globalThis.finishRead = resolve);
+                this.saveData('account', 'late');
+            };
+            void 0
+        """.trimIndent())
+        val read = launch { runCatching { source.invoke("pendingRead") } }
+        withTimeout(5_000) {
+            while (runtime.eval("typeof finishRead") != "function") yield()
+        }
+        source.logout()
+        runtime.eval("finishRead(true)")
+        withTimeout(5_000) { read.join() }
+        assertFalse(source.isLogged())
+    }
 }

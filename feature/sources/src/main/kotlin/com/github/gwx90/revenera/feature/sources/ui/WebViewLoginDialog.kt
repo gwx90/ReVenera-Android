@@ -60,7 +60,7 @@ fun WebViewLoginDialog(
     var webView by remember { mutableStateOf<WebView?>(null) }
 
     val validate: (WebView, String?, String?) -> Unit = { view, pageUrl, title ->
-        if (!finished && pageUrl != null) {
+        if (!finished && pageUrl != null && isSameOrigin(url, pageUrl)) {
             scope.launch {
                 val logged = try {
                     check.value(pageUrl, title.orEmpty())

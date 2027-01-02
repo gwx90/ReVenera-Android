@@ -1,22 +1,26 @@
 package com.github.gwx90.revenera.core.jsengine
 
 import android.content.Context
+import com.github.gwx90.revenera.core.network.RoomCookieJar
+import com.github.gwx90.revenera.core.rustbridge.SourceCatalogException
+import com.github.gwx90.revenera.core.rustbridge.sourceCatalog
+import com.github.gwx90.revenera.core.rustbridge.sourceInstall
+import com.github.gwx90.revenera.core.rustbridge.sourceNewer
+import com.github.gwx90.revenera.core.rustbridge.sourceRelogin
+import com.github.gwx90.revenera.core.rustbridge.sourceWebAllowed
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.net.URI
 import java.nio.file.Files
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
+import kotlinx.coroutines.withContext
 import okio.ByteString.Companion.encodeUtf8
 
 /** A catalog item shared by the built-in and user-provided source catalogs. */
@@ -44,6 +48,8 @@ class ComicSource internal constructor(
 ) : SourceHost {
     // Locally edited and reinstalled scripts can keep the same key and version.
     val scriptDigest = sourceText.encodeUtf8().sha256().hex()
+    internal val mount = SourceMount(key, scriptDigest, runtime)
+    val mediaSession: String get() = mount.media
 
     /** Translate labels only. Protocol keys and script arguments keep their original values. */
     fun translate(text: String, language: String = "system"): String {
@@ -99,18 +105,6 @@ class ComicSource internal constructor(
         }
     }
 
-    // The richer Android API below still supports callbacks. Portable calls expose only data.
-    private fun Any?.sourceData(): Any? = when (this) {
-        is JsCallbackRef, is ByteArray -> null
-        is List<*> -> map { it.sourceData() }
-        is Map<*, *> -> buildMap {
-            for ((field, member) in this@sourceData) {
-                if (member !is JsCallbackRef && member !is ByteArray) put(field, member.sourceData())
-            }
-        }
-        else -> this
-    }
-
     suspend fun invoke(functionPath: String, args: List<Any?> = emptyList()): Any? =
         invokeWithRelogin(functionPath, args, retryLogin = true)
 
@@ -136,26 +130,43 @@ class ComicSource internal constructor(
             it.matches(Regex("[A-Za-z_$][A-Za-z0-9_$]*|[0-9]+")) &&
                 it !in setOf("__proto__", "prototype", "constructor")
         }) { "漫画源函数路径无效" }
+        val access = currentCoroutineContext()[SourceAccess] ?: SourceAccess(mount)
+        val session = mediaSession
         return try {
-            runtime.call(
-                """
-                (...args) => {
-                    let receiver, value = ComicSource.sources[${JsValueCodec.encode(key)}];
-                    for (const field of ${JsValueCodec.encode(path)}) {
-                        receiver = value;
-                        value = value?.[field];
+            withContext(access) {
+                runtime.call(
+                    """
+                    (...args) => {
+                        let receiver, value = ComicSource.sources[${JsValueCodec.encode(key)}];
+                        for (const field of ${JsValueCodec.encode(path)}) {
+                            receiver = value;
+                            value = value?.[field];
+                        }
+                        if ($requireFunction && typeof value !== 'function') throw Error('Unsupported source operation');
+                        return typeof value === 'function' ? value.apply(receiver, args) : value;
                     }
-                    if ($requireFunction && typeof value !== 'function') throw Error('Unsupported source operation');
-                    return typeof value === 'function' ? value.apply(receiver, args) : value;
+                    """.trimIndent(),
+                    args,
+                )
+            }.also { result ->
+                try {
+                    runtime.dispatcherBridge.checkAccess(access)
+                } catch (error: Throwable) {
+                    JsValues.releaseAll(result)
+                    throw error
                 }
-                """.trimIndent(),
-                args,
-            )
+            }
         } catch (error: JavaScriptRuntimeException) {
-            if (!retryLogin || path.first() in setOf("account", "loadData", "saveData", "deleteData") ||
-                !error.message.orEmpty().contains("Login expired", ignoreCase = true) || !reLogin()
+            if (!error.message.orEmpty().contains("Login expired", ignoreCase = true) ||
+                session != mediaSession || access.staged || path.first() in setOf("loadData", "saveData", "deleteData", "account")
             ) throw error
-            invokePath(path, args, false, requireFunction)
+            if (sourceRelogin(path.first(), true, capabilities["account.login"] == true, !retryLogin) && reLogin()) {
+                return invokePath(path, args, false, requireFunction)
+            }
+            if (session == mediaSession && isLoggedWithoutRetry()) {
+                changeAccount("expired") { null }
+            }
+            throw error
         }
     }
 
@@ -170,33 +181,59 @@ class ComicSource internal constructor(
     suspend fun login(account: String, password: String): Any? {
         if (capabilities["account.login"] != true) return false
         val credentials = listOf(account, password)
-        return updateAccount(invoke("account.login", credentials), credentials)
+        return changeAccount("login", credentials) { invoke("account.login", credentials) }
     }
 
-    private suspend fun updateAccount(result: Any?, data: Any?): Any? {
+    /** Credentials never enter the Rust decision. Keep the script hooks for
+     * compatibility, but publish their data only after a successful callback. */
+    private suspend fun changeAccount(
+        action: String, credentials: List<String>? = null,
+        webCookies: RoomCookieJar? = null,
+        run: suspend () -> Any?,
+    ): Any? {
+        val store = runtime.dispatcherBridge
+        val draft = store.begin(mount, action, webCookies)
+        var result: Any? = null
         try {
-            if (data == null) JsValues.releaseAll(deleteData("account"))
-            else if (result != false) JsValues.releaseAll(saveData("account", data))
+            withContext(Dispatchers.IO + draft) {
+                result = run()
+                currentCoroutineContext().ensureActive()
+                val accepted = result != false
+                val plan = draft.plan(accepted)
+                if (accepted) {
+                    when (checkNotNull(plan) { "漫画源会话已变更，请重试" }.account) {
+                        "delete" -> JsValues.releaseAll(deleteData("account"))
+                        "marker" -> JsValues.releaseAll(saveData("account", "ok"))
+                        "credentials" -> JsValues.releaseAll(saveData("account", checkNotNull(credentials)))
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                store.finish(draft, accepted)
+            }
             return result
         } catch (failure: Throwable) {
             JsValues.releaseAll(result)
             throw failure
+        } finally {
+            store.discard(draft)
         }
     }
 
     suspend fun logout() {
-        var result: Any? = null
+        val store = runtime.dispatcherBridge
+        val draft = store.begin(mount, "logout")
         try {
-            result = invoke("account.logout")
+            withContext(draft) { JsValues.releaseAll(invoke("account.logout")) }
         } catch (_: JavaScriptRuntimeException) {
-            // Local sign-out still applies when the source rejects remote logout.
+            // Remote sign-out is best effort.
         } finally {
-            withContext(NonCancellable) {
-                try {
-                    updateAccount(result = null, data = null)
-                } finally {
-                    JsValues.releaseAll(result)
+            try {
+                withContext(Dispatchers.IO + NonCancellable + draft) {
+                    JsValues.releaseAll(deleteData("account"))
+                    store.finish(draft, true)
                 }
+            } finally {
+                store.discard(draft)
             }
         }
     }
@@ -208,18 +245,42 @@ class ComicSource internal constructor(
         return null
     }
 
-    suspend fun checkWebViewLoginStatus(url: String, title: String): Boolean? =
-        booleanResult("account.loginWithWebview.checkStatus", listOf(url, title))
-
-    suspend fun onWebViewLoginSuccess(): Any? {
-        if (capabilities["account.loginWithWebview"] != true) return false
-        return updateAccount(invoke("account.loginWithWebview.onLoginSuccess"), "ok")
+    fun acceptsWebPage(url: String, captured: String? = null): Boolean {
+        val account = metadata["account"] as? Map<*, *> ?: return false
+        val login = account["loginWithWebview"] as? Map<*, *> ?: return false
+        val start = login["url"] as? String ?: return false
+        return sourceWebAllowed(start, url, captured)
     }
 
-    suspend fun validateCookies(cookies: List<String>): Boolean {
-        val valid = booleanResult("account.loginWithCookies.validate", listOf(cookies)) == true
-        if (valid) updateAccount(valid, "ok")
-        return valid
+    suspend fun checkWebViewLoginStatus(url: String, title: String): Boolean? =
+        if (acceptsWebPage(url)) booleanResult("account.loginWithWebview.checkStatus", listOf(url, title)) else false
+
+    suspend fun onWebViewLoginSuccess(
+        storage: Map<String, String>? = null, url: String? = null, cookieHeader: String? = null,
+        cookieJar: RoomCookieJar? = null,
+    ): Any? {
+        if (capabilities["account.loginWithWebview"] != true || (url != null && !acceptsWebPage(url))) return false
+        return changeAccount("web", webCookies = cookieJar) {
+            if (url != null && !cookieHeader.isNullOrBlank()) {
+                checkNotNull(currentCoroutineContext()[SourceAccess]?.cookies).capture(url, cookieHeader)
+            }
+            if (storage != null) JsValues.releaseAll(saveData("_localStorage", storage))
+            invoke("account.loginWithWebview.onLoginSuccess")
+        }
+    }
+
+    suspend fun validateCookies(cookies: List<String>): Boolean =
+        changeAccount("cookies") {
+            booleanResult("account.loginWithCookies.validate", listOf(cookies)) == true
+        } == true
+
+    private suspend fun isLoggedWithoutRetry(): Boolean {
+        val result = invokeWithRelogin("loadData", listOf("account"), retryLogin = false)
+        try {
+            return result != null
+        } finally {
+            JsValues.releaseAll(result)
+        }
     }
 
     suspend fun isLogged(): Boolean = booleanResult("isLogged") == true
@@ -232,7 +293,7 @@ class ComicSource internal constructor(
             return false
         }
         return try {
-            val result = invokeWithRelogin("account.login", account, retryLogin = false)
+            val result = login(account[0] as String, account[1] as String)
             runtime.releaseCallbacks(result)
             result != false
         } catch (_: JavaScriptRuntimeException) {
@@ -247,13 +308,10 @@ class ComicSourceParser @Inject constructor(
     private val runtime: QuickJsRuntime,
 ) {
     private val parseMutex = Mutex()
-    private val json = Json { ignoreUnknownKeys = true }
     private val sourceClassPattern = Regex(
         "(?m)^\\s*class\\s+([A-Za-z_$][A-Za-z0-9_$]*)\\s+extends\\s+ComicSource\\b",
     )
     private val scriptName = Regex("""[A-Za-z0-9_.-]+(?:\(\d+\))?\.js""")
-    private val versionPattern = Regex("""\d+\.\d+\.\d+(?:[-.][\w.-]+)?""")
-    private val keyPattern = Regex("^[A-Za-z0-9_]+$")
 
     suspend fun createAndParse(
         js: String,
@@ -289,54 +347,18 @@ class ComicSourceParser @Inject constructor(
 
     suspend fun parseCatalog(jsonText: String): List<SourceCatalogEntry> = parseCatalog(jsonText, null)
 
-    suspend fun parseCatalog(jsonText: String, baseUrl: String?): List<SourceCatalogEntry> {
-        val base = baseUrl?.let {
-            runCatching { URI(it) }.getOrNull()?.takeIf { uri -> uri.isWebUrl() }
-                ?: throw ComicSourceParseException("漫画源目录地址无效")
+    suspend fun parseCatalog(jsonText: String, baseUrl: String?): List<SourceCatalogEntry> =
+        try {
+            sourceCatalog(jsonText, baseUrl, true).map {
+                SourceCatalogEntry(it.name, it.key, it.version, it.fileName, it.url)
+            }
+        } catch (error: SourceCatalogException) {
+            throw ComicSourceParseException(when (error) {
+                is SourceCatalogException.InvalidOrigin -> "漫画源目录地址无效"
+                is SourceCatalogException.DuplicateKey -> "漫画源标识重复"
+                else -> "无法解析漫画源目录，请检查文件格式"
+            })
         }
-        val keys = mutableSetOf<String>()
-        val root = try {
-            json.parseToJsonElement(jsonText)
-        } catch (_: IllegalArgumentException) {
-            throw ComicSourceParseException("无法解析漫画源目录，请检查文件格式")
-        }
-        val entries = when (root) {
-            is JsonArray -> root
-            is JsonObject -> sequenceOf("sources", "items", "catalog")
-                .mapNotNull { root[it] as? JsonArray }
-                .firstOrNull() ?: JsonArray(emptyList())
-            else -> JsonArray(emptyList())
-        }
-        return entries.mapNotNull { element ->
-            val item = element as? JsonObject ?: return@mapNotNull null
-            val key = item.string("key")?.takeIf { keyPattern.matches(it) && it != "__proto__" }
-                ?: return@mapNotNull null
-            val name = item.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val version = item.string("version")?.takeIf(versionPattern::matches) ?: return@mapNotNull null
-            val explicit = item.string("url")?.trim()?.takeIf { it.isNotEmpty() }
-            val file = item.string("fileName") ?: item.string("filename")
-            val address = explicit ?: file ?: return@mapNotNull null
-            val relative = runCatching { URI(address) }.getOrNull()
-                ?: return@mapNotNull null
-            val script = base?.resolve(relative) ?: relative
-            if (relative.rawAuthority != null && (!relative.isAbsolute || explicit == null)) return@mapNotNull null
-            if ((base != null || script.isAbsolute) && !script.isWebUrl()) return@mapNotNull null
-            val fileName = script.path?.substringAfterLast('/') ?: return@mapNotNull null
-            if (!scriptName.matches(fileName)) return@mapNotNull null
-            require(keys.add(key)) { "漫画源标识重复：$key" }
-            // Only the official index has these three stale script versions.
-            val corrected = if (baseUrl == OFFICIAL && file == "$key.js" && script == base?.resolve(file)) {
-                when (key to version) {
-                    "ehentai" to "1.1.8", "lanraragi" to "1.1.0" -> "1.2.0"
-                    "manwaba" to "1.0.2" -> "1.0.3"
-                    else -> version
-                }
-            } else version
-            SourceCatalogEntry(name, key, corrected, fileName, script.toString())
-        }
-    }
-
-    private fun URI.isWebUrl() = scheme in setOf("https", "http") && host != null && userInfo == null
 
     suspend fun evaluateDebugJs(script: String): Any? = runtime.eval(script, "<debug-js>")
 
@@ -354,7 +376,7 @@ class ComicSourceParser @Inject constructor(
         val className = sourceClassPattern.find(normalized)?.groupValues?.get(1)
             ?: throw ComicSourceParseException("未找到有效的漫画源脚本")
         val metadata = linkedMapOf<String, Any?>()
-        var mounting: String? = null
+        var mounting: SourceAccess? = null
         var committed = false
         try {
             // Keep the script in its own non-strict scope, just as in the Dart loader.
@@ -381,18 +403,14 @@ class ComicSourceParser @Inject constructor(
             val version = required("version")
             val minimum = metadata["minAppVersion"] as? String ?: ""
             val url = metadata["url"] as? String ?: ""
-            if (!keyPattern.matches(key) || key == "__proto__" ||
-                (replacing != null && replacing.key != key) || (entry != null && entry.key != key)
-            ) throw ComicSourceParseException("漫画源标识无效或不匹配：$key")
+            when (sourceInstall(key, version, minimum, replacing?.key, replacing?.version, entry?.key, entry?.version)) {
+                null -> Unit
+                "wrong_source" -> throw ComicSourceParseException("漫画源标识无效或不匹配：$key")
+                "app_version" -> throw ComicSourceParseException("请将应用升级到 $minimum 或更高版本")
+                else -> throw ComicSourceParseException("漫画源版本无效或低于要求：$version")
+            }
             if (metadata["hadExisting"] == true && replacing == null) {
                 throw ComicSourceParseException("已安装相同标识的漫画源：$key")
-            }
-            if (((entry != null || replacing != null) && !versionPattern.matches(version)) ||
-                (entry != null && compareSemVer(entry.version, version)) ||
-                (replacing != null && compareSemVer(replacing.version, version))
-            ) throw ComicSourceParseException("漫画源版本无效或低于要求：$version")
-            if (compareSemVer(minimum, DEFAULT_APP_VERSION)) {
-                throw ComicSourceParseException("请将应用升级到 $minimum 或更高版本")
             }
 
             val literal = JsValueCodec.encode(key)
@@ -400,53 +418,69 @@ class ComicSourceParser @Inject constructor(
                 "this.temp.settings ?? {}",
                 "<source-settings:$key>",
             )
-            mounting = key
-            runtime.registerSourceSettings(key, metadata.settings())
-            runtime.eval(
-                """
-                (async () => {
-                    const source = this.temp;
-                    this.__revenera_previous = ComicSource.sources[$literal];
-                    ComicSource.sources[$literal] = source;
-                    delete this.temp;
-                    if (typeof source.init === 'function') await source.init();
-                })()
-                """.trimIndent(),
-                "<source-init:$key>",
-            )
-            val features = runtime.eval(
-                """
-                (() => {
-                    const source = ComicSource.sources[$literal];
-                    const capabilities = {init: typeof source.init === 'function', settings: source.settings != null};
-                    const result = {capabilities};
-                    for (const field of ['explore','category','categoryComics','search','favorites',
-                        'comic','account','translation','link','idMatch']) {
-                        const value = field === 'link' || field === 'idMatch'
-                            ? source.comic?.[field] ?? source[field] : source[field];
-                        capabilities[field] = value != null;
-                        // The bridge binds nested methods to their original receivers.
-                        result[field] = typeof value === 'function' ? value.bind(source) : value;
-                    }
-                    capabilities['account.login'] = typeof source.account?.login === 'function';
-                    capabilities['account.loginWithWebview'] = source.account?.loginWithWebview != null;
-                    capabilities['account.loginWithCookies'] = source.account?.loginWithCookies != null;
-                    capabilities['comic.link'] = capabilities.link;
-                    capabilities['comic.idMatch'] = capabilities.idMatch;
-                    return result;
-                })()
-                """.trimIndent(),
-                "<source-features:$key>",
-            ) as? Map<*, *> ?: throw ComicSourceParseException("漫画源功能配置无效")
-            metadata.putAll(features.mapKeys { it.key.toString() })
             val source = ComicSource(name, key, version, minimum, url, filePath, metadata, runtime, sourceText)
+            runtime.dispatcherBridge.mount(source.mount, replacing?.mount)
+            val draft = runtime.dispatcherBridge.begin(source.mount, "init")
+            mounting = draft
+            runtime.registerSourceSettings(key, metadata.settings())
+            val features = withContext(draft) {
+                runtime.eval(
+                    """
+                    (async () => {
+                        const source = this.temp;
+                        this.__revenera_previous = ComicSource.sources[$literal];
+                        ComicSource.sources[$literal] = source;
+                        delete this.temp;
+                        if (typeof source.init === 'function') await source.init();
+                    })()
+                    """.trimIndent(),
+                    "<source-init:$key>",
+                )
+                runtime.eval(
+                    """
+                    (() => {
+                        const source = ComicSource.sources[$literal];
+                        const capabilities = {init: typeof source.init === 'function', settings: source.settings != null};
+                        const result = {capabilities};
+                        for (const field of ['explore','category','categoryComics','search','favorites',
+                            'comic','account','translation','link','idMatch']) {
+                            const value = field === 'link' || field === 'idMatch'
+                                ? source.comic?.[field] ?? source[field] : source[field];
+                            capabilities[field] = value != null;
+                            // The bridge binds nested methods to their original receivers.
+                            result[field] = typeof value === 'function' ? value.bind(source) : value;
+                        }
+                        capabilities['account.login'] = typeof source.account?.login === 'function';
+                        capabilities['account.loginWithWebview'] = source.account?.loginWithWebview != null;
+                        capabilities['account.loginWithCookies'] = source.account?.loginWithCookies != null;
+                        capabilities['comic.link'] = capabilities.link;
+                        capabilities['comic.idMatch'] = capabilities.idMatch;
+                        return result;
+                    })()
+                    """.trimIndent(),
+                    "<source-features:$key>",
+                ) as? Map<*, *> ?: throw ComicSourceParseException("漫画源功能配置无效")
+            }
+            metadata.putAll(features.mapKeys { it.key.toString() })
             require(isSourceFile(filePath)) { "漫画源路径无效" }
-            if (!filePath.exists() || filePath.readText() != sourceText) writeAtomically(filePath, sourceText)
+            val previous = if (filePath.isFile) filePath.readText() else null
+            if (previous != sourceText) writeAtomically(filePath, sourceText)
+            try {
+                runtime.dispatcherBridge.finish(draft, true)
+            } catch (failure: Throwable) {
+                runCatching {
+                    if (previous == null) Files.deleteIfExists(filePath.toPath()) else writeAtomically(filePath, previous)
+                }.exceptionOrNull()?.let(failure::addSuppressed)
+                throw failure
+            }
             committed = true
             return source
         } catch (error: Throwable) {
             withContext(NonCancellable) {
-                mounting?.let { key ->
+                mounting?.let { draft ->
+                    val key = draft.mount.key
+                    runtime.dispatcherBridge.discard(draft)
+                    runtime.dispatcherBridge.detach(draft.mount, replacing?.mount)
                     runtime.registerSourceSettings(key, replacing?.metadata?.settings().orEmpty())
                     val target = "ComicSource.sources[${JsValueCodec.encode(key)}]"
                     val restore = if (metadata["hadExisting"] == true) "$target = this.__revenera_previous"
@@ -474,43 +508,12 @@ class ComicSourceParser @Inject constructor(
         writeSourceFile(destination, text)
     }
 
-    private fun JsonObject.string(key: String): String? =
-        (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-
     companion object {
         internal const val OFFICIAL = "https://cdn.jsdelivr.net/gh/venera-app/venera-configs@main/index.json"
         internal const val COMMUNITY = "https://raw.githubusercontent.com/Souitou-iop/venerax-configs-enhanced/main/index.json"
         const val DEFAULT_APP_VERSION = "1.6.5"
 
         /** Return true when [newer] is strictly newer than [older]. */
-        fun compareSemVer(newer: String, older: String): Boolean {
-            val left = parseSemVer(newer) ?: return false
-            val right = parseSemVer(older) ?: return false
-            if (left.major != right.major) return left.major > right.major
-            if (left.minor != right.minor) return left.minor > right.minor
-            if (left.patch != right.patch) return left.patch > right.patch
-            if (left.suffix == right.suffix) return false
-            if (left.suffix == null) return right.suffix != "hotfix"
-            if (right.suffix == null) return left.suffix == "hotfix"
-            return left.suffix > right.suffix
-        }
-
-        private data class SemVersion(
-            val major: Int,
-            val minor: Int,
-            val patch: Int,
-            val suffix: String?,
-        )
-
-        private fun parseSemVer(value: String): SemVersion? {
-            val parts = value.substringBefore('+').replace('-', '.').split('.')
-            if (parts.size < 3) return null
-            return SemVersion(
-                major = parts[0].toIntOrNull() ?: return null,
-                minor = parts[1].toIntOrNull() ?: return null,
-                patch = parts[2].toIntOrNull() ?: return null,
-                suffix = parts.getOrNull(3),
-            )
-        }
+        fun compareSemVer(newer: String, older: String): Boolean = sourceNewer(newer, older)
     }
 }

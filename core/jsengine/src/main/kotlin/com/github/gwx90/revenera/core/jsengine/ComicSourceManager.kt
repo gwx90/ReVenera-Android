@@ -179,6 +179,7 @@ class ComicSourceManager @Inject constructor(
         } finally {
             runtime.eval("delete this.__revenera_removed")
         }
+        runtime.dispatcherBridge.detach(source.mount)
         sources = sources - key
         runtime.registerSourceSettings(key, emptyMap())
         runtime.releaseCallbacks(source.metadata)

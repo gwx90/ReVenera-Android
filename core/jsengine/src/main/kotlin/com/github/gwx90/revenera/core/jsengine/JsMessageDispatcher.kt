@@ -8,6 +8,7 @@ import com.github.gwx90.revenera.core.network.CloudflareException
 import com.github.gwx90.revenera.core.network.HttpResponse
 import com.github.gwx90.revenera.core.network.ReVeneraHttpClient
 import com.github.gwx90.revenera.core.network.RoomCookieJar
+import com.github.gwx90.revenera.core.rustbridge.mediaScopeKey
 import java.nio.file.Files
 import java.util.Locale
 import java.util.UUID
@@ -62,6 +63,7 @@ class JsMessageDispatcher(
         if (ownsPool && pool.isInitialized()) pool.value.close()
     }
 
+    private val mounts = mutableMapOf<String, SourceMount>()
     private val sourceData = mutableMapOf<String, Map<String, Any?>>()
     private val settingDefaults = mutableMapOf<String, Map<String, Any?>>()
     private val dataDirectory = context.filesDir.resolve("comic_source")
@@ -75,14 +77,26 @@ class JsMessageDispatcher(
         check(!Files.isSymbolicLink(dataDirectory.toPath()) && (dataDirectory.isDirectory || dataDirectory.mkdirs()))
     }
 
-    fun dispatchSync(encoded: String, owner: QuickJsRuntime? = null, allowLoading: Boolean = true): String {
+    fun dispatchSync(encoded: String, owner: QuickJsRuntime? = null, allowLoading: Boolean = true): String =
+        dispatchScoped(encoded, owner, allowLoading, null)
+
+    internal fun dispatchScoped(
+        encoded: String, owner: QuickJsRuntime?, active: Boolean, access: SourceAccess?,
+    ): String {
         return runCatching {
             val message = JsValueCodec.decode(encoded, owner) as? Map<*, *> ?: error("脚本桥接消息无效")
             var retained: JsCallbackRef? = null
             try {
                 val loading = message["method"] == "UI" && message["function"] == "showLoading"
-                if (loading && !allowLoading) return@runCatching "0"
-                val result = dispatchSyncMessage(message, owner)
+                if (!active) {
+                    if (loading) return@runCatching "0"
+                    // QuickJS retains the original invocation ID on a promise
+                    // even if cancellation already released its Kotlin owner.
+                    when (message["method"]) {
+                        "save_data", "delete_data", "cookie" -> error("请求已取消")
+                    }
+                }
+                val result = dispatchSyncMessage(message, owner, access)
                 if (loading && result != 0L) {
                     retained = message["onCancel"] as? JsCallbackRef
                 }
@@ -124,10 +138,67 @@ class JsMessageDispatcher(
         synchronized(dataLock) {
             requireValidSourceKey(key)
             persistData(key, data.toMap())
+            mounts[key]?.invalidate()
         }
     }
 
-    private fun dispatchSyncMessage(message: Map<*, *>, owner: QuickJsRuntime? = null): Any? {
+    // Called with the script, data and callback handles still owned by one VM.
+    internal fun mount(next: SourceMount, prior: SourceMount?) = synchronized(dataLock) {
+        check(mounts[next.key] === prior) { "漫画源已变更，请重试" }
+        val data = loadData(next.key)
+        if (data["account"] != null || data["settings"] != null || data["_localStorage"] != null) {
+            next.invalidate()
+        }
+        mounts[next.key] = next
+    }
+
+    internal fun detach(runtime: QuickJsRuntime) = synchronized(dataLock) {
+        mounts.entries.removeAll { (_, mount) ->
+            (mount.runtime === runtime).also { if (it) mount.invalidate() }
+        }
+    }
+
+    internal fun detach(mount: SourceMount, restore: SourceMount? = null) = synchronized(dataLock) {
+        if (mounts[mount.key] === mount) {
+            mount.invalidate()
+            if (restore == null) mounts.remove(mount.key) else mounts[mount.key] = restore
+        }
+    }
+
+    internal fun checkAccess(access: SourceAccess) = synchronized(dataLock) {
+        check(!access.closed && access.isCurrent() && mounts[access.mount.key] === access.mount) { "漫画源已变更，请重试" }
+    }
+
+    internal fun begin(mount: SourceMount, action: String, webCookies: RoomCookieJar? = null): SourceAccess = synchronized(dataLock) {
+        val access = SourceAccess(mount)
+        checkAccess(access)
+        // A later login or logout supersedes an already running form.
+        mount.revision = UUID.randomUUID().toString()
+        SourceAccess(mount, action, cookies = SourceCookies(webCookies ?: cookieJar))
+    }
+
+    internal fun finish(access: SourceAccess, accepted: Boolean) = synchronized(dataLock) {
+        checkAccess(access)
+        access.closed = true
+        val plan = access.plan(accepted)
+        if (!accepted) return@synchronized
+        checkNotNull(plan) { "漫画源会话已变更，请重试" }
+        val key = access.mount.key
+        val data = loadData(key)
+        val updated = access.snapshot(data, plan.clearSession)
+        if (updated != data) persistData(key, updated)
+        try {
+            access.cookies?.publish()
+        } catch (failure: Throwable) {
+            if (updated != data) runCatching { persistData(key, data) }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
+        if (plan.rotateMedia && (plan.clearSession || updated != data)) access.mount.invalidate()
+    }
+
+    internal fun discard(access: SourceAccess) = synchronized(dataLock) { access.closed = true }
+
+    private fun dispatchSyncMessage(message: Map<*, *>, owner: QuickJsRuntime?, access: SourceAccess?): Any? {
         return when (message["method"]?.toString()) {
             "convert" -> JsConvert.run(message)
             "UI" -> when (message["function"]) {
@@ -136,14 +207,11 @@ class JsMessageDispatcher(
                 else -> null
             }
             "html" -> htmlMessage(message, owner)
-            "cookie" -> cookieMessage(message)
-            "load_data" -> synchronized(dataLock) {
-                loadData(message["key"].toString())[message["data_key"].toString()]
+            "cookie" -> {
+                if (access != null) checkAccess(access)
+                cookieMessage(message, access?.cookies)
             }
-            "save_data" -> saveData(message)
-            "delete_data" -> deleteData(message)
-            "load_setting" -> loadSetting(message)
-            "isLogged" -> isLogged(message["key"].toString())
+            "load_data", "save_data", "delete_data", "load_setting", "isLogged" -> dataMessage(message, access)
             "uuid" -> nextUuid()
             "random" -> random(message)
             "log" -> {
@@ -183,6 +251,8 @@ class JsMessageDispatcher(
     }
 
     private suspend fun http(message: Map<*, *>): Map<String, Any?> {
+        val access = currentCoroutineContext()[SourceAccess]
+        if (access != null) checkAccess(access)
         val headers = sourceHeaders(message["headers"])
         val method = message["http_method"]?.toString()?.uppercase() ?: "GET"
         val rawData = message["data"]
@@ -215,6 +285,10 @@ class JsMessageDispatcher(
                 body = body,
                 cacheTimeSeconds = cacheTime,
                 followRedirects = followRedirects,
+                pendingCookies = access?.cookies,
+                sourceScope = access?.mount?.let {
+                    mediaScopeKey(it.key, it.script, it.media)
+                },
             ).toJsResponse(message["bytes"] == true)
         }.getOrElse { error ->
             if (error is CancellationException) throw error
@@ -251,15 +325,16 @@ class JsMessageDispatcher(
         return html.call(function, message)
     }
 
-    private fun cookieMessage(message: Map<*, *>): Any? {
-        val url = message["url"]?.toString() ?: return null
+    private fun cookieMessage(message: Map<*, *>, pending: SourceCookies?): Any? {
+        val url = message["url"]?.toString()?.toHttpUrl() ?: return null
+        val jar = pending ?: cookieJar
         return when (message["function"]?.toString()) {
             "set" -> {
                 val cookies = (message["cookies"] as? List<*>)?.mapNotNull { item ->
                     val map = item as? Map<*, *> ?: return@mapNotNull null
                     val builder = okhttp3.Cookie.Builder().name(map["name"].toString()).value(map["value"].toString())
                     val domain = map["domain"]?.toString()
-                    val host = url.toHttpUrl().host
+                    val host = url.host
                     if (!domain.isNullOrBlank()) {
                         val normalized = domain.removePrefix(".").lowercase()
                         require(host == normalized || host.endsWith(".$normalized")) { "Cookie 域名与当前站点不符" }
@@ -273,10 +348,10 @@ class JsMessageDispatcher(
                     if (map["httpOnly"] == true) builder.httpOnly()
                     builder.build()
                 }.orEmpty()
-                cookieJar.setCookies(url, cookies)
+                jar.saveFromResponse(url, cookies)
                 null
             }
-            "get" -> cookieJar.getCookies(url).map { cookie ->
+            "get" -> jar.loadForRequest(url).map { cookie ->
                 mapOf(
                     "name" to cookie.name,
                     "value" to cookie.value,
@@ -290,7 +365,7 @@ class JsMessageDispatcher(
                 )
             }
             "delete" -> {
-                cookieJar.deleteCookies(url)
+                if (pending != null) pending.clear(url) else cookieJar.deleteCookies(url)
                 null
             }
             else -> null
@@ -336,36 +411,50 @@ class JsMessageDispatcher(
         sourceData[key] = data
     }
 
-    private fun saveData(message: Map<*, *>): Any? {
+    private fun dataMessage(message: Map<*, *>, access: SourceAccess?): Any? = synchronized(dataLock) {
         val key = message["key"].toString()
-        val dataKey = message["data_key"].toString()
-        check(dataKey != "setting") { "不能直接写入漫画源设置" }
-        synchronized(dataLock) {
-            persistData(key, loadData(key) + (dataKey to message["data"]))
+        if (access != null) {
+            checkAccess(access)
+            check(access.mount.key == key) { "漫画源标识不匹配" }
         }
-        return null
-    }
-
-    private fun deleteData(message: Map<*, *>): Any? {
-        val key = message["key"].toString()
-        synchronized(dataLock) {
-            persistData(key, loadData(key) - message["data_key"].toString())
+        val data = loadData(key)
+        val staged = access?.takeIf { it.staged }
+        val visible = staged?.snapshot(data) ?: data
+        val field = message["data_key"].toString()
+        check(field != SourceAccess.SESSION_FIELDS) { "漫画源数据键无效" }
+        when (message["method"]) {
+            "load_data" -> visible[field]
+            "load_setting" -> {
+                val setting = message["setting_key"].toString()
+                (visible["settings"] as? Map<*, *>)?.get(setting)
+                    ?: settingDefaults[key]?.get(setting)
+                    ?: error("找不到设置项：$setting")
+            }
+            "isLogged" -> visible["account"] != null
+            else -> {
+                val remove = message["method"] == "delete_data"
+                check(remove || field != "setting") { "不能直接写入漫画源设置" }
+                // Never keep VM handles in a draft after this message is released.
+                if (!remove) message["data"].forEachCallback { error("不能保存脚本回调") }
+                if (staged != null) {
+                    staged.change(field, message["data"], remove)
+                } else {
+                    val mount = mounts[key] ?: SourceMount(key)
+                    val write = SourceAccess(mount)
+                    write.change(field, message["data"], remove)
+                    val plan = checkNotNull(write.plan(true))
+                    val updated = write.snapshot(data)
+                    if (updated != data) {
+                        persistData(key, updated)
+                        if (plan.rotateMedia) {
+                            mount.invalidate()
+                            access?.adoptMediaChange()
+                        }
+                    }
+                }
+                null
+            }
         }
-        return null
-    }
-
-    private fun loadSetting(message: Map<*, *>): Any? {
-        val key = message["key"].toString()
-        val setting = message["setting_key"].toString()
-        return synchronized(dataLock) {
-            loadData(key)["settings"].let { it as? Map<*, *> }?.get(setting)
-                ?: settingDefaults[key]?.get(setting)
-                ?: error("找不到设置项：$setting")
-        }
-    }
-
-    private fun isLogged(key: String): Boolean {
-        return synchronized(dataLock) { loadData(key)["account"] != null }
     }
 
     private fun requireValidSourceKey(key: String) {

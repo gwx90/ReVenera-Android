@@ -76,11 +76,13 @@ suspend fun ComicSource.completeWebViewLogin(
     cookieHeader: String?,
     captureJson: String?,
 ): LoginOutcome {
-    cookieJar.importWebViewCookies(url, cookieHeader)
-    saveData("_localStorage", parseWebViewCapture(captureJson).storage)
+    val capture = parseWebViewCapture(captureJson)
+    if (!acceptsWebPage(url, capture.href) || (captureJson != null && capture.href == null)) {
+        return LoginOutcome(false, "请返回登录站点完成验证")
+    }
     var result: Any? = null
     return try {
-        result = onWebViewLoginSuccess()
+        result = onWebViewLoginSuccess(capture.storage, url, cookieHeader, cookieJar)
         loginOutcomeOf(result)
     } catch (error: CancellationException) {
         throw error

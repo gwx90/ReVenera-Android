@@ -146,6 +146,29 @@ class SourceSourcesContractTest {
     }
 
     @Test
+    fun onlyAConfirmedLoginCanPublishItsCookiesAndStorage() = runBlocking {
+        val script = SCRIPT.replace("return this.ok ? 'ok' : false;", """
+            const cookies = Network.getCookies('https://example.org/home');
+            const reflected = cookies.some(c => c.name === 'sid' && c.value === 'test');
+            return this.ok && reflected;
+        """.trimIndent())
+        val source = environment.manager.install(script, "web.js")
+        val site = "https://example.org/home"
+        val jar = environment.cookieJar
+        source.invoke("setWebviewResult", listOf(false))
+        assertFalse(source.completeWebViewLogin(jar, site, "sid=test", CAPTURE).success)
+        assertTrue(jar.getCookies(site).isEmpty())
+        assertNull(source.invoke("local"))
+        source.invoke("setWebviewResult", listOf(true))
+        assertFalse(source.completeWebViewLogin(jar, site, "sid=test", CAPTURE.replace("example.org", "other.invalid")).success)
+        assertFalse(source.completeWebViewLogin(jar, "https://other.invalid/", "sid=test", CAPTURE).success)
+        assertTrue(jar.getCookies(site).isEmpty())
+        assertTrue(source.completeWebViewLogin(jar, site, "sid=test", CAPTURE).success)
+        assertEquals("test", jar.getCookies(site).single().value)
+        assertEquals(mapOf("token" to "abc"), source.invoke("local"))
+    }
+
+    @Test
     fun passwordCookieAndWebViewLogins() = runBlocking {
         val source = install()
         val config = source.accountConfig()!!

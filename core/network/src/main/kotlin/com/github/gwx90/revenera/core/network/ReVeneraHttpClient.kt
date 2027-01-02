@@ -123,15 +123,21 @@ class ReVeneraHttpClient internal constructor(
         body: ByteArray? = null,
         cacheTimeSeconds: Long? = null,
         followRedirects: Boolean = true,
+        pendingCookies: CookieJar? = null,
+        sourceScope: String? = null,
     ): HttpResponse = withContext(Dispatchers.IO) {
         val normalizedMethod = method.uppercase()
         val cleanHeaders = headers.filterKeys { !it.equals("cache-time", ignoreCase = true) }
         val ttlSeconds = cacheTimeSeconds ?: cacheTimeFromHeader(headers)
-        val cacheable = normalizedMethod == "GET" && followRedirects && ttlSeconds > 0
-        val client = clientProvider.currentClient()
+        val cacheable = pendingCookies == null && normalizedMethod == "GET" && followRedirects && ttlSeconds > 0
+        suspend fun scopedClient(): OkHttpClient {
+            val current = clientProvider.currentClient()
+            return if (pendingCookies == null) current else current.newBuilder().cookieJar(pendingCookies).build()
+        }
+        val client = scopedClient()
         val target = url.toHttpUrl().upgradeBlockedCleartext(cleartextPermitted)
         val targetUrl = target.toString()
-        fun keyFor(cookies: List<Cookie>) = ResponseCacheKey.forRequest(normalizedMethod, targetUrl, cleanHeaders, cookies)
+        fun keyFor(cookies: List<Cookie>) = ResponseCacheKey.forRequest(normalizedMethod, targetUrl, cleanHeaders, cookies).copy(sourceScope = sourceScope)
 
         var cacheKey: ResponseCacheKey? = null
         var cookiesChanged = false
@@ -161,7 +167,7 @@ class ReVeneraHttpClient internal constructor(
 
         val response = execute(requestClient, normalizedMethod, target, cleanHeaders, body, followRedirects)
         cloudflare.retryIfChallenged(response) {
-            execute(clientProvider.currentClient(), normalizedMethod, target, cleanHeaders, body, followRedirects)
+            execute(scopedClient(), normalizedMethod, target, cleanHeaders, body, followRedirects)
         }?.let { return@withContext it }
         // Redirects can restore the original URL and cookies. Also check for concurrent account changes.
         if (cacheKey != null && !cookiesChanged && response.statusCode in 200..399 &&

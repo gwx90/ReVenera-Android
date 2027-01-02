@@ -23,6 +23,7 @@ import com.github.gwx90.revenera.core.rustbridge.dailyRequests
 import com.github.gwx90.revenera.core.rustbridge.dailySample
 import com.github.gwx90.revenera.core.rustbridge.dailySources
 import com.github.gwx90.revenera.core.rustbridge.homeOnline
+import com.github.gwx90.revenera.core.rustbridge.mediaScopeKey
 import com.github.gwx90.revenera.feature.details.data.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
@@ -69,7 +70,8 @@ internal suspend fun dailyFeed(
             // An unavailable login getter must not invalidate other sources or reuse a signed-in cache.
             null
         }
-        DailyOrigin(source.key, source.version, source.scriptDigest, loggedIn)
+        DailyOrigin(source.key, source.version,
+            mediaScopeKey(source.key, source.scriptDigest, source.mediaSession), loggedIn)
     }
     return DailyFeed(sources, prefs, dailyCacheKey(config, origins), config)
 }

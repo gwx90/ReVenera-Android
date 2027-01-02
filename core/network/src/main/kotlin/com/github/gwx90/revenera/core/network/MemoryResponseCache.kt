@@ -9,6 +9,7 @@ data class ResponseCacheKey(
     val url: String,
     val requestHeaders: List<Pair<String, String>> = emptyList(),
     val cookieJarDigest: String? = null,
+    val sourceScope: String? = null,
 ) {
     companion object {
         fun forRequest(

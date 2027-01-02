@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 /** One context, one executor. Pending JS results suspend the caller without blocking the VM. */
 class QuickJsRuntime(
     private val context: Context,
-    private val dispatcherBridge: JsMessageDispatcher,
+    internal val dispatcherBridge: JsMessageDispatcher,
     private val appVersion: String = ComicSourceParser.DEFAULT_APP_VERSION,
     threadName: String = "revenera-quickjs",
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -41,7 +41,7 @@ class QuickJsRuntime(
         var value: Any? = null
     }
     // Only the VM thread touches the maps. Cancellation must reach IO even while the VM is busy.
-    private class Invocation(var response: Pending?, parent: Job) {
+    private class Invocation(var response: Pending?, parent: Job, val access: SourceAccess?) {
         val signal = Job(parent)
         val tasks = mutableMapOf<Long, Job>()
     }
@@ -167,13 +167,13 @@ class QuickJsRuntime(
     private fun activeCall(id: Long) = calls[id]?.takeUnless { closed.get() || it.signal.isCancelled }
 
     fun onSyncMessage(encoded: String, callId: Long): String =
-        dispatcherBridge.dispatchSync(encoded, this, allowLoading = activeCall(callId) != null)
+        dispatcherBridge.dispatchScoped(encoded, this, activeCall(callId) != null, calls[callId]?.access)
 
     @OptIn(DelicateCoroutinesApi::class)
     fun onAsyncMessage(encoded: String, token: Long, callId: Long): Boolean {
         val call = activeCall(callId) ?: return false
         // Once JS transfers handles, even an immediately cancelled job must enter dispatchAsync's finally.
-        call.tasks[token] = scope.launch(ioDispatcher, start = CoroutineStart.ATOMIC) {
+        call.tasks[token] = scope.launch(ioDispatcher + (call.access ?: kotlin.coroutines.EmptyCoroutineContext), start = CoroutineStart.ATOMIC) {
             val task = coroutineContext.job
             val link = call.signal.invokeOnCompletion { if (it != null) task.cancel() }
             val result = try {
@@ -218,7 +218,9 @@ class QuickJsRuntime(
 
     private suspend fun execute(response: Pending = Pending(), start: (Long) -> Unit): Any? {
         val token = ++sequence
-        val call = Invocation(response, currentCoroutineContext().job)
+        val access = currentCoroutineContext()[SourceAccess]
+        access?.let { dispatcherBridge.checkAccess(it) }
+        val call = Invocation(response, currentCoroutineContext().job, access)
         calls[token] = call
         return try {
             // A synchronously fulfilled Promise can settle inside this very call.
@@ -270,6 +272,7 @@ class QuickJsRuntime(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         scope.cancel()
+        dispatcherBridge.detach(this)
         // Queue destruction even when close is requested in a synchronous UI hook.
         // The active native call must return before we release its context.
         val done = executor.submit {

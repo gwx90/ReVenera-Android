@@ -1,4 +1,4 @@
-"""Every Android build ships the same Rust content, layout and reader bridge."""
+"""Every Android build ships the same Rust content, layout, reader, source and media bridge."""
 import argparse
 from io import BytesIO
 from pathlib import Path
@@ -12,6 +12,8 @@ UNIFFI_CLASSES = (
     "LayoutEntry", "LayoutCandidate", "LayoutRegistry", "LayoutSlots", "LayoutChoices",
     "HomeBook", "HomeSelection", "ModuleAccess", "DailyConfig", "DailyOrigin", "DailyEndpoint", "DailyRequest",
     "RvpManifest", "RvpProvider", "RvpComponent", "RvpGrant", "RvpPin", "RvpPackage", "RvpHost", "RvpException",
+    "SourceCatalogRow", "SourceCatalogException", "SourceWrite", "BrowseJump", "BrowseContinuation",
+    "MediaRequest", "MediaSprite",
     "ReaderChapter", "ReaderMark", "ReaderTarget", "ReaderSpread",
 )
 BRIDGE_CLASSES = {"com.github.gwx90.revenera.core.rustbridge." + name for name in UNIFFI_CLASSES}
@@ -22,6 +24,10 @@ CORE_EXPORTS = ("locate_chapter", "register_layout", "resolve_layout", "layout_c
                 "home_local", "home_online", "daily_sources", "daily_requests", "daily_sample", "daily_refresh", "daily_cache_key",
                 "rvp_identifier", "rvp_capabilities", "rvp_actions", "rvp_views", "rvp_permissions", "rvp_manifest",
                 "rvp_verify", "rvp_candidate", "rvp_permits", "rvp_binding", "home_permits",
+                "source_request_error", "source_catalog", "source_newer", "source_install",
+                "source_web_allowed", "source_write", "source_relogin",
+                "browse_request", "browse_page", "browse_jump",
+                "media_request", "media_cache_key", "media_scope_key", "media_retry", "media_sprite",
                 "reader_target", "reader_step", "reader_spread", "reader_preferences")
 
 
@@ -29,6 +35,9 @@ def check_core(data):
     missing = [name for name in CORE_EXPORTS if b"uniffi_revenera_core_fn_func_" + name.encode() + b"\0" not in data]
     if missing:
         raise ValueError(f"missing native bridge symbols: {missing}")
+    # Android owns the QuickJS runtime through its existing JNI host.
+    if b"uniffi_revenera_core_fn_constructor_sourcesession_" in data:
+        raise ValueError("Android bridge must not include a second source engine")
 
 
 def has_bridge(names, abi):
@@ -92,7 +101,7 @@ def check_debug_packages(flavors):
             path = root / f"app/build/outputs/apk/{flavor}/debug/app-{flavor}-{abi}-debug.apk"
             with ZipFile(path) as apk:
                 check_apk(apk, abi)
-                print(f"{flavor} {abi}: Rust content, layout, reader and JNA OK")
+                print(f"{flavor} {abi}: Rust content, layout, reader, source, media and JNA OK")
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ data class SourceDetailUiState(
     val name: String = "",
     val key: String = "",
     val version: String = "",
+    val scriptDigest: String = "",
     val sourceUrl: String = "",
     val specs: List<SourceSettingSpec> = emptyList(),
     val values: Map<String, Any?> = emptyMap(),
@@ -113,7 +114,7 @@ class SourceDetailViewModel @Inject constructor(
 
     /** Asks the source whether the page the WebView shows is already logged in. */
     suspend fun checkWebViewLogin(url: String, title: String): Boolean {
-        val source = manager.find(_state.value.key) ?: return false
+        val source = manager.find(_state.value.key)?.takeIf { it.scriptDigest == _state.value.scriptDigest } ?: return false
         return try {
             source.checkWebViewLoginStatus(url, title) == true
         } catch (error: CancellationException) {
@@ -198,6 +199,7 @@ class SourceDetailViewModel @Inject constructor(
             it.copy(
                 name = source.translate(source.name),
                 key = source.key,
+                scriptDigest = source.scriptDigest,
                 version = source.version,
                 sourceUrl = source.url,
                 loading = false,
@@ -238,7 +240,12 @@ class SourceDetailViewModel @Inject constructor(
         }
     }
 
-    private fun requireSource(): ComicSource = manager.find(_state.value.key) ?: error("源不存在")
+    private fun requireSource(): ComicSource {
+        val state = _state.value
+        val source = manager.find(state.key) ?: error("源不存在")
+        check(source.scriptDigest == state.scriptDigest) { "漫画源已变更，请重新打开" }
+        return source
+    }
 
     private fun notify(text: String) = _state.update { it.copy(message = text) }
 

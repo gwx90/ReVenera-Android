@@ -569,6 +569,8 @@ class ImageDownloaderTest {
             assertEquals("1.0.0", json.getString("sourceVersion"))
             assertTrue(json.getString("modifyImage").contains("copyAndRotate90"))
         }
+        // Close the old VM as a real restart does. Keep the same disk cache.
+        runtime.close()
         QuickJsRuntime(context, dispatcher).use { restarted ->
             val installed = ComicSourceManager(context, ComicSourceParser(context, restarted), restarted)
             restarted.eval("globalThis.requested = true")
