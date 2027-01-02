@@ -6,6 +6,11 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.github.gwx90.revenera.core.datastore.di.HomePackagePreferences
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
+import com.github.gwx90.revenera.core.rustbridge.RvpGrant
+import com.github.gwx90.revenera.core.rustbridge.RvpPin
+import com.github.gwx90.revenera.core.rustbridge.rvpBinding
+import com.github.gwx90.revenera.core.rustbridge.rvpCandidate
+import com.github.gwx90.revenera.core.rustbridge.rvpPermits
 import java.io.InputStream
 import java.util.Base64
 import java.util.UUID
@@ -53,10 +58,11 @@ data class InstalledHomePackage internal constructor(
     }
 
     fun permits(version: String, instanceId: String, providerId: String, permission: String, sourceKey: String?): Boolean {
-        if (!enabled || version != manifest.pluginVersion) return false
         val config = configuration(instanceId)
-        return config.granted && config.providerId == providerId && config.sourceKey == sourceKey &&
-            manifest.providers.any { it.providerId == providerId && it.permission == permission }
+        val provider = manifest.providers.firstOrNull { it.providerId == config.providerId } ?: return false
+        val current = RvpGrant(manifest.pluginVersion, config.providerId, provider.capability,
+            config.sourceKey, config.granted, enabled)
+        return rvpPermits(current, version, providerId, permission, sourceKey)
     }
 }
 
@@ -91,10 +97,8 @@ private fun validateGrants(manifest: HomeManifest, grants: Map<String, String?>,
     val providers = manifest.providers.associateBy { it.providerId }
     for ((id, source) in grants) {
         val provider = providers[id] ?: throw HomePackageProblem("模块没有声明该数据权限")
-        if (provider.needsSource) {
-            checkPackage(!source.isNullOrBlank() && source.fitsUtf8(128) && (sources == null || source in sources),
-                "请选择已启用的漫画源")
-        } else checkPackage(source == null, "此权限不接受漫画源")
+        checkPackage(rvpBinding(provider.capability, source, null, true, sources?.toList()),
+            if (provider.needsSource) "请选择已启用的漫画源" else "此权限不接受漫画源")
     }
 }
 
@@ -105,12 +109,8 @@ private fun validateInstance(
         HomeLayoutConfig.copyNumber("@$instanceId") != null, "模块实例标识无效")
     checkPackage(manifest.accepts(config), "该模块不支持所选数据或视图")
     val provider = manifest.providers.first { it.providerId == config.providerId }
-    val source = config.sourceKey
-    checkPackage(source == null || (provider.needsSource && source.isNotBlank() && source.fitsUtf8(128)),
-        "漫画源选择无效")
-    checkPackage(config.period == null || (source != null && config.period.isNotBlank() && config.period.fitsUtf8(128)),
-        "排行周期无效")
-    if (config.granted) validateGrants(manifest, mapOf(config.providerId to source), sources)
+    checkPackage(rvpBinding(provider.capability, config.sourceKey, config.period, config.granted, sources?.toList()),
+        "漫画源选择或排行周期无效")
 }
 
 private fun Map<String, HomeInstanceConfig>.withApprovals(
@@ -140,24 +140,14 @@ private fun Map<String, Record>.installedPackages(): List<InstalledHomePackage> 
     InstalledHomePackage(verified.manifest, row.fingerprint, row.enabled, row.grants, row.revision, row.instances)
 }.sortedBy { it.manifest.pluginId }
 
-// Valid version components have no leading zeroes. Compare by length first to avoid integer overflow.
-private fun compareVersions(candidate: String, current: String): Int {
-    for ((a, b) in candidate.split('.').zip(current.split('.'))) {
-        if (a.length != b.length) return a.length.compareTo(b.length)
-        if (a != b) return a.compareTo(b)
-    }
-    return 0
-}
-
 private fun Map<String, Record>.checkCandidate(candidate: VerifiedPackage): InstalledHomePackage? {
     val manifest = candidate.manifest
     val id = manifest.pluginId
     val pin = this[id]
-    if (pin != null) {
-        checkPackage(pin.fingerprint == candidate.fingerprint, "同名模块的发布者指纹不一致")
-        val order = compareVersions(manifest.pluginVersion, pin.version)
-        checkPackage(order > 0 || (order == 0 && pin.archive == null && pin.digest == candidate.digest),
-            "版本过旧、已安装或同版本内容不一致")
+    packageCheck {
+        rvpCandidate(candidate.fingerprint, manifest.pluginVersion, candidate.digest, pin?.let {
+            RvpPin(it.version, it.fingerprint, it.digest, it.archive != null)
+        })
     }
     val installed = installedPackages()
     val previous = installed.singleOrNull { it.manifest.pluginId == id }
