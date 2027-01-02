@@ -1,6 +1,6 @@
 mod profile;
 use super::*;
-use crate::modules::{self, Layout, Source, View, DAILY};
+use crate::modules::{self, Layout, Source, View, DAILY, LIMITS};
 
 impl Ui {
     pub(super) fn settings(self: &Rc<Self>) {
@@ -122,6 +122,8 @@ impl Ui {
                         .map(|o| o.string().to_string())
                         .unwrap_or_default()
                 };
+                let changed_daily = draft.borrow().modules.get(DAILY)
+                    != ui.library.borrow().state.layout.modules.get(DAILY);
                 let result = ui.library.borrow_mut().save(|s| {
                     if order.is_sensitive() {
                         s.favorite_folder = selected(favorite);
@@ -141,6 +143,9 @@ impl Ui {
                 });
                 match result {
                     Ok(()) => {
+                        if changed_daily {
+                            ui.daily_batch.set(None);
+                        }
                         if order.is_sensitive() {
                             ui.save_order(order.selected(), insert.selected());
                         }
@@ -277,7 +282,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
                 draft,
                 move |_| {
                     draft.borrow_mut().remove(&id);
-                    edit_rows(&rows, &draft, Some(index - 1));
+                    edit_rows(&rows, &draft, Some(index.saturating_sub(1)));
                 }
             ));
             editor.add_suffix(&remove);
@@ -337,13 +342,25 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
         .model(&gtk::StringList::new(&[tr("列表"), tr("网格"), tr("轮播")]))
         .selected(config.view as u32)
         .build();
+    let limit = adw::ComboRow::builder()
+        .title(tr("显示数量"))
+        .model(&gtk::StringList::new(
+            &LIMITS
+                .map(|n| n.to_string())
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        ))
+        .selected(LIMITS.iter().position(|n| *n == config.limit).unwrap() as u32)
+        .build();
     let grant = adw::SwitchRow::builder()
         .title(tr_format!("授权{title}", "授權{title}", "Allow {title}"))
         .subtitle(tr("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。"))
-        .active(config.authorized)
+        .active(config.authorized())
         .build();
     editor.add_row(&source);
     editor.add_row(&view);
+    editor.add_row(&limit);
     editor.add_row(&grant);
     let id = key.to_owned();
     source.connect_selected_notify(glib::clone!(
@@ -378,20 +395,48 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
             }
         }
     ));
+    limit.connect_selected_notify(glib::clone!(
+        #[strong]
+        draft,
+        #[strong]
+        id,
+        move |row| {
+            if let Some(&limit) = LIMITS.get(row.selected() as usize) {
+                draft.borrow_mut().modules.get_mut(&id).unwrap().limit = limit;
+            }
+        }
+    ));
     grant.connect_active_notify(glib::clone!(
         #[strong]
         draft,
         #[strong]
         id,
         move |toggle| {
-            draft.borrow_mut().modules.get_mut(&id).unwrap().authorized = toggle.is_active();
+            draft
+                .borrow_mut()
+                .modules
+                .get_mut(&id)
+                .unwrap()
+                .authorize(toggle.is_active());
         }
     ));
     if key == DAILY {
         let unread = adw::SwitchRow::builder()
             .title(tr("只推荐未读漫画"))
             .active(config.unread_only)
+            .sensitive(config.source != Source::History)
             .build();
+        source.connect_selected_notify(glib::clone!(
+            #[weak]
+            unread,
+            move |row| {
+                let history = row.selected() == Source::History as u32;
+                if history {
+                    unread.set_active(false);
+                }
+                unread.set_sensitive(!history);
+            }
+        ));
         unread.connect_active_notify(glib::clone!(
             #[strong]
             draft,

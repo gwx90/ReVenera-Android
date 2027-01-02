@@ -1,16 +1,22 @@
 use crate::i18n::tr;
 use crate::library::Library;
 use revenera_core::{
-    edit_layout, layout_can_add, layout_valid, resolve_layout, LayoutChange, LayoutConfig,
-    LayoutEntry, MAX_LAYOUT_INSTANCES as MAX_INSTANCES,
+    edit_layout, home_local, home_permits, layout_can_add, layout_valid, resolve_layout, HomeBook,
+    LayoutChange, LayoutConfig, LayoutEntry, ModuleAccess, MAX_LAYOUT_INSTANCES as MAX_INSTANCES,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const SHORTCUTS: &str = "local.shortcuts";
 pub const RECENT: &str = "local.recent";
 pub const DAILY: &str = "local.daily";
 const RANK: &str = "local.ranking.";
+pub const LIMITS: [u8; 5] = [1, 3, 6, 9, 10];
+const fn default_limit() -> u8 {
+    10
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Source {
     #[default]
@@ -21,6 +27,13 @@ pub enum Source {
 
 impl Source {
     pub const ALL: [Self; 3] = [Self::Library, Self::Favorites, Self::History];
+    fn scope(self) -> &'static str {
+        match self {
+            Self::Library => "library",
+            Self::Favorites => "favorites",
+            Self::History => "history",
+        }
+    }
     pub fn title(self) -> &'static str {
         match self {
             Self::Library => tr("本地书库"),
@@ -38,19 +51,53 @@ pub enum View {
     Carousel,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub source: Source,
     pub view: View,
-    pub authorized: bool,
+    authorized: bool,
     pub unread_only: bool,
+    #[serde(default = "default_limit")]
+    pub limit: u8,
+    // A recycled display number must never revive an old GTK callback. Only
+    // the instance whose grant changed gets a new, process-local generation.
+    #[serde(skip)]
+    grant_epoch: u64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            source: Source::Library,
+            view: View::List,
+            authorized: false,
+            unread_only: false,
+            limit: default_limit(),
+            grant_epoch: 0,
+        }
+    }
 }
 
 impl Config {
+    pub fn authorized(&self) -> bool {
+        self.authorized
+    }
+
+    pub fn authorize(&mut self, value: bool) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        if self.authorized != value {
+            self.authorized = value;
+            self.grant_epoch = NEXT.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     pub fn select(&mut self, source: Source) {
         if self.source != source {
             self.source = source;
-            self.authorized = false;
+            self.authorize(false);
+            if source == Source::History {
+                self.unread_only = false;
+            }
         }
     }
 }
@@ -103,6 +150,7 @@ impl Layout {
             .chain(self.modules.keys().cloned())
             .collect();
         layout_valid(self.snapshot(), expected)
+            && self.modules.values().all(|m| LIMITS.contains(&m.limit))
             && self.modules.keys().all(|id| {
                 id == DAILY
                     || id
@@ -180,6 +228,39 @@ impl Layout {
         }
     }
 
+    fn access(&self, key: &str) -> Option<ModuleAccess> {
+        let config = self.modules.get(key)?;
+        let mut actions = vec!["read".into(), "open-details".into()];
+        let capability = if key == DAILY {
+            actions.push("refresh".into());
+            "local.daily"
+        } else {
+            "local.ranking"
+        };
+        Some(ModuleAccess {
+            instance: key.into(),
+            revision: format!(
+                "{}:{:?}:{}:{}",
+                config.grant_epoch, config.view, config.limit, config.unread_only
+            ),
+            capability: capability.into(),
+            scope: config.source.scope().into(),
+            actions,
+            enabled: !self.hidden.contains(key) && self.order.iter().any(|k| k == key),
+            granted: config.authorized(),
+        })
+    }
+
+    pub fn permits(&self, rendered: &ModuleAccess, action: &str, editing: bool) -> bool {
+        home_permits(
+            rendered.clone(),
+            self.access(&rendered.instance),
+            editing,
+            action.into(),
+            false,
+        )
+    }
+
     pub fn visible(&self) -> Vec<String> {
         let entries = self
             .order
@@ -196,40 +277,62 @@ impl Layout {
     }
 }
 
+pub struct Suggestions {
+    pub access: ModuleAccess,
+    pub books: Vec<String>,
+    pub more: bool,
+}
+
 impl Library {
-    // Apply the grant before enumerating any books. Each module reads only its
-    // selected collection. Page turns never count as additional opens.
-    pub fn suggestions(&self, key: &str, day: usize) -> Option<Vec<String>> {
-        let config = self
-            .state
-            .layout
-            .modules
-            .get(key)
-            .filter(|c| c.authorized && !self.state.layout.hidden.contains(key))?;
-        let mut books = match config.source {
-            Source::Library => self.books.clone(),
-            Source::Favorites => self
-                .books
-                .iter()
-                .filter(|b| self.state.favorites.contains(*b))
-                .cloned()
-                .collect(),
-            Source::History => self.history(),
-        };
-        if key == DAILY {
-            if config.unread_only {
-                books.retain(|b| !self.state.pages.contains_key(b));
-            }
-            books.sort();
-            if !books.is_empty() {
-                let start = day % books.len();
-                books.rotate_left(start);
-            }
-        } else {
-            books.sort_by_key(|book| std::cmp::Reverse(self.opens(book)));
+    pub fn suggestions(&self, key: &str, day: i32, batch: i32) -> Option<Suggestions> {
+        let layout = &self.state.layout;
+        let access = layout.access(key)?;
+        // No book, reading history or favorite lookups before read authorization.
+        if !layout.permits(&access, "read", false) {
+            return None;
         }
-        books.truncate(4);
-        Some(books)
+        let config = &layout.modules[key];
+        let history = if config.source == Source::History {
+            self.history().into_iter().collect::<BTreeSet<_>>()
+        } else {
+            BTreeSet::new()
+        };
+        let candidates = self
+            .books
+            .iter()
+            .map(|id| HomeBook {
+                source: "local".into(),
+                id: id.clone(),
+                favorite: config.source == Source::Favorites && self.state.favorites.contains(id),
+                history: history.contains(id),
+                read: config.unread_only && self.state.pages.contains_key(id),
+                opens: if key == DAILY {
+                    0
+                } else {
+                    self.opens(id).try_into().unwrap_or(i64::MAX)
+                },
+            })
+            .collect();
+        let selection = home_local(
+            candidates,
+            access.scope.clone(),
+            key == DAILY && config.unread_only,
+            key != DAILY,
+            day,
+            0,
+            config.limit.into(),
+            batch,
+        );
+        let books = selection
+            .indices
+            .into_iter()
+            .map(|i| self.books[i as usize].clone())
+            .collect();
+        Some(Suggestions {
+            access,
+            books,
+            more: key == DAILY && selection.total > config.limit.into(),
+        })
     }
 }
 
@@ -272,38 +375,121 @@ mod tests {
             s.layout.add(true);
             let daily = s.layout.modules.get_mut(DAILY).unwrap();
             daily.unread_only = true;
-            daily.authorized = true;
+            daily.authorize(true);
             let first = s.layout.modules.get_mut(a).unwrap();
             first.select(Source::Favorites);
-            first.authorized = true;
+            first.authorize(true);
             let second = s.layout.modules.get_mut(b).unwrap();
             second.select(Source::History);
-            second.authorized = true;
+            second.authorize(true);
             second.view = View::Grid;
         })
         .unwrap();
         let mut lib = Library::open(dir.path().into()).unwrap();
         assert_eq!(lib.state.layout.visible(), [SHORTCUTS, RECENT, DAILY, a, b]);
-        assert_eq!(lib.suggestions(a, 0).unwrap(), ["长篇.pdf"]);
-        assert_eq!(lib.suggestions(b, 0).unwrap(), ["短篇.cbz", "长篇.pdf"]);
-        assert_eq!(lib.suggestions(DAILY, 0).unwrap(), ["未读.7z"]);
+        assert_eq!(lib.suggestions(a, 0, 0).unwrap().books, ["长篇.pdf"]);
+        assert_eq!(
+            lib.suggestions(b, 0, 0).unwrap().books,
+            ["短篇.cbz", "长篇.pdf"]
+        );
+        assert_eq!(lib.suggestions(DAILY, 0, 0).unwrap().books, ["未读.7z"]);
         lib.save(|s| {
             s.layout.modules.get_mut(a).unwrap().select(Source::Library);
             s.layout.hidden.insert(DAILY.into());
         })
         .unwrap();
-        assert!(lib.suggestions(a, 0).is_none());
-        assert!(lib.suggestions(DAILY, 0).is_none());
-        assert_eq!(lib.suggestions(b, 0).unwrap().len(), 2);
+        assert!(lib.suggestions(a, 0, 0).is_none());
+        assert!(lib.suggestions(DAILY, 0, 0).is_none());
+        assert_eq!(lib.suggestions(b, 0, 0).unwrap().books.len(), 2);
         lib.save(|s| {
             s.layout.remove(a);
             s.layout.remove(DAILY);
             s.layout.add(false);
         })
         .unwrap();
-        assert!(lib.suggestions(a, 0).is_none());
+        assert!(lib.suggestions(a, 0, 0).is_none());
         assert_eq!(lib.state.layout.modules[b].view, View::Grid);
         assert_eq!(lib.state.layout.visible(), [SHORTCUTS, RECENT, b, a]);
+    }
+
+    #[test]
+    fn rendered_actions_follow_instance_not_slot_number_or_global_revision() {
+        let mut layout = Layout::default();
+        let a = "local.ranking.1";
+        let b = "local.ranking.2";
+        for key in [a, b, DAILY] {
+            layout.add(key == DAILY);
+            layout.modules.get_mut(key).unwrap().authorize(true);
+        }
+        let first = layout.access(a).unwrap();
+        let second = layout.access(b).unwrap();
+        let daily = layout.access(DAILY).unwrap();
+        assert!(layout.permits(&first, "open-details", false));
+        assert!(!layout.permits(&first, "refresh", false));
+        assert!(!layout.permits(&first, "open-details", true));
+        assert!(layout.permits(&daily, "refresh", false));
+        layout.modules.get_mut(a).unwrap().authorize(false);
+        assert!(!layout.permits(&first, "open-details", false));
+        assert!(layout.permits(&second, "open-details", false));
+        layout.modules.get_mut(a).unwrap().authorize(true);
+        assert!(!layout.permits(&first, "open-details", false));
+        let restored = layout.access(a).unwrap();
+        layout.remove(a);
+        layout.add(false);
+        layout.modules.get_mut(a).unwrap().authorize(true);
+        assert!(!layout.permits(&restored, "open-details", false));
+        layout.set_visible(DAILY, false);
+        assert!(!layout.permits(&daily, "refresh", false));
+        layout.set_visible(DAILY, true);
+        layout
+            .modules
+            .get_mut(DAILY)
+            .unwrap()
+            .select(Source::Favorites);
+        assert!(!layout.permits(&daily, "open-details", false));
+        assert!(layout.permits(&second, "open-details", false));
+    }
+
+    #[test]
+    fn daily_rollover_batches_and_tied_rankings_use_shared_file_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path().into()).unwrap();
+        lib.books = ["d.pdf", "a.pdf", "c.pdf", "b.pdf"]
+            .map(String::from)
+            .into();
+        let layout = &mut lib.state.layout;
+        let rank = "local.ranking.1";
+        layout.add(true);
+        layout.add(false);
+        let old: Config = serde_json::from_str(
+            r#"{"source":"Library","view":"List","authorized":true,"unread_only":false}"#,
+        )
+        .unwrap();
+        assert_eq!(old.limit, 10);
+        layout.modules.insert(rank.into(), old);
+        let daily = layout.modules.get_mut(DAILY).unwrap();
+        daily.authorize(true);
+        daily.limit = 3;
+        let first = lib.suggestions(DAILY, 20001, 0).unwrap();
+        assert_eq!(first.books, ["b.pdf", "c.pdf", "d.pdf"]);
+        assert!(first.more);
+        assert_eq!(
+            lib.suggestions(DAILY, 20001, 1).unwrap().books,
+            ["a.pdf", "b.pdf", "c.pdf"]
+        );
+        assert_eq!(
+            lib.suggestions(DAILY, 20002, 0).unwrap().books,
+            ["c.pdf", "d.pdf", "a.pdf"]
+        );
+        assert_eq!(
+            lib.suggestions(rank, 20002, 1).unwrap().books,
+            ["a.pdf", "b.pdf", "c.pdf", "d.pdf"]
+        );
+        lib.state.layout.modules.get_mut(DAILY).unwrap().limit = 10;
+        assert!(!lib.suggestions(DAILY, 20001, 0).unwrap().more);
+        assert!(!lib.state.layout.permits(&first.access, "refresh", false));
+        lib.state.layout.modules.get_mut(DAILY).unwrap().limit = 0;
+        assert!(!lib.state.layout.valid());
     }
 
     #[test]
@@ -311,7 +497,7 @@ mod tests {
         let mut layout = Layout::default();
         layout.add(false);
         let id = "local.ranking.1";
-        layout.modules.get_mut(id).unwrap().authorized = true;
+        layout.modules.get_mut(id).unwrap().authorize(true);
         layout.move_to(2, 0);
         layout.set_visible(id, false);
         layout.remove(RECENT);

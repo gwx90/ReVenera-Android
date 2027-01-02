@@ -363,6 +363,7 @@ pub fn tr(source:&'static str)->&'static str{
         "显示更多图片" => ("顯示更多圖片", "Show More Bookmarks"),
         "显示更多收藏" => ("顯示更多收藏", "Show More Favorites"),
         "显示阅读页码" => ("顯示閱讀頁碼", "Show page number"),
+        "显示数量" => ("顯示數量", "Display Count"),
         "显示顺序" => ("顯示順序", "Sort by"),
         "暂停下载" => ("暫停下載", "Pause Download"),
         "暂无作品" => ("暫無作品", "No comics yet"),

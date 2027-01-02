@@ -887,7 +887,23 @@ pub(super) fn flow(max: u32, spacing: u32) -> gtk::FlowBox {
         .build()
 }
 
+// Date in the user's civil time zone, including the offset at the instant
+// of the lookup. Lining up Unix timestamps alone shifts the day near midnight.
+fn civil_day(now: &glib::DateTime) -> i32 {
+    (now.to_unix() + now.utc_offset().as_seconds()).div_euclid(86_400) as i32
+}
+
 impl Ui {
+    fn home_permits(&self, access: &revenera_core::ModuleAccess, action: &str) -> bool {
+        !self.closed.get()
+            && !self.privacy.hidden()
+            && self.library.borrow().state.layout.permits(
+                access,
+                action,
+                self.nav.borrow().page != Page::List(Section::Home),
+            )
+    }
+
     fn suggestions(self: &Rc<Self>, body: &gtk::Box, key: &str) {
         let lib = self.library.borrow();
         let config = &lib.state.layout.modules[key];
@@ -897,8 +913,18 @@ impl Ui {
         title.set_hexpand(true);
         heading.append(&title);
         body.append(&heading);
-        let day = glib::DateTime::now_local().map_or(0, |d| d.day_of_year() as usize);
-        let Some(books) = lib.suggestions(key, day + self.recommendation_offset.get()) else {
+        let day = glib::DateTime::now_local().map_or(0, |d| civil_day(&d));
+        let batch = self
+            .daily_batch
+            .get()
+            .filter(|(d, _)| *d == day)
+            .map_or(0, |(_, n)| n);
+        let Some(modules::Suggestions {
+            access,
+            books,
+            more,
+        }) = lib.suggestions(key, day, batch)
+        else {
             let grant = gtk::Button::builder()
                 .label(tr("前往设置授权"))
                 .action_name("win.settings")
@@ -914,15 +940,20 @@ impl Ui {
             body.append(&label(tr("所选来源暂无符合条件的漫画"), "dim-label"));
             return;
         }
-        if key == DAILY {
+        if more {
             let shuffle = icon_button("view-refresh-symbolic", tr("换一批推荐"));
             shuffle.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
+                #[strong]
+                access,
                 move |_| {
+                    if !ui.home_permits(&access, "refresh") {
+                        return;
+                    }
                     let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
-                    ui.recommendation_offset
-                        .set(ui.recommendation_offset.get() + 1);
+                    ui.daily_batch
+                        .set(Some((day, batch.checked_add(1).unwrap_or(0))));
                     ui.refresh();
                     ui.restore_focus(Some("refresh".into()), offset);
                 }
@@ -997,7 +1028,16 @@ impl Ui {
             button.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
-                move |_| ui.navigate(Page::Details(id.clone()), Some(focus.clone()))
+                #[strong]
+                access,
+                move |button| {
+                    if button.root().is_some()
+                        && ui.home_permits(&access, "open-details")
+                        && ui.library.borrow().books.contains(&id)
+                    {
+                        ui.navigate(Page::Details(id.clone()), Some(focus.clone()));
+                    }
+                }
             ));
             match config.view {
                 View::Grid => {
@@ -1032,7 +1072,14 @@ impl Ui {
                         button.connect_clicked(glib::clone!(
                             #[weak]
                             carousel,
+                            #[weak(rename_to=ui)]
+                            self,
+                            #[strong]
+                            access,
                             move |_| {
+                                if !ui.home_permits(&access, "read") {
+                                    return;
+                                }
                                 let n = f64::from(carousel.n_pages());
                                 let target =
                                     (carousel.position().round() + delta).rem_euclid(n) as u32;
@@ -1043,6 +1090,26 @@ impl Ui {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn civil_rotation_uses_local_dates_through_year_changes() {
+        for (instant, day) in [
+            ("2024-10-04T00:01:00+08:00", 20_000),
+            ("2024-10-04T23:59:59-07:00", 20_000),
+            ("1969-12-31T23:59:59-01:00", -1),
+            ("1970-01-01T00:00:00+01:00", 0),
+        ] {
+            assert_eq!(
+                civil_day(&glib::DateTime::from_iso8601(instant, None).unwrap()),
+                day
+            );
         }
     }
 }

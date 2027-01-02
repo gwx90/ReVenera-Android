@@ -547,6 +547,9 @@ def local_review():
     ctrl("1")
     stop()
     shutil.copyfile(external, copy)
+    # Three additional, unread books put the daily picker beyond one 3-book batch.
+    for number in range(3):
+        shutil.copyfile(external, copy.with_name(f"Extra {number}.cbz"))
     start()
     press("继续阅读，分卷")
     page_three("ChapterRepair")
@@ -665,6 +668,8 @@ def module_controls():
             select_row("视图", 1)
         press(f"授权本地阅读榜 {i}", "check box")
     press("添加每日推荐")
+    tabs(6)
+    select_row("显示数量", 1)
     press("授权每日推荐", "check box")
     press("保存")
     first = "local.ranking.1"
@@ -676,8 +681,14 @@ def module_controls():
     control("button", "本地阅读榜 1，")
     control("button", "本地阅读榜 2，")
     control("button", "每日推荐，")
+    check(config["local.daily"]["limit"] == 3, "native count selector persists the daily batch size")
+    def picks():
+        return {node.get_name() for node in nodes(Atspi.get_desktop(0))
+                if node.get_role_name() == "button" and node.get_name().startswith("每日推荐，")}
+    before = picks()
     press("每日推荐下一项")
     press("换一批推荐")
+    check(picks() != before, "next daily batch displays a different subset")
     shot("Modules")
     press("自定义首页")
     press("上移本地阅读榜 1")
@@ -687,6 +698,12 @@ def module_controls():
     control("button", "本地阅读榜 2，")
     check(not library()["layout"]["modules"][first]["authorized"] and
           library()["layout"]["modules"][second]["authorized"], "revocation only affects one ranking")
+    check(not find("button", "本地阅读榜 1，"), "revoked ranking has no active cards")
+    press("本地阅读榜 2，")
+    control("button", "编辑书名")
+    key("Escape")
+    check(control("button", "本地阅读榜 2，", Atspi.StateType.FOCUSED),
+          "other instance still opens details and restores the selected card")
     press("自定义首页")
     press("移除本地阅读榜 1")
     press("恢复默认")
