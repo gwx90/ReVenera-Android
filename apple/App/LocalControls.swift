@@ -1,6 +1,20 @@
 import PDFKit
 import SwiftUI
 
+// Let SwiftUI resolve the module and collection in the window's language,
+// including a language selected in Settings that differs from the OS.
+extension LocalModule {
+    var heading: Text {
+        let label = Text(LocalizedStringKey(kind.label))
+        switch kind {
+        case .daily, .ranking:
+            let scope = Text(LocalizedStringKey(collection.rawValue))
+            return Text("\(label) · \(scope)")
+        default: return label
+        }
+    }
+}
+
 struct ModuleForm: View {
     @Binding var layout: LocalLayout
     let current: () -> LocalLayout
@@ -23,8 +37,10 @@ struct ModuleForm: View {
             }
             ForEach($layout.slots) { $slot in
                 Section {
-                    Toggle(slot.heading, isOn: Binding(get: { slot.enabled }, set: { layout.setEnabled($0, for: slot.id) }))
-                        .accessibilityIdentifier("edit." + slot.kind.rawValue)
+                    Toggle(isOn: Binding(get: { slot.enabled }, set: { layout.setEnabled($0, for: slot.id) })) {
+                        slot.heading
+                    }
+                    .accessibilityIdentifier("edit." + slot.kind.rawValue)
                     if slot.kind.online {
                         HomeSourceSettings(slot: $slot, current: current)
                     } else if slot.kind == .ranking || slot.kind == .daily {
@@ -41,7 +57,7 @@ struct ModuleForm: View {
                         }
                     }
                     if slot.kind == .ranking || slot.kind == .daily {
-                        let name = NSLocalizedString(slot.collection.rawValue, comment: "")
+                        let name = Text(LocalizedStringKey(slot.collection.rawValue))
                         let prompt: LocalizedStringKey = slot.kind == .ranking ?
                             "允许这份榜单读取\(name)和阅读次数" : "允许每日推荐读取\(name)"
                         Toggle(prompt, isOn: Binding(get: { slot.authorized }, set: { slot.authorize($0) }))
@@ -166,7 +182,7 @@ struct LocalPanel: View {
         let titles = result.books
         VStack(alignment: .leading, spacing: Space.item) {
             HStack {
-                Text(slot.heading).font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
+                slot.heading.font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if result.hasNextBatch {
                     Button {

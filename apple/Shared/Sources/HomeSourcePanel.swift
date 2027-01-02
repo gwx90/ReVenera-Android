@@ -128,8 +128,9 @@ struct HomeSourcePanel: View {
                 .first { $0.id == channel }?.title
         }
         VStack(alignment: .leading, spacing: Space.item) {
-            Text([slot.heading, slot.additionalSources.isEmpty ? source?.name : nil, section]
-                .compactMap { $0 }.joined(separator: " · "))
+            let detail = [slot.additionalSources.isEmpty ? source?.name : nil, section]
+                .compactMap { $0 }.joined(separator: " · ")
+            (detail.isEmpty ? slot.heading : Text("\(slot.heading) · \(detail)"))
                 .font(ReadingFont.heading).lineLimit(2).accessibilityAddTraits(.isHeader)
             if let source, let feed = HomeSourceFeed(slot: slot, state: store.state, revisions: store.revisions, day: day),
                current().permits("read", for: slot), !editing() {
@@ -142,7 +143,7 @@ struct HomeSourcePanel: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
             day = LocalModule.day(Date())
         }
-        .onChange(of: phase) { if $0 == .active { day = LocalModule.day(Date()) } }
+        .task(id: phase) { if phase == .active { day = LocalModule.day(Date()) } }
     }
 
     @ViewBuilder private func content(_ source: ManagedSource, feed: HomeSourceFeed) -> some View {
@@ -262,7 +263,9 @@ private struct HomeSourceCards: View {
                 Spacer()
                 Button { retry(appending: false) } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
+                        #if os(iOS)
                         .frame(minWidth: Metric.target, minHeight: Metric.target).contentShape(Rectangle())
+                        #endif
                 }.labelStyle(.iconOnly).accessibilityLabel(Text("刷新\(feed.slot.heading)"))
             }
             .disabled(loading)
@@ -291,7 +294,8 @@ private struct HomeSourceCards: View {
                 }
                 BrowsePicture(key: row.book.key, reference: row.book.cover, revision: feed.revision(for: row.book.key))
                     .aspectRatio(Metric.coverRatio, contentMode: .fit)
-                    .frame(width: list ? Metric.thumbnail : nil)
+                    .frame(width: list ? Metric.thumbnail : nil,
+                           height: list ? Metric.thumbnail / Metric.coverRatio : nil)
                     .clipShape(RoundedRectangle(cornerRadius: Metric.coverRadius))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Space.tight) {

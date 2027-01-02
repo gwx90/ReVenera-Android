@@ -93,9 +93,11 @@ struct LibraryScreens: View {
     }
 
     private var home: some View {
-        ReadingPage { layout in
+        let modules = library.layout.visible
+        let compactImport = library.visible.isEmpty && modules.contains { $0.kind.online }
+        return ReadingPage { layout in
             VStack(alignment: .leading, spacing: Space.section) {
-                if library.visible.isEmpty {
+                if library.visible.isEmpty && !compactImport {
                     VStack(spacing: Space.item) {
                         WelcomeArt()
                             .frame(maxWidth: 320)
@@ -122,7 +124,7 @@ struct LibraryScreens: View {
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, Space.related)
                 }
-                ForEach(library.layout.visible) { slot in
+                ForEach(modules) { slot in
                     switch slot.kind {
                     case .shortcuts:
                         VStack(alignment: .leading, spacing: Space.item) {
@@ -165,10 +167,21 @@ struct LibraryScreens: View {
                                    edit: edit, current: { library.layout }, editing: { editing })
                     }
                 }
-                if library.layout.visible.isEmpty {
+                if modules.isEmpty {
                     Button("添加首页模块", action: edit).accessibilityIdentifier("home.addModules")
                 }
                 VStack(spacing: 0) {
+                    if compactImport {
+                        Button(action: pick) {
+                            Label("导入漫画", systemImage: "plus")
+                                .frame(maxWidth: .infinity, minHeight: Metric.target, alignment: .leading)
+                                .padding(.horizontal, Space.inset).padding(.vertical, Space.related)
+                                .contentShape(Rectangle())
+                        }
+                        .keyboardShortcut("o")
+                        .accessibilityIdentifier("home.import")
+                        Divider().padding(.leading, Space.inset)
+                    }
                     if !library.showsShortcuts {
                         entry(.local)
                         Divider().padding(.leading, Space.inset)

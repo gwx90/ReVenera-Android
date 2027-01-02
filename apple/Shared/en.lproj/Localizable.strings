@@ -211,7 +211,7 @@
 "按本机打开次数排序。更换来源后需重新授权。" = "Sorted by opens on this device. Changing the source requires new permission.";
 "按来源" = "Source";
 "按来源浏览" = "Browse by source";
-"换一批" = "Show more";
+"换一批" = "Next batch";
 "排序" = "Sort";
 "排序和文件夹" = "Sort and folders";
 "排行榜" = "Charts";
@@ -521,3 +521,6 @@
 "加入%@" = "Add to %@";
 "移出%@" = "Remove from %@";
 "已收藏 · %@" = "Saved in %@";
+"显示" = "Visible";
+"已隐藏" = "Hidden";
+"%@ · %@" = "%@ · %@";

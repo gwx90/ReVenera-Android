@@ -139,7 +139,9 @@ private struct MacSettings: View {
             Form {
             Section("首页") {
                 ForEach(layout.store.current.modules.slots) { slot in
-                    LabeledContent(slot.heading, value: slot.enabled ? "显示" : "已隐藏")
+                    LabeledContent {
+                        Text(LocalizedStringKey(slot.enabled ? "显示" : "已隐藏"))
+                    } label: { slot.heading }
                 }
                 Button("管理模块…") {
                     let editor = PersonalEditor(layout)

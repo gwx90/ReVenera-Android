@@ -266,7 +266,7 @@ struct ReaderShelf: View {
         return ReadingPage { layout in
             VStack(alignment: .leading, spacing: Space.section) {
                 if let warning = reader.editor.layoutWarning { Label(warning, systemImage: "exclamationmark.triangle") }
-                if library.visible.isEmpty { welcome }
+                if library.visible.isEmpty && !modules.contains(where: { $0.kind.online }) { welcome }
                 ForEach(modules) { slot in
                     if slot.kind == .shortcuts {
                         heading("快捷入口")

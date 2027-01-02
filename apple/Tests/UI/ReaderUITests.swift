@@ -272,6 +272,12 @@ final class ReaderUITests: XCTestCase {
             return item
         }
         let enabled = card("f5_a")
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "漫画源推荐")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["从一本漫画开始"].exists)
+        let importer = app.buttons["home.import"].firstMatch
+        XCTAssertTrue(importer.waitForExistence(timeout: 5))
+        XCTAssertLessThan(enabled.frame.minY, importer.frame.minY)
         XCTAssertTrue(enabled.isEnabled)
         XCTAssertFalse(card("b2_other").isEnabled)
         let original = enabled.identifier

@@ -203,14 +203,6 @@ struct LocalModule: Identifiable, Codable, Hashable {
         homeLocal(books: books, scope: collection.scope, unreadOnly: kind == .daily && unreadOnly,
                   ranking: kind == .ranking, day: day, seed: seed, limit: Int32(clamping: limit), batch: batch)
     }
-
-    var heading: String {
-        let label = NSLocalizedString(kind.label, comment: "")
-        switch kind {
-        case .shortcuts, .recent, .sourceDaily, .sourceRanking: return label
-        case .ranking, .daily: return label + " · " + NSLocalizedString(collection.rawValue, comment: "")
-        }
-    }
 }
 
 // All Apple editors pass native slot IDs to the same placement API. Only
