@@ -50,9 +50,14 @@
 
 #### 各端验证
 
-[实现版本 560c0ef](https://github.com/gwx90/ReVenera-Android/commit/560c0ef52b33772bcfb6fcd6804ba18705c5e2e8)使用离线漫画源复现两个来源都返回编号 `007` 的情况。相同编号的两本书分别过滤和打开。
+[各端实现 560c0ef](https://github.com/gwx90/ReVenera-Android/commit/560c0ef52b33772bcfb6fcd6804ba18705c5e2e8)使用离线漫画源验证两个来源都返回编号 `007` 的情况。相同编号的两本书分别过滤和打开。[Android 修复 f5933b9](https://github.com/gwx90/ReVenera-Android/commit/f5933b9200debe8140aeac0618d037964cd53611)恢复损坏模块包的原有提示并补充重启回归。
 
-- **共享核心**　[精简构建与完整构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53256995129)分别通过 35 和 88 项测试。另有 1 项按需运行的 xkcd 联网测试未执行。Clippy、格式检查及 64 项脚本、协议与兼容性检查通过。
+- **共享核心**　[精简构建与完整构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53258430275)分别通过 35 和 88 项测试。另有 1 项按需运行的 xkcd 联网测试未执行。Clippy、格式检查及 64 项脚本、协议与兼容性检查通过。
+- **Android**　[A3 兼容性](https://github.com/gwx90/ReVenera-Android/actions/runs/53258430275/job/164931626569)通过 4 项跨版本读写、14 项模块存储及 10 项布局迁移测试。14 个布局样例与 10,000 组随机输入经 Android 绑定复查一致。Linux 与 Mac 均通过 1,277 项单测。FOSS 和 FCM 调试包的 arm64-v8a、x86_64 均通过绑定检查。Linux 的追更文件夹删除用例和 Mac 的慢加载占位用例各有一次失败，保留原断言复跑均通过。
+- **[Android 13 覆盖升级](https://github.com/gwx90/ReVenera-Android/actions/runs/53258431221)**　从 `25871f7` 覆盖安装新版，保留数据重启。第一次验收发现截断更新包被拒后提示文字变化。恢复原提示后，保持原验收脚本不变，验证拒绝截断包时已安装记录不变，两份排行仍按原来源、视图与授权工作。卸载重装、分卷续读和离线登录隔离均通过。
+- **[iPhone 与 iPad](https://github.com/gwx90/ReVenera-Android/actions/runs/53256995147)**　模拟器各通过 18 项界面测试。双源卡片在重启后保留身份与授权，有详情的来源可打开，另一来源的同编号作品保持禁用。根据实窗截图进一步调整了模块标题的显示语言和空书库导入入口。真机测试暂缓。
+- **[Mac](https://github.com/gwx90/ReVenera-Android/actions/runs/53256995147/job/164927070878)**　Debug、Release 和原生窗口检查通过。单源与双源卡片均在实际窗口中显示，撤权后旧卡片失效。Swift 还核对了来源、频道、标签、过滤、换批与重启恢复。
+- **[Windows](https://github.com/gwx90/ReVenera-Android/actions/runs/53256995131)**　x64 和 ARM64 均通过 8 项桥接测试和 13 个重放场景。WinUI 窗口验证了换批、排行翻页、相同编号的两部作品和打开附加来源的详情。安装、覆盖升级、回滚和重新安装候选版本均通过。
 - **[Linux](./linux/README.md#验收)**　47 项单元测试、13 个协议场景与 111 个实窗检查点通过。Sway 下本地、在线与双源推荐分别通过 49、28、8 项，KWin 的 Wayland 与 X11 各通过 13 项。复查时修正了旧脚本对快捷键跨卷的预期，改为验证卷末停止后手动选卷。使用 GTK 调试版与隔离桌面，完整 Plasma 会话下的文件门户和主题切换仍待验证。
 
 ### 复跑 Rust 3

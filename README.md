@@ -61,6 +61,8 @@
 
 在 [iPhone 和 iPad](./apple/README.md#f1f3-本地阅读)、[Mac](./apple/macOS/README.md#本地书库与阅读器)、[Windows](./windows/README.md#首页和模块) 和 [Linux](./linux/README.md#首页模块) 上，可以保留本地书库推荐，也可以在首页模块设置里选择漫画源。选好来源，授权并保存后，首页才会读取内容。可以指定发现频道、混合多个来源，或填写标签。填写标签时优先查找匹配的分类，匹配不到再搜索。在线排行还需在漫画源管理中允许读取排行。
 
+在 iPhone、iPad 和 Mac 上，启用在线模块后，即使本地书库为空也会优先显示已配置的内容。可以从 iPhone 与 iPad 的模块下方、Mac 的工具栏导入本地漫画。
+
 每份模块单独授权。撤销一份后，之前显示的卡片也不能再打开，其他已授权的副本仍可用。Apple、Windows 和 Linux 只提供内置模块，具体支持范围见[各端对照](./docs/client-coverage.md#首页推荐和排行)。
 
 ### 安装本地模块包
