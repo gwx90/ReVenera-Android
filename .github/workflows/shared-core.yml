@@ -124,12 +124,11 @@ jobs:
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
             --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
             --tests '*offlineFavoriteUsesPhysicalOrder*' --tests '*directReadingResolvesImportedChapter*' \
-            :feature:home:testDebugUnitTest -PverifyRustLayout=true \
+            :feature:home:testDebugUnitTest \
             --tests '*HomeLayoutContractTest*' --tests '*HomeModuleRegistryTest*' --tests '*HomePackageIntegrationTest*' \
             --tests '*HomePackageRuntimeTest*' --tests '*HomeViewModelTest*daily*' \
             --tests '*HomeViewModelTest*recommendations*' --tests '*HomeViewModelTest*returningAfterReading*' \
             --tests '*HomeViewModelTest*routeSignedCopiesKeep*' --tests '*recentBooksRetainTheirOwnSource*'
-          cat feature/home/build/reports/home-layout/result.txt
       - name: Build and verify both Android ABIs with shared content, layout and reading
         run: |
           ./gradlew --max-workers=2 :app:assembleFossDebug :app:assembleFossDebugAndroidTest

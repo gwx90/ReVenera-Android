@@ -49,3 +49,78 @@ fn rejects_bad_catalogs_with_the_offending_id_and_index() {
         Err(LayoutError::DuplicateId { index: 1, id }) if id == "test.a")
     );
 }
+
+// The Android registry consumes the same inputs through UniFFI. Keep this test
+// independent of the platform's storage types and built-in module objects.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Module {
+    id: String,
+    api_version: Option<i32>,
+    default_order: Option<i32>,
+    #[serde(default)]
+    built_in: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Config {
+    schema_version: i32,
+    ordered_ids: Vec<String>,
+    hidden_ids: Vec<String>,
+    is_customized: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Input {
+    modules: Vec<Module>,
+    config: Config,
+}
+
+#[test]
+fn shared_registration_and_layout_cases() {
+    use revenera_core::{register_layout, LayoutCandidate};
+    use serde_json::{json, Value};
+    use std::collections::BTreeSet;
+
+    let fixtures = include_str!("../../protocol/home/layout-v1-cases.json");
+    let cases: Vec<Value> = serde_json::from_str(fixtures).unwrap();
+    assert_eq!(cases.len(), 14);
+    for case in cases {
+        let Input { modules, config } = serde_json::from_value(case["input"].clone()).unwrap();
+        let candidates = modules
+            .iter()
+            .map(|m| LayoutCandidate {
+                id: m.id.clone(),
+                api_version: m.api_version.unwrap_or(1),
+                default_order: m.default_order,
+                built_in: m.built_in,
+            })
+            .collect();
+        let registered = register_layout(candidates).registered;
+        let entries = registered
+            .iter()
+            .map(|&i| {
+                let module = &modules[i as usize];
+                entry(&module.id, !module.built_in)
+            })
+            .collect();
+        let saved = LayoutConfig {
+            schema_version: config.schema_version,
+            ordered_ids: config.ordered_ids,
+            hidden_ids: config.hidden_ids,
+            is_customized: config.is_customized,
+        };
+        let layout = resolve_layout(entries, Some(saved)).unwrap();
+        let actual = json!({
+            "registered": registered,
+            "order": layout.order,
+            "hidden": layout.hidden.into_iter().collect::<BTreeSet<_>>(),
+            "visibleIds": layout.visible_ids,
+            "addableIds": layout.addable_ids,
+            "canSave": layout.can_save,
+        });
+        assert_eq!(actual, case["expected"], "{}", case["name"]);
+    }
+}

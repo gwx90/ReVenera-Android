@@ -45,7 +45,7 @@ class Compatibility(unittest.TestCase):
         self.check_values("ReVenera-Core/src/lib.rs", r"^const LAYOUT_VERSION: i32 = (\d+);", core["layoutInput"])
         self.check_values("core/model/src/main/kotlin/com/github/gwx90/revenera/core/model/HomeLayoutConfig.kt",
                           r"const val SCHEMA_VERSION = (\d+)", core["layoutInput"])
-        for directory in ("ReVenera-Core", "linux", "windows/native", "tools/home-layout"):
+        for directory in ("ReVenera-Core", "linux", "windows/native"):
             with self.subTest(directory=directory):
                 locked = toml(f"{directory}/Cargo.lock")["package"]
                 self.assertEqual([version], [p["version"] for p in locked if p["name"] == "revenera-core"])
@@ -54,8 +54,6 @@ class Compatibility(unittest.TestCase):
                 else:
                     dep = toml(f"{directory}/Cargo.toml")["dependencies"]["revenera-core"]
                     self.assertEqual(ROOT / "ReVenera-Core", (ROOT / directory / dep["path"]).resolve())
-                    if directory == "tools/home-layout":
-                        self.assertEqual("=" + version, dep["version"])
 
     def test_native_versions_and_deployment_targets(self):
         self.assertEqual({"android", "iOS", "iPadOS", "macOS", "windows", "linux"}, CLIENTS.keys())

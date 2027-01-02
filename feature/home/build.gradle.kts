@@ -56,12 +56,6 @@ tasks.withType<Test>().configureEach {
         outputs.dir(screens)
         systemProperty("home.acceptance.screens", screens.get().asFile.absolutePath)
     }
-    // Optionally compare layout with the standalone Rust CLI.
-    if (providers.gradleProperty("verifyRustLayout").orNull.toBoolean()) {
-        systemProperty("home.layout.rust", rootProject.file("tools/home-layout").absolutePath)
-        systemProperty("home.layout.report", layout.buildDirectory.dir("reports/home-layout").get().asFile.absolutePath)
-        outputs.upToDateWhen { false }
-    }
 }
 
 dependencies {
