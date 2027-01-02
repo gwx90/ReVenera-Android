@@ -911,6 +911,54 @@ pub(super) enum HomeItem {
     Online(Rc<crate::browse::Book>, Option<String>),
 }
 
+// Keep only the keys of the last displayed batch. The candidate pool can
+// change between renders after filtering, page loads or source refreshes.
+#[derive(Clone)]
+pub(super) struct DailyBatch {
+    day: i32,
+    index: i32,
+    access: revenera_core::ModuleAccess,
+    previous: Vec<revenera_core::RuleBookKey>,
+}
+
+impl DailyBatch {
+    fn next(
+        day: i32,
+        index: i32,
+        access: &revenera_core::ModuleAccess,
+        cards: &[HomeItem],
+    ) -> Self {
+        let previous = cards
+            .iter()
+            .filter_map(|item| match item {
+                HomeItem::Online(book, _) => Some(revenera_core::RuleBookKey {
+                    source_key: book.key.clone(),
+                    id: book.id.clone(),
+                }),
+                HomeItem::Local(_) => None,
+            })
+            .collect();
+        Self {
+            day,
+            index: index.checked_add(1).unwrap_or(0),
+            access: access.clone(),
+            previous,
+        }
+    }
+
+    pub(super) fn previous(
+        &self,
+        day: i32,
+        access: &revenera_core::ModuleAccess,
+    ) -> Vec<revenera_core::RuleBookKey> {
+        if self.day == day && &self.access == access {
+            self.previous.clone()
+        } else {
+            vec![]
+        }
+    }
+}
+
 impl Ui {
     pub(super) fn home_permits(&self, access: &revenera_core::ModuleAccess, action: &str) -> bool {
         let catalog = access
@@ -933,9 +981,10 @@ impl Ui {
         let day = glib::DateTime::now_local().map_or(0, |d| civil_day(&d));
         let batch = self
             .daily_batch
-            .get()
-            .filter(|(d, _)| *d == day)
-            .map_or(0, |(_, n)| n);
+            .borrow()
+            .as_ref()
+            .filter(|saved| saved.day == day)
+            .map_or(0, |saved| saved.index);
         (day, batch)
     }
 
@@ -1079,6 +1128,7 @@ impl Ui {
             return;
         }
         if more {
+            let next = DailyBatch::next(day, batch, &access, &books);
             let shuffle = icon_button("view-refresh-symbolic", tr("换一批推荐"));
             shuffle.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
@@ -1090,8 +1140,7 @@ impl Ui {
                         return;
                     }
                     let offset = ui.scroll.borrow().as_ref().map_or(0., |a| a.value());
-                    ui.daily_batch
-                        .set(Some((day, batch.checked_add(1).unwrap_or(0))));
+                    ui.daily_batch.replace(Some(next.clone()));
                     ui.refresh();
                     ui.restore_focus(Some("refresh".into()), offset);
                 }
@@ -1282,6 +1331,39 @@ impl Ui {
 #[cfg(test)]
 mod home_tests {
     use super::*;
+
+    #[test]
+    fn daily_refresh_tracks_last_displayed_origin_keys_until_the_next_batch() {
+        let mut access = revenera_core::ModuleAccess {
+            instance: DAILY.into(),
+            revision: "granted".into(),
+            capability: "online.daily".into(),
+            scope: "A".into(),
+            enabled: true,
+            granted: true,
+            actions: vec!["refresh".into()],
+        };
+        let card = |origin: &str| {
+            HomeItem::Online(
+                Rc::new(crate::browse::Book {
+                    key: origin.into(),
+                    id: "007".into(),
+                    ..Default::default()
+                }),
+                None,
+            )
+        };
+        let first = DailyBatch::next(20_000, 0, &access, &[card("A"), card("B")]);
+        let seen = first.previous(20_000, &access);
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen, first.previous(20_000, &access));
+        assert_ne!(seen[0], seen[1]);
+        let next = DailyBatch::next(20_000, first.index, &access, &[card("B")]);
+        assert_eq!(next.previous(20_000, &access), [seen[1].clone()]);
+        assert!(next.previous(20_001, &access).is_empty());
+        access.revision = "regranted".into();
+        assert!(next.previous(20_000, &access).is_empty());
+    }
 
     #[test]
     fn civil_rotation_uses_local_dates_through_year_changes() {

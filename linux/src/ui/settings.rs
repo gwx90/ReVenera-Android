@@ -163,7 +163,7 @@ impl Ui {
                 match result {
                     Ok(()) => {
                         if changed_daily {
-                            ui.daily_batch.set(None);
+                            ui.daily_batch.take();
                         }
                         // A saved revocation drops even cached results on dormant
                         // Home entries in the Back stack. Leave siblings untouched.

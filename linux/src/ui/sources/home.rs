@@ -6,7 +6,7 @@ use crate::{
     modules::{Online, DAILY},
     ui::books::HomeItem,
 };
-use revenera_core::{home_online, HomeSelection, ModuleAccess, RuleBookKey, RuleComic};
+use revenera_core::{daily_refresh, HomeSelection, ModuleAccess, RuleBookKey, RuleComic};
 
 fn key(book: &Book) -> RuleBookKey {
     RuleBookKey {
@@ -20,7 +20,7 @@ impl Ui {
         &self,
         books: &[Rc<Book>],
         allowed: Vec<String>,
-        ranking: bool,
+        access: &ModuleAccess,
         limit: u8,
     ) -> HomeSelection {
         let library = self.library.borrow();
@@ -60,17 +60,23 @@ impl Ui {
             })
             .collect();
         let (day, batch) = self.daily_offset();
-        home_online(
+        let previous = self
+            .daily_batch
+            .borrow()
+            .as_ref()
+            .map_or_else(Vec::new, |saved| saved.previous(day, access));
+        daily_refresh(
             candidates,
             allowed,
             blocked,
             read,
             downloaded,
-            ranking,
+            access.instance != DAILY,
             day,
             0,
             limit.into(),
             batch,
+            previous,
         )
     }
 
@@ -158,7 +164,7 @@ impl Ui {
                     }
                     ui.view_state().borrow_mut().home.remove(&access.instance);
                     if !ranking {
-                        ui.daily_batch.set(None);
+                        ui.daily_batch.take();
                     }
                     ui.suggestions(&body, &access.instance, ui.sources.state().as_ref());
                 }
@@ -172,7 +178,7 @@ impl Ui {
             }
         }
         if !books.is_empty() || (!loading && error.is_none()) {
-            let picks = self.online_picks(&books, allowed, ranking, limit);
+            let picks = self.online_picks(&books, allowed, &access, limit);
             let cards = picks
                 .indices
                 .into_iter()
