@@ -8,7 +8,7 @@
 
 [阅读规则](./src/reader.rs)按来源和书目、分组和章节生成可移植标识。目录定位区分手动选择、未读、成功恢复和无法恢复。缺少分组的旧标记只有在完整目录内唯一时才可推断。平台将本地页码换算成从零开始的逻辑下标，使用同一套翻页、双页和偏好继承规则。
 
-[漫画源接口 v1](../protocol/source/v1/README.md)通过可选的 `sources` 特性编译仓库已有的 QuickJS-NG。使用 C11 编译器，在仓库根目录运行下列命令。生成的绑定与库要使用相同的特性组合。Android 继续用原有 JNI 宿主。
+[漫画源接口 v1](../protocol/source/v1/README.md)通过可选的 `sources` 特性编译仓库已有的 QuickJS-NG。使用 C11 编译器，在仓库根目录运行下列命令。生成的绑定与库要使用相同的特性组合。Android 以 `--no-default-features --features ffi` 使用[校验与会话规则](./src/source_host.rs)，脚本仍交给唯一的 JNI 宿主。
 
 ```sh
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,sources
@@ -31,6 +31,8 @@ python3 -B ReVenera-Core/build_swift.py --sources
 
 在后台线程为每个本地配置目录打开一个 [`SourceShelf`](./src/shelf.rs)，所有窗口共用。传入目录、渠道是否允许外部源和系统安全存储中的 32 字节随机密钥。传空密钥时只在内存保存会话。调用 `perform(request_json)` 得到 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`，不要记录原始请求。按源调用 `cancel(key)`，空键取消前台查询，保留队列和追更检查。取消会使结果立即失效，已经发出的同步网络请求可能等到网络时限才退出。
 
+Rust 宿主可以通过 `SourceShelf::with_adapters` 分别提供 `SourceNetwork` 和 `SourceRegistryStore`。前者收到已核准的 HTTP 请求，后者只读写序列化的注册信息和密封的会话。持久化失败时保留上次成功的状态，见[失败注入测试](./tests/source_store.rs)。单独使用 `SourceSession` 时通过 `SourceTransport` 处理脚本的网络和 Cookie 请求。原生账号窗口和分页请求应带上从 `state` 取得的 `scriptDigest`。更换脚本或 Komga 服务地址后，旧窗口的请求会返回 `stale`。
+
 | 请求 | 行为 |
 |---|---|
 | `state`、`catalog` | 读取渠道可见的来源和授权，或读取原版、社区、HTTPS 目录 |
@@ -42,12 +44,13 @@ python3 -B ReVenera-Core/build_swift.py --sources
 | `probe`、`rank` | 主动测试连接返回一部作品，排行按已授权的源和指定周期返回首屏标题与 ID |
 | `browseInfo`、`suggest` | 用 `kind` 标明搜索、发现、详情或分类。只在分类入口加载动态分类列表。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
 | `homeDaily` | [多源与标签推荐](./src/shelf/daily.rs)。传入已授权的 `origins`，每个含 `key`、`scriptDigest`、`logged` 及可选的 `channel`，另传 `tags`、`day`、`seed`、`batch`。空频道使用首个发现频道。有标签时按分类或搜索取数。可按实例指定 `lane`。结果与 `feed` 同形，交给 `home_online` 结合本机阅读和下载记录筛选 |
-| `feed` | 按 `kind` 读取 `discover`、`category`、`rank` 或 `search`。排行要求授权。请求含源键、频道或关键词、筛选值和从 1 开始的页码。仅当 `more` 为真时继续，成功后才递增页码并传回原样的 `cursor` |
+| `feed` | 按 `kind` 读取 `discover`、`category`、`rank` 或 `search`。排行要求授权。请求含源键、频道或关键词、筛选值和从 1 开始的页码。仅当 `more` 为真时继续。成功后才递增页码，按原样传回 `cursor`，保留本次查询的 `knownCursors` 和 `lastPage`。重复游标会停止翻页 |
+| `tagTarget` | 将详情标签的 `keyword` 与 `namespace` 交给同一来源。按返回值进入搜索或带初始筛选项的分类 |
 | `detail`、`pages`、`image` | 用来源和作品 ID 打开详情。按章节 ID 获取有序图片引用。把引用作为 `url` 交回同一来源，成功时 `bytes` 为 Base64 编码的 PNG 或 JPEG |
 
 [浏览请求](./src/shelf/browse.rs)的可选 `lane` 在同一漫画源内标识一次可被替换的操作。重新使用同一值会取消前一个请求。不同窗口、查询和图片要使用不同值或省略它。界面更新前仍需核对本地请求版本。按来源、作品、分组、章节和页码恢复阅读，重开时重新获取目录和图片引用。
 
-[在线图片引用](./src/shelf/media.rs)只在内存中有效，退出、禁用或替换来源后失效。最多保留 16,384 项或 16 MiB，先淘汰最早的引用。网络取图限获准的 HTTPS 站点，单张图片上限 16 MiB。脚本的 GET 地址和请求头在宿主内处理。详见 [F5 验证步骤](../docs/browse.md#离线复查)。
+[在线图片引用](./src/shelf/media.rs)只在内存中有效，退出、禁用或替换来源后失效。最多保留 16,384 项或 16 MiB，先淘汰最早的引用。网络取图限获准的 HTTPS 站点，单张图片上限 16 MiB。[请求规则](./src/source_media.rs)校验地址、方法、请求头和请求体。取图失败时，`onLoadFailed` 最多替换请求 5 次，每次都复查站点。传入 `onResponse` 的图片须小于 6 MiB。`modifyImage` 的绘制指令由[受限画布](./src/shelf/media/canvas.rs)检查尺寸、坐标和面积后执行。详见 [F5 验证步骤](../docs/browse.md#离线复查)。
 
 [传输](./src/shelf/network.rs)按来源和 HTTPS 源站隔离 Cookie，不自动跳转，网络超时 10 秒，普通请求响应上限 4 MiB。Linux 优先使用系统 PEM 根证书，其余使用 WebPKI 根证书。[存储](./src/shelf/storage.rs)使用 ring 的 AES-256-GCM 和系统随机数，凭据和用户设置以密文保存，脚本、来源信息和授权状态保存在应用私有目录。版本未知或文件损坏时拒绝覆盖。详细输入输出可核对[管理器测试](./tests/shelf.rs)、[传输用例](./src/shelf/tests.rs)和 [Swift 调用](../apple/Tests/SourceShelf/main.swift)。
 

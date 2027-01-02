@@ -75,7 +75,7 @@ Android 在每日推荐中选源和标签，通过签名模块配置排行。iPh
 
 ### 从样例过渡到真实页面
 
-[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。[F6 和 F7](./collections.md)支持收藏与追更、图片管理和按章离线阅读。Apple、Windows 和 Linux 通过共享核心管理漫画源与下载，Android 继续使用 Kotlin 宿主。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
+[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。[F6 和 F7](./collections.md)支持收藏与追更、图片管理和按章离线阅读。[Rust 4](../TODO.md#rust-4-验收记录) 后，各端共用漫画源安装、会话写入、标签跳转、分页、图片请求和缓存规则。Android 保留 JNI 和原有存储，Apple、Windows 和 Linux 用 SourceShelf 管理漫画源与下载。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
 
 ### F4 验证记录
 

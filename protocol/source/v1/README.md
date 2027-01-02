@@ -22,7 +22,7 @@
 
 ## 跨平台宿主
 
-在 Rust 启用 `sources`，生成 Swift 绑定时使用 `--sources`。Apple、Windows 和 Linux 构建使用包含此特性的 `shelf`，Swift 开关为 `--shelf`。Android 继续使用现有的 QuickJS-NG JNI 和账号存储。漫画源与声明式首页模块的安装、授权彼此独立。
+在 Rust 启用 `sources`，生成 Swift 绑定时使用 `--sources`。Apple、Windows 和 Linux 构建使用包含此特性的 `shelf`，Swift 开关为 `--shelf`。Android 使用精简的 Rust 绑定和现有的 QuickJS-NG JNI。两种宿主先用[相同的请求校验](../../../ReVenera-Core/src/source_host.rs)，再调用脚本。目录版本下限、过期重登、分页、详情标签和媒体规则可单独在没有脚本引擎的构建中测试。漫画源与声明式首页模块的安装、授权彼此独立。
 
 - 在后台线程创建 `SourceSession`，传入期望的源键、可信脚本文本和可选的 `SourceTransport`。初始化核对源键、名称、版本与最低应用版本，失败可返回 `invalid_source`。用 `metadata()` 读取能力和榜单选项。每个会话有自己的执行线程、脚本环境和内存数据。
 - 调用 `call(operation, arguments_json, cancel)` 时传 JSON 数组文本和新的 `SourceCancellation`。返回值为 JSON 文本。会话一次只接受一项操作，重入或并发请求返回 `busy`。其他线程可以调用 `cancel()`。取消不会回滚脚本已完成的操作。失控脚本持续产生待执行任务时，宿主会终止该会话，需重新创建。

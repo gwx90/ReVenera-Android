@@ -12,7 +12,9 @@ suspend fun firstPage(host: SourceHost, query: String): Any? =
 - `SourceRequestException.error.code` 区分无效参数、未支持的操作、需要登录和源错误。脚本抛出的文本可能包含凭据，接口不传递这些文本。取消调用协程后，调用方按协程取消处理，对应共享样例的 `cancelled`。
 - [ComicSource](src/main/kotlin/com/github/gwx90/revenera/core/jsengine/ComicSourceParser.kt) 实现该接口。Android 的搜索、排行榜与详情共用 `invokeSourceData`，保留应用内处理 Cloudflare 验证时所需的原始异常。图片处理等仍需回调的操作继续走原有接口。
 
-Android 沿用现有 QuickJS-NG 运行时、账号存储、HTTP 和 Cookie 处理。调用方无法借助操作名直接访问私有源数据或任意脚本方法。这个限制只约束客户端请求。脚本本身仍在已安装源的运行环境中执行，只应安装可信来源的脚本。
+Android 沿用现有 QuickJS-NG JNI、账号存储、HTTP 和 Cookie 处理。精简的 Rust 绑定负责[参数、版本与会话写入](../../ReVenera-Core/src/source_host.rs)、[目录](../../ReVenera-Core/src/source_catalog.rs)、[分页与跳转](../../ReVenera-Core/src/source_browse.rs)和[图片请求](../../ReVenera-Core/src/source_media.rs)。Android 不链接第二份脚本运行时。
+
+[每次调用](src/main/kotlin/com/github/gwx90/revenera/core/jsengine/SourceSession.kt)携带已挂载的来源。脚本初始化、密码、Cookie 与网页登录先暂存数据，确认时复查是否仍在使用该来源。拒绝或取消时不提交草稿。注销后，较早发出的读取不能再写回账号。登录钩子新增的会话字段名随原有数据文件一起保存，保留常规脚本数据与设置。调用方无法借助操作名直接访问私有源数据或任意脚本方法。这个限制只约束客户端请求。脚本本身仍在已安装源的运行环境中执行，只应安装可信来源的脚本。
 
 ## 验证
 

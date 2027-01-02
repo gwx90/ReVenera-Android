@@ -37,9 +37,29 @@
   - [共享阅读规则](./ReVenera-Core/src/reader.rs)按 UTF-8 字节长度编码二元组并计算 SHA-256，兼容旧记录。精确分卷记录优先。只有 Android 的下载书架允许在原章节不可用时另开已下载章节，并从第一页起读。在线手动上下章限当前分卷，跨卷请从目录选章。自动翻页在章节末尾停止，已有界面的功能范围仍见[各端对照](./docs/client-coverage.md)。
   - [回归用例](./ReVenera-Core/tests/reader.rs)覆盖同源重排、跨源同 ID、分卷歧义、目录不完整、单页封面、奇数尾页和显式关闭偏好。Android 的脚本和历史页码仍从 1 开始，核心统一使用从 0 开始的页索引。
 - [x] **Rust 3　首页内容与模块协议。** 分开建模本地和在线推荐，统一来源、过滤、换批、排行并列和缓存失效。共享模块包、清单、版本、授权与动作校验，保留渠道限制。固定日期、种子、数量和批次后结果一致，撤销一个实例的授权立即阻止其旧动作，其他实例不受影响。
-- [ ] **Rust 4　漫画源与媒体。** 拆出 SourceSession、SourceShelf 的网络与存储接口。Android 按读取、安装、会话写入逐步接入，每个源只有一个运行时持有会话，避免重复嵌入 QuickJS-NG。统一发现、分类、排行、标签、搜索、详情、分页、更新、重试、取消、图片请求和缓存键。先回放两源同 ID、单源登录与过期、局部失败、特殊脚本和取消，再验证真实源与网页登录。
+- [x] **Rust 4　漫画源与媒体。** 拆分脚本传输、网络与注册信息存储。Android 通过精简绑定接入读取、安装和会话写入规则，保留唯一的 QuickJS-NG JNI 宿主。统一发现、分类、排行、搜索、详情标签、分页、更新、重试、取消、图片请求和缓存键。参见[验收记录](#rust-4-验收记录)。
 - [ ] **Rust 5　个人书库与离线。** 对齐收藏夹、图片收藏、阅读后排序、追更并发冲突，统一下载优先级、暂停、断点、重试、发布及清理。复用归档目录、自然排序、分章和页标识。验证一次阅读只排序一次，取消追更后旧结果不覆盖，断点重启不重复发布，离线回原页，大归档另测峰值内存。
 - [ ] **Rust 6　备份与同步。** Rust 生成校验、预览、匹配、去重和回滚计划，统一同步范围与 WebDAV 条件写入。保留历史 `.venera` 读入，先由 Room、DataStore 和各端存储执行，再按需做可回滚的版本迁移。用空书库跨端往返核对实际章节与页码，复查仅书名、未匹配、重复导入、预览后变化、磁盘失败、远端冲突和旧版回读。
+
+### Rust 4 验收记录
+
+- **安装和更新**　[目录解析](./ReVenera-Core/src/source_catalog.rs)和[版本比较](./ReVenera-Core/src/source_host.rs)同时检查已安装版本和目录声明的下限。确认窗口绑定脚本内容。即使版本号没变，换脚本或更改 Komga 服务路径后都要重新打开登录窗口。
+- **会话和取消**　[Android 宿主](./core/jsengine/SOURCE-HOST.md)保留原有脚本对象、Room 和数据文件。初始化、密码、Cookie 与网页登录先暂存写入。测试覆盖拒绝、取消、替换和退出后旧请求返回。其余端由 [SourceShelf](./ReVenera-Core/src/shelf.rs) 管理会话，可独立替换网络和注册信息存储。[写盘失败](./ReVenera-Core/tests/source_store.rs)时仍读取上次成功的状态。密码过期最多重登一次。
+- **浏览与详情**　[翻页规则](./ReVenera-Core/src/source_browse.rs)保留每次查询的页数和游标历史。重复游标停止翻页，失败后可用原参数重试。[离线样本](./docs/browse.md#离线复查)含两个来源的 `007`。一个来源失败时另一个仍可用。详情点「冒险」进入倒序分类。「题材 · 海洋」和「风格 · 海洋」分别进入搜索和分类。
+- **图片**　[共享规则](./ReVenera-Core/src/source_media.rs)处理方法、请求头、重试上限、裁剪和缓存键。[宿主测试](./ReVenera-Core/src/shelf/tests/images.rs)覆盖带请求体的取图、更换地址、字节回调、拼图、越界、账号切换和迟到响应。更新阅读次数不影响正在加载的图片。
+- **验证范围**　用公开 xkcd 检查真实请求，用离线模拟源和临时 HTTPS 站点验证登录，不使用私人账号。外部脚本沿用[渠道限制](./docs/distribution.md)。第三方站点兼容、真机以及各渠道安装验收仍按 [C6](#客户端功能与验收) 单独跟踪。
+
+### 复跑 Rust 4
+
+在仓库根目录执行。第三条会连接 xkcd，最后一条需要 Linux 的 Sway 和 WebKitGTK 测试环境。Android 验证脚本还会构建两种调试包并检查导出的绑定。
+
+```sh
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --no-default-features --features ffi
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf --test shelf public_xkcd -- --ignored
+scripts/verify-rustbridge.sh
+linux/tests/wayland.sh --web-login
+```
 
 ### Rust 3 验收记录
 
