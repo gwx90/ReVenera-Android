@@ -39,7 +39,38 @@
 - [x] **Rust 3　首页内容与模块协议。** 分开建模本地和在线推荐，统一来源、过滤、换批、排行并列和缓存失效。共享模块包、清单、版本、授权与动作校验，保留渠道限制。固定日期、种子、数量和批次后结果一致，撤销一个实例的授权立即阻止其旧动作，其他实例不受影响。
 - [x] **Rust 4　漫画源与媒体。** 拆分脚本传输、网络与注册信息存储。Android 通过精简绑定接入读取、安装和会话写入规则，保留唯一的 QuickJS-NG JNI 宿主。统一发现、分类、排行、搜索、详情标签、分页、更新、重试、取消、图片请求和缓存键。参见[验收记录](#rust-4-验收记录)。
 - [x] **Rust 5　个人书库与离线。** 统一收藏夹、图片定位、阅读后排序、追更冲突、队列调度、断点与归档目录规则。各端按本机存储能力执行发布和清理。见[验收记录](#rust-5-验收记录)。
-- [ ] **Rust 6　备份与同步。** Rust 生成校验、预览、匹配、去重和回滚计划，统一同步范围与 WebDAV 条件写入。保留历史 `.venera` 读入，先由 Room、DataStore 和各端存储执行，再按需做可回滚的版本迁移。用空书库跨端往返核对实际章节与页码，复查仅书名、未匹配、重复导入、预览后变化、磁盘失败、远端冲突和旧版回读。
+- [x] **Rust 6　备份与同步。** 各端共用备份校验、预览、匹配、去重、回滚计划、同步范围和 WebDAV 条件写入。旧版数据和原生存储继续由各端读写。见[验收记录](#rust-6-验收记录)。
+
+### Rust 6 验收记录
+
+- **选择与确认**　[共享计划](./ReVenera-Core/src/backup.rs)先校验整份文件，再选择阅读记录、收藏夹与收藏、图片、按章下载计划和偏好。预览列出跳过的项目，同一文件可以重复合并。确认时重新核对范围、内容、当前书库和对应的文件副本。各端使用 Material 3、SwiftUI、WinUI 3 和 Adwaita 原生设置与确认界面。
+- **定位原页**　[副本和页码测试](./ReVenera-Core/tests/backup_match.rs)覆盖同名异书、改名、多份相同副本、仅导入收藏、归档重排和缺页。只有唯一匹配的副本才能接收进度。Android 的独立 ZIP 和 CBZ 可单独迁移本地图片书签，保留原图所在章和页，不移动阅读进度。在线图片副本仍只在 Apple、Windows 和 Linux 间交换。
+- **旧备份与回滚**　[历史格式规则](./ReVenera-Core/src/legacy.rs)区分缺少进度与明确读到第一页。旧版只有书名时保留同源同书原进度，不向其他来源借用位置。[Android 恢复测试](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/LegacyRecoveryTest.kt)复查分组、页码越界、发布失败、重启和旧恢复日志。先在迁移前版本复现四项失败，再以同一组测试复测。当前沿用 Room v3、DataStore、原生备份与[书库交换 v1](./protocol/library/v1/README.md)，本阶段无需转换已有数据库。
+- **手动同步**　[覆盖检查](./ReVenera-Core/src/sync.rs)核对实际导出是否仍包含刚合并的进度、图片、收藏和章节计划。首次上传只新建，替换已有文件需先完整合并，并使用强 ETag 尝试一次条件写入。[冲突测试](./ReVenera-Core/src/shelf/tests/dav.rs)覆盖改换目标、范围变化、记录丢失、取消、并发请求和远端版本改变。个人 WebDAV 服务与真机复查留在 C6。
+
+#### Rust 6 各端验证
+
+- **共享核心**　完整构建通过 166 项测试，Android 精简绑定通过 76 项。另有脚本、兼容性矩阵和首页协议合计 64 项检查。两种构建都覆盖[旧版可空字段、格式与范围](./ReVenera-Core/tests/backup.rs)以及[条件请求与覆盖检查](./ReVenera-Core/tests/sync.rs)。
+- **Linux**　52 项单测、Clippy 和受限构建通过。独立 Sway 会话[执行 15 项检查](./linux/tests/wayland.py)，确认取消无写入，改名归档显示第 4 页，在线下卷 `e/2` 恢复到第 2 页。移除漫画源并重启后已下载章节仍可读。将本地进度改到第 3 页再导出，空书库能重新打开第 3 页。
+- **Android**　[跨平台书库](./core/storage/src/test/kotlin/com/github/gwx90/revenera/core/storage/PortableBackupTest.kt)和旧版恢复分别通过 13、7 项测试。核对只有收藏、仅恢复本地图片书签、预览后替换文件、设备选项保留，以及原件改名后的实际页图。
+- **[Android → Windows → Android 往返](./compatibility/library-exchange.sh)**　在 Linux 上用 Android 的 Room、DataStore 与 Windows 的 .NET 书库适配器交换实际导出的文件。每次从空书库加入改名的分卷归档后恢复，核对卷二第 10 话第 2 页的画面、在线下卷 `e/2` 第 2 页、两条收藏和暂停的下载计划。返回 Android 后重复合并没有新增重复项。
+- **Windows 书库适配器**　Linux x64 上运行 [Windows .NET 10 检查](./windows/Checks/BackupChecks.cs)与原生桥，核对旧版可空偏好、关闭单类传输、预览过期、文件变化和失败回退。
+
+### 复跑 Rust 6
+
+在仓库根目录执行。跨端往返需要 Linux、Android 构建环境、Rust、.NET 10 和 Python。测试只使用[公开样本](./protocol/library/v1/reading.json)与临时书库。Linux 窗口测试另需 [GTK 和 Wayland 测试环境](./linux/README.md#验收)。
+
+```sh
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --no-default-features --features ffi
+./gradlew :core:storage:testDebugUnitTest :core:datastore:testDebugUnitTest :feature:settings:testDebugUnitTest
+compatibility/library-exchange.sh
+cargo build --locked --manifest-path linux/Cargo.toml
+REVENERA_F8_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/debug/revenera"
+REVENERA_POSITION_ONLY=1 linux/tests/wayland.sh "$PWD/linux/target/debug/revenera"
+```
+
+操作步骤与各端支持范围见[换设备指南](./docs/library-transfer.md)。
 
 ### Rust 5 验收记录
 

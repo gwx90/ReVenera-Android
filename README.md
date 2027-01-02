@@ -87,7 +87,7 @@
 
 Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。[iPhone 和 iPad](./apple/README.md)、[Mac](./apple/macOS/README.md)、[Windows](./windows/README.md) 和 [Linux](./linux/README.md) 现在可以从本机书库推荐漫画，导入单本图片文件夹、ZIP、CBZ、7z、CB7 或 PDF，按章节和页码继续阅读。[下载四页测试漫画](./protocol/reading/chapters.cbz)即可离线试用。
 
-主分支已加入[跨平台书库与手动同步](./docs/library-transfer.md)。可用[测试书库](./protocol/library/v1/reading.json)核对改名后的分卷漫画能否恢复到最后一页。Android 已发布的 0.2.0 安装包早于这项改动。
+主分支已加入[跨平台书库与手动同步](./docs/library-transfer.md)。Android 可在「设置 → 应用 → 跨平台传输范围」选择要合并的内容。用[测试书库与漫画样本](./docs/library-transfer.md#试一份不含个人数据的备份)可以核对改名后能否恢复到卷二第 10 话第 2 页。Android 已发布的 0.2.0 安装包早于这项改动。
 
 勾选表示代码已合入 `main`。安装包包含哪些功能，请以 [Releases](https://github.com/gwx90/ReVenera-Android/releases) 为准。各项的依赖、测试方法和验收条件见 [完整 TODO](./TODO.md)。
 
@@ -104,7 +104,7 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **Rust 3**　[首页内容与模块](./TODO.md#rust-3-验收记录)。共享本地与在线推荐、排行、换批和过滤规则。Rust 校验签名包、升级版本和每份模块的操作权限。[各端验收记录](./TODO.md#各端验证)涵盖跨源同编号、重启恢复、撤销授权和损坏的升级包。
 - [x] **Rust 4**　[漫画源与媒体](./TODO.md#rust-4-验收记录)。共享目录安装、登录过期、浏览分页和取图规则。详情标签可按来源指定的分类和排序打开。[各端验证](./TODO.md#rust-4-各端验证)覆盖切换账号、更新脚本、同名标签跳转和离线重连。
 - [x] **Rust 5**　[个人书库与离线](./TODO.md#rust-5-验收记录)。一次阅读只调整一次收藏顺序，图片收藏区分同编号的分卷。各端共用追更、下载队列和归档目录规则。支持整包的漫画源可在[下载方式](./docs/collections.md#下载与存储)中选择版本。[各端验证](./TODO.md#rust-5-各端验证)覆盖分卷续读、断点续传、清缓存后离线阅读和版本回退。
-- [ ] **Rust 6**　数据迁移与同步。统一备份预览、合并、回滚、同步范围及冲突处理。
+- [x] **Rust 6**　[备份、恢复与手动同步](./TODO.md#rust-6-验收记录)。各端共用传输范围、文件匹配、去重、回滚计划和 WebDAV 覆盖检查。Android 支持只迁移本地图片书签。旧备份仅有书名时保留同源同书已有的阅读位置。
 
 ### 首页与模块
 
