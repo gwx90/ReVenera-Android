@@ -16,6 +16,8 @@ UNIFFI_CLASSES = (
     "MediaRequest", "MediaSprite",
     "ReaderChapter", "ReaderMark", "ReaderTarget", "ReaderSpread",
     "FavoriteLocation", "FollowChange", "DownloadRow", "DownloadOrder",
+    "BackupPlan", "BackupException", "BackupCopy", "BackupCopyPlan", "BackupPageRef",
+    "NativeBackupPlan", "LegacyPosition", "SyncWriteCondition",
     "DownloadCheckpoint", "ArchiveCheckpoint", "ArchiveLayout", "ArchiveChapter",
 )
 BRIDGE_CLASSES = {"com.github.gwx90.revenera.core.rustbridge." + name for name in UNIFFI_CLASSES}
@@ -34,7 +36,9 @@ CORE_EXPORTS = ("locate_chapter", "register_layout", "resolve_layout", "layout_c
                 "favorite_folder", "favorite_edge", "favorite_insertions", "favorite_episode", "favorite_source_id",
                 "favorite_picture_key", "favorite_location", "follow_day", "follow_change", "download_order",
                 "download_transition", "download_complete", "download_checkpoint", "download_block_size",
-                "download_archive_plan", "download_keep_file", "archive_layout")
+                "download_archive_plan", "download_keep_file", "archive_layout",
+                "backup_plan", "backup_copy_plan", "backup_pages", "native_backup_plan", "legacy_position",
+                "legacy_source", "sync_write_condition", "sync_inventory", "sync_covers")
 
 
 def check_core(data):

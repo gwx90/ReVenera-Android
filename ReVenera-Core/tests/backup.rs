@@ -70,7 +70,9 @@ fn validation_is_shared_before_any_storage_or_authorization() {
         json!({"id":"..","page":1}),
         json!({"id":"a.cbz","page":1,"total":0,"token":"secret"}),
         json!({"id":"a.cbz","page":2,"total":1}),
-        json!({"id":"a","page":1,"mode":null}),
+        json!({"id":"a","page":1,"mode":true}),
+        json!({"id":"a","page":1,"unknown":null}),
+        json!({"id":"a","page":null}),
     ] {
         let mut v = sample();
         v["host"]["local"][0] = broken;
@@ -94,4 +96,22 @@ fn validation_is_shared_before_any_storage_or_authorization() {
         ),
         Err(BackupError::Unsupported)
     ));
+}
+
+#[test]
+fn nullable_v1_fields_are_absent_on_all_adapters() {
+    let mut v = sample();
+    v["host"]["preferences"] = json!({"theme": "", "start":null});
+    v["host"]["local"][0]["mode"] = Value::Null;
+    v["host"]["online"][0]["android"] = Value::Null;
+    v["host"]["pictures"] = Value::Null;
+    for single in [false, true] {
+        let plan = backup_plan(v.to_string(), vec![], single).unwrap();
+        let data: Value = serde_json::from_str(&plan.content).unwrap();
+        assert_eq!(data["host"]["preferences"], json!({"theme":""}));
+        assert!(data["host"]["local"][0].get("mode").is_none());
+        assert!(data["host"]["online"][0].get("android").is_none());
+        assert!(data["host"].get("pictures").is_none());
+        assert_eq!(plan.skipped, 0);
+    }
 }

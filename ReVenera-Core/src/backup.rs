@@ -262,7 +262,41 @@ impl Archive {
         }
         Ok(())
     }
-    pub(crate) fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&mut self) -> Result<()> {
+        // Older v1 writers encoded absent optional values as JSON null.
+        // Remove only known optional keys. Never hide unknown fields, null
+        // rows or missing required identifiers from the strict validators.
+        fn omit_nulls(value: &mut Value, fields: &[&str]) {
+            if let Some(obj) = value.as_object_mut() {
+                obj.retain(|k, v| !v.is_null() || !fields.contains(&k.as_str()));
+            }
+        }
+        omit_nulls(
+            &mut self.host,
+            &["local", "pictures", "online", "preferences"],
+        );
+        if let Some(prefs) = self.host.get_mut("preferences") {
+            omit_nulls(prefs, &["start", "theme", "mode"]);
+        }
+        for section in ["local", "pictures", "online"] {
+            if let Some(rows) = self.host.get_mut(section).and_then(Value::as_array_mut) {
+                for row in rows {
+                    if section == "online" {
+                        omit_nulls(row, &["total", "android"]);
+                        if let Some(info) = row.get_mut("android") {
+                            omit_nulls(info, &["group"]);
+                        }
+                    } else {
+                        omit_nulls(
+                            row,
+                            &[
+                                "digest", "title", "total", "pageKey", "group", "chapter", "mode",
+                            ],
+                        );
+                    }
+                }
+            }
+        }
         host(&self.host)?;
         if self.folders.len() > 4096
             || self.favorites.len() > 100000
