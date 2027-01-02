@@ -89,8 +89,8 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 
 [六阶段迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 1–6 与早期布局验证 R1–R3 分开记录。
 
-- [ ] **Rust 1**　首页布局。统一注册、排序、隐藏、副本和保存条件，移除 Android 生产环境的双实现。
-- [ ] **Rust 2**　书目与阅读。统一作品和章节身份、续读、已读标记、书签、翻页、双页和偏好继承。
+- [x] **Rust 1**　[首页布局](./ReVenera-Core/src/layout_editor.rs)。统一注册、排序、隐藏、副本和保存条件。Android 的调试包和发布包使用同一实现。
+- [x] **Rust 2**　[书目与阅读](./ReVenera-Core/src/reader.rs)。统一续读定位、已读标记、书签、翻页和偏好继承。双页不混排两个章节。原章缺失或分卷不明时不把进度带到其他章节。
 - [ ] **Rust 3**　首页内容与模块。统一推荐和排行、模块包校验、授权及动作权限。
 - [ ] **Rust 4**　漫画源与浏览。统一会话、发现、搜索、详情、分页和媒体请求策略。
 - [ ] **Rust 5**　个人书库与离线。统一收藏、追更、下载队列、归档分章和页标识。
@@ -106,15 +106,15 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **P3**　约定[模块操作和授权](./protocol/home/v1/README.md#操作与授权)。周榜只查询指定漫画源。续读按漫画源和作品 ID 重新查找，优先用章节 ID 定位，保留页码。
 - [x] **P4**　提供「继续阅读」和「本周热门」两个[离线交互样例](./protocol/home/v1/README.md#离线交互样例)。可点按续读卡核对第 12 话第 38 页，同时查看 A 源列表和 B 源网格，切换 13 个测试场景。
 - [x] **R1**　提取首页布局计算接口。Kotlin 与 Rust 在 [14 组固定样例和 10,000 组随机输入](./tools/home-layout/README.md)上结果一致。
-- [x] **R2**　Android 可通过 AAR 试用 [ReVenera-Core](./ReVenera-Core/README.md) 计算首页布局。Kotlin 和 Swift 绑定通过了[同一组样例](./ReVenera-Core/tests/bindings.json)。
-- [x] **R3**　调试版可在后台对照两种布局结果。已检查 FOSS 和 FCM 的 ARM64、x86_64 发布包，并在 Android 模拟器上验证 Rust 布局加载、冷启动和切回 Kotlin 布局。[查看包体与启动实测](./ReVenera-Core/README.md#r3-验证记录)。
+- [x] **R2**　Android 通过 AAR 调用 [ReVenera-Core](./ReVenera-Core/README.md) 计算首页布局。Kotlin 和 Swift 绑定通过了[同一组样例](./ReVenera-Core/tests/bindings.json)。
+- [x] **R3**　完成布局算法的灰度对照、冷启动和回退验证。[历史测试记录](./ReVenera-Core/README.md#r3-验证记录)保留当时的测试范围。当前构建已统一使用 Rust。
 - [x] **A1**　[升级本机布局](./TODO.md#a--android-首个可安装模块)。三个内置模块各有固定的默认实例，全部隐藏也能保留。新注册的扩展默认隐藏，由用户启用。
 - [x] **A2**　[从文件安装模块](#安装本地模块包)，查看包信息并管理授权。更新前检查发布者、版本和文件内容，失败时保留已安装版本。
 - [x] **A3**　安装后即可添加多份，分别排序、隐藏或移除。停用和重装可保留位置，离线可恢复默认布局。
 - [x] **A4**　接入最近阅读、快捷计数、每日推荐和漫画源排行。每份模块独立授权和选择视图，排行可单独选源、选周期和翻页。
 - [x] **A5**　在同一 APK 上验证双实例互不干扰、重启保留布局、更新失败保留旧版、重装需重新授权。断网且没有外部模块时仍能编辑首页、导入并阅读本地漫画。
 
-Android 默认用 Kotlin 计算首页布局。开发者可按[验证说明](./TODO.md#验证首页协议与布局)检查协议，或按[调试对照和回退说明](./ReVenera-Core/README.md#调试对照和回退)试用 Rust 布局。每日推荐、搜索和章节定位始终使用 Rust。
+Android 的首页注册、布局和编辑均调用共享核心。旧布局算法只用于[回归对照](./tools/home-layout/README.md)。[升级检查](./ReVenera-Core/README.md#首页布局与升级)覆盖已有顺序、隐藏状态、模块副本和独立授权。
 
 Android 关闭「快捷入口」后仍可从首页的「书库」打开本地漫画、历史、追更和图片收藏。下载队列在本地漫画的工具栏中。[体验优化](./TODO.md#android-体验优化)记录了排行登录提示和待优化的插件图标、首页动画。
 
