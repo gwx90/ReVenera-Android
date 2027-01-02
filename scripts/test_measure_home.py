@@ -93,9 +93,10 @@ class MeasurementTest(unittest.TestCase):
             self.assertEqual(4, len(compare(before, after)))
             for root in (before, after):
                 apk = root / "app-fcm-x86_64-release-unsigned.apk"
-                write_split(apk, "x86_64", exports=[key for key in CORE_EXPORTS if key != "edit_slots"])
-                with self.assertRaisesRegex(ValueError, "edit_slots"):
-                    package_sizes(root)
+                for missing in ("edit_slots", "daily_refresh", "home_permits", "rvp_verify"):
+                    write_split(apk, "x86_64", exports=[key for key in CORE_EXPORTS if key != missing])
+                    with self.assertRaisesRegex(ValueError, missing):
+                        package_sizes(root)
                 write_split(apk, "x86_64", define=False)
                 with self.assertRaisesRegex(ValueError, "com.sun.jna.Native"):
                     package_sizes(root)
