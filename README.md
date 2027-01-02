@@ -87,7 +87,7 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 
 Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Mac 使用 SwiftUI 与系统 Liquid Glass，Mac 按需使用 AppKit。Windows 使用 WinUI 3 与 Fluent，Linux 使用 GTK 4 与 Libadwaita。窗口、键盘、手势、动效和无障碍遵循各平台习惯。
 
-[六阶段迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 1–6 与早期布局验证 R1–R3 分开记录。
+[六阶段迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 1–6 与早期布局验证 R1–R3 分开记录。[前两阶段的验收记录](./TODO.md#rust-1-与-rust-2-验收记录)包括 Android 旧版覆盖升级、各端分卷续读和安装包检查。
 
 - [x] **Rust 1**　[首页布局](./ReVenera-Core/src/layout_editor.rs)。统一注册、排序、隐藏、副本和保存条件。Android 的调试包和发布包使用同一实现。
 - [x] **Rust 2**　[书目与阅读](./ReVenera-Core/src/reader.rs)。统一续读定位、已读标记、书签、翻页和偏好继承。双页不混排两个章节。原章缺失或分卷不明时不把进度带到其他章节。
