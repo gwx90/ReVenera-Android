@@ -18,7 +18,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.core.view.allViews
-import com.github.gwx90.revenera.BrowseNavHostTest.NavigationApplicationShadow
+import com.github.gwx90.revenera.NavigationApplicationShadow
 import com.github.gwx90.revenera.ReVeneraApplication
 import com.github.gwx90.revenera.core.designsystem.LocalReVeneraHaptics
 import com.github.gwx90.revenera.core.designsystem.ReVeneraHaptics

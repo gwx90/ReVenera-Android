@@ -19,6 +19,7 @@ dependencyResolutionManagement {
 rootProject.name = "ReVenera-Android"
 
 include(":app")
+include(":testing:source")
 include(
     ":core:model",
     ":core:rustbridge",

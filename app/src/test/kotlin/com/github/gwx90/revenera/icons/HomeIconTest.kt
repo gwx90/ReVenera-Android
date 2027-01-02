@@ -18,7 +18,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.WindowCompat
 import androidx.core.view.allViews
 import androidx.lifecycle.lifecycleScope
-import com.github.gwx90.revenera.BrowseNavHostTest.NavigationApplicationShadow
+import com.github.gwx90.revenera.NavigationApplicationShadow
 import com.github.gwx90.revenera.BuildConfig
 import com.github.gwx90.revenera.MainActivity
 import com.github.gwx90.revenera.ReVeneraApplication

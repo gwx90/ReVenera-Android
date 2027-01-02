@@ -66,6 +66,5 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
-    testImplementation(libs.room.testing)
-    testImplementation(project(":core:database"))
+    testImplementation(project(":testing:source"))
 }
