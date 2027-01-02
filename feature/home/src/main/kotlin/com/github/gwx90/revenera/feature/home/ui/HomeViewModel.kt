@@ -145,6 +145,7 @@ class HomeViewModel @Inject internal constructor(
         }
         viewModelScope.launch {
             settings.settings.collect { appSettings ->
+                packages.updateBlockedWords(appSettings.blockedWords)
                 _state.update { it.copy(themeMode = appSettings.themeMode) }
             }
         }

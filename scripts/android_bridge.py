@@ -10,6 +10,8 @@ from zipfile import ZipFile
 UNIFFI_CLASSES = (
     "Revenera_coreKt", "RuleBookKey", "RuleComic", "RuleChapter",
     "LayoutEntry", "LayoutCandidate", "LayoutRegistry", "LayoutSlots", "LayoutChoices",
+    "HomeBook", "HomeSelection", "ModuleAccess", "DailyConfig", "DailyEndpoint", "DailyRequest",
+    "RvpManifest", "RvpGrant", "RvpPin", "RvpPackage", "RvpHost",
     "ReaderChapter", "ReaderMark", "ReaderTarget", "ReaderSpread",
 )
 BRIDGE_CLASSES = {"com.github.gwx90.revenera.core.rustbridge." + name for name in UNIFFI_CLASSES}
@@ -17,6 +19,8 @@ BRIDGE_CLASSES.add("com.sun.jna.Native")
 # These UniFFI export names survive stripping. A stale library can package
 # successfully alongside newer generated bindings yet fail at first launch.
 CORE_EXPORTS = ("locate_chapter", "register_layout", "resolve_layout", "layout_choices", "edit_slots",
+                "home_local", "home_online", "daily_requests", "daily_sample", "daily_refresh", "daily_cache_key",
+                "rvp_verify", "rvp_candidate", "rvp_permits", "rvp_binding", "home_permits",
                 "reader_target", "reader_step", "reader_spread", "reader_preferences")
 
 

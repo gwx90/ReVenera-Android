@@ -6,6 +6,7 @@ python3 -B -m unittest discover -s scripts
 cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi
 checks=(
     :feature:home:testDebugUnitTest
+    --tests '*HomePackageRuntimeTest' --tests '*HomeViewModelTest.dailyCacheHonorsAllSourcesDateFiltersAndPreviousBatch'
     --tests '*HomePackageIntegrationTest' --tests '*HomeModuleRegistryTest'
     --tests '*HomeViewModelTest.savedVisibilitySharesAndStopsSubscriptionsWithoutPreviewLoads'
     --tests '*HomeViewModelTest.restoringDailyDuringAnOpenMenuRunsOneDeferredCheckEvenWithoutToggles'

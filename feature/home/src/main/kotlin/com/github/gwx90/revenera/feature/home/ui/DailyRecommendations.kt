@@ -12,12 +12,22 @@ import com.github.gwx90.revenera.core.model.ContentRules.CANDIDATE_LIMIT
 import com.github.gwx90.revenera.core.model.ContentRules.DISPLAY_COUNT
 import com.github.gwx90.revenera.core.model.RuleBookKey
 import com.github.gwx90.revenera.core.model.ruleKey
+import com.github.gwx90.revenera.core.rustbridge.DailyConfig
+import com.github.gwx90.revenera.core.rustbridge.DailyEndpoint
+import com.github.gwx90.revenera.core.rustbridge.DailyOrigin
+import com.github.gwx90.revenera.core.rustbridge.RuleBookKey as NativeKey
+import com.github.gwx90.revenera.core.rustbridge.RuleComic
+import com.github.gwx90.revenera.core.rustbridge.dailyCacheKey
+import com.github.gwx90.revenera.core.rustbridge.dailyRefresh
+import com.github.gwx90.revenera.core.rustbridge.dailyRequests
+import com.github.gwx90.revenera.core.rustbridge.dailySample
+import com.github.gwx90.revenera.core.rustbridge.dailySources
+import com.github.gwx90.revenera.core.rustbridge.homeOnline
 import com.github.gwx90.revenera.feature.details.data.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.random.Random
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,19 +37,28 @@ import org.json.JSONObject
 private const val CACHE_LIMIT = 1024 * 1024
 
 // Resolve login and source versions once, before deciding whether to touch the cache.
-internal data class DailyFeed(val sources: List<ComicSource>, val prefs: AppSettings, val cacheKey: String)
+internal data class DailyFeed(
+    val sources: List<ComicSource>, val prefs: AppSettings, val cacheKey: String, val config: DailyConfig,
+)
+
+private fun Comic.row() = RuleComic(NativeKey(sourceKey, id), title, subtitle.orEmpty(), description, tags)
+private fun RuleBookKey.native() = NativeKey(sourceKey, id)
+
+internal fun rankedBooks(items: List<Comic>, source: String, blocked: List<String> = emptyList()): List<Comic> {
+    if (items.isEmpty()) return emptyList()
+    val plan = homeOnline(items.map { it.row() }, listOf(source), blocked, emptyList(), emptyList(),
+        ranking = true, day = 0, seed = 0, limit = items.size, batch = 0)
+    return plan.indices.map(items::get)
+}
 
 internal suspend fun dailyFeed(
     installed: List<ComicSource>, prefs: AppSettings, day: LocalDate, disabled: Set<String> = emptySet(),
 ): DailyFeed {
     val selection = prefs.dailyRecommendations
-    val sources = installed.filter {
-        selection.enabled && it.key !in disabled && (selection.sources.isEmpty() || it.key in selection.sources)
-    }
-    val signature = JSONArray().put(day.toString()).put(JSONArray(selection.sources)).put(JSONArray(selection.tags))
-        .put(effectiveLanguage(prefs.language)).put(prefs.autoAddLanguageFilter.key)
-        .put(JSONArray(prefs.explorePages)).put(prefs.searchSources?.let { JSONArray(it) })
-    for (source in sources) {
+    val config = DailyConfig(selection.enabled, selection.sources, selection.tags, prefs.explorePages,
+        prefs.searchSources, effectiveLanguage(prefs.language), prefs.autoAddLanguageFilter.key, day.toEpochDay().toInt(), 0)
+    val sources = dailySources(installed.map { it.key }, disabled.toList(), config).map(installed::get)
+    val origins = sources.map { source ->
         currentCoroutineContext().ensureActive()
         val loggedIn = try {
             source.isLogged()
@@ -48,11 +67,11 @@ internal suspend fun dailyFeed(
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             // An unavailable login getter must not invalidate other sources or reuse a signed-in cache.
-            JSONObject.NULL
+            null
         }
-        signature.put(JSONArray().put(source.key).put(source.version).put(source.scriptDigest).put(loggedIn))
+        DailyOrigin(source.key, source.version, source.scriptDigest, loggedIn)
     }
-    return DailyFeed(sources, prefs, signature.toString())
+    return DailyFeed(sources, prefs, dailyCacheKey(config, origins), config)
 }
 
 /** One cache file for this device. Serialize publication with foreground checks and manual refresh. */
@@ -71,48 +90,45 @@ class DailyRecommendations @Inject constructor(
         onCacheMiss: suspend () -> Unit = {},
     ): List<Comic> = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val (sources, prefs, key) = feed
-            val selection = prefs.dailyRecommendations
-            if (!selection.enabled || sources.isEmpty()) return@withLock emptyList()
+            val (sources, prefs, key, config) = feed
+            if (sources.isEmpty()) return@withLock emptyList()
             val allowed = sources.map { it.key }
+            val cached = read(key)
             if (previous.isEmpty()) {
-                val hits = picks(read(key), allowed, prefs.blockedWords)
+                val hits = picks(cached.books, allowed, prefs.blockedWords)
                 if (hits.isNotEmpty()) return@withLock hits
                 // Let the dashboard use local history before the first network request.
                 onCacheMiss()
             }
 
-            val pool = sources.shuffled()
-            val tags = selection.tags.shuffled()
-            val jobs = if (tags.isEmpty()) {
-                pool.flatMap { source ->
-                    val pages = source.exploreEntries()
-                    val enabled = if (prefs.explorePages.isEmpty()) pages.take(1) else pages.filter {
-                        "${source.key}#${it.index}" in prefs.explorePages || it.title in prefs.explorePages
-                    }
-                    enabled.take(2).map { entry -> suspend { source.firstPage(entry) } }
-                }
-            } else {
-                val searches = tags.map { tag ->
-                    val matches = pool.mapNotNull { source ->
-                        val item = source.categoryData()?.parts?.asSequence()?.flatMap { it.items }
-                            ?.firstOrNull { it.label.trim().equals(tag, true) } ?: return@mapNotNull null
-                        source to parsePageJump(item.target, tag)
-                    }
-                    matches.ifEmpty {
-                        pool.filter { it.searchDeclared() && prefs.searchSources?.contains(it.key) != false }
-                            .map { it to TagJump(TagJump.Kind.SEARCH, tag) }
-                    }.map { (source, target) -> suspend { source.firstTagged(target, prefs) } }
-                }
-                searches.mapNotNull { it.firstOrNull() } + searches.flatMap { it.drop(1) }
+            val batch = if (previous.isEmpty()) 0 else (cached.batch + 1).coerceAtLeast(1)
+            val pages = sources.map { if (config.tags.isEmpty()) it.exploreEntries() else emptyList() }
+            val categories = sources.map { source ->
+                if (config.tags.isEmpty()) emptyList() else source.categoryData()?.parts?.flatMap { it.items }.orEmpty()
             }
-            // A second wave is useful only when the first did not fill the candidate pool.
+            val endpoints = sources.mapIndexed { i, source ->
+                DailyEndpoint(source.key, pages[i].map { it.index }, pages[i].map { it.title },
+                    categories[i].map { it.label }, source.searchDeclared())
+            }
+            val jobs = dailyRequests(endpoints, config, batch)
+            // Execute bounded waves in plan order even if callbacks finish out of order.
             val candidates = mutableListOf<Comic>()
-            for (batch in jobs.take(6).chunked(3)) {
-                val pages = batch.map { action ->
+            for (wave in jobs.chunked(3)) {
+                val results = wave.map { request ->
                     async {
                         try {
-                            withTimeoutOrNull(7_000) { action().shuffled().take(CANDIDATE_LIMIT) }.orEmpty()
+                            withTimeoutOrNull(7_000) {
+                                val source = sources[request.source]
+                                val books = request.explore?.let { source.firstPage(pages[request.source][it]) } ?: run {
+                                    val tag = config.tags[checkNotNull(request.tag)]
+                                    val target = request.category?.let {
+                                        parsePageJump(categories[request.source][it].target, tag)
+                                    } ?: TagJump(TagJump.Kind.SEARCH, tag)
+                                    source.firstTagged(target, prefs)
+                                }
+                                val valid = books.filter { it.sourceKey == source.key }
+                                dailySample(valid.size, config.day, config.seed, batch).map(valid::get)
+                            }.orEmpty()
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -121,25 +137,24 @@ class DailyRecommendations @Inject constructor(
                         }
                     }
                 }.awaitAll()
-                val wave = pages.flatten()
-                val seed = Random.nextInt()
+                val rows = results.flatten()
                 val additions = ContentRules.dailyCandidates(
-                    wave.map { it.ruleKey }, candidates.map { it.ruleKey }, allowed, seed,
+                    rows.map { it.ruleKey }, candidates.map { it.ruleKey }, allowed, config.day xor config.seed xor batch,
                 )
-                additions.mapTo(candidates) { wave[it] }
+                additions.sorted().mapTo(candidates) { rows[it] }
                 if (candidates.size == CANDIDATE_LIMIT) break
             }
-            val chosen = picks(candidates, allowed, prefs.blockedWords, previous.map { it.ruleKey })
+            val chosen = picks(candidates, allowed, prefs.blockedWords, previous.map { it.ruleKey }, config, batch)
                 .ifEmpty { picks(previous, allowed, prefs.blockedWords) }
             ensureActive()
-            if (chosen.isNotEmpty()) write(key, chosen) { ensureActive() }
+            if (chosen.isNotEmpty()) write(key, chosen, batch) { ensureActive() }
             chosen
         }
     }
 
     private suspend fun picks(
         comics: List<Comic>, allowed: List<String>, blocked: List<String>,
-        previous: List<RuleBookKey> = emptyList(),
+        previous: List<RuleBookKey> = emptyList(), config: DailyConfig? = null, batch: Int = 0,
     ): List<Comic> {
         if (comics.isEmpty()) return emptyList()
         val order = ContentRules.dailyEligible(comics, allowed, blocked, previous)
@@ -151,32 +166,39 @@ class DailyRecommendations @Inject constructor(
             if (history.find(key.id, key.sourceKey) != null) read += key
             else if (local.find(key.id, key.sourceKey) != null) downloaded += key
         }
-        return ContentRules.dailyPicks(keys, read, downloaded).map { comics[order[it]] }
+        // Revalidate disk hits without shuffling the saved page again.
+        if (config == null) return ContentRules.dailyPicks(keys, read, downloaded).map { comics[order[it]] }
+        val selection = dailyRefresh(comics.map { it.row() }, allowed, blocked, read.map { it.native() },
+            downloaded.map { it.native() }, false, config.day, config.seed, DISPLAY_COUNT, batch, previous.map { it.native() })
+        return selection.indices.map(comics::get)
     }
 
-    private fun read(key: String): List<Comic> = runCatching {
+    private data class Cached(val batch: Int = 0, val books: List<Comic> = emptyList())
+
+    private fun read(key: String): Cached = runCatching {
         val bytes = cache.openRead().use { it.readNBytes(CACHE_LIMIT + 1) }
-        if (bytes.size > CACHE_LIMIT) return emptyList()
+        if (bytes.size > CACHE_LIMIT) return Cached()
         val data = JSONObject(bytes.decodeToString())
-        if (data.getString("key") != key) return emptyList()
+        if (data.getString("key") != key) return Cached()
         val rows = data.getJSONArray("books")
-        List(minOf(rows.length(), DISPLAY_COUNT)) { i ->
+        val books = List(minOf(rows.length(), DISPLAY_COUNT)) { i ->
             val row = rows.getJSONObject(i)
             val tags = row.getJSONArray("tags")
             Comic(row.getString("id"), row.getString("title"), row.getString("source"), row.getString("cover"),
                 subtitle = row.opt("subtitle") as? String, description = row.optString("description"),
                 tags = List(tags.length()) { tags.getString(it) })
         }
-    }.getOrDefault(emptyList())
+        Cached(data.optInt("batch", 0).coerceAtLeast(0), books)
+    }.getOrDefault(Cached())
 
-    private fun write(key: String, comics: List<Comic>, checkActive: () -> Unit) {
+    private fun write(key: String, comics: List<Comic>, batch: Int, checkActive: () -> Unit) {
         val rows = JSONArray()
         comics.forEach { book ->
             rows.put(JSONObject().put("id", book.id).put("source", book.sourceKey).put("title", book.title)
                 .put("cover", book.cover).put("subtitle", book.subtitle).put("description", book.description)
                 .put("tags", JSONArray(book.tags)))
         }
-        val bytes = JSONObject().put("key", key).put("books", rows).toString().encodeToByteArray()
+        val bytes = JSONObject().put("key", key).put("batch", batch).put("books", rows).toString().encodeToByteArray()
         if (bytes.size > CACHE_LIMIT) return
         try {
             val output = cache.startWrite()

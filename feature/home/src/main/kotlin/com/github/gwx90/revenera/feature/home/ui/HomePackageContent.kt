@@ -99,8 +99,10 @@ private fun Ranking(module: PackageHomeModule, host: HomeModuleHost) {
         if (feed != null) TextButton(onClick = { runtime.refresh(feed) }, enabled = !feed.loading) { Text("刷新") }
     }
     if (feed == null) return Note("正在加载排行")
-    if (feed.items.isNotEmpty()) key(query) {
-        Books(module, feed.items, mapOf(source.key to source.name), 0, tagLabel = { _, tag -> tag }) {
+    val blocked by runtime.blockedWords.collectAsStateWithLifecycle()
+    val books = remember(feed.items, blocked) { runtime.visibleBooks(feed, blocked) }
+    if (books.isNotEmpty()) key(query) {
+        Books(module, books, mapOf(source.key to source.name), 0, tagLabel = { _, tag -> tag }) {
             host.dispatch(HomeAction.OpenRanked(module, feed, it))
         }
     }
@@ -115,7 +117,7 @@ private fun Ranking(module: PackageHomeModule, host: HomeModuleHost) {
                 TextButton(onClick = { runtime.loadMore(feed) }) { Text("重试") }
             }
             feed.hasMore -> TextButton(onClick = { runtime.loadMore(feed) }) { Text("加载更多") }
-            feed.items.isEmpty() -> Note("暂无排行")
+            books.isEmpty() -> Note("暂无排行")
         }
     }
 }

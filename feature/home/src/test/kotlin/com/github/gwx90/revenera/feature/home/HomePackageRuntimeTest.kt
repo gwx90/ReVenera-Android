@@ -189,6 +189,35 @@ class HomePackageRuntimeTest {
         assertEquals(listOf("p1", "p2"), second.items.map { it.id })
     }
 
+    @Test fun revokingOneInstanceRejectsItsOldCardButKeepsTheSiblingCardLive() = runBlocking {
+        addSource("feed", """
+            options:['week-本周'],load(period,page) {
+                return {comics:[{id:'42',title:'one'},{id:'42',title:'duplicate'}],maxPage:1};
+            }
+        """)
+        install()
+        configure(weekly, "feed", "week")
+        configure(copy, "feed", "week")
+        val firstFeed = feed(weekly)
+        val secondFeed = feed(copy)
+        val first = module(weekly)
+        val second = module(copy)
+        assertEquals("one", secondFeed.items.single().title)
+        assertNotNull(runtime.book(first, firstFeed, "feed" to "42"))
+        runtime.configure(first, first.config.copy(granted = false))
+        withTimeout(5000) { runtime.rankings.first { weekly !in it } }
+        assertNull(runtime.book(first, firstFeed, "feed" to "42"))
+        assertFalse(runtime.permits(first, "data.source-ranking", "query-ranking"))
+        assertSame(secondFeed, runtime.rankings.value[copy])
+        assertEquals("one", runtime.book(second, secondFeed, "feed" to "42")?.title)
+        assertFalse(runtime.permits(second, "data.source-ranking", "resume"))
+        runtime.updateBlockedWords(listOf("ONE"))
+        assertTrue(runtime.visibleBooks(secondFeed).isEmpty())
+        assertNull(runtime.book(second, secondFeed, "feed" to "42"))
+        runtime.updateBlockedWords(emptyList())
+        assertNotNull(runtime.book(second, secondFeed, "feed" to "42"))
+    }
+
     @Test fun lateResultsAndRemovedInstancesCannotKeepTheirPower() = runBlocking {
         addSource("feed", """
             options:['old-旧','new-新'],async load(period,page) {

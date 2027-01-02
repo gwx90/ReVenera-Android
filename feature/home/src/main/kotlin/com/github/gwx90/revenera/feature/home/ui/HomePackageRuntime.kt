@@ -9,6 +9,9 @@ import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.feature.details.data.RankingSpec
 import com.github.gwx90.revenera.feature.details.data.rankingPage
 import com.github.gwx90.revenera.feature.details.data.rankingSpec
+import com.github.gwx90.revenera.core.rustbridge.ModuleAccess
+import com.github.gwx90.revenera.core.rustbridge.homePermits
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -26,8 +29,17 @@ internal data class RankingQuery(
     val slot: String, val version: String, val provider: String, val origin: RankingSource, val period: String,
 )
 
+// Use the signed provider and this instance's configuration, not the global
+// transaction ID. Editing a sibling must not invalidate an unchanged card.
+private fun PackageHomeModule.access() = ModuleAccess(
+    instanceId, Json.encodeToString(listOf(pluginId, installed.fingerprint, version, config.providerId,
+        config.componentId, config.period)), provider.capability, config.sourceKey.orEmpty(),
+    provider.actions, installed.enabled, granted,
+)
+
 internal fun PackageHomeModule.query(active: Map<String, RankingSource>): RankingQuery? {
-    if (!granted || !provider.needsSource || "query-ranking" !in provider.actions) return null
+    val snapshot = access()
+    if (!homePermits(snapshot, snapshot, false, "query-ranking", true)) return null
     val source = active[config.sourceKey] ?: return null
     val period = source.period(config) ?: return null
     return RankingQuery(slot, version, provider.providerId, source, period)
@@ -77,6 +89,14 @@ internal class HomePackageRuntime(
 ) {
     private val current = MutableStateFlow<Map<String, RankingFeed>>(emptyMap())
     val rankings = current.asStateFlow()
+    private val blocked = MutableStateFlow<List<String>>(emptyList())
+    val blockedWords = blocked.asStateFlow()
+
+    fun updateBlockedWords(words: List<String>) { blocked.value = words }
+
+    fun visibleBooks(feed: RankingFeed, words: List<String> = blocked.value): List<Comic> =
+        if (words.isEmpty()) feed.items else rankedBooks(feed.items, feed.query.origin.key, words)
+
     private val jobs = mutableMapOf<String, Job>()
     private val visible = layout.distinctUntilChangedBy { it.registry to it.saved }
         .map { it.visiblePackages }.distinctUntilChanged()
@@ -116,9 +136,11 @@ internal class HomePackageRuntime(
 
     private fun active(slot: String) = layout.value.visiblePackages[slot]
 
-    fun permits(module: PackageHomeModule, capability: String, action: String): Boolean =
-        layout.value.draft == null && module.granted && module.provider.capability == capability &&
-            action in module.provider.actions && active(module.slot) == module
+    fun permits(module: PackageHomeModule, capability: String, action: String): Boolean {
+        val live = layout.value
+        return module.provider.capability == capability && homePermits(module.access(),
+            live.visiblePackages[module.slot]?.access(), live.draft != null, action, true)
+    }
 
     suspend fun configure(module: PackageHomeModule, config: HomeInstanceConfig) {
         check(layout.value.draft == null && active(module.slot) == module)
@@ -136,7 +158,7 @@ internal class HomePackageRuntime(
     fun book(module: PackageHomeModule, feed: RankingFeed, key: Pair<String, String>): Comic? {
         if (!permits(module, "data.source-ranking", "open-details") ||
             current.value[module.slot] !== feed || resolve(feed.query) == null) return null
-        return feed.items.firstOrNull { it.sourceKey == key.first && it.id == key.second }
+        return visibleBooks(feed).firstOrNull { it.sourceKey == key.first && it.id == key.second }
     }
 
     private var awaitingAccount: RankingFeed? = null
@@ -184,8 +206,8 @@ internal class HomePackageRuntime(
             val result = try {
                 val data = source.rankingPage(query.period, page, before.next)
                 ensureActive()
-                val books = (before.items + data.comics.filter { it.sourceKey == source.key && it.id.isNotBlank() })
-                    .distinctBy { it.sourceKey to it.id }
+                val all = before.items + data.comics
+                val books = rankedBooks(all, source.key)
                 val next = data.next?.takeUnless { it in before.cursors }
                 val limit = data.maxPage ?: before.maxPage
                 val more = when {
