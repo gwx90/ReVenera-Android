@@ -22,7 +22,7 @@ internal sealed record OnlineChapter(string Id, string Title, string Group)
 }
 internal sealed record OnlineDetails(OnlineBook Book, string Author, string Description, string Rating,
     OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments, bool Remote = false, string UpdateTime = "");
-internal sealed record OnlinePage(OnlineBook[] Comics, bool More, string Cursor);
+internal sealed record OnlinePage(OnlineBook[] Comics, bool More, string Cursor, int? LastPage = null);
 internal sealed record OnlinePages(string[] Images);
 internal sealed record OnlineImage(byte[] Bytes);
 
@@ -38,6 +38,8 @@ internal sealed class OnlineFeed(string key)
     public string[] Options { get; set; } = [];
     public BrowseFilter[]? CategoryFilters { get; set; }
     private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+    private readonly Queue<string> cursors = new();
+    private int? lastPage;
     public List<OnlineBook> Books { get; } = [];
     public int Page { get; private set; }
     public string Cursor { get; private set; } = "";
@@ -47,7 +49,7 @@ internal sealed class OnlineFeed(string key)
     public object NextRequest(string keyword) => new
     {
         op = "feed", key, kind = Kind, keyword, channel = Channel, options = Options, language = Language,
-        page = Page + 1, cursor = Cursor, lane = Lane
+        page = Page + 1, cursor = Cursor, knownCursors = cursors.ToArray(), lastPage, lane = Lane
     };
 
     public void Reset()
@@ -55,6 +57,8 @@ internal sealed class OnlineFeed(string key)
         Page = 0;
         More = false;
         Cursor = "";
+        cursors.Clear();
+        lastPage = null;
         Books.Clear();
         seen.Clear();
     }
@@ -68,6 +72,12 @@ internal sealed class OnlineFeed(string key)
             if (seen.Add(book.Id)) Books.Add(book);
         Page++;
         Cursor = page.Cursor;
+        if (Cursor.Length > 0)
+        {
+            cursors.Enqueue(Cursor);
+            if (cursors.Count > 32) cursors.Dequeue();
+        }
+        lastPage = page.LastPage;
         More = page.More;
     }
 }

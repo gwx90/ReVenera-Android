@@ -33,6 +33,8 @@ struct SourceRequest: Encodable {
     var language: String?
     var page: Int?
     var cursor: String?
+    var knownCursors: [String]?
+    var lastPage: Int32?
     var id: String?
     var chapter: ChapterArgument?
     var group: String?

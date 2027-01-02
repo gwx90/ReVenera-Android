@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace ReVenera;
 
@@ -55,9 +56,13 @@ internal static class BrowseChecks
         var freshBook = duplicate with { Id = "008", Title = "新书" };
         search.Append(new([duplicate, freshBook, freshBook], true, "after"));
         Check(search.Books.Count == 3 && search.Books[0].Title == "风眼" && search.Books[2].Title == "新书");
-        search.Append(new([duplicate], true, "after2"));
+        search.Append(new([duplicate], true, "after2", 7));
+        var retry = JsonSerializer.SerializeToElement(search.NextRequest("风"));
+        Check(retry.GetProperty("knownCursors")[1].GetString() == "after2" && retry.GetProperty("lastPage").GetInt32() == 7);
         Check(search.Books.Count == 3 && search.Page == 4 && search.Cursor == "after2" && search.More);
         search.Reset();
+        var reset = JsonSerializer.SerializeToElement(search.NextRequest("风"));
+        Check(reset.GetProperty("knownCursors").GetArrayLength() == 0 && reset.GetProperty("lastPage").ValueKind == JsonValueKind.Null);
         search.Options = ["reverse"];
         search.Language = "zh";
         search.Append(await Request<OnlinePage>(search.NextRequest("风")));

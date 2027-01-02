@@ -229,6 +229,8 @@ pub struct ResultPage {
     pub comics: Vec<Book>,
     pub more: bool,
     pub cursor: String,
+    #[serde(rename = "lastPage")]
+    pub last_page: Option<i32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -258,6 +260,8 @@ pub struct Feed {
     pub language: String,
     pub page: usize,
     pub cursor: String,
+    pub known_cursors: std::collections::VecDeque<String>,
+    pub last_page: Option<i32>,
     pub more: bool,
     pub books: Vec<Rc<Book>>,
     pub error: Option<String>,
@@ -278,7 +282,8 @@ impl Feed {
             return json!({"op":"remoteList","key":key,"folder":self.channel,"page":self.page+1,"cursor":self.cursor});
         }
         json!({"op":"feed","key":key,"kind":kind.name(),"channel":self.channel,"keyword":term,
-        "page":self.page+1,"cursor":self.cursor,"options":self.options,"language":self.language})
+        "page":self.page+1,"cursor":self.cursor,"knownCursors":self.known_cursors,
+        "lastPage":self.last_page,"options":self.options,"language":self.language})
     }
     pub fn accept(&mut self, key: &str, result: Result<ResultPage, String>) {
         self.accept_from(|candidate| candidate == key, result)
@@ -305,6 +310,13 @@ impl Feed {
                         .map(Rc::new),
                 );
                 self.cursor = response.cursor;
+                if !self.cursor.is_empty() {
+                    self.known_cursors.push_back(self.cursor.clone());
+                    if self.known_cursors.len() > 32 {
+                        self.known_cursors.pop_front();
+                    }
+                }
+                self.last_page = response.last_page;
                 self.more = response.more;
                 self.page += 1;
                 self.error = None;
@@ -397,7 +409,7 @@ pub fn raster(
 mod tests {
     use super::*;
     fn page(key: &str, id: &str) -> ResultPage {
-        serde_json::from_value(json!({"comics":[{"key":key,"id":id,"title":"风","subtitle":"","tags":[],"details":true,"cover":""}],"more":true,"cursor":"二:+/风"})).unwrap()
+        serde_json::from_value(json!({"comics":[{"key":key,"id":id,"title":"风","subtitle":"","tags":[],"details":true,"cover":""}],"more":true,"cursor":"二:+/风","lastPage":3})).unwrap()
     }
     #[test]
     fn retry_keeps_cursor_and_never_merges_wrong_source_or_duplicate() {
@@ -408,11 +420,14 @@ mod tests {
         let retry = feed.request("A", Kind::Search, "风");
         assert_eq!(retry["page"], 2);
         assert_eq!(retry["cursor"], "二:+/风");
+        assert_eq!(retry["knownCursors"], json!(["二:+/风"]));
+        assert_eq!(retry["lastPage"], 3);
         assert_eq!(feed.error.as_deref(), Some("wrong_source"));
         feed.accept("A", Ok(page("A", "007")));
         assert_eq!(feed.books.len(), 1);
         feed.reset();
         assert!(feed.books.is_empty() && feed.page == 0 && feed.cursor.is_empty());
+        assert!(feed.known_cursors.is_empty() && feed.last_page.is_none());
     }
 
     #[test]

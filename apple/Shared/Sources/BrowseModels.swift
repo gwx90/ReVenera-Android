@@ -54,6 +54,7 @@ struct BrowsePage: Decodable {
     let comics: [BrowseBook]
     let more: Bool
     let cursor: String
+    var lastPage: Int32?
 }
 
 enum BrowseKind: String { case search, discover, category, rank }
@@ -80,6 +81,8 @@ struct BrowseListing {
     private(set) var more = false
     private(set) var page = 0
     private var cursor = ""
+    private var knownCursors = [String]()
+    private var lastPage: Int32?
     private var generation = UUID()
     private var seen = Set<BrowseIdentity>()
 
@@ -98,7 +101,7 @@ struct BrowseListing {
                                     keyword: current.keyword, channel: current.channel,
                                     options: current.options, language: current.supportsLanguage ? current.language : "",
                                     page: page + 1,
-                                    cursor: cursor, lane: lane)
+                                    cursor: cursor, knownCursors: knownCursors, lastPage: lastPage, lane: lane)
         return Load(request: request, generation: generation)
     }
 
@@ -109,6 +112,11 @@ struct BrowseListing {
         generation = UUID()
         page += 1
         cursor = response.cursor
+        if !cursor.isEmpty {
+            knownCursors.append(cursor)
+            if knownCursors.count > 32 { knownCursors.removeFirst() }
+        }
+        lastPage = response.lastPage
         more = response.more
         for book in response.comics where seen.insert(book.identity).inserted { books.append(book) }
         return true
