@@ -1097,7 +1097,16 @@ def mixed_review():
     FILES.mkdir(exist_ok=True)
     second = FILES / "alternate.js"
     second.write_text(fixture.read_text().replace("f5_a", "f5_other").replace("云帆", "远洋")
-                      .replace("风眼", "雨燕").replace("风向", "风向图").replace("灯塔旁的航海故事", "远洋日志"))
+                      .replace("风眼", "雨燕").replace("风向", "风向图").replace("灯塔旁的航海故事", "远洋日志")
+                      .replace("explore = [{", """account = {
+                          login: (user, password) => {
+                              this.saveData('expired', password === 'accept')
+                              return user === 'fixture' && ['accept', 'renew'].includes(password)
+                          }, logout() {}
+                      }
+                      explore = [{""")
+                      .replace("loadNext: cursor =>", """loadNext: cursor => this.loadData('expired')
+                          ? (() => { throw new Error('Login expired') })() :"""))
     resize(1024, 825)
     start()
     ctrl("3")
@@ -1105,6 +1114,9 @@ def mixed_review():
     for source in (fixture, second):
         source_file(source)
         respond("确认安装")
+    source_press("远洋")
+    source_login("accept")
+    control("list item", "退出登录")
     ctrl("1")
     press("自定义首页")
     press("添加每日推荐")
@@ -1123,6 +1135,9 @@ def mixed_review():
     press("上移每日推荐")
     press("授权每日推荐", "check box")
     press("保存")
+    control("label", "登录已过期")
+    check(not find("button", "每日推荐，"), "the expired secondary account clears all stale cards")
+    source_login("renew")
     control("button", "每日推荐，风眼，云帆")
     check(control("button", "每日推荐，雨燕，远洋"), "equal IDs from different Discover feeds both appear")
     press("每日推荐，雨燕，远洋")

@@ -236,8 +236,53 @@ impl Ui {
             }
         }
         if let Some(request) = request {
-            self.request_home(body, access, discover, request);
+            let accounts = origins
+                .iter()
+                .filter(|s| s.logged)
+                .map(|s| (s.key.clone(), s.script_digest.clone()))
+                .collect();
+            self.request_home(body, access, discover, request, accounts);
         }
+    }
+
+    // An expired account is a new module revision. Drop every stale card
+    // before offering sign-in for the specific origin that lost its session.
+    fn accept_home_response<T>(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        access: &ModuleAccess,
+        accounts: &[(String, String)],
+        result: &Result<T, String>,
+    ) -> bool {
+        if self.home_permits(access, "read") {
+            return true;
+        }
+        self.view_state().borrow_mut().home.remove(&access.instance);
+        if body.root().is_none() || self.privacy.hidden() {
+            return false;
+        }
+        while let Some(child) = body.first_child() {
+            body.remove(&child);
+        }
+        if matches!(result, Err(code) if code == "login_expired") {
+            if let Some(state) = self.sources.state() {
+                for source in &state.items {
+                    if source.enabled
+                        && !source.logged
+                        && accounts.iter().any(|(key, digest)| {
+                            source.key == *key && source.script_digest == *digest
+                        })
+                    {
+                        let account = group(body, &glib::markup_escape_text(&source.name));
+                        self.browse_error(&account, source, "login_expired");
+                    }
+                }
+            }
+        }
+        if body.first_child().is_none() {
+            body.append(&label(message("stale"), "dim-label"));
+        }
+        false
     }
 
     fn request_home(
@@ -246,6 +291,7 @@ impl Ui {
         access: ModuleAccess,
         discover: Option<String>,
         request: Value,
+        accounts: Vec<(String, String)>,
     ) {
         let ranking = access.instance != DAILY;
         body.append(&label(tr("正在加载…"), "dim-label"));
@@ -257,7 +303,7 @@ impl Ui {
             self.request(
                 json!({"op":"browseInfo","key":access.scope,"scriptDigest":request["scriptDigest"],"kind":"discover","channel":""}),
                 move |ui, result: Result<Info, String>| {
-                    if !ui.home_permits(&access, "read") {
+                    if !ui.accept_home_response(&body, &access, &accounts, &result) {
                         return;
                     }
                     if let Some(saved) = ui.view_state().borrow_mut().home.get_mut(&access.instance)
@@ -283,15 +329,7 @@ impl Ui {
             );
         } else if self.home_permits(&access, if ranking { "query-ranking" } else { "read" }) {
             self.request(request, move |ui, result| {
-                if !ui.home_permits(&access, "read") {
-                    // The shelf can expire a session while resolving this request.
-                    ui.view_state().borrow_mut().home.remove(&access.instance);
-                    if body.root().is_some() {
-                        while let Some(child) = body.first_child() {
-                            body.remove(&child);
-                        }
-                        body.append(&label(message("stale"), "dim-label"));
-                    }
+                if !ui.accept_home_response(&body, &access, &accounts, &result) {
                     return;
                 }
                 if let Some(saved) = ui.view_state().borrow_mut().home.get_mut(&access.instance) {
