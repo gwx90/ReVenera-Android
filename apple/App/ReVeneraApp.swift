@@ -1,4 +1,7 @@
 import SwiftUI
+#if DEBUG && targetEnvironment(simulator)
+import Combine
+#endif
 
 @main
 struct ReVeneraApp: App {
@@ -17,7 +20,26 @@ struct ReVeneraApp: App {
                 try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try? data.write(to: directory.appendingPathComponent("分卷.cbz"), options: .atomic)
             }
-            return ReaderLibrary(directory: directory, defaults: UserDefaults(suiteName: suite)!)
+            let library = ReaderLibrary(directory: directory, defaults: UserDefaults(suiteName: suite)!)
+            // Only seed the isolated simulator profile on its first launch.
+            // The relaunch test must use the actual persisted layout and grants.
+            if CommandLine.arguments.contains("-homeSourceReview"), CommandLine.arguments.contains("-browseReview") {
+                Task { @MainActor in
+                    for await state in SourceStore.shared.$state.values {
+                        guard let state else { continue }
+                        var daily = LocalModule(.sourceDaily)
+                        daily.style = .list
+                        daily.chooseSource("f5_a", period: nil)
+                        daily.includeSource("b2_other", enabled: true)
+                        daily.tagInput = "风"
+                        guard let selection = HomeSourceSelection(slot: daily, state: state) else { return }
+                        selection.approve(&daily)
+                        library.modules(LocalLayout([daily]))
+                        return
+                    }
+                }
+            }
+            return library
         }
         if let key = ProcessInfo.processInfo.environment["REVENERA_PDF_TEST"],
            let id = UUID(uuidString: key) {

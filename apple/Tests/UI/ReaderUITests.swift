@@ -262,6 +262,33 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["local.import"].waitForExistence(timeout: 5))
     }
 
+    func testMixedHomeKeepsSourceAndGrantAfterRestart() {
+        let app = launch(["-browseReview", "-homeSourceReview"], isolated: true)
+        func card(_ key: String) -> XCUIElement {
+            let condition = NSPredicate(format: "identifier BEGINSWITH 'module.book.' AND identifier ENDSWITH %@",
+                                        "." + key + ".007")
+            let item = app.buttons.matching(condition).firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 15), app.debugDescription)
+            return item
+        }
+        let enabled = card("f5_a")
+        XCTAssertTrue(enabled.isEnabled)
+        XCTAssertFalse(card("b2_other").isEnabled)
+        let original = enabled.identifier
+        app.terminate()
+        app.launchArguments = ["-freshScene", "-browseReview"]
+        app.launch()
+        let restored = card("f5_a")
+        XCTAssertEqual(restored.identifier, original)
+        XCTAssertFalse(card("b2_other").isEnabled)
+        if !restored.isHittable || restored.frame.maxY > app.frame.maxY - 100 {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        capture(app, "HomeSourceMixed")
+        restored.tap()
+        XCTAssertTrue(app.buttons["browse.read"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
+    }
+
     func testBrowseAndResumeAcrossVolumes() {
         let app = launch(["-browseReview"], isolated: true)
         func tap(_ id: String) {
