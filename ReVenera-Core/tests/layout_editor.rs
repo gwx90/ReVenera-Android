@@ -86,3 +86,50 @@ fn every_slot_counts_towards_capacity() {
     );
     assert_eq!(unchanged.ordered_ids, full().ordered_ids);
 }
+
+fn packages() -> LayoutSlots {
+    let order = vec![
+        "core.one".to_string(),
+        "org.extra".into(),
+        "org.picker".into(),
+    ];
+    LayoutSlots {
+        order: order.clone(),
+        hidden: vec!["org.picker".into()],
+        can_save: true,
+        available: order,
+        hidden_by_default: vec!["org.extra".into(), "org.picker".into()],
+        copies: Default::default(),
+        packages: vec!["org.extra".into(), "org.picker".into()],
+        unplaced: vec!["org.picker".into()],
+    }
+}
+
+#[test]
+fn package_picker_counts_only_placed_instances_and_retains_independent_copies() {
+    let slot = format!("@local.copy_2_{}", "a".repeat(32));
+    let copy = |s| edit_slots(s, LayoutChange::Copy, "org.extra".into(), slot.clone());
+    let mut full = packages();
+    full.order
+        .extend((0..MAX_LAYOUT_INSTANCES - 3).map(|i| format!("offline.{i}")));
+    let choice = layout_choices(copy(full), vec![]);
+    assert_eq!(choice.placement.ordered_ids.len(), MAX_LAYOUT_INSTANCES);
+    assert_eq!(choice.blocked_ids, ["org.picker"]);
+    assert!(choice.duplicable_ids.is_empty());
+    let removed = edit_slots(
+        copy(packages()),
+        LayoutChange::Remove,
+        "org.extra".into(),
+        "".into(),
+    );
+    let choice = layout_choices(removed, vec![]);
+    assert_eq!(choice.visible_ids, ["core.one", &slot]);
+    assert_eq!(choice.visible_ids, choice.placement.ordered_ids);
+    assert_eq!(choice.addable_ids, ["org.picker", "org.extra"]);
+    let mut saved = copy(packages());
+    saved.order.insert(0, "已卸载".into());
+    let reset = layout_choices(reset_slots(saved), vec!["core.one".into()]);
+    assert_eq!(reset.placement.ordered_ids, ["已卸载", "core.one"]);
+    assert_eq!(reset.placement.hidden_ids, ["已卸载"]);
+    assert_eq!(reset.visible_ids, ["core.one"]);
+}
