@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
+import com.github.gwx90.revenera.core.rustbridge.LayoutRejection
 import com.github.gwx90.revenera.feature.home.ui.*
 import dagger.multibindings.IntoSet
 import org.junit.Assert.*
@@ -66,10 +67,10 @@ class HomeModuleRegistryTest {
             assertTrue(result.issues.all { it.className == TestStatusModule::class.java.name })
             assertEquals(setOf(defaults.first() to 1, defaults.last() to 2, EXTRA to 0),
                 result.issues.map { it.id to it.apiVersion }.toSet())
-            assertEquals(HomeModuleRegistrationIssue.Reason.DUPLICATE_ID,
+            assertEquals(LayoutRejection.DUPLICATE_ID,
                 result.issues.single { it.apiVersion == 1 }.reason)
             assertTrue(result.issues.filter { it.apiVersion != 1 }.all {
-                it.reason == HomeModuleRegistrationIssue.Reason.INCOMPATIBLE_VERSION
+                it.reason == LayoutRejection.INCOMPATIBLE_VERSION
             })
         }
     }
@@ -79,8 +80,8 @@ class HomeModuleRegistryTest {
             TestStatusModule(), TestStatusModule(), TestStatusModule(" "),
         )).toSet())
         assertEquals(defaults, result.available().map { it.descriptor.id })
-        assertEquals(2, result.issues.count { it.reason == HomeModuleRegistrationIssue.Reason.DUPLICATE_ID })
-        assertEquals(1, result.issues.count { it.reason == HomeModuleRegistrationIssue.Reason.INVALID_ID })
+        assertEquals(2, result.issues.count { it.reason == LayoutRejection.DUPLICATE_ID })
+        assertEquals(1, result.issues.count { it.reason == LayoutRejection.INVALID_ID })
     }
 
     @Test fun savedOrderIsStableAndAllHiddenIsNotAReset() {
@@ -144,13 +145,7 @@ class HomeModuleRegistryTest {
         val missing = "revenera.default.daily"
         val saved = HomeLayoutConfig(orderedIds = listOf(missing) + defaults, hiddenIds = setOf(missing),
             isCustomized = true)
-        val requests = mutableListOf<HomeLayoutConfig>()
-        val keys = (defaults + EXTRA).map { HomeLayoutConfig.defaultInstanceId(it) }
-        val client = HomeModuleRegistry(builtIns.toSet() + extra, HomeLayoutResolver { entries, config ->
-            assertEquals(keys, entries.map { it.id })
-            requests.add(config)
-            KotlinHomeLayoutResolver.resolve(entries, config)
-        })
+        val client = HomeModuleRegistry(builtIns.toSet() + extra)
         val initial = client.resolveInstances(saved)
         assertEquals(defaults, initial.visibleIds)
         assertEquals(listOf(EXTRA), initial.addableIds)
@@ -160,8 +155,27 @@ class HomeModuleRegistryTest {
         assertEquals(moved, client.resolveInstances(unavailable.toConfig()))
         val oldKey = HomeLayoutConfig.defaultInstanceId(missing)
         assertNotEquals(missing, oldKey)
-        assertEquals(listOf(oldKey) + keys.dropLast(1), requests.first().orderedIds)
-        assertEquals(listOf(oldKey, keys.last()) + keys.dropLast(1), requests.last().orderedIds)
-        assertEquals(setOf(oldKey), requests.last().hiddenIds)
+        val roundTrip = unavailable.toConfig()
+        assertEquals(listOf(missing, EXTRA) + defaults, roundTrip.orderedIds)
+        assertEquals(setOf(missing), roundTrip.hiddenIds)
+        assertEquals(oldKey, roundTrip.instanceId(missing))
+    }
+
+    @Test fun draftsKeepSnapshotsAndReopenOpaqueSlotsWithoutEnablingFutureEdits() {
+        val source = (listOf("曾经安装的模块") + defaults).toMutableList()
+        val hidden = mutableSetOf(defaults[1])
+        val saved = HomeLayoutConfig(orderedIds = source, hiddenIds = hidden, isCustomized = true)
+        val draft = registry.resolveInstances(saved)
+        source.clear()
+        hidden.clear()
+        assertEquals(listOf(defaults[0], defaults[2]), draft.visibleIds)
+        val edited = draft.move(defaults[2], defaults[0])
+        val reopened = registry.resolveInstances(edited.toConfig())
+        assertEquals(listOf("曾经安装的模块", defaults[2], defaults[1], defaults[0]), reopened.order)
+        assertEquals(edited, reopened)
+        val future = registry.resolveInstances(saved.copy(schemaVersion = 2))
+        assertFalse(future.canSave)
+        assertSame(future, future.remove(defaults[0]).restoreDefaults())
+        assertThrows(IllegalStateException::class.java) { future.toConfig() }
     }
 }

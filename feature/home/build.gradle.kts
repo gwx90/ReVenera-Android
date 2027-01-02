@@ -6,23 +6,16 @@ plugins {
     alias(libs.plugins.hilt.android)
 }
 
-val layoutMode = providers.gradleProperty("reveneraRustLayout").getOrElse("false")
-require(layoutMode in setOf("false", "shadow", "true")) { "reveneraRustLayout must be false, shadow or true" }
-val compareLayout = layoutMode == "shadow"
-val useRustLayout = layoutMode == "true"
-
 android {
     namespace = "com.github.gwx90.revenera.feature.home"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
-        buildConfigField("boolean", "COMPARE_HOME_LAYOUT", compareLayout.toString())
     }
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 
     compileOptions {
@@ -32,14 +25,6 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
-    }
-
-    // Shadow layout comparison only runs in debug builds.
-    for (type in listOf("debug", "release")) {
-        val bridge = useRustLayout || (type == "debug" && compareLayout)
-        sourceSets.getByName(type).kotlin.directories.add(
-            if (bridge) "src/rust/kotlin" else "src/reference/kotlin"
-        )
     }
 }
 
@@ -71,10 +56,6 @@ tasks.withType<Test>().configureEach {
         outputs.dir(screens)
         systemProperty("home.acceptance.screens", screens.get().asFile.absolutePath)
     }
-    if (useRustLayout || (compareLayout && name.contains("Debug"))) {
-        systemProperty("home.layout.native", useRustLayout.toString())
-        systemProperty("home.layout.shadow", compareLayout.toString())
-    }
     // Optionally compare layout with the standalone Rust CLI.
     if (providers.gradleProperty("verifyRustLayout").orNull.toBoolean()) {
         systemProperty("home.layout.rust", rootProject.file("tools/home-layout").absolutePath)
@@ -84,11 +65,8 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    if (useRustLayout || compareLayout) {
-        val scope = if (compareLayout) "debugImplementation" else "implementation"
-        add(scope, project(mapOf("path" to ":core:rustbridge", "configuration" to "bridgeAar")))
-        add(scope, "net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
-    }
+    implementation(project(mapOf("path" to ":core:rustbridge", "configuration" to "bridgeAar")))
+    implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
     implementation(project(":core:model"))
     implementation(project(":core:common"))
     implementation(project(":core:database"))

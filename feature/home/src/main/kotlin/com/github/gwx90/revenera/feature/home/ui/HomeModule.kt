@@ -6,6 +6,10 @@ import androidx.compose.ui.res.stringResource
 import com.github.gwx90.revenera.core.designsystem.LibraryEntry
 import com.github.gwx90.revenera.core.model.DailySelection
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
+import com.github.gwx90.revenera.core.rustbridge.LayoutCandidate
+import com.github.gwx90.revenera.core.rustbridge.LayoutEntry
+import com.github.gwx90.revenera.core.rustbridge.LayoutRejection
+import com.github.gwx90.revenera.core.rustbridge.registerLayout
 
 internal enum class HomeData { RECENT, HISTORY_COUNT, LOCAL_COUNT, IMAGE_COUNT, FOLLOW_UNREAD, DAILY }
 
@@ -55,46 +59,27 @@ internal data class HomeModuleRegistrationIssue(
     val className: String,
     val id: String,
     val apiVersion: Int,
-    val reason: Reason,
-) {
-    enum class Reason { INCOMPATIBLE_VERSION, INVALID_ID, DUPLICATE_ID }
-}
+    val reason: LayoutRejection,
+)
 
-internal class HomeModuleRegistry(
-    modules: Set<HomeModule>,
-    private val resolver: HomeLayoutResolver = platformHomeLayoutResolver,
-) {
+internal class HomeModuleRegistry(modules: Set<HomeModule>) {
     val issues: List<HomeModuleRegistrationIssue>
     private val registered: List<HomeModule>
 
     init {
-        val rejected = mutableListOf<HomeModuleRegistrationIssue>()
-        fun reject(module: HomeModule, reason: HomeModuleRegistrationIssue.Reason) {
+        val candidates = modules.toList()
+        val registry = registerLayout(candidates.map { module ->
+            with(module.descriptor) { LayoutCandidate(id, apiVersion, defaultOrder, module.isBuiltIn()) }
+        })
+        registered = registry.registered.map(candidates::get)
+        issues = registry.rejected.toSortedMap().map { (index, reason) ->
+            val module = candidates[index]
             val descriptor = module.descriptor
-            rejected += HomeModuleRegistrationIssue(module.javaClass.name, descriptor.id, descriptor.apiVersion, reason)
+            HomeModuleRegistrationIssue(module.javaClass.name, descriptor.id, descriptor.apiVersion, reason)
         }
-
-        val compatible = modules.filter { module ->
-            val descriptor = module.descriptor
-            when {
-                descriptor.apiVersion != 1 -> reject(module, HomeModuleRegistrationIssue.Reason.INCOMPATIBLE_VERSION)
-                !homeModuleIdPattern.matches(descriptor.id) -> reject(module, HomeModuleRegistrationIssue.Reason.INVALID_ID)
-                else -> return@filter true
-            }
-            false
-        }
-        // Hilt set iteration order is unspecified. Only a known implementation can win a collision.
-        registered = compatible.groupBy { it.descriptor.id }.values.mapNotNull { group ->
-            val winner = group.singleOrNull() ?: group.singleOrNull { it.isBuiltIn() }
-            for (module in group) if (module !== winner) {
-                reject(module, HomeModuleRegistrationIssue.Reason.DUPLICATE_ID)
-            }
-            winner
-        }.sortedWith(compareBy({ it.descriptor.defaultOrder ?: Int.MAX_VALUE }, { it.descriptor.id }))
-        issues = rejected.toList()
     }
 
-    private val entries = registered.map { HomeLayoutEntry(it.descriptor.id, hiddenByDefault = !it.isBuiltIn()) }
+    private val entries = registered.map { LayoutEntry(it.descriptor.id, hiddenByDefault = !it.isBuiltIn()) }
     private val packages = registered.filterIsInstance<PackageHomeModule>().associateBy { it.pluginId }
 
     fun available(): List<HomeModule> = registered
@@ -106,14 +91,14 @@ internal class HomeModuleRegistry(
 
     // Resolve for presentation only. CAS still uses the untouched persisted record.
     fun resolveLayout(config: HomeLayoutConfig = HomeLayoutConfig.DEFAULT_B): HomeLayoutDraft =
-        resolver.resolve(entries, config)
+        HomeLayoutDraft.resolve(entries, config)
 
     /** Keep opaque legacy module names out of the v1 resolver's ID filter. Only registered modules render. */
     fun resolveInstances(saved: HomeLayoutConfig): HomeLayoutDraft {
         if (!saved.isCustomized || saved.schemaVersion != HomeLayoutConfig.SCHEMA_VERSION) {
-            return resolveLayout(saved).bind(HomeLayoutConfig.DEFAULT_B, packages.keys)
+            return HomeLayoutDraft.resolve(entries, saved, installed = packages.keys)
         }
-        val active = entries + saved.copies.filterValues { it in packages }.keys.map { HomeLayoutEntry(it, true) }
+        val active = entries + saved.copies.filterValues { it in packages }.keys.map { LayoutEntry(it, true) }
         val modules = saved.orderedIds + saved.hiddenIds + active.map { it.id }
         val keys = modules.distinct().associateWith(saved::instanceId)
         val bindings = keys.entries.associate { (module, instance) -> instance to module }
@@ -124,7 +109,7 @@ internal class HomeModuleRegistry(
             hiddenIds = saved.hiddenIds.mapTo(mutableSetOf(), keys::getValue),
             copies = emptyMap(),
         )
-        return resolver.resolve(instances, layout).mapIds(bindings::getValue).bind(saved, packages.keys)
+        return HomeLayoutDraft.resolve(instances, layout, saved, packages.keys, bindings::getValue)
     }
 
     private fun visibleModules(saved: HomeLayoutConfig): List<HomeModule> {

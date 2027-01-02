@@ -62,51 +62,48 @@ class HomeLayoutContractTest {
     @get:Rule val temp = TemporaryFolder()
     private val builtIns = with(HomeModuleBindings) { listOf(daily(), shortcuts(), continueReading()) }
 
-    @Test fun resolverReceivesOnlyRegisteredEntriesInDefaultOrderAndUnmodifiedConfig() {
-        val extra = TestStatusModule()
-        val entries = HomeLayoutConfig.DEFAULT_ORDER.map { HomeLayoutEntry(it, false) } +
-            HomeLayoutEntry(extra.descriptor.id, true)
-        val config = HomeLayoutConfig(2, listOf("missing.item"), setOf("hidden.item"), true)
-        val modules = builtIns.reversed().toSet() + listOf(extra, TestStatusModule(api = 2), TestStatusModule(" "))
-        val resolver = HomeLayoutResolver { registered, saved ->
-            assertEquals(entries, registered)
-            assertEquals(config, saved)
-            KotlinHomeLayoutResolver.resolve(emptyList(), saved)
-        }
-        val result = HomeModuleRegistry(modules, resolver).resolveLayout(config)
-        assertEquals(emptyList<String>(), result.order)
-        assertEquals(false, result.canSave)
+    // Frozen v1 behavior used only to check the production UniFFI adapter and CLI.
+    private fun reference(input: Input): Output {
+        val valid = Regex("""[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+""")
+        val modules = input.modules
+        val registered = modules.indices
+            .filter { modules[it].apiVersion == 1 && valid.matches(modules[it].id) }
+            .groupBy { modules[it].id }.values
+            .mapNotNull { group -> group.singleOrNull() ?: group.singleOrNull { modules[it].builtIn } }
+            .sortedWith(compareBy({ modules[it].defaultOrder ?: Int.MAX_VALUE }, { modules[it].id }))
+        val available = registered.map { modules[it].id }
+        val saved = input.config
+        val retained = if (saved.schemaVersion == 1 && saved.isCustomized)
+            (saved.orderedIds + saved.hiddenIds).filter(valid::matches).distinct() else emptyList()
+        val added = available - retained.toSet()
+        val order = retained + added
+        val hidden = if (retained.isEmpty())
+            registered.filterNot { modules[it].builtIn }.mapTo(mutableSetOf()) { modules[it].id }
+        else saved.hiddenIds.intersect(retained.toSet()) + added
+        return Output(registered, order, hidden,
+            order.filter { it in available && it !in hidden },
+            order.filter { it in available && it in hidden }, saved.schemaVersion <= 1)
     }
 
-    private fun android(input: Input) = evaluate(input) { HomeModuleRegistry(it, KotlinHomeLayoutResolver) }
-    private fun client(input: Input) = evaluate(input, ::HomeModuleRegistry)
-
     // Trust comes from the built-in object, never a plugin flag.
-    private fun evaluate(input: Input, register: (Set<HomeModule>) -> HomeModuleRegistry): Output {
+    private fun client(input: Input): Output {
         val modules = input.modules.map { spec ->
             if (spec.builtIn) builtIns.single {
                 it.descriptor.run { id == spec.id && apiVersion == spec.apiVersion && defaultOrder == spec.defaultOrder }
             } else TestStatusModule(spec.id, spec.apiVersion, spec.defaultOrder)
         }
-        val registry = register(modules.toSet())
+        val registry = HomeModuleRegistry(modules.toSet())
         val actual = registry.resolveLayout(input.config.saved())
         return actual.output(registry.available().map(modules::indexOf))
     }
 
     @Test fun sharedCasesMatchAndroidRegistryAndEditor() {
         val fixtures = cases()
-        check(fixtures.isNotEmpty())
-        val native = java.lang.Boolean.getBoolean("home.layout.native")
-        val shadow = java.lang.Boolean.getBoolean("home.layout.shadow")
-        val rollout = platformHomeLayoutResolver as? HomeLayoutRollout
-        assertEquals(native || shadow, rollout != null)
-        for ((name, input, expected) in fixtures) assertEquals(name, expected, client(input))
-        if (shadow) {
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
-            while (rollout?.status == null && System.nanoTime() < deadline) Thread.sleep(10)
-            assertEquals(LayoutStatus.SHADOW_MATCH, rollout?.status)
+        assertEquals(14, fixtures.size)
+        for ((name, input, expected) in fixtures) {
+            assertEquals(name, expected, reference(input))
+            assertEquals(name, expected, client(input))
         }
-        if (native) assertEquals(LayoutStatus.RUST_ACTIVE, rollout?.status)
 
         val rust = System.getProperty("home.layout.rust") ?: return
         val report = File(checkNotNull(System.getProperty("home.layout.report"))).apply { mkdirs() }
@@ -127,21 +124,17 @@ class HomeLayoutContractTest {
                 val specs = builtIns.map {
                     Module(it.descriptor.id, defaultOrder = it.descriptor.defaultOrder, builtIn = true)
                 }
-                val cli = Comparison(report, ::android, ::resolve)
-                val bridge = if (native) {
-                    Comparison(report.resolve("uniffi").apply { mkdirs() }, ::android, ::client)
-                } else null
+                val cli = Comparison(report, ::reference, ::resolve)
+                val bridge = Comparison(report.resolve("uniffi").apply { mkdirs() }, ::reference, ::client)
                 fun compare(name: String, input: Input) {
                     cli.compare(name, input)
-                    bridge?.compare(name, input)
+                    bridge.compare(name, input)
                 }
                 for (case in fixtures) compare(case.name, case.input)
                 repeat(COUNT) { index -> compare("seed=$SEED index=$index", random.input(specs)) }
             }
             check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0)
-            if (native) assertEquals(LayoutStatus.RUST_ACTIVE, rollout?.status)
-            val result = "Matched ${fixtures.size} fixtures and $COUNT generated inputs (seed=$SEED)" +
-                if (native) " including UniFFI" else ""
+            val result = "Matched ${fixtures.size} fixtures and $COUNT generated inputs (seed=$SEED) including UniFFI"
             report.resolve("result.txt").writeText(result + "\n")
             println(result)
         } finally {
@@ -151,12 +144,12 @@ class HomeLayoutContractTest {
 
     @Test fun mismatchReportReplaysWithoutUnrelatedSlots() {
         val input = cases().first().input.copy(config = Config(2, listOf("old.first"), listOf("old.second"), true))
-        val comparison = Comparison(temp.root, ::android) { android(it).copy(canSave = true) }
+        val comparison = Comparison(temp.root, ::reference) { reference(it).copy(canSave = true) }
         assertThrows(IllegalStateException::class.java) { comparison.compare("future version", input) }
         val minimal = Json.decodeFromString<Input>(temp.root.resolve("minimal.json").readText())
         assertEquals(Input(emptyList(), Config(2, emptyList(), emptyList(), false)), minimal)
         assertEquals(input, Json.decodeFromString<Input>(temp.root.resolve("original.json").readText()))
-        assertEquals(android(minimal), Json.decodeFromString<Output>(temp.root.resolve("kotlin.json").readText()))
+        assertEquals(reference(minimal), Json.decodeFromString<Output>(temp.root.resolve("kotlin.json").readText()))
         assertEquals(true, Json.decodeFromString<Output>(temp.root.resolve("rust.json").readText()).canSave)
     }
 }
@@ -197,15 +190,15 @@ private fun minimize(initial: Input, fails: (Input) -> Boolean): Input {
 
 private class Comparison(
     private val report: File,
-    private val android: (Input) -> Output,
+    private val reference: (Input) -> Output,
     private val rust: (Input) -> Output,
 ) {
     fun compare(name: String, input: Input) {
         try {
-            if (android(input) == rust(input)) return
-            val minimal = minimize(input) { android(it) != rust(it) }
+            if (reference(input) == rust(input)) return
+            val minimal = minimize(input) { reference(it) != rust(it) }
             report.resolve("minimal.json").writeText(Json.encodeToString(minimal) + "\n")
-            report.resolve("kotlin.json").writeText(Json.encodeToString(android(minimal)))
+            report.resolve("kotlin.json").writeText(Json.encodeToString(reference(minimal)))
             report.resolve("rust.json").writeText(Json.encodeToString(rust(minimal)))
         } catch (failure: Exception) {
             report.resolve("original.json").writeText(Json.encodeToString(input) + "\n")

@@ -131,12 +131,8 @@ class ImplicitDataStore @Inject constructor(
     suspend fun forgetHomePackage(id: String) {
         require(validExternalId(id))
         val saved = homeLayout.first()
-        val remove = saved.copies.filterValues { it == id }.keys + id
-        val order = saved.orderedIds - remove
-        if (order == saved.orderedIds) return
-        val hidden = saved.hiddenIds - remove
-        saveHomeLayout(saved, saved.copy(orderedIds = order, hiddenIds = hidden, copies = saved.copies - remove,
-            isCustomized = order != HomeLayoutConfig.DEFAULT_ORDER || hidden.isNotEmpty()))
+        val next = saved.forgettingPackage(id)
+        if (next.orderedIds != saved.orderedIds) saveHomeLayout(saved, next)
     }
 
     suspend fun setComicSourceEnabled(key: String, enabled: Boolean) {

@@ -1,8 +1,12 @@
 package com.github.gwx90.revenera.core.model
 
+import com.github.gwx90.revenera.core.rustbridge.LayoutConfig
+import com.github.gwx90.revenera.core.rustbridge.forgetLayoutPackage
+import com.github.gwx90.revenera.core.rustbridge.layoutCopyNumber
+import com.github.gwx90.revenera.core.rustbridge.layoutLimit
 import java.util.UUID
 
-/** The version here describes the shared Kotlin/Rust resolver input, independent of the disk format. */
+/** The version here describes the shared Rust resolver input, independent of the disk format. */
 data class HomeLayoutConfig(
     val schemaVersion: Int = SCHEMA_VERSION,
     val orderedIds: List<String> = DEFAULT_ORDER,
@@ -13,18 +17,24 @@ data class HomeLayoutConfig(
 ) {
     fun instanceId(slot: String): String = if (slot in copies) slot.removePrefix("@") else defaultInstanceId(slot)
 
+    fun forgettingPackage(id: String): HomeLayoutConfig {
+        val result = forgetLayoutPackage(
+            LayoutConfig(schemaVersion, orderedIds, hiddenIds.toList(), isCustomized), copies, id, DEFAULT_ORDER,
+        )
+        return copy(orderedIds = result.orderedIds, hiddenIds = result.hiddenIds.toSet(),
+            isCustomized = result.isCustomized, copies = copies.filterKeys { it in result.orderedIds })
+    }
+
     companion object {
         const val SCHEMA_VERSION = 1
-        const val MAX_INSTANCES = 128
+        val MAX_INSTANCES by lazy { layoutLimit() }
         const val MODULE_DAILY = "revenera.daily_recommendations"
         const val MODULE_SHORTCUTS = "revenera.shortcuts"
         const val MODULE_CONTINUE = "revenera.continue_reading"
         val DEFAULT_ORDER = listOf(MODULE_DAILY, MODULE_SHORTCUTS, MODULE_CONTINUE)
         val DEFAULT_B = HomeLayoutConfig()
 
-        private val copyPattern = Regex("""@local\.copy_([1-9][0-9]{0,2})_[a-f0-9]{32}""")
-        fun copyNumber(slot: String): Int? = copyPattern.matchEntire(slot)?.groupValues?.get(1)?.toInt()
-            ?.takeIf { it in 2..MAX_INSTANCES }
+        fun copyNumber(slot: String): Int? = layoutCopyNumber(slot)
 
         fun newCopySlot(number: Int): String {
             require(number in 2..MAX_INSTANCES)

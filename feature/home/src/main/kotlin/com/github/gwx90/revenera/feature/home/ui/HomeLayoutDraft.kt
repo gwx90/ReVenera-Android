@@ -1,85 +1,69 @@
 package com.github.gwx90.revenera.feature.home.ui
 
 import com.github.gwx90.revenera.core.model.HomeLayoutConfig
+import com.github.gwx90.revenera.core.rustbridge.LayoutChange
+import com.github.gwx90.revenera.core.rustbridge.LayoutConfig
+import com.github.gwx90.revenera.core.rustbridge.LayoutEntry
+import com.github.gwx90.revenera.core.rustbridge.LayoutSlots
+import com.github.gwx90.revenera.core.rustbridge.editSlots
+import com.github.gwx90.revenera.core.rustbridge.layoutChoices
+import com.github.gwx90.revenera.core.rustbridge.resetSlots
+import com.github.gwx90.revenera.core.rustbridge.resolveLayout
 
-/** Persist order and hidden together, including the positions of temporarily unavailable modules. */
-internal data class HomeLayoutDraft(
-    val order: List<String>,
-    val hidden: Set<String>,
-    val canSave: Boolean,
-    private val available: Set<String>,
-    private val hiddenByDefault: Set<String>,
-    val copies: Map<String, String> = emptyMap(),
-    private val packages: Set<String> = emptySet(),
-    private val unplaced: Set<String> = emptySet(),
-) {
-    val visibleIds: List<String> get() = order.filter { it in available && it !in hidden }
-    private val full get() = order.size - unplaced.size >= HomeLayoutConfig.MAX_INSTANCES
-    fun hasRoom(id: String) = !full || id !in unplaced
-    val addableIds: List<String> get() = order.filter { it in available && it in hidden && hasRoom(it) }
-    val duplicableIds: List<String> get() = if (full) emptyList() else visibleIds.filter { it in packages }
-
-    fun bind(saved: HomeLayoutConfig, installed: Set<String>) = copy(
-        copies = saved.copies, packages = installed, unplaced = installed - saved.orderedIds.toSet(),
-    )
-
-    fun mapIds(transform: (String) -> String) = HomeLayoutDraft(
-        order.map(transform), hidden.mapTo(mutableSetOf(), transform), canSave,
-        available.mapTo(linkedSetOf(), transform), hiddenByDefault.mapTo(mutableSetOf(), transform),
-    )
+/** One immutable projection per draft. Drawing a card never re-enters the native bridge. */
+internal data class HomeLayoutDraft private constructor(private val slots: LayoutSlots) {
+    private val choices = layoutChoices(slots, HomeLayoutConfig.DEFAULT_ORDER)
+    val order get() = slots.order
+    val hidden = slots.hidden.toSet()
+    val canSave get() = slots.canSave
+    val copies get() = slots.copies
+    val visibleIds get() = choices.visibleIds
+    val addableIds get() = choices.addableIds
+    val duplicableIds get() = choices.duplicableIds
+    fun hasRoom(id: String) = id !in choices.blockedIds
 
     fun toConfig(): HomeLayoutConfig {
         check(canSave)
-        // The picker can list a package without allocating a persistent slot for it.
-        val slots = order - unplaced
-        val off = hidden - unplaced
-        return HomeLayoutConfig(orderedIds = slots, hiddenIds = off, copies = copies,
-            isCustomized = slots != HomeLayoutConfig.DEFAULT_ORDER || off.isNotEmpty())
+        return with(choices.placement) {
+            HomeLayoutConfig(schemaVersion, orderedIds, hiddenIds.toSet(), isCustomized, copies)
+        }
     }
 
-    fun setHidden(id: String, hide: Boolean): HomeLayoutDraft {
-        if (!canSave || id !in available || (id in hidden) == hide || !hasRoom(id)) return this
-        return copy(hidden = if (hide) hidden + id else hidden - id, unplaced = unplaced - id)
+    private fun updated(next: LayoutSlots): HomeLayoutDraft {
+        // Hidden IDs are a set on disk. Their edit sequence is irrelevant to draft equality.
+        val snapshot = next.copy(hidden = next.hidden.sorted())
+        return if (snapshot == slots) this else HomeLayoutDraft(snapshot)
     }
+
+    fun setHidden(id: String, hide: Boolean) =
+        updated(editSlots(slots, if (hide) LayoutChange.HIDE else LayoutChange.SHOW, id, ""))
 
     fun addCopy(id: String): HomeLayoutDraft {
-        if (!canSave || id !in duplicableIds) return this
-        val used = copies.filterValues { it == id }.keys.map(HomeLayoutConfig::copyNumber)
-        val number = (2..HomeLayoutConfig.MAX_INSTANCES).firstOrNull { it !in used } ?: return this
-        val slot = HomeLayoutConfig.newCopySlot(number)
-        return copy(order = order + slot, available = available + slot, copies = copies + (slot to id))
+        val number = choices.nextNumbers[id] ?: return this
+        return updated(editSlots(slots, LayoutChange.COPY, id, HomeLayoutConfig.newCopySlot(number)))
     }
 
-    fun remove(id: String): HomeLayoutDraft {
-        if (!canSave || id !in available) return this
-        if (id in copies) return copy(order = order - id, hidden = hidden - id, available = available - id,
-            copies = copies - id, hiddenByDefault = hiddenByDefault - id)
-        if (id !in packages) return this
-        return copy(order = order - id + id, hidden = hidden + id, unplaced = unplaced + id)
-    }
+    fun remove(id: String) = updated(editSlots(slots, LayoutChange.REMOVE, id, ""))
+    fun move(id: String, targetId: String) = updated(editSlots(slots, LayoutChange.MOVE, id, targetId))
+    fun restoreDefaults() = updated(resetSlots(slots))
 
-    /** Drag and accessibility actions both target another visible ID, never a saved list index. */
-    fun move(id: String, targetId: String): HomeLayoutDraft {
-        if (!canSave || id == targetId) return this
-        val visible = visibleIds.toMutableList()
-        val target = visible.indexOf(targetId)
-        if (target < 0 || !visible.remove(id)) return this
-        visible.add(target, id)
-        val reordered = visible.iterator()
-        return copy(order = order.map { if (it in available && it !in hidden) reordered.next() else it })
-    }
-
-    fun restoreDefaults(): HomeLayoutDraft {
-        if (!canSave) return this
-        // The registry's insertion order is B, independent of the current draft.
-        val remaining = available - copies.keys
-        val reset = remaining.iterator()
-        val kept = order - copies.keys
-        return copy(
-            order = kept.map { if (it in remaining) reset.next() else it },
-            hidden = (kept.toSet() - remaining) + (hiddenByDefault - copies.keys),
-            available = remaining, hiddenByDefault = hiddenByDefault - copies.keys,
-            copies = emptyMap(), unplaced = packages,
-        )
+    companion object {
+        /** V1 validates module IDs. V2 maps opaque legacy names to their stable instance IDs first. */
+        fun resolve(
+            entries: List<LayoutEntry>,
+            config: HomeLayoutConfig,
+            saved: HomeLayoutConfig = HomeLayoutConfig.DEFAULT_B,
+            installed: Set<String> = emptySet(),
+            slot: (String) -> String = { it },
+        ): HomeLayoutDraft {
+            val result = resolveLayout(entries, LayoutConfig(
+                config.schemaVersion, config.orderedIds, config.hiddenIds.toList(), config.isCustomized,
+            ))
+            return HomeLayoutDraft(LayoutSlots(
+                result.order.map(slot), result.hidden.map(slot).sorted(), result.canSave,
+                entries.map { slot(it.id) }, entries.filter { it.hiddenByDefault }.map { slot(it.id) },
+                saved.copies, installed.toList(), (installed - saved.orderedIds.toSet()).toList(),
+            ))
+        }
     }
 }
