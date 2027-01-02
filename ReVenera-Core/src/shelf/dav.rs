@@ -1,6 +1,7 @@
 //! A single remote review belongs to this open profile. Pulling another
 //! document, canceling sync or attempting a PUT consumes the prior review.
 use super::*;
+use crate::backup::Archive;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -33,7 +34,7 @@ impl Review {
         }
     }
 
-    pub(super) fn check(self, req: &Value, content: &str) -> Result<()> {
+    pub(super) fn check(self, req: &Value, data: &Archive) -> Result<()> {
         let State::Applying(committed) = self.state else {
             return Err("conflict");
         };
@@ -43,7 +44,7 @@ impl Review {
             .ok_or("conflict")?;
         if self.destination != target(req)
             || self.etag != text(req, "etag")
-            || !crate::sync::covers(&inventory, content, exclusions(req))
+            || !crate::sync::covers(&inventory, data, exclusions(req))
         {
             return Err("conflict");
         }
@@ -75,7 +76,7 @@ impl Approval {
 }
 
 impl SourceShelf {
-    pub(super) fn prepare_sync(&self, req: &Value, omitted: bool) -> Result<Option<Approval>> {
+    pub(super) fn prepare_sync(&self, req: &Value, data: &Archive) -> Result<Option<Approval>> {
         let content = text(req, "content");
         let document = digest(content);
         let slot = {
@@ -83,7 +84,9 @@ impl SourceShelf {
             let Some(review) = inner.review.as_mut() else {
                 return Ok(None);
             };
-            if omitted || !matches!(review.state, State::Pulled(original) if original == document) {
+            if data.omits_data()
+                || !matches!(review.state, State::Pulled(original) if original == document)
+            {
                 inner.review = None;
                 return Ok(None);
             }
@@ -102,8 +105,7 @@ impl SourceShelf {
                 copies.insert(source.clone(), name.to_owned());
             }
         }
-        let inventory =
-            crate::sync::inventory(content, &copies, exclusions(req)).ok_or("conflict")?;
+        let inventory = crate::sync::inventory(data, &copies, exclusions(req)).ok_or("conflict")?;
         Ok(Some(Approval { slot, inventory }))
     }
 }

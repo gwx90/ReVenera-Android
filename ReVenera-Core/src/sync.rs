@@ -1,9 +1,10 @@
 //! Conditional writes for portable libraries. An ETag detects edits on the
 //! server. A separate in-memory inventory detects records lost on this device
 //! between a confirmed merge and the actual export.
+use crate::backup::Archive;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -60,30 +61,27 @@ fn fingerprint(fields: &[&str]) -> [u8; 32] {
 // Both inputs have already passed the v1 parser. Keep no filenames, image
 // bytes, account information or free-text titles in the review receipt.
 fn collect(
-    content: &str,
+    data: &Archive,
     copies: &HashMap<String, String>,
     mut excluded: Vec<String>,
     exporting: bool,
-) -> Option<HashSet<[u8; 32]>> {
-    if content.len() > 16 << 20 {
+) -> Option<BTreeSet<[u8; 32]>> {
+    if data.skipped != 0 {
         return None;
     }
-    let data: Value = serde_json::from_str(content).ok()?;
-    if data["format"] != "revenera.portable" || data["version"] != 1 || !data["host"].is_object() {
-        return None;
-    }
-    let host = &data["host"];
-    let mut items = HashSet::new();
+    let host = &data.host;
+    let mut items = BTreeSet::new();
     let mut add = |fields: &[&str]| {
         items.insert(fingerprint(fields));
     };
     excluded.sort_unstable();
     excluded.dedup();
     add(&["scope", &serde_json::to_string(&excluded).ok()?]);
-    for field in ["order", "insert"] {
-        if !text(&data, field).is_empty() {
-            add(&[field]);
-        }
+    if data.order.is_some() {
+        add(&["order"]);
+    }
+    if data.insert.is_some() {
+        add(&["insert"]);
     }
     for field in ["start", "theme", "mode"] {
         if !text(&host["preferences"], field).is_empty() {
@@ -114,36 +112,50 @@ fn collect(
             }
         }
     }
+    // A single current position may advance to another chapter. A host
+    // that stores just one entry cannot replace a multi-chapter history.
+    let mut counts = HashMap::<&str, usize>::new();
     for row in rows(host, "online") {
-        add(&["online", row["book"].as_str()?]);
+        *counts.entry(row["book"].as_str()?).or_default() += 1;
     }
-    for name in rows(&data, "folders") {
-        add(&["folders", name.as_str()?]);
-    }
-    for kind in ["favorites", "downloads", "pictures"] {
-        for row in rows(&data, kind) {
-            let b = &row["book"];
-            let source = b["key"].as_str()?;
-            let id = b["id"].as_str()?;
-            if kind == "favorites" {
-                let identity = if source == "@local" {
-                    copies.get(id).map_or(id, String::as_str)
-                } else {
-                    id
-                };
-                add(&[kind, row["folder"].as_str()?, source, identity]);
-            } else {
-                let chapter = &row["chapter"];
-                let group = text(chapter, "group");
-                let ep = chapter["id"].as_str()?;
-                if kind == "downloads" {
-                    add(&[kind, source, id, group, ep]);
-                } else {
-                    let page = row["page"].as_u64()?.to_string();
-                    add(&[kind, source, id, group, ep, &page, row["image"].as_str()?]);
-                }
-            }
+    for row in rows(host, "online") {
+        let book = row["book"].as_str()?;
+        add(&["online", book]);
+        if exporting || counts[book] > 1 {
+            add(&["online", book, row["chapter"].as_str()?]);
         }
+    }
+    for name in &data.folders {
+        add(&["folders", name]);
+    }
+    for row in &data.favorites {
+        let b = &row.book;
+        let id = if b.key == "@local" {
+            copies.get(&b.id).unwrap_or(&b.id)
+        } else {
+            &b.id
+        };
+        add(&["favorites", &row.folder, &b.key, id]);
+    }
+    for row in &data.downloads {
+        add(&[
+            "downloads",
+            &row.book.key,
+            &row.book.id,
+            &row.chapter.group,
+            &row.chapter.id,
+        ]);
+    }
+    for row in &data.pictures {
+        add(&[
+            "pictures",
+            &row.book.key,
+            &row.book.id,
+            &row.chapter.group,
+            &row.chapter.id,
+            &row.page.to_string(),
+            &row.image,
+        ]);
     }
     Some(items)
 }
@@ -156,16 +168,17 @@ pub fn sync_inventory(
     copies: HashMap<String, String>,
     excluded: Vec<String>,
 ) -> Option<Vec<u8>> {
-    inventory(&content, &copies, excluded)
+    let data = Archive::parse(&content, &HashSet::new()).ok()?;
+    inventory(&data, &copies, excluded)
 }
 
 pub(crate) fn inventory(
-    content: &str,
+    data: &Archive,
     copies: &HashMap<String, String>,
     excluded: Vec<String>,
 ) -> Option<Vec<u8>> {
     Some(
-        collect(content, copies, excluded, false)?
+        collect(data, copies, excluded, false)?
             .into_iter()
             .flatten()
             .collect(),
@@ -174,14 +187,14 @@ pub(crate) fn inventory(
 
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn sync_covers(inventory: Vec<u8>, content: String, excluded: Vec<String>) -> bool {
-    covers(&inventory, &content, excluded)
+    Archive::parse(&content, &HashSet::new()).is_ok_and(|data| covers(&inventory, &data, excluded))
 }
 
-pub(crate) fn covers(inventory: &[u8], content: &str, excluded: Vec<String>) -> bool {
+pub(crate) fn covers(inventory: &[u8], data: &Archive, excluded: Vec<String>) -> bool {
     if inventory.is_empty() || !inventory.len().is_multiple_of(32) {
         return false;
     }
-    let Some(present) = collect(content, &HashMap::new(), excluded, true) else {
+    let Some(present) = collect(data, &HashMap::new(), excluded, true) else {
         return false;
     };
     inventory

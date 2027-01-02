@@ -190,10 +190,6 @@ impl Store {
 impl SourceShelf {
     pub(in crate::shelf) fn backup_request(&self, req: &Value) -> Result<Value> {
         let op = text(req, "op");
-        let excluded = exclude(req)?;
-        if op == "backupExport" {
-            return Ok(json!({"content":self.personal.archive(req,&excluded)?.content()?}));
-        }
         if matches!(op, "syncPull" | "syncPush") {
             let push = op == "syncPush";
             let (review, token) = {
@@ -201,13 +197,20 @@ impl SourceShelf {
                 (inner.review.take(), inner.begin("@sync"))
             };
             let result: Result<_> = (|| {
-                let body = if push {
-                    Archive::reviewed(text(req, "content"), &excluded)?.content()?
+                let excluded = exclude(req)?;
+                let url = network::dav_url(req)?;
+                let write = if push {
+                    let archive = Archive::reviewed(text(req, "content"), &excluded)?;
+                    let etag = text(req, "etag");
+                    let condition = crate::sync_write_condition(etag.into()).ok_or("conflict")?;
+                    if !etag.is_empty() {
+                        review.ok_or("conflict")?.check(req, &archive)?;
+                    }
+                    Some((condition, archive.content()?))
                 } else {
-                    String::new()
+                    None
                 };
-                let (etag, data) =
-                    network::dav(self.backend.as_ref(), req, body, push, review, &token)?;
+                let (etag, data) = network::dav(self.backend.as_ref(), req, &url, write, &token)?;
                 if push {
                     return Ok((json!({"etag":etag}), None));
                 }
@@ -223,9 +226,13 @@ impl SourceShelf {
             inner.review = next;
             return Ok(reply);
         }
+        let excluded = exclude(req)?;
+        if op == "backupExport" {
+            return Ok(json!({"content":self.personal.archive(req,&excluded)?.content()?}));
+        }
         let archive = Archive::reviewed(text(req, "content"), &excluded)?;
         let approval = if op == "backupApply" {
-            self.prepare_sync(req, archive.omits_data())?
+            self.prepare_sync(req, &archive)?
         } else {
             None
         };

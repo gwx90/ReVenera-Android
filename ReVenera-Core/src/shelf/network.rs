@@ -505,31 +505,31 @@ impl SourceTransport for Transport {
 
 // WebDAV credentials belong to one user-specified file. This path never
 // enters the source runtime, cookie jars, request logs or redirect handling.
-pub(super) fn dav(
-    backend: &dyn Backend,
-    req: &Value,
-    content: String,
-    push: bool,
-    review: Option<super::dav::Review>,
-    token: &SourceCancellation,
-) -> Result<(String, String)> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    use ureq::http::header;
+pub(super) fn dav_url(req: &Value) -> Result<Url> {
     let url = https(text(req, "url"))?;
     if url.query().is_some() || url.fragment().is_some() || url.path().ends_with('/') {
         return Err("invalid_origin");
     }
-    let mut request = if push {
-        let etag = text(req, "etag");
-        let condition = crate::sync_write_condition(etag.into()).ok_or("conflict")?;
-        if !etag.is_empty() {
-            review.ok_or("conflict")?.check(req, &content)?;
-        }
-        Request::put(url.as_str())
+    Ok(url)
+}
+
+pub(super) fn dav(
+    backend: &dyn Backend,
+    req: &Value,
+    url: &Url,
+    write: Option<(crate::SyncWriteCondition, String)>,
+    token: &SourceCancellation,
+) -> Result<(String, String)> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ureq::http::header;
+    let push = write.is_some();
+    let (mut request, content) = if let Some((condition, body)) = write {
+        let put = Request::put(url.as_str())
             .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
-            .header(condition.header, condition.value)
+            .header(condition.header, condition.value);
+        (put, body)
     } else {
-        Request::get(url.as_str())
+        (Request::get(url.as_str()), String::new())
     };
     let user = text(req, "username");
     let pass = text(req, "password");
@@ -562,13 +562,9 @@ pub(super) fn dav(
         300..=399 => return Err("invalid_origin"),
         _ => return Err("offline"),
     }
-    let tag = response
-        .headers()
-        .get_all(header::ETAG)
-        .iter()
-        .collect::<Vec<_>>();
-    let tag = match tag.as_slice() {
-        [single] => single.to_str().ok(),
+    let mut tags = response.headers().get_all(header::ETAG).iter();
+    let tag = match (tags.next(), tags.next()) {
+        (Some(single), None) => single.to_str().ok(),
         _ => None,
     }
     .filter(|s| crate::sync::strong_tag(s))
