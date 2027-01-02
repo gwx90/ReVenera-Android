@@ -3,6 +3,7 @@ import ImageIO
 import PDFKit
 import UniformTypeIdentifiers
 import SwiftUI
+import ReVeneraCore
 
 struct ShelfTitle: Identifiable, Hashable {
     let id: TitleID
@@ -17,6 +18,11 @@ struct PageMark: Codable, Hashable {
     let book: TitleID
     let page: Int
     let key, label: String
+
+    var identity: String {
+        let bookKey = readerIdentity(first: book.source, second: book.comic)
+        return readerBookmarkKey(book: bookKey, key: key, page: Int32(clamping: page))
+    }
 }
 
 private struct LibraryPreferences: Codable {
@@ -197,18 +203,20 @@ final class ReaderLibrary: ObservableObject {
     }
 
     func mark(_ item: ShelfTitle, page: Int, key: String = "", label: String = "") -> PageMark {
-        PageMark(book: item.id, page: page, key: key, label: label.isEmpty ? "第 \(page + 1) 页" : label)
+        PageMark(book: item.id, page: page, key: key, label: label.isEmpty ? "第 \(ReaderPage.number(page)) 页" : label)
     }
 
     func marked(_ point: PageMark) -> Bool {
-        bookmarks.contains { $0.book == point.book && (point.key.isEmpty ? $0.page == point.page : $0.key == point.key) }
+        let id = point.identity
+        return bookmarks.contains { $0.book == point.book && $0.identity == id }
     }
 
     func toggleMark(_ point: PageMark) {
         guard book(point.book)?.file != nil else { return }
         var marks = preferences.bookmarks ?? []
+        let id = point.identity
         if marked(point) {
-            marks.removeAll { $0.book == point.book && (point.key.isEmpty ? $0.page == point.page : $0.key == point.key) }
+            marks.removeAll { $0.book == point.book && $0.identity == id }
         } else { marks.insert(point, at: 0) }
         preferences.bookmarks = marks
     }
@@ -227,7 +235,7 @@ final class ReaderLibrary: ObservableObject {
     // Never persist a sample book, the original path, or a PDFKit "not found" value.
     func lastPage(_ book: ShelfTitle) -> Int {
         guard let file = book.file, let defaults else { return 0 }
-        return max(0, defaults.integer(forKey: "pdf.page." + file.lastPathComponent))
+        return ReaderPage.clamped(defaults.integer(forKey: "pdf.page." + file.lastPathComponent), count: Int(Int32.max))
     }
 
     func lastKey(_ book: ShelfTitle) -> String {
@@ -239,7 +247,7 @@ final class ReaderLibrary: ObservableObject {
         if let file = book.file, let label = defaults?.string(forKey: "comic.label." + file.lastPathComponent) {
             return label
         }
-        return "第 \(lastPage(book) + 1) 页"
+        return "第 \(ReaderPage.number(lastPage(book))) 页"
     }
 
     func rememberPage(_ index: Int, count: Int, in book: ShelfTitle, pageKey: String = "", label: String = "") {
@@ -274,14 +282,14 @@ final class ReaderLibrary: ObservableObject {
     // supplies a path, a user-defaults key or a URL to open.
     var localPositions: [LocalPosition] {
         recent.filter { $0.file != nil }.map { book in
-            LocalPosition(id: book.id.comic, title: book.name, page: lastPage(book) + 1,
+            LocalPosition(id: book.id.comic, title: book.name, page: ReaderPage.number(lastPage(book)),
                           pageKey: lastKey(book))
         }
     }
 
     var localPictures: [LocalPosition] {
         bookmarks.map { LocalPosition(id: $0.book.comic, title: book($0.book)?.name,
-                                      page: $0.page + 1, pageKey: $0.key) }
+                                      page: ReaderPage.number($0.page), pageKey: $0.key) }
     }
 
     func mergePositions(_ positions: [LocalPosition], marks: [LocalPosition]) throws -> () -> Void {
@@ -304,7 +312,7 @@ final class ReaderLibrary: ObservableObject {
             incoming.append(id)
             let heading = [entry.group, entry.chapter].compactMap { $0 }.filter { !$0.isEmpty }
             let caption = (heading + ["第 \(entry.page) 页"]).joined(separator: " · ")
-            defaults.set(entry.page - 1, forKey: "pdf.page." + id.comic)
+            defaults.set(ReaderPage.index(entry.page), forKey: "pdf.page." + id.comic)
             if title.isArchive {
                 defaults.set(entry.pageKey ?? "", forKey: "comic.key." + id.comic)
                 defaults.set(caption, forKey: "comic.label." + id.comic)
@@ -317,11 +325,10 @@ final class ReaderLibrary: ObservableObject {
             for point in marks {
                 let id = TitleID(source: "local", comic: point.id)
                 guard let title = book(id), title.file != nil, point.page > 0 else { continue }
-                result.append(mark(title, page: point.page - 1, key: point.pageKey ?? ""))
+                result.append(mark(title, page: ReaderPage.index(point.page), key: point.pageKey ?? ""))
             }
             changed.bookmarks = (result + (preferences.bookmarks ?? [])).filter { mark in
-                let key = mark.key.isEmpty ? String(mark.page) : mark.key
-                return included.insert("\(mark.book.comic.utf8.count):" + mark.book.comic + key).inserted
+                included.insert(mark.identity).inserted
             }
         }
         preferences = changed

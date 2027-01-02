@@ -1,6 +1,5 @@
 import SwiftUI
 import UserNotifications
-import CryptoKit
 
 /// A notification identifies exactly one source and book. Keep script IDs,
 /// including signed URLs, out of notification payloads and scene restoration.
@@ -15,8 +14,7 @@ final class SavedAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
     private var configured = false
 
     private func identifier(_ book: BrowseBook) -> String {
-        let key = Data("\(book.key.utf8.count):\(book.key)\(book.id)".utf8)
-        return "update." + Data(SHA256.hash(data: key)).base64EncodedString()
+        "update." + book.identity.digest.base64EncodedString()
     }
 
     func configure() {

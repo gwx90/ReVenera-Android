@@ -1,4 +1,5 @@
 import SwiftUI
+import ReVeneraCore
 
 /// Only the displayed page advances progress. A failed or superseded image
 /// leaves the user's last successfully opened page untouched.
@@ -101,7 +102,7 @@ struct BrowseReader: View {
 
     private func pageImage(_ request: Request) -> some View {
         let index = page
-        let label = "\(heading) · 第 \(index + 1) / \(references.count) 页"
+        let label = "\(heading) · 第 \(ReaderPage.number(index)) / \(references.count) 页"
         return GeometryReader { size in
             ScrollView([.horizontal, .vertical]) {
                 BrowsePicture(key: book.key, reference: references[index], revision: request.revision,
@@ -146,28 +147,29 @@ struct BrowseReader: View {
                     .frame(minWidth: Metric.target, minHeight: Metric.target)
                     .contentShape(Rectangle())
             }
-                .disabled(page == 0 && (chapter ?? 0) == 0)
+                .disabled(pageTarget(-1) == nil)
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .accessibilityIdentifier("browse.previous")
             Button { jumpTarget = page; jumping = true } label: {
-                Text(options.showNumber == false ? "章节" : "\(page + 1) / \(references.count)").monospacedDigit()
+                Text(options.showNumber == false ? "章节" : "\(ReaderPage.number(page)) / \(references.count)").monospacedDigit()
                     .frame(minWidth: Metric.target, minHeight: Metric.target)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("第 \(page + 1) 页，共 \(references.count) 页")
+            .accessibilityLabel("第 \(ReaderPage.number(page)) 页，共 \(references.count) 页")
             .accessibilityHint("选择章节或页码")
+            .accessibilityIdentifier("browse.position")
             Button { move(1) } label: {
                 Label("下一页", systemImage: "chevron.right")
                     .frame(minWidth: Metric.target, minHeight: Metric.target)
                     .contentShape(Rectangle())
             }
-                .disabled(page + 1 == references.count && !canChangeChapter(1))
+                .disabled(pageTarget(1) == nil)
                 .keyboardShortcut(.rightArrow, modifiers: [])
                 .accessibilityIdentifier("browse.next")
             Menu {
                 if detail.chapters.count > 1 && chapter != nil {
-                    Button("上一话") { changeChapter(-1) }.disabled(!canChangeChapter(-1))
-                    Button("下一话") { changeChapter(1) }.disabled(!canChangeChapter(1))
+                    Button("上一话") { changeChapter(-1) }.disabled(adjacent(-1) == nil)
+                    Button("下一话") { changeChapter(1) }.disabled(adjacent(1) == nil)
                 }
                 Button("章节和页码") { jumpTarget = page; jumping = true }
                 Section("缩放 \(Int(zoom * 100))%") {
@@ -196,7 +198,7 @@ struct BrowseReader: View {
         List {
             if !references.isEmpty {
                 Section("页码") {
-                    Stepper("第 \(jumpTarget + 1) 页", value: $jumpTarget, in: 0...(references.count - 1))
+                    Stepper("第 \(ReaderPage.number(jumpTarget)) 页", value: $jumpTarget, in: 0...(references.count - 1))
                     Button("前往所选页") { page = jumpTarget; zoom = 1; jumping = false }
                 }
             }
@@ -204,11 +206,14 @@ struct BrowseReader: View {
                 Section("章节") {
                     ForEach(detail.chapters.indices, id: \.self) { index in
                         Button(detail.chapters[index].label.isEmpty ? book.title : detail.chapters[index].label) {
-                            chapter = index
-                            page = history.value.page(book.identity, chapter: detail.chapters[index], catalog: offline ? nil : detail.chapters)
+                            let point = history.value.target(in: detail, fullCatalog: !offline, selected: index)
+                            guard point.kind == .manual else { return }
+                            chapter = Int(point.index)
+                            page = Int(point.page)
+                            openLastPage = false
                             zoom = 1
                             jumping = false
-                        }
+                        }.accessibilityIdentifier("browse.choose.\(index)")
                     }
                 }
             }
@@ -231,7 +236,7 @@ struct BrowseReader: View {
             }
             guard !urls.isEmpty else { throw SourceFailure("source_error") }
             guard !Task.isCancelled else { return }
-            page = openLastPage ? urls.count - 1 : min(urls.count - 1, max(0, page))
+            page = ReaderPage.clamped(openLastPage ? urls.count : page, count: urls.count)
             openLastPage = false
             references = urls
             problem = nil
@@ -243,25 +248,30 @@ struct BrowseReader: View {
         hidden = false
     }
 
-    private func canChangeChapter(_ distance: Int) -> Bool {
-        guard let chapter else { return false }
-        return detail.chapters.indices.contains(chapter + distance)
+    private func adjacent(_ distance: Int) -> Int? {
+        chapter.flatMap { detail.adjacent(to: $0, by: distance) }
     }
 
     private func changeChapter(_ distance: Int) {
-        guard let chapter, canChangeChapter(distance) else { return }
-        self.chapter = chapter + distance
+        guard let target = adjacent(distance) else { return }
+        chapter = target
         openLastPage = distance < 0
         page = 0
         zoom = 1
     }
 
+    private func pageTarget(_ distance: Int) -> Int? {
+        ReaderPage.step(from: page, count: references.count, by: distance,
+                        canPrevious: distance < 0 && adjacent(-1) != nil, canNext: distance > 0 && adjacent(1) != nil)
+    }
+
     private func move(_ distance: Int) {
-        if references.indices.contains(page + distance) {
-            page += distance
+        guard let target = pageTarget(distance) else { return }
+        if references.indices.contains(target) {
+            page = target
             zoom = 1
         } else {
-            changeChapter(distance)
+            changeChapter(target < 0 ? -1 : 1)
         }
     }
 }

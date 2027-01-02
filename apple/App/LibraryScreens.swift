@@ -484,23 +484,23 @@ private struct PDFReader: View {
                         PageStar(library: library, mark: library.mark(book, page: state.index))
                     }
                     ToolbarItemGroup(placement: .bottomBar) {
-                        Button { state.go(to: state.index - 1) } label: {
+                        Button { if let previous = state.target(-1) { state.go(to: previous) } } label: {
                             Label("上一页", systemImage: "chevron.backward")
                         }
                         .keyboardShortcut(.leftArrow, modifiers: [])
-                        .disabled(state.index == 0)
+                        .disabled(state.target(-1) == nil)
                         .accessibilityIdentifier("reader.previous")
                         Spacer()
-                        Text("\(state.index + 1) / \(state.count)")
+                        Text("\(ReaderPage.number(state.index)) / \(state.count)")
                             .monospacedDigit()
-                            .accessibilityLabel("第 \(state.index + 1) 页，共 \(state.count) 页")
+                            .accessibilityLabel("第 \(ReaderPage.number(state.index)) 页，共 \(state.count) 页")
                             .accessibilityIdentifier("reader.page")
                         Spacer()
-                        Button { state.go(to: state.index + 1) } label: {
+                        Button { if let next = state.target(1) { state.go(to: next) } } label: {
                             Label("下一页", systemImage: "chevron.forward")
                         }
                         .keyboardShortcut(.rightArrow, modifiers: [])
-                        .disabled(state.index + 1 == state.count)
+                        .disabled(state.target(1) == nil)
                         .accessibilityIdentifier("reader.next")
                     }
                 }
@@ -541,7 +541,7 @@ private final class PDFPosition: NSObject, ObservableObject {
         self.book = book
         self.library = library
         let document = PDFDocument(url: url)
-        index = min(start ?? library.lastPage(book), max(0, (document?.pageCount ?? 0) - 1))
+        index = ReaderPage.clamped(start ?? library.lastPage(book), count: document?.pageCount ?? 0)
         super.init()
         guard let document, !document.isLocked, document.pageCount > 0 else { return }
         view.document = document
@@ -562,6 +562,8 @@ private final class PDFPosition: NSObject, ObservableObject {
         NotificationCenter.default.addObserver(self, selector: #selector(changed),
                                                name: .PDFViewPageChanged, object: view)
     }
+
+    func target(_ offset: Int) -> Int? { ReaderPage.step(from: index, count: count, by: offset) }
 
     func go(to target: Int) {
         guard (0..<count).contains(target), let page = view.document?.page(at: target) else { return }

@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -144,20 +145,19 @@ precondition(reset.request.page == 1 && reset.request.cursor == "" && listing.bo
 precondition(!listing.accept(BrowsePage(comics: [alternative], more: false, cursor: ""), for: reset))
 let one = BrowseChapter(id: "01", title: "启程", group: "上卷")
 let two = BrowseChapter(id: "01", title: "归途", group: "下卷")
-#if canImport(CryptoKit)
-let fingerprint = BrowsePreferences.fingerprint
-#else
-// Linux Swift ships without CryptoKit. Assign opaque IDs to distinct inputs
-// so the same host tests exercise the model without an extra dependency.
-var testIDs = [Data: Data]()
-func fingerprint(_ input: Data) -> Data {
-    if let id = testIDs[input] { return id }
-    let id = Data(String(testIDs.count).utf8)
-    testIDs[input] = id
-    return id
+
+// Choose one available chapter without assuming that the catalog is complete.
+private extension BrowsePreferences {
+    func page(_ identity: BrowseIdentity, chapter: BrowseChapter) -> Int {
+        let item = BrowseBook(key: identity.source, id: identity.comic, title: "", subtitle: "",
+                              cover: "", tags: [], details: true)
+        let partial = BrowseDetail(book: item, author: "", description: "", rating: "",
+                                   chapters: [chapter], related: [], thumbnails: [], comments: [])
+        return Int(target(in: partial, fullCatalog: false, selected: 0).page)
+    }
 }
-#endif
-var preferences = BrowsePreferences(digest: fingerprint)
+
+var preferences = BrowsePreferences()
 precondition(preferences.active(in: [cloud.key, alternative.key], defaultKey: alternative.key) == [alternative.key])
 preferences.record(cloud.identity, chapter: one, page: 3)
 preferences.record(cloud.identity, chapter: two, page: 7)
@@ -173,20 +173,20 @@ let previous = Data("""
 {"book":{"source":"cloud","comic":"https://example.invalid?id=token1"},
 "chapter":"https://example.invalid/chapter?id=token2","group":"token3","page":9}]}
 """.utf8)
-let migrated = BrowsePreferences(saved: previous, digest: fingerprint)
+let migrated = BrowsePreferences(saved: previous)
 precondition(migrated.page(urlBook, chapter: urlChapter) == 9)
 precondition(migrated.active(in: [cloud.key], defaultKey: cloud.key).isEmpty)
 precondition(!String(decoding: migrated.encoded!, as: UTF8.self).contains("token"))
 let saved = preferences.encoded!
 let text = String(decoding: saved, as: UTF8.self)
 precondition(!text.contains("opaque") && !text.contains("token") && !text.contains("example.invalid"))
-var restored = BrowsePreferences(saved: saved, digest: fingerprint)
+var restored = BrowsePreferences(saved: saved)
 precondition(restored.searches == ["风"])
 precondition(restored.active(in: [cloud.key, "new"], defaultKey: "new") == [cloud.key])
 precondition(restored.active(in: ["new"], defaultKey: "new").isEmpty)
 precondition(restored.active(in: ["new"], defaultKey: "").isEmpty)
 restored.choose([])
-let deselected = BrowsePreferences(saved: restored.encoded, digest: fingerprint)
+let deselected = BrowsePreferences(saved: restored.encoded)
 precondition(deselected.active(in: [cloud.key], defaultKey: cloud.key).isEmpty)
 precondition(restored.page(cloud.identity, chapter: one) == 3 && restored.page(cloud.identity, chapter: two) == 7)
 precondition(restored.page(alternative.identity, chapter: two) == 0)
@@ -205,7 +205,7 @@ for number in 0...2048 {
     restored.record(cloud.identity, chapter: item, page: 1)
     restored.record(cloud.identity, chapter: item, page: 2)
 }
-let bounded = BrowsePreferences(saved: restored.encoded, digest: fingerprint)
+let bounded = BrowsePreferences(saved: restored.encoded)
 precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "0", title: "", group: "")) == 0)
 precondition(bounded.page(cloud.identity, chapter: BrowseChapter(id: "1", title: "", group: "")) == 2)
 print("Browse filters, stale results, cursor retries, explicit search scope and bounded opaque progress passed.")
@@ -233,26 +233,25 @@ precondition(collection.queued?.job == "b" && collection.offline(sampleBook, cha
 precondition(collection.offline(sampleBook, chapter: two)?.job == "a" && collection.offline(copyBook) == nil)
 precondition(collection.picture(sampleBook, chapter: one, page: 1)?.cover == "offline:mark")
 precondition(collection.picture(sampleBook, chapter: two, page: 1) == nil)
+let duplicates = SavedLibrary(revision: 13, folders: [], order: "last", favorites: [],
+                              pictures: marks + marks, downloads: [], cacheBytes: 0)
+precondition(duplicates.picture(sampleBook, chapter: one, page: 1) == nil)
 precondition(sampleBook.matches("冒险", origin: "云帆") && sampleBook.matches("舟", origin: "云帆"))
 precondition(!copyBook.matches("冒险", origin: "本地漫画"))
 let remove = try JSONSerialization.jsonObject(with: Data(marks[0].removal.json().utf8)) as! [String: Any]
 precondition((remove["chapter"] as? [String: String])?["group"] == one.group)
 print("Saved library: distinct source and volume identities, search, progress, queue and picture markers passed.")
-func digest32(_ bytes: Data) -> Data {
-    var result = Data(repeating: 0, count: 32)
-    for (index, byte) in bytes.enumerated() { result[index % 32] &+= byte }
-    return result
-}
-var oldClient = BrowsePreferences(digest: digest32)
-oldClient.record(sampleBook.identity, chapter: two, page: 1)
-let legacy = BrowsePreferences(saved: oldClient.encoded, digest: digest32)
+// Pre-Rust archive: SHA-256 of the UTF-8 length-prefixed pair, encoded as Foundation Data.
+let priorArchive = Data(#"{"searches":[],"progress":[{"book":"uGNyAFP472xshQTHJMiknmZxWB+eucn3GBY5taJjQ7I=","chapter":"XBxnUQJDVSE7z/zIf7j0fsPOoKiTTyG8JCFkvz5H3vU=","page":1}]}"#.utf8)
+let legacy = BrowsePreferences(saved: priorArchive)
+precondition(legacy.page(sampleBook.identity, chapter: two) == 1)
 let portable = legacy.positions
 precondition(portable.count == 1 && portable[0].page == 2 && portable[0].book.count == 64)
-var receiver = BrowsePreferences(digest: digest32)
+var receiver = BrowsePreferences()
 receiver.record(copyBook.identity, chapter: one, page: 3)
 receiver.record(sampleBook.identity, chapter: two, page: 0)
 receiver.merge(positions: portable)
-let afterSync = BrowsePreferences(saved: receiver.encoded, digest: digest32)
+let afterSync = BrowsePreferences(saved: receiver.encoded)
 precondition(afterSync.page(sampleBook.identity, chapter: two) == 1)
 precondition(afterSync.page(copyBook.identity, chapter: one) == 3)
 precondition(afterSync.page(sampleBook.identity, chapter: one) == 0)
@@ -263,23 +262,23 @@ let unambiguous = BrowseDetail(book: sampleBook, author: "", description: "", ra
                                chapters: [one], related: [], thumbnails: [], comments: [])
 let ambiguous = BrowseDetail(book: sampleBook, author: "", description: "", rating: "",
                              chapters: [one, two], related: [], thumbnails: [], comments: [])
-var fromRoom = BrowsePreferences(digest: digest32)
+var fromRoom = BrowsePreferences()
 fromRoom.record(sampleBook.identity, chapter: unknownGroup, page: 9)
 let android = fromRoom.positions[0]
 let extensionJSON = """
 {"book":"\(android.book)","chapter":"\(android.chapter)","page":10,"android":{"eid":"01"}}
 """
 let extensionRecord = try JSONDecoder().decode(OnlinePosition.self, from: Data(extensionJSON.utf8))
-var imported = BrowsePreferences(digest: digest32)
+var imported = BrowsePreferences()
 imported.merge(positions: [extensionRecord])
 precondition(imported.last(in: unambiguous)?.page == 9)
-precondition(imported.page(sampleBook.identity, chapter: one, catalog: unambiguous.chapters) == 9)
+precondition(imported.target(in: unambiguous, selected: 0).page == 9)
 precondition(imported.last(in: ambiguous) == nil && imported.last(in: unambiguous, fullCatalog: false) == nil)
-precondition(imported.page(sampleBook.identity, chapter: one, catalog: ambiguous.chapters) == 0)
+precondition(imported.target(in: ambiguous, selected: 0).page == 0)
 imported.record(sampleBook.identity, chapter: one, page: 2)
 imported.merge(positions: [extensionRecord])
 precondition(imported.last(in: unambiguous)?.page == 2)
-precondition(imported.page(sampleBook.identity, chapter: one, catalog: unambiguous.chapters) == 2)
+precondition(imported.target(in: unambiguous, selected: 0).page == 2)
 print("Android positions: unique chapter fallback, repeated IDs, partial offline lists and exact group priority passed.")
 
 func expectUnmatched(_ state: BrowsePreferences, in info: BrowseDetail, fullCatalog: Bool) throws {
@@ -290,7 +289,7 @@ func expectUnmatched(_ state: BrowsePreferences, in info: BrowseDetail, fullCata
         precondition(error.code == "missing_chapter")
     }
 }
-var direct = BrowsePreferences(digest: digest32)
+var direct = BrowsePreferences()
 let freshStart = try direct.resume(in: ambiguous, fullCatalog: true)
 precondition(freshStart.index == 0 && freshStart.page == 0)
 direct.record(sampleBook.identity, chapter: one, page: 1)
@@ -306,3 +305,28 @@ try expectUnmatched(fromRoom, in: unambiguous, fullCatalog: false)
 let foundAlias = try fromRoom.resume(in: unambiguous, fullCatalog: true)
 precondition(foundAlias.page == 9)
 print("Direct reading preserves unavailable and ambiguous progress, including partial downloads.")
+
+let reordered = BrowseDetail(book: sampleBook, author: "", description: "", rating: "",
+                             chapters: [two, one], related: [], thumbnails: [], comments: [])
+let duplicate = BrowseDetail(book: sampleBook, author: "", description: "", rating: "",
+                             chapters: [two, two], related: [], thumbnails: [], comments: [])
+let repeated = BrowseDetail(book: sampleBook, author: "", description: "", rating: "",
+                            chapters: [one, BrowseChapter(id: "02", title: "", group: one.group), two],
+                            related: [], thumbnails: [], comments: [])
+let point = direct.target(in: reordered)
+precondition(point.kind == .resumed && point.index == 0 && point.page == 8)
+precondition(direct.target(in: duplicate).kind == .missing)
+precondition(direct.target(in: ambiguous, selected: 2).kind == .missing)
+let chosen = direct.target(in: unambiguous, fullCatalog: false, selected: 0)
+precondition(chosen.kind == .manual && chosen.page == 1)
+precondition(BrowsePreferences().target(in: reordered).kind == .unread)
+precondition(reordered.index(of: two) == 0 && duplicate.index(of: two) == nil)
+precondition(unambiguous.index(of: two) == nil)
+precondition(repeated.adjacent(to: 0, by: 1) == 1 && repeated.adjacent(to: 1, by: 1) == nil)
+precondition(repeated.adjacent(to: 2, by: -1) == nil)
+precondition(ReaderPage.step(from: 1, count: 2, by: 1, canNext: true) == 2)
+precondition(ReaderPage.step(from: 1, count: 2, by: 1, canNext: true, automatic: true) == nil)
+precondition(ReaderPage.step(from: 0, count: 2, by: -1, canPrevious: true) == -1)
+precondition(ReaderPage.step(from: 0, count: 2, by: -1) == nil)
+precondition(ReaderPage.clamped(.max, count: 4) == 3 && ReaderPage.clamped(-1, count: 4) == 0)
+print("Rust reader: legacy digest, reordered catalog, explicit selection, boundary stops and ambiguous duplicates passed.")

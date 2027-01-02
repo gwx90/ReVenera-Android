@@ -1,4 +1,5 @@
 import SwiftUI
+import ReVeneraCore
 
 struct BrowseStart: Identifiable {
     let id = UUID()
@@ -82,8 +83,9 @@ private struct BrowseDetailContent: View {
     private var book: BrowseBook { detail.book }
 
     var body: some View {
-        let last = history.value.last(in: detail)
-        let unavailable = last == nil && history.value.hasRead(book.identity)
+        let point = history.value.target(in: detail)
+        let last = point.kind == .resumed ? Int(point.index) : nil
+        let unavailable = point.kind == .missing && history.value.hasRead(book.identity)
         List {
             Section {
                 if type.isAccessibilitySize {
@@ -98,18 +100,19 @@ private struct BrowseDetailContent: View {
                 if unavailable {
                     Text("当前目录中找不到上次阅读的章节。已保留原进度，请手动选章。")
                         .accessibilityIdentifier("browse.chapter.unavailable")
-                } else if !detail.chapters.isEmpty {
-                    let index = last?.index ?? 0
+                } else if detail.chapters.indices.contains(Int(point.index)) {
                     if let last {
-                        Text("上次读到 \(detail.chapters[index].label) · 第 \(last.page + 1) 页")
+                        Text("上次读到 \(detail.chapters[last].label) · 第 \(ReaderPage.number(Int(point.page))) 页")
                             .font(ReadingFont.metadata).foregroundStyle(.secondary)
                     }
-                    SourcePrimary(title: last == nil ? "开始阅读" : "继续阅读", symbol: "book") { read(index) }
+                    SourcePrimary(title: last == nil ? "开始阅读" : "继续阅读", symbol: "book") {
+                        reading = BrowseStart(chapter: Int(point.index), page: Int(point.page))
+                    }
                         .accessibilityIdentifier("browse.read")
                 }
             }
             SavedActions(detail: detail)
-            if detail.chapters.count > 1 || (unavailable && !detail.chapters.isEmpty) { chapters(last: last?.index) }
+            if detail.chapters.count > 1 || (unavailable && !detail.chapters.isEmpty) { chapters(last: last) }
             if !detail.thumbnails.isEmpty { thumbnails }
             let comments = detail.comments.filter { !settings.model.excludes($0, comments: true) }
             if !comments.isEmpty {
@@ -212,7 +215,8 @@ private struct BrowseDetailContent: View {
     }
 
     private func read(_ index: Int) {
-        let page = history.value.page(book.identity, chapter: detail.chapters[index], catalog: detail.chapters)
-        reading = BrowseStart(chapter: index, page: page)
+        let point = history.value.target(in: detail, selected: index)
+        guard point.kind == .manual else { return }
+        reading = BrowseStart(chapter: Int(point.index), page: Int(point.page))
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 
 var layout = LocalLayout()
 layout.add(.shortcuts)
@@ -96,14 +97,17 @@ let shiftedPage = try ComicFile.bytes(inserted, key: shifted.pages[shifted.resum
 precondition(shiftedPage == page)
 print("Reader position: same image bytes after inserting a chapter before the saved page")
 
-precondition(catalog.spread(at: 0, mirrored: false) == [0, 1])
-precondition(catalog.spread(at: 2, mirrored: true) == [3, 2])
-precondition(catalog.spread(at: 1, mirrored: false) == [1])
-precondition(catalog.previousSpread(before: 2, chapters: catalog.chapters) == 0)
-precondition(shifted.spread(at: 0, mirrored: true) == [0])
-precondition(shifted.previousSpread(before: 1, chapters: shifted.chapters) == 0)
-precondition(shifted.previousSpread(before: 3, chapters: shifted.chapters) == 1)
-precondition(shifted.previousSpread(before: 0, chapters: shifted.chapters) == -1)
+precondition(catalog.spread(at: 0, chapters: catalog.chapters).pages(mirrored: false) == [0, 1])
+precondition(catalog.spread(at: 2, chapters: catalog.chapters).pages(mirrored: true) == [3, 2])
+let tail = catalog.spread(at: 1, chapters: catalog.chapters)
+precondition(tail.pages(mirrored: false) == [1] && tail.next == 2 && tail.autoNext == -1)
+precondition(catalog.spread(at: 2, chapters: catalog.chapters).previous == 0)
+precondition(shifted.spread(at: 0, chapters: shifted.chapters).pages(mirrored: true) == [0])
+precondition(shifted.spread(at: 1, chapters: shifted.chapters).previous == 0)
+precondition(shifted.spread(at: 3, chapters: shifted.chapters).previous == 1)
+precondition(shifted.spread(at: 0, chapters: shifted.chapters).previous == -1)
+precondition(shifted.spread(at: 3, chapters: shifted.chapters, paired: false).next == 4)
+precondition(shifted.spread(at: 3, chapters: shifted.chapters).next == -1)
 print("Facing pages: reading order, odd chapters, explicit jumps and backward navigation passed")
 
 let manager = FileManager.default

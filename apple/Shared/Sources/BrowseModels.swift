@@ -1,7 +1,5 @@
 import Foundation
-#if canImport(CryptoKit)
-import CryptoKit
-#endif
+import ReVeneraCore
 
 struct BrowseChoice: Decodable, Identifiable, Equatable {
     let id, title: String
@@ -43,6 +41,13 @@ struct BrowseBook: Codable, Equatable {
 
 struct BrowseIdentity: Hashable, Codable {
     let source, comic: String
+
+    var preferenceID: String { readerIdentity(first: source, second: comic) }
+    // The Apple archive and notification identifiers store the digest as bytes.
+    var digest: Data { Data(positionHex: preferenceID)! }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.preferenceID == rhs.preferenceID }
+    func hash(into hasher: inout Hasher) { hasher.combine(preferenceID) }
 }
 
 struct BrowsePage: Decodable {
@@ -113,6 +118,9 @@ struct BrowseListing {
 struct BrowseChapter: Codable, Equatable, Hashable {
     let id, title, group: String
 
+    var positionKey: String { readerIdentity(first: group, second: id) }
+    var reader: ReaderChapter { ReaderChapter(group: group, id: id, legacy: "") }
+
     var label: String {
         [group, title].filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -126,6 +134,20 @@ struct BrowseDetail: Decodable {
     let thumbnails, comments: [String]
     var remote: Bool?
     var updateTime: String?
+
+    // A saved image or download supplies the complete chapter identity. Never
+    // use a missing volume as a wildcard, or guess between duplicate entries.
+    func index(of chapter: BrowseChapter) -> Int? {
+        let mark = ReaderMark(key: chapter.positionKey, page: 0)
+        let point = readerTarget(chapters: chapters.map(\.reader), marks: [mark], complete: false, selected: nil)
+        return point.kind == .resumed ? Int(point.index) : nil
+    }
+
+    func adjacent(to index: Int, by distance: Int) -> Int? {
+        let ids = Dictionary(uniqueKeysWithValues: groups.enumerated().map { ($0.element, Int32(clamping: $0.offset)) })
+        return readerAdjacent(groups: chapters.map { ids[$0.group] }, index: Int32(clamping: index),
+                              delta: Int32(clamping: distance)).map(Int.init)
+    }
 
     var groups: [String] {
         var seen = Set<String>()
@@ -155,15 +177,9 @@ struct BrowsePreferences {
     }
 
     private static let limit = 2048
-    private let digest: (Data) -> Data
     private var storage = Archive<Position>()
 
-    #if canImport(CryptoKit)
-    static func fingerprint(_ input: Data) -> Data { Data(SHA256.hash(data: input)) }
-    #endif
-
-    init(saved: Data? = nil, digest: @escaping (Data) -> Data) {
-        self.digest = digest
+    init(saved: Data? = nil) {
         guard let saved else { return }
         let decoder = JSONDecoder()
         if let archive = try? decoder.decode(Archive<Position>.self, from: saved) {
@@ -186,7 +202,7 @@ struct BrowsePreferences {
 
     var positions: [OnlinePosition] {
         storage.progress.map { OnlinePosition(book: $0.book.lowercaseHex, chapter: $0.chapter.lowercaseHex,
-                                              page: $0.page + 1, total: 0) }
+                                              page: ReaderPage.number($0.page), total: 0) }
     }
 
     mutating func merge(positions: [OnlinePosition]) {
@@ -195,7 +211,7 @@ struct BrowsePreferences {
         for entry in positions.prefix(Self.limit) {
             guard entry.page > 0, let book = Data(positionHex: entry.book),
                   let chapter = Data(positionHex: entry.chapter), seen.insert(book + chapter).inserted else { continue }
-            incoming.append(Position(book: book, chapter: chapter, page: entry.page - 1))
+            incoming.append(Position(book: book, chapter: chapter, page: ReaderPage.index(entry.page)))
         }
         for old in storage.progress where incoming.count < Self.limit && seen.insert(old.book + old.chapter).inserted {
             incoming.append(old)
@@ -204,7 +220,7 @@ struct BrowsePreferences {
     }
 
     func hasRead(_ identity: BrowseIdentity) -> Bool {
-        let digest = key(identity.source, identity.comic)
+        let digest = identity.digest
         return storage.progress.contains { $0.book == digest }
     }
 
@@ -228,56 +244,33 @@ struct BrowsePreferences {
         return Array(keys.prefix(1))
     }
 
-    // Source IDs can be URLs. Hash length-prefixed pairs so neither the
-    // signed URLs nor ambiguous joins of group and chapter reach disk.
-    private func key(_ first: String, _ second: String) -> Data {
-        var data = Data("\(first.utf8.count):".utf8)
-        data.append(contentsOf: first.utf8)
-        data.append(contentsOf: second.utf8)
-        return digest(data)
-    }
-
     mutating func record(_ identity: BrowseIdentity, chapter: BrowseChapter, page: Int) {
-        let point = Position(book: key(identity.source, identity.comic), chapter: key(chapter.group, chapter.id),
-                             page: min(Int.max - 1, max(0, page)))
+        let point = Position(book: identity.digest, chapter: Data(positionHex: chapter.positionKey)!,
+                             page: ReaderPage.clamped(page, count: Int(Int32.max)))
         guard storage.progress.first != point else { return }
         storage.progress.removeAll { $0.book == point.book && $0.chapter == point.chapter }
         storage.progress.insert(point, at: 0)
         if storage.progress.count > Self.limit { storage.progress.removeLast() }
     }
 
-    func last(in detail: BrowseDetail, fullCatalog: Bool = true) -> (index: Int, page: Int)? {
-        let book = key(detail.book.key, detail.book.id)
-        guard let latest = storage.progress.first(where: { $0.book == book }) else { return nil }
-        if let index = detail.chapters.firstIndex(where: { key($0.group, $0.id) == latest.chapter }) {
-            return (index, latest.page)
+    func target(in detail: BrowseDetail, fullCatalog: Bool = true, selected: Int? = nil) -> ReaderTarget {
+        let digest = detail.book.identity.digest
+        let marks = storage.progress.filter { $0.book == digest }.map {
+            ReaderMark(key: $0.chapter.lowercaseHex, page: Int32(clamping: $0.page))
         }
-        // An Android entry can lack its group. Accept an ungrouped ID only
-        // in a complete catalog where it identifies a single chapter. An
-        // older exact position for that same chapter still takes precedence.
-        guard fullCatalog,
-              let index = detail.chapters.firstIndex(where: { !$0.group.isEmpty && key("", $0.id) == latest.chapter })
-        else { return nil }
-        let chapter = detail.chapters[index]
-        guard detail.chapters.filter({ $0.id == chapter.id }).count == 1 else { return nil }
-        return (index, page(detail.book.identity, chapter: chapter, catalog: detail.chapters))
+        return readerTarget(chapters: detail.chapters.map(\.reader), marks: marks, complete: fullCatalog,
+                            selected: selected.map(Int32.init(clamping:)))
     }
 
-    /// Starting the first chapter is safe only for a new book. Never let
-    /// auto-resume silently replace an unavailable saved chapter.
+    func last(in detail: BrowseDetail, fullCatalog: Bool = true) -> (index: Int, page: Int)? {
+        let point = target(in: detail, fullCatalog: fullCatalog)
+        return point.kind == .resumed ? (Int(point.index), Int(point.page)) : nil
+    }
+
     func resume(in detail: BrowseDetail, fullCatalog: Bool) throws -> (index: Int, page: Int) {
         guard !detail.chapters.isEmpty else { throw SourceFailure("incomplete") }
-        if let latest = last(in: detail, fullCatalog: fullCatalog) { return latest }
-        guard !hasRead(detail.book.identity) else { throw SourceFailure("missing_chapter") }
-        return (0, 0)
-    }
-
-    func page(_ identity: BrowseIdentity, chapter: BrowseChapter, catalog: [BrowseChapter]? = nil) -> Int {
-        let book = key(identity.source, identity.comic)
-        let id = key(chapter.group, chapter.id)
-        if let point = storage.progress.first(where: { $0.book == book && $0.chapter == id }) { return point.page }
-        guard let catalog, !chapter.group.isEmpty, catalog.filter({ $0.id == chapter.id }).count == 1 else { return 0 }
-        let unknown = key("", chapter.id)
-        return storage.progress.first { $0.book == book && $0.chapter == unknown }?.page ?? 0
+        let point = target(in: detail, fullCatalog: fullCatalog)
+        guard point.kind == .resumed || point.kind == .unread else { throw SourceFailure("missing_chapter") }
+        return (Int(point.index), Int(point.page))
     }
 }

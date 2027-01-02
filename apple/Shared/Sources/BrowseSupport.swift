@@ -24,7 +24,7 @@ final class BrowseHistory: ObservableObject {
         #endif
         defaults = storage
         let saved = storage.data(forKey: "reader.online.v1")
-        value = BrowsePreferences(saved: saved, digest: BrowsePreferences.fingerprint)
+        value = BrowsePreferences(saved: saved)
         // Replace any URL-based IDs from earlier previews as soon as they are read.
         if saved != nil, let data = value.encoded { storage.set(data, forKey: name) }
     }

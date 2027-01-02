@@ -1,4 +1,5 @@
 import SwiftUI
+import ReVeneraCore
 
 /// Reads only the current image (or visible strip) from an indexed archive.
 /// PDF documents continue to use each platform's native PDFKit view.
@@ -64,13 +65,11 @@ private struct ComicPages: View {
     private var options: ReadingOption { settings.model.options(scope) }
     private var paired: Bool { options.paired == true }
     private var showsPair: Bool { paired && !flow.strip && !flow.vertical }
-    private var visiblePages: [Int] {
-        showsPair ? catalog.spread(at: page, mirrored: flow.mirrored) : [page]
-    }
+    private var spread: ReaderSpread { catalog.spread(at: page, chapters: chapters, paired: showsPair) }
+    private var visiblePages: [Int] { spread.pages(mirrored: flow.mirrored) }
 
     private func targetPage(forward: Bool) -> Int {
-        if !showsPair { return page + (forward ? 1 : -1) }
-        return forward ? page + visiblePages.count : catalog.previousSpread(before: page, chapters: chapters)
+        Int(forward ? spread.next : spread.previous)
     }
 
     private var flow: ReadingFlow { ReadingFlow(rawValue: options.flow ?? "") ?? .forward }
@@ -369,7 +368,7 @@ private struct ChapterChooser: View {
                                 if index == chapters.last(where: { $0 <= page }) {
                                     Image(systemName: "checkmark").accessibilityLabel("当前章节")
                                 }
-                                Text("第 \(index + 1) 页").foregroundStyle(.secondary)
+                                Text("第 \(ReaderPage.number(index)) 页").foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -385,6 +384,6 @@ private struct ChapterChooser: View {
 
     private var target: Int? {
         guard let value = Int(number), value > 0, value <= catalog.pages.count else { return nil }
-        return value - 1
+        return ReaderPage.index(value)
     }
 }

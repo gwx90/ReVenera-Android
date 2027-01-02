@@ -94,13 +94,14 @@ struct BookFiles {
         let id = file.lastPathComponent
         if file.pathExtension.lowercased() == "pdf" {
             guard let pdf = PDFDocument(url: file), !pdf.isLocked, pdf.pageCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
-            return LocalPosition(id: id, digest: digest, title: point.title, page: min(pdf.pageCount, point.page),
+            let index = ReaderPage.clamped(ReaderPage.index(point.page), count: pdf.pageCount)
+            return LocalPosition(id: id, digest: digest, title: point.title, page: ReaderPage.number(index),
                                  total: pdf.pageCount, mode: point.mode)
         }
-        let index = try ComicFile.index(file, key: point.pageKey ?? "", fallback: point.page - 1)
+        let index = try ComicFile.index(file, key: point.pageKey ?? "", fallback: ReaderPage.index(point.page))
         guard index.pages.indices.contains(index.resume) else { throw CocoaError(.fileReadCorruptFile) }
         let page = index.pages[index.resume]
-        return LocalPosition(id: id, digest: digest, title: point.title, page: index.resume + 1,
+        return LocalPosition(id: id, digest: digest, title: point.title, page: ReaderPage.number(index.resume),
                              total: index.pages.count, pageKey: page.key, group: page.group, chapter: page.chapter,
                              mode: point.mode)
     }

@@ -7,6 +7,16 @@ model.device.paired = false
 model.set(.work("book-a"), to: ReadingOption(flow: "向下分页"))
 precondition(model.options(.work("book-a")).paired == false)
 precondition(model.options(.work("book-b")).flow == "向左分页")
+var layered = model
+layered.global.doubleZoom = false
+layered.device.turnOnTap = true
+layered.device.fitWidth = true
+layered.set(.work("book-a"), to: ReadingOption(turnOnTap: false, showNumber: false))
+let options = layered.options(.work("book-a"))
+precondition(options.turnOnTap == false && options.showNumber == false && options.doubleZoom == false)
+precondition(options.fitWidth == true && options.flow == "向左分页")
+layered.clear(.work("book-a"))
+precondition(layered.options(.work("book-a")).turnOnTap == true)
 model.global.paired = false
 model.global.turnOnTap = true
 precondition(model.options(.work("book-a")).turnOnTap == true)

@@ -96,7 +96,7 @@ struct SavedPictures: View {
     }
 
     private func onlineRow(_ point: SavedPicture) -> some View {
-        let text = point.chapter.label + " · 第 \(point.page + 1) 页"
+        let text = point.chapter.label + " · 第 \(ReaderPage.number(point.page)) 页"
         return HStack(spacing: Space.item) {
             Button { selected = PictureSelection(book: point.book, cover: point.cover) } label: {
                 BrowsePicture(key: point.book.key, reference: point.cover, revision: 0)

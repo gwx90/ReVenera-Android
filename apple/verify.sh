@@ -14,10 +14,6 @@ swiftc -swift-version 5 -warnings-as-errors Shared/ReadingLayout.swift Tests/Lay
 build/Layout
 swiftc -swift-version 5 -warnings-as-errors App/ReaderNavigation.swift Tests/Navigation/main.swift -o build/Navigation
 build/Navigation
-swiftc -swift-version 5 -warnings-as-errors Shared/Sources/ReaderPreferences.swift Shared/Sources/SourceProtocol.swift Shared/Sources/BrowseModels.swift Shared/Sources/SavedModels.swift Tests/Sources/main.swift -o build/Sources
-build/Sources
-swiftc -swift-version 5 -warnings-as-errors Shared/Sources/ReaderPreferences.swift Tests/Preference/main.swift -o build/Preference
-build/Preference
 ../ReVenera-Core/verify-swift.sh
 target="${REVENERA_CORE_TARGET:-../ReVenera-Core/target}"
 host="$(cd "$target/bindings/host" && pwd)"
@@ -27,6 +23,10 @@ compile() {
     swiftc -swift-version 5 -warnings-as-errors -I "$host" -L "$host" -lReVeneraCore \
         -Xlinker -rpath -Xlinker "$host" Shared/*.swift "$@" "Tests/$suite/main.swift" -o "build/$suite"
 }
+compile Sources Shared/Sources/{ReaderPreferences,SourceProtocol,BrowseModels,SavedModels}.swift
+build/Sources
+compile Preference Shared/Sources/ReaderPreferences.swift
+build/Preference
 python3 -B - <<'PYTHON'
 from zipfile import ZipFile
 

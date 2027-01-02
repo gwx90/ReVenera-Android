@@ -185,27 +185,24 @@ struct ComicIndex: Decodable, Equatable {
         }
     }
 
-    // Keep a restored or explicitly selected page at the start of its spread.
-    // A final unpaired page always stays on its own, including when going back.
-    func spread(at index: Int, mirrored: Bool) -> [Int] {
-        guard pages.indices.contains(index) else { return [] }
-        let other = index + 1
-        guard pages.indices.contains(other), pages[index].group == pages[other].group,
-              pages[index].chapter == pages[other].chapter else { return [index] }
-        return mirrored ? [other, index] : [index, other]
-    }
-
-    func previousSpread(before index: Int, chapters: [Int]) -> Int {
-        guard let start = chapters.last(where: { $0 < index }) else { return -1 }
-        if chapters.contains(index) && !(index - start).isMultiple(of: 2) { return index - 1 }
-        return max(start, index - 2)
+    func spread(at index: Int, chapters: [Int], paired: Bool = true) -> ReaderSpread {
+        readerSpread(page: Int32(clamping: index), total: Int32(clamping: pages.count),
+                     starts: chapters.map(Int32.init(clamping:)), columns: paired ? 2 : 1, firstSingle: false)
     }
 
     func position(at index: Int, chapters: [Int]) -> String {
         guard pages.indices.contains(index), let start = chapters.last(where: { $0 <= index }) else { return "" }
         let end = chapters.first(where: { $0 > index }) ?? pages.count
         let name = pages[index].heading
-        return (name.isEmpty ? "" : name + " · ") + "第 \(index - start + 1) / \(end - start) 页"
+        let number = readerPageNumber(page: Int32(clamping: index - start), fromOne: false, toOne: true)
+        return (name.isEmpty ? "" : name + " · ") + "第 \(number) / \(end - start) 页"
+    }
+}
+
+extension ReaderSpread {
+    func pages(mirrored: Bool) -> [Int] {
+        let logical = Int(first)..<(Int(first) + Int(count))
+        return mirrored ? Array(logical.reversed()) : Array(logical)
     }
 }
 

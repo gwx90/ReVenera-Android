@@ -128,12 +128,16 @@ final class MacReader {
             return
         }
         show(book)
-        page = min(start?.page ?? lastPage(book), pdf.pageCount - 1)
+        page = ReaderPage.clamped(start?.page ?? lastPage(book), count: pdf.pageCount)
         document = pdf
         library.rememberPage(page, count: pdf.pageCount, in: book)
         library.record(book.id)
         previousColumns = columns
         columns = .detailOnly
+    }
+
+    func target(_ offset: Int) -> Int? {
+        ReaderPage.step(from: page, count: document?.pageCount ?? 0, by: offset)
     }
 
     func go(to index: Int) {

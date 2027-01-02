@@ -1,4 +1,5 @@
 import SwiftUI
+import ReVeneraCore
 
 struct SavedLaunch: Identifiable {
     let id = UUID()
@@ -43,9 +44,9 @@ private struct SavedReader: View {
                     ForEach(detail.chapters.indices, id: \.self) { index in
                         let chapter = detail.chapters[index]
                         Button {
-                            let saved = BrowseHistory.shared.value.page(launch.book.identity, chapter: chapter,
-                                                                         catalog: launch.offline ? nil : detail.chapters)
-                            start = BrowseStart(chapter: index, page: saved)
+                            let point = BrowseHistory.shared.value.target(in: detail, fullCatalog: !launch.offline, selected: index)
+                            guard point.kind == .manual else { return }
+                            start = BrowseStart(chapter: Int(point.index), page: Int(point.page))
                         } label: {
                             if chapter.label.isEmpty { Text("第 \(index + 1) 话") }
                             else { Text(chapter.label) }
@@ -75,12 +76,12 @@ private struct SavedReader: View {
             guard info.book.identity == book.identity, !info.chapters.isEmpty else { throw SourceFailure("incomplete") }
             let history = BrowseHistory.shared.value
             if let selected = launch.chapter {
-                guard let index = info.chapters.firstIndex(where: { $0.matches(selected) }) else {
+                guard let index = info.index(of: selected) else {
                     throw SourceFailure("stale")
                 }
-                let position = launch.page ?? history.page(book.identity, chapter: selected,
-                                                            catalog: launch.offline ? nil : info.chapters)
-                start = BrowseStart(chapter: index, page: position)
+                let point = history.target(in: info, fullCatalog: !launch.offline, selected: index)
+                guard point.kind == .manual else { throw SourceFailure("stale") }
+                start = BrowseStart(chapter: Int(point.index), page: launch.page ?? Int(point.page))
             } else {
                 do {
                     let saved = try history.resume(in: info, fullCatalog: !launch.offline)
@@ -133,10 +134,10 @@ struct DownloadSelection: View {
 
     private var available: [Int] {
         let existing = Set((store.value?.downloads ?? []).filter { $0.book.identity == detail.book.identity }
-            .map { [$0.chapter.group, $0.chapter.id] })
+            .map { $0.chapter.positionKey })
         return detail.chapters.indices.filter {
             let chapter = detail.chapters[$0]
-            return !existing.contains([chapter.group, chapter.id])
+            return !existing.contains(chapter.positionKey)
         }
     }
 

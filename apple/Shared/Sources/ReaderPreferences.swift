@@ -1,4 +1,27 @@
 import Foundation
+import ReVeneraCore
+
+/// The Apple views, PDFKit and their local position store are zero-based.
+/// Imported and exported positions and the numbers shown to readers start at one.
+enum ReaderPage {
+    static func number(_ index: Int) -> Int {
+        Int(readerPageNumber(page: Int32(clamping: index), fromOne: false, toOne: true))
+    }
+
+    static func index(_ number: Int) -> Int {
+        Int(readerPageNumber(page: Int32(clamping: number), fromOne: true, toOne: false))
+    }
+
+    static func clamped(_ index: Int, count: Int) -> Int {
+        Int(readerPage(page: Int32(clamping: index), total: Int32(clamping: count)))
+    }
+
+    static func step(from index: Int, count: Int, by delta: Int,
+                     canPrevious: Bool = false, canNext: Bool = false, automatic: Bool = false) -> Int? {
+        readerStep(page: Int32(clamping: index), total: Int32(clamping: count), delta: Int32(clamping: delta),
+                   automatic: automatic, canPrevious: canPrevious, canNext: canNext).map(Int.init)
+    }
+}
 
 /// Missing values inherit from the next layer. A book can override just the
 /// direction and still follow a future device change to tap or page numbers.
@@ -6,10 +29,22 @@ struct ReadingOption: Codable, Equatable {
     var flow: String?
     var paired, turnOnTap, reverseTap, showNumber, doubleZoom, fitWidth: Bool?
 
-    func over(_ base: Self) -> Self {
-        Self(flow: flow ?? base.flow, paired: paired ?? base.paired, turnOnTap: turnOnTap ?? base.turnOnTap,
-             reverseTap: reverseTap ?? base.reverseTap, showNumber: showNumber ?? base.showNumber,
-             doubleZoom: doubleZoom ?? base.doubleZoom, fitWidth: fitWidth ?? base.fitWidth)
+    private static let toggles: [WritableKeyPath<Self, Bool?>] = [
+        \.paired, \.turnOnTap, \.reverseTap, \.showNumber, \.doubleZoom, \.fitWidth
+    ]
+
+    private var fields: [String?] {
+        [flow] + Self.toggles.map { self[keyPath: $0].map(String.init) }
+    }
+
+    static func resolve(global: Self, device: Self? = nil, book: Self? = nil) -> Self {
+        let fields = readerPreferences(global: global.fields, device: device?.fields ?? [], book: book?.fields ?? [])
+        var options = defaults
+        if let value = fields[0] { options.flow = value }
+        for (key, value) in zip(toggles, fields.dropFirst()) {
+            if let value { options[keyPath: key] = Bool(value) }
+        }
+        return options
     }
 
     static let defaults = Self(flow: "向右分页", paired: false, turnOnTap: false, reverseTap: false,
@@ -76,12 +111,10 @@ struct ReaderPreferences: Codable, Equatable {
     }
 
     func options(_ scope: PreferenceScope) -> ReadingOption {
-        let all = global.over(.defaults)
-        let here = device.over(all)
         switch scope {
-        case .global: return all
-        case .device: return here
-        case .work: return layer(scope).over(here)
+        case .global: return .resolve(global: global)
+        case .device: return .resolve(global: global, device: device)
+        case let .work(id): return .resolve(global: global, device: device, book: works[id])
         }
     }
 
@@ -113,7 +146,7 @@ struct ReaderPreferences: Codable, Equatable {
         // A tap or page-number override must not freeze an inherited direction
         // when the backup is restored on a device with different defaults.
         guard let option = works[id], option.flow != nil || option.paired != nil else { return nil }
-        return option.over(options(.global)).mode
+        return ReadingOption.resolve(global: global, book: option).mode
     }
 
     var portable: PortablePreferences {
@@ -172,7 +205,17 @@ struct RemoteVersion: Decodable { let etag: String }
 struct NetworkPolicy: Decodable { let offline: Bool; let timeout: Int }
 
 extension Data {
-    var lowercaseHex: String { map { String(format: "%02x", $0) }.joined() }
+    // A reader request may carry up to 2048 existing chapter digests.
+    private static let digits = Array("0123456789abcdef".utf8)
+    var lowercaseHex: String {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(2 * count)
+        for byte in self {
+            bytes.append(Self.digits[Int(byte >> 4)])
+            bytes.append(Self.digits[Int(byte & 15)])
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
 
     init?(positionHex value: String) {
         let bytes = Array(value.utf8)

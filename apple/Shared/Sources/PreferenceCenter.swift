@@ -1,12 +1,4 @@
-import CryptoKit
 import SwiftUI
-
-extension BrowseIdentity {
-    var preferenceID: String {
-        let data = Data("\(source.utf8.count):\(source)\(comic)".utf8)
-        return Data(SHA256.hash(data: data)).lowercaseHex
-    }
-}
 
 @MainActor
 final class PreferenceCenter: ObservableObject {

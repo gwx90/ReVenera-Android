@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 
 struct SavedBookID: Encodable {
     let key, id: String
@@ -37,7 +38,10 @@ struct SavedLibrary: Decodable {
     }
 
     func picture(_ book: BrowseBook, chapter: BrowseChapter, page: Int) -> SavedPicture? {
-        pictures.first { $0.book.identity == book.identity && $0.chapter.matches(chapter) && $0.page == page }
+        let candidates = pictures.filter { $0.page == page && $0.book.identity == book.identity }
+        guard let index = readerBookmark(keys: candidates.map { $0.chapter.positionKey }, saved: chapter.positionKey)
+        else { return nil }
+        return candidates[Int(index)]
     }
 
     // A folder-scoped check can flag one copy while another is read or
@@ -111,7 +115,7 @@ struct RemoteSaved: Decodable { let saved: Bool }
 
 extension BrowseChapter {
     // A chapter may be renamed and two volumes can use the same id.
-    func matches(_ other: Self) -> Bool { id == other.id && group == other.group }
+    func matches(_ other: Self) -> Bool { positionKey == other.positionKey }
 }
 
 extension BrowseBook {

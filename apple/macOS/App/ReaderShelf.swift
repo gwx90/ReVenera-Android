@@ -103,12 +103,14 @@ struct ReaderShelf: View {
                 if let current = reader.current {
                     PageStar(library: library, mark: library.mark(current, page: reader.page))
                 }
-                Button("上一页", systemImage: "chevron.left") { reader.go(to: reader.page - 1) }
-                    .disabled(reader.page == 0).keyboardShortcut(.leftArrow, modifiers: [])
-                Text("\(reader.page + 1) / \(pdf.pageCount)").monospacedDigit()
-                    .accessibilityLabel("第 \(reader.page + 1) 页，共 \(pdf.pageCount) 页")
-                Button("下一页", systemImage: "chevron.right") { reader.go(to: reader.page + 1) }
-                    .disabled(reader.page + 1 == pdf.pageCount).keyboardShortcut(.rightArrow, modifiers: [])
+                Button("上一页", systemImage: "chevron.left") {
+                    if let previous = reader.target(-1) { reader.go(to: previous) }
+                }.disabled(reader.target(-1) == nil).keyboardShortcut(.leftArrow, modifiers: [])
+                Text("\(ReaderPage.number(reader.page)) / \(pdf.pageCount)").monospacedDigit()
+                    .accessibilityLabel("第 \(ReaderPage.number(reader.page)) 页，共 \(pdf.pageCount) 页")
+                Button("下一页", systemImage: "chevron.right") {
+                    if let next = reader.target(1) { reader.go(to: next) }
+                }.disabled(reader.target(1) == nil).keyboardShortcut(.rightArrow, modifiers: [])
             }
         } else if reader.archive == nil {
             if reader.location.section == .explore, reader.current == nil, !library.isDemo, !library.visible.isEmpty {

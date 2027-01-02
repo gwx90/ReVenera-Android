@@ -14,27 +14,8 @@ let expected = root.appendingPathComponent("reference")
 let progress = root.appendingPathComponent("position")
 let source = try SourceClient(directory: root, external: !live, vaultKey: Data())
 
-func digest(_ data: Data) -> Data {
-    #if canImport(CryptoKit)
-    return BrowsePreferences.fingerprint(data)
-    #else
-    // Linux builds of this host have Foundation but no CryptoKit.
-    let hash = Process(), input = Pipe(), output = Pipe()
-    hash.executableURL = URL(fileURLWithPath: "/usr/bin/sha256sum")
-    hash.standardInput = input
-    hash.standardOutput = output
-    try! hash.run()
-    input.fileHandleForWriting.write(data)
-    input.fileHandleForWriting.closeFile()
-    let line = output.fileHandleForReading.readDataToEndOfFile()
-    hash.waitUntilExit()
-    precondition(hash.terminationStatus == 0)
-    return Data(positionHex: String(decoding: line.prefix(64), as: UTF8.self))!
-    #endif
-}
-
 func history() throws -> BrowsePreferences {
-    BrowsePreferences(saved: try Data(contentsOf: progress), digest: digest)
+    BrowsePreferences(saved: try Data(contentsOf: progress))
 }
 
 func policy(offline: Bool) throws {
@@ -90,7 +71,7 @@ case "seed", "online":
     let chapter = detail.chapters.last!
     let bytes = try page(detail, chapter: chapter, offline: false)
     try bytes.write(to: expected)
-    var reader = BrowsePreferences(digest: digest)
+    var reader = BrowsePreferences()
     reader.record(detail.book.identity, chapter: chapter, page: live ? 0 : 1)
     try reader.encoded!.write(to: progress)
     let _: SavedLibrary = try source.perform(SourceRequest(op: "folder", folder: "旅途"))
@@ -116,7 +97,7 @@ case "upgrade":
     let destination = try SourceClient(directory: root.appendingPathComponent("new"), external: false, vaultKey: Data())
     let inspection: BackupPreview = try destination.perform(SourceRequest(op: "backupInspect", content: text.content))
     let detail: BrowseDetail = try source.perform(SourceRequest(op: "detail", key: key, id: comic))
-    var restored = BrowsePreferences(digest: digest)
+    var restored = BrowsePreferences()
     restored.merge(positions: inspection.host.online ?? [])
     let mark = restored.last(in: detail)
     precondition(mark?.index == 1 && mark?.page == 1 && inspection.host.online?.first?.page == 2)

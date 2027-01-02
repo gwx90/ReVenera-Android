@@ -389,14 +389,12 @@ do {
                                                    localMap: ["chapters.cbz": "已改名.cbz"], revision: info.revision))
     precondition(restored.favorites.contains { $0.book.id == "已改名.cbz" && $0.book.local })
     precondition(restored.downloads.first?.status == "paused")
-    #if canImport(CryptoKit)
     let pending: SourcePreview = try shelf.perform(SourceRequest.read(fixtures.appendingPathComponent("browse.js")))
     let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: pending.ticket))
     let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: "f5_a", id: "007"))
-    var history = BrowsePreferences(digest: BrowsePreferences.fingerprint)
+    var history = BrowsePreferences()
     history.merge(positions: info.host.online ?? [])
     let matched = history.last(in: detail)
     precondition(matched?.index == 1 && matched?.page == 1)
-    #endif
 }
 print("Shared migration fixture: fourth grouped local page, mapped favorite and paused remote plan passed.")
