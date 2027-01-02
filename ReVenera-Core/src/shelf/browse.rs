@@ -1,10 +1,12 @@
 // F5 read-only browsing. A view may supersede its own request by reusing
 // a lane. Independent windows, aggregate searches and cover loads coexist.
 use super::{media, storage, text, Inner, Item, Result, SourceCancellation, SourceShelf, Value};
-use crate::{search_has_more, search_keyword, search_selection};
+use crate::search_selection;
 use serde_json::json;
 use std::collections::HashSet;
 use std::sync::{Arc, MutexGuard};
+
+mod feed;
 
 type Invoke<'a> = dyn Fn(&str, Value) -> Result<Value> + 'a;
 
@@ -135,74 +137,6 @@ impl Browser<'_> {
             }
         }
         Ok(result)
-    }
-
-    fn feed(&mut self, req: &Value) -> Result<Value> {
-        let kind = text(req, "kind");
-        let channel = text(req, "channel");
-        let cursor = text(req, "cursor");
-        let page = match req.get("page") {
-            Some(v) => v
-                .as_i64()
-                .filter(|p| (1..=i32::MAX as i64).contains(p))
-                .ok_or("invalid_arguments")? as i32,
-            None => 1,
-        };
-        if channel.len() > 8192
-            || cursor.len() > 16384
-            || (page == 1 && !cursor.is_empty())
-            || text(req, "keyword").len() > 4096
-        {
-            return Err("invalid_arguments");
-        }
-        let lang = match text(req, "language") {
-            "zh" => "chinese",
-            "en" => "english",
-            "ja" => "japanese",
-            other => other,
-        };
-        let keyword = search_keyword(self.key.into(), text(req, "keyword").into(), lang.into());
-        let selected = match kind {
-            "search" | "category" => {
-                let menu = (self.invoke)(
-                    "#menu",
-                    json!([kind, if kind == "category" { channel } else { "" }]),
-                )?;
-                let name = if kind == "search" {
-                    "filters"
-                } else {
-                    "categoryFilters"
-                };
-                options(&menu[name], &req["options"])?
-            }
-            "discover" | "rank" => vec![],
-            _ => return Err("unsupported"),
-        };
-        let next = (!cursor.is_empty()).then_some(cursor);
-        let result = (self.invoke)(
-            "#feed",
-            json!([kind, channel, keyword, selected, page, next]),
-        )?;
-        if !result["comics"].is_array() {
-            return Err("source_error");
-        }
-        let cursor_paged = result["cursorPaged"] == true;
-        if (cursor_paged && page > 1 && cursor.trim().is_empty())
-            || (!cursor_paged && !cursor.is_empty())
-        {
-            return Err("invalid_arguments");
-        }
-        let comics = self.books(&result["comics"])?;
-        let next = scalar(&result["next"]);
-        let next =
-            if cursor_paged && !next.trim().is_empty() && next != cursor && next.len() <= 16384 {
-                Some(next)
-            } else {
-                None
-            };
-        let last = scalar(&result["maxPage"]).parse::<i32>().ok();
-        let more = search_has_more(cursor_paged, next.clone(), page, last, !comics.is_empty());
-        Ok(json!({"comics":comics,"more":more,"cursor":next.unwrap_or_default()}))
     }
 
     fn remote(&mut self, req: &Value) -> Result<Value> {
@@ -339,8 +273,32 @@ impl Browser<'_> {
         if chapters.len() > 65536 {
             return Err("limit");
         }
+        let mut namespaces = serde_json::Map::new();
+        if let Some(groups) = info["tags"].as_object() {
+            let visible: HashSet<_> = book["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            for (namespace, values) in groups {
+                if namespace.len() > 4096 {
+                    continue;
+                }
+                for tag in values
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if visible.contains(tag) {
+                        namespaces.entry(tag).or_insert_with(|| json!(namespace));
+                    }
+                }
+            }
+        }
         Ok(
-            json!({"book":book,"author":author,"description":text(&info,"description"),"rating":rating,
+            json!({"book":book,"tagNamespaces":namespaces,"tagTarget":self.capabilities["tagTarget"],"author":author,"description":text(&info,"description"),"rating":rating,
             "remote":self.capabilities["remote"],"updateTime":update_time(&info),"chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
         )
     }
@@ -498,7 +456,10 @@ impl SourceShelf {
                     _ if !channel.is_empty() => "category",
                     _ => "menu",
                 };
-                let mut menu = invoke("#menu", json!([scope, channel]))?;
+                let target = (scope == "category")
+                    .then(|| browser.category(channel))
+                    .transpose()?;
+                let mut menu = browser.menu(scope, target.as_ref())?;
                 menu["remote"] = browser.capabilities["remote"].clone();
                 menu
             }
@@ -509,6 +470,7 @@ impl SourceShelf {
                 let result = invoke("search.suggest", json!([text(req, "keyword")]))?;
                 json!({"tags":tags(&result)})
             }
+            "tagTarget" => browser.tag_target(req)?,
             "feed" => browser.feed(req)?,
             "detail" => browser.detail(req)?,
             "pages" => browser.pages(req)?,

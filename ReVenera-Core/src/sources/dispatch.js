@@ -80,6 +80,8 @@
                          (!source.favorites.multiFolder || typeof source.favorites.loadFolders === "function"),
                 search: typeof source.search?.load === "function",
                 searchNext: typeof source.search?.loadNext === "function",
+                category: typeof source.categoryComics?.load === "function",
+                tagTarget: typeof source.comic?.onClickTag === "function",
                 ranking: typeof ranking?.load === "function",
                 rankingNext: typeof ranking?.loadWithNext === "function",
                 info: typeof source.comic?.loadInfo === "function",

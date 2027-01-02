@@ -361,6 +361,7 @@ impl SourceShelf {
             op,
             "browseInfo"
                 | "suggest"
+                | "tagTarget"
                 | "feed"
                 | "detail"
                 | "pages"

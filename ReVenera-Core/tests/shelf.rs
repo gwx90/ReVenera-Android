@@ -365,6 +365,94 @@ fn browse_fixture() -> (tempfile::TempDir, Arc<SourceShelf>) {
 }
 
 #[test]
+fn browse_tag_actions_keep_namespace_category_options_and_raw_search() {
+    let (_dir, s) = browse_fixture();
+    let detail = ok(&s, json!({"op":"detail","key":"f5_a","id":"007"}));
+    assert_eq!(detail["tagTarget"], true);
+    assert_eq!(detail["tagNamespaces"]["冒险"], "题材");
+    let target = ok(
+        &s,
+        json!({"op":"tagTarget","key":"f5_a","namespace":"题材","keyword":"冒险"}),
+    );
+    assert_eq!(
+        target,
+        json!({"kind":"category","channel":r#"["category","冒险","genre"]"#,
+        "keyword":"冒险","options":["reverse"]})
+    );
+    let mut feed = target;
+    feed["op"] = json!("feed");
+    feed["key"] = json!("f5_a");
+    assert_eq!(ok(&s, feed.clone())["comics"][0]["title"], "风向");
+    feed["options"] = json!(["forward"]);
+    assert_eq!(ok(&s, feed)["comics"][0]["title"], "风眼");
+    for (key, tag) in [("f5_a", "海洋"), ("b2_other", "冒险")] {
+        let target = ok(
+            &s,
+            json!({"op":"tagTarget","key":key,"keyword":tag,"namespace":"题材"}),
+        );
+        assert_eq!(
+            target,
+            json!({"kind":"search","channel":"","keyword":tag,"options":[]})
+        );
+    }
+}
+
+#[test]
+fn browse_checks_cursor_before_call_and_recovers_the_last_successful_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![]);
+    let script = r#"
+class Cycling extends ComicSource {
+    name='Cycles'
+    key='cycles'
+    version='1.0.0'
+    search={loadNext(term, opts, cursor) {
+        if (term==='invalid') throw Error('must never be called');
+        return {comics:[{id:'one'}],next:cursor==='A'?'B':'A',cursorPaged:false}
+    }}
+    category={parts:[{categories:[{label:'A',target:{page:'category',attributes:{
+        category:'A',param:'genre',options:['reverse']}}}]}]}
+    categoryComics={
+        optionList:[{label:'Order',options:['forward-f','reverse-r']}],
+        load(name,param,[order],page){
+            if (name!=='A'||param!=='genre') throw Error('wrong category');
+            return {comics:[{id:order}],maxPage:page===1?2:null};
+        }
+    }
+}"#;
+    install(&s, json!({"op":"prepare","script":script}));
+    let mut search =
+        json!({"op":"feed","kind":"search","key":"cycles","keyword":"invalid","page":2});
+    assert_eq!(call(&s, search.clone())["error"], "invalid_arguments");
+    search["keyword"] = json!("valid");
+    search["cursor"] = json!("A");
+    let second = ok(&s, search.clone());
+    assert_eq!(second["cursor"], "B");
+    search["page"] = json!(3);
+    search["cursor"] = second["cursor"].clone();
+    search["knownCursors"] = json!(["A", "B"]);
+    let stop = ok(&s, search);
+    assert_eq!(stop["cursor"], "");
+    assert_eq!(stop["more"], false);
+
+    let menu = ok(
+        &s,
+        json!({"op":"browseInfo","kind":"category","key":"cycles"}),
+    );
+    let mut category = json!({"op":"feed","kind":"category","key":"cycles",
+        "channel":menu["categories"][0]["id"]});
+    let first = ok(&s, category.clone());
+    assert_eq!(first["comics"][0]["id"], "reverse");
+    assert_eq!(first["lastPage"], 2);
+    category["page"] = json!(2);
+    category["lastPage"] = first["lastPage"].clone();
+    category["options"] = json!(["forward"]);
+    let end = ok(&s, category);
+    assert_eq!(end["comics"][0]["id"], "forward");
+    assert_eq!(end["more"], false);
+}
+
+#[test]
 fn browse_preserves_source_options_paging_and_grants() {
     let (_dir, s) = browse_fixture();
     let meta = ok(&s, json!({"op":"browseInfo","key":"f5_a"}));
