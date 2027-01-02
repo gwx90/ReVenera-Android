@@ -149,27 +149,33 @@ final class ReaderLibrary: ObservableObject {
         if canEditLayout && value.valid { preferences.layout = value }
     }
 
-    func titles(in slot: LocalModule, day: Date, rotation: Int) -> [ShelfTitle] {
-        guard slot.enabled, slot.authorized else { return [] }
-        var items: [ShelfTitle]
-        switch slot.collection {
-        case .library: items = visible
-        case .favorites: items = favorites
-        case .history: items = recent
+    struct HomeTitles {
+        var books = [ShelfTitle]()
+        var hasNextBatch = false
+    }
+
+    // The Mac editor owns a separate layout, shared across all its windows.
+    // Check the live instance before reading any collection or opening a card.
+    func titles(in slot: LocalModule, current: LocalLayout, day: Int32, batch: Int32) -> HomeTitles {
+        guard current.permits("read", for: slot) else { return HomeTitles() }
+        let items = visible
+        let history = Set(preferences.history)
+        let candidates = items.map {
+            HomeBook(source: $0.id.source, id: $0.id.comic,
+                     favorite: slot.collection == .favorites && isFavorite($0.id),
+                     history: slot.collection == .history && history.contains($0.id),
+                     read: slot.unreadOnly && history.contains($0.id),
+                     opens: slot.kind == .ranking ? Int64(opens($0.id)) : 0)
         }
-        if slot.kind == .ranking {
-            let counts = preferences.opens ?? [:]
-            items.sort { counts[$0.id, default: 0] > counts[$1.id, default: 0] }
-        } else if slot.kind == .daily {
-            let read = Set(preferences.history)
-            if slot.unreadOnly { items.removeAll { read.contains($0.id) } }
-            guard !items.isEmpty else { return [] }
-            items.sort { $0.id.comic < $1.id.comic }
-            let ordinal = Calendar.current.ordinality(of: .day, in: .era, for: day) ?? 0
-            let start = (ordinal + rotation) % items.count
-            items = Array(items[start...] + items[..<start])
-        }
-        return Array(items.prefix(10))
+        let result = slot.selection(candidates, day: day, batch: batch)
+        return HomeTitles(books: result.indices.map { items[Int($0)] },
+                          hasNextBatch: slot.kind == .daily && Int(result.total) > slot.limit)
+    }
+
+    func moduleBook(_ id: TitleID, in slot: LocalModule, current: LocalLayout,
+                    day: Int32, batch: Int32, editing: Bool = false) -> ShelfTitle? {
+        guard current.permits("open-details", for: slot, editing: editing) else { return nil }
+        return titles(in: slot, current: current, day: day, batch: batch).books.first { $0.id == id }
     }
 
     func hasRead(_ id: TitleID) -> Bool { preferences.history.contains(id) }

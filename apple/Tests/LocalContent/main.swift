@@ -15,6 +15,17 @@ layout.slots[4].collection = .history
 layout.slots[4].style = .grid
 layout.slots[3].authorize(true)
 layout.slots[4].authorize(true)
+let firstGrant = layout.slots[3], secondGrant = layout.slots[4]
+precondition(layout.permits("open-details", for: firstGrant))
+precondition(!layout.permits("open-details", for: firstGrant, editing: true))
+precondition(!layout.permits("refresh", for: secondGrant))
+layout.slots[3].authorize(false)
+precondition(!layout.permits("read", for: firstGrant))
+precondition(!layout.permits("open-details", for: firstGrant))
+precondition(layout.permits("open-details", for: secondGrant))
+layout.slots[3].authorize(true)
+precondition(!layout.permits("open-details", for: firstGrant))
+precondition(layout.permits("read", for: layout.slots[3]))
 layout.move(first, by: -1)
 precondition(layout.slots[2].id == first)
 layout.slots[2].collection = .library
@@ -57,6 +68,45 @@ precondition(layout.slots.count == 128 && !layout.canAdd(.ranking) && layout.val
 layout.slots.append(LocalModule(.ranking))
 precondition(!layout.valid)
 print("Local modules: order, grants, source switches, restart, all hidden and 128-slot cap passed")
+
+// Each host replays these same source IDs, counts, date, seed and batch numbers.
+let books = ["d", "a", "c", "b"].map { id -> HomeBook in
+    let read = id == "a" || id == "c"
+    return HomeBook(source: "local", id: id, favorite: id != "a", history: read, read: read, opens: id == "d" ? 1 : 2)
+}
+let date = Date(timeIntervalSince1970: 20_000 * 86_400)
+precondition(LocalModule.day(date, zone: TimeZone(secondsFromGMT: -28_800)!) == 19_999)
+precondition(LocalModule.day(date, zone: TimeZone(secondsFromGMT: 28_800)!) == 20_000)
+precondition(LocalModule.day(Date(timeIntervalSince1970: -1), zone: TimeZone(secondsFromGMT: 0)!) == -1)
+var daily = LocalModule(.daily)
+precondition(!daily.authorized)
+daily.authorize(true)
+precondition(LocalLayout([daily]).permits("refresh", for: daily))
+let selection = homeLocal(books: books, scope: daily.collection.scope, unreadOnly: false, ranking: false,
+                          day: 20_000, seed: 1, limit: 2, batch: 0)
+precondition(selection.indices == [3, 2] && selection.total == 4)
+precondition(homeLocal(books: books, scope: "library", unreadOnly: false, ranking: false,
+                       day: 20_000, seed: 1, limit: 2, batch: 1).indices == [0, 1])
+daily.limit = 3
+precondition(daily.selection(books, day: 20_000, batch: 0, seed: 1).indices == [3, 2, 0])
+precondition(daily.selection(books, day: 20_000, batch: 1, seed: 1).indices == [1, 3, 2])
+daily.unreadOnly = true
+precondition(daily.selection(books, day: 20_000, batch: 0).indices == [3, 0])
+daily.collection = .history
+precondition(!daily.authorized && !daily.unreadOnly)
+daily.authorize(true)
+precondition(daily.selection(books, day: 20_000, batch: 0).indices == [1, 2])
+var ranked = LocalModule(.ranking)
+precondition(ranked.selection(books, day: 0, batch: 0).indices == [1, 3, 2, 0])
+ranked.collection = .favorites
+precondition(ranked.selection(books, day: 0, batch: 1).indices == [3, 2, 0])
+let oldDaily = #"{"id":"local.daily","kind":"daily","enabled":true,"collection":"收藏","style":"列表","unreadOnly":true}"#
+var migrated = try JSONDecoder().decode(LocalModule.self, from: Data(oldDaily.utf8))
+precondition(migrated.authorized && migrated.limit == 10 && migrated.collection == .favorites)
+migrated.authorize(false)
+let revoked = try JSONDecoder().decode(LocalModule.self, from: JSONEncoder().encode(migrated))
+precondition(!revoked.authorized)
+print("Rust Home: civil day, batches, ties, filter, legacy access and stale grants passed")
 
 let file = URL(fileURLWithPath: CommandLine.arguments[1])
 let catalog = try ComicFile.index(file, verify: true)

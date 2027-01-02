@@ -1,7 +1,7 @@
 import Foundation
 import ReVeneraCore
 
-/// A ranking grant belongs to exactly one module and its current local collection.
+/// A read grant belongs to exactly one module and its current collection.
 struct LocalModule: Identifiable, Codable, Equatable {
     enum Kind: String, Codable, CaseIterable {
         case shortcuts, recent, daily, ranking
@@ -28,6 +28,14 @@ struct LocalModule: Identifiable, Codable, Equatable {
 
     enum Collection: String, Codable, CaseIterable {
         case library = "本地书库", favorites = "收藏", history = "阅读历史"
+
+        var scope: String {
+            switch self {
+            case .library: return "library"
+            case .favorites: return "favorites"
+            case .history: return "history"
+            }
+        }
     }
 
     enum Style: String, Codable, CaseIterable {
@@ -38,21 +46,64 @@ struct LocalModule: Identifiable, Codable, Equatable {
     let kind: Kind
     var enabled = true
     var collection = Collection.library {
-        didSet { if oldValue != collection { grant = nil } }
+        didSet {
+            if oldValue != collection {
+                authorize(false)
+                if collection == .history { unreadOnly = false }
+            }
+        }
     }
     var style = Style.list
     var unreadOnly = false
+    static let limits = [1, 3, 6, 9, 10]
+    private var count: Int?
+    var limit: Int {
+        get { count ?? 10 }
+        set { if Self.limits.contains(newValue) { count = newValue } }
+    }
+
     private var grant: Collection?
+    // Old daily slots had implicit access to the saved local scope only.
+    // A new identity on each grant also invalidates cards after re-approval.
+    private var grantRevision: UUID?
 
     init(_ kind: Kind, enabled: Bool = true) {
         id = kind == .ranking ? UUID().uuidString : kind.moduleID
         self.kind = kind
         self.enabled = enabled
-        if kind == .daily { style = .carousel }
+        if kind == .daily {
+            style = .carousel
+            grantRevision = UUID()
+        }
     }
 
-    var authorized: Bool { kind != .ranking || grant == collection }
-    mutating func authorize(_ allowed: Bool) { grant = allowed ? collection : nil }
+    var authorized: Bool {
+        (kind == .daily && grantRevision == nil) || grant == collection
+    }
+
+    mutating func authorize(_ allowed: Bool) {
+        grantRevision = UUID()
+        grant = allowed ? collection : nil
+    }
+
+    fileprivate var access: ModuleAccess {
+        let revision = [grantRevision?.uuidString ?? "v1", style.rawValue, String(limit), String(unreadOnly)]
+        return ModuleAccess(instance: id, revision: revision.joined(separator: "/"), capability: kind.moduleID,
+                            scope: collection.scope, actions: kind == .daily ? ["read", "open-details", "refresh"] :
+                                ["read", "open-details"], enabled: enabled, granted: authorized)
+    }
+
+    // Use the civil date in the reader's time zone, independent of locale,
+    // preferred calendar and the duration of days with a DST transition.
+    static func day(_ date: Date, zone: TimeZone = .current) -> Int32 {
+        let seconds = date.timeIntervalSince1970 + Double(zone.secondsFromGMT(for: date))
+        return Int32(floor(seconds / 86_400))
+    }
+
+    func selection(_ books: [HomeBook], day: Int32, batch: Int32, seed: Int32 = 0) -> HomeSelection {
+        homeLocal(books: books, scope: collection.scope, unreadOnly: kind == .daily && unreadOnly,
+                  ranking: kind == .ranking, day: day, seed: seed, limit: Int32(clamping: limit), batch: batch)
+    }
 
     var heading: String {
         switch kind {
@@ -108,7 +159,7 @@ struct LocalLayout: Codable, Equatable {
 
     var valid: Bool {
         layoutValid(config: config, expected: slots.map(\.id)) && slots.allSatisfy { slot in
-            Self.registered.contains(slot.kind) &&
+            Self.registered.contains(slot.kind) && LocalModule.limits.contains(slot.limit) &&
                 (slot.kind == .ranking ? UUID(uuidString: slot.id) != nil : slot.id == slot.kind.moduleID)
         }
     }
@@ -121,6 +172,12 @@ struct LocalLayout: Codable, Equatable {
         guard let resolved = try? resolveLayout(entries: entries, config: nil) else { return [] }
         let byID = Dictionary(uniqueKeysWithValues: zip(entries.map(\.id), slots))
         return resolved.visibleIds.compactMap { byID[$0] }
+    }
+
+    func permits(_ action: String, for rendered: LocalModule, editing: Bool = false) -> Bool {
+        let live = slots.first { $0.id == rendered.id }
+        return valid && homePermits(rendered: rendered.access, current: live?.access, editing: editing,
+                                    action: action, externalAllowed: false)
     }
 
     func canAdd(_ kind: LocalModule.Kind) -> Bool {
@@ -152,6 +209,7 @@ struct LocalLayout: Codable, Equatable {
         var copy = LocalModule(.ranking)
         copy.collection = source.collection
         copy.style = source.style
+        copy.limit = source.limit
         apply(config.editing(.copy, id: id, target: copy.id, removable: config.orderedIds), adding: copy)
     }
 

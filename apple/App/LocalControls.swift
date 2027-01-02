@@ -31,11 +31,15 @@ struct ModuleForm: View {
                         Picker("显示方式", selection: $slot.style) {
                             ForEach(LocalModule.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
+                        Picker("显示数量", selection: $slot.limit) {
+                            ForEach(LocalModule.limits, id: \.self) { Text("\($0) 本").tag($0) }
+                        }
+                        let name = slot.collection.rawValue
+                        Toggle(slot.kind == .ranking ? "允许这份榜单读取\(name)和阅读次数" : "允许每日推荐读取\(name)",
+                               isOn: Binding(get: { slot.authorized }, set: { slot.authorize($0) }))
                         if slot.kind == .ranking {
-                            Toggle("允许这份榜单读取\(slot.collection.rawValue)和阅读次数",
-                                   isOn: Binding(get: { slot.authorized }, set: { slot.authorize($0) }))
                             Text("按本机打开次数排序。更换来源后需重新授权。").font(.footnote).foregroundStyle(.secondary)
-                        } else {
+                        } else if slot.collection != .history {
                             Toggle("仅推荐未读漫画", isOn: $slot.unreadOnly)
                         }
                     }
@@ -112,23 +116,32 @@ struct LocalPanel: View {
     @ObservedObject var library: ReaderLibrary
     let open: (ShelfTitle) -> Void
     let edit: () -> Void
-    @State private var rotation = 0
-    @State private var day = Date()
+    let current: () -> LocalLayout
+    let editing: () -> Bool
+    @State private var batch: Int32 = 0
+    @State private var day = LocalModule.day(Date())
+    @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let titles = library.titles(in: slot, day: day, rotation: rotation)
+        let result = library.titles(in: slot, current: current(), day: day, batch: batch)
+        let titles = result.books
         VStack(alignment: .leading, spacing: Space.item) {
             HStack {
                 Text(slot.heading).font(ReadingFont.heading).accessibilityAddTraits(.isHeader)
                 Spacer()
-                if slot.kind == .daily && titles.count > 1 {
-                    Button { rotation += 1 } label: { Label("换一批", systemImage: "arrow.clockwise") }
-                        .labelStyle(.iconOnly)
+                if result.hasNextBatch {
+                    Button {
+                        guard current().permits("refresh", for: slot, editing: editing()) else { return }
+                        batch = batch == .max ? 0 : batch + 1
+                    } label: {
+                        Label("换一批", systemImage: "arrow.clockwise")
+                            .frame(minWidth: Metric.target, minHeight: Metric.target).contentShape(Rectangle())
+                    }.labelStyle(.iconOnly).accessibilityIdentifier("module.refresh." + slot.id)
                 }
             }
             if !slot.authorized {
-                Button(action: edit) { Label("配置这份榜单的读取权限", systemImage: "lock") }
+                Button(action: edit) { Label("配置读取权限", systemImage: "lock") }
             } else if titles.isEmpty {
                 Text("当前来源中没有符合条件的漫画。").foregroundStyle(.secondary)
                 Button("修改来源", action: edit)
@@ -155,14 +168,21 @@ struct LocalPanel: View {
                 }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
-            day = Date()
-            rotation = 0
-        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in updateDay() }
+        .onChange(of: phase) { if $0 == .active { updateDay() } }
+        .onChange(of: slot) { _ in batch = 0 }
+    }
+
+    private func updateDay() {
+        let today = LocalModule.day(Date())
+        if day != today { day = today; batch = 0 }
     }
 
     private func item(_ book: ShelfTitle, titles: [ShelfTitle], list: Bool) -> some View {
-        Button { open(book) } label: {
+        Button {
+            if let live = library.moduleBook(book.id, in: slot, current: current(), day: LocalModule.day(Date()),
+                                             batch: batch, editing: editing()) { open(live) }
+        } label: {
             let layout = list ? AnyLayout(HStackLayout(spacing: Space.item)) :
                 AnyLayout(VStackLayout(alignment: .leading, spacing: Space.related))
             layout {

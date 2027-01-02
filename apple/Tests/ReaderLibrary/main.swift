@@ -109,13 +109,33 @@ struct ReaderLibraryCheck {
         precondition(launched.lastKey(comic) == key && launched.progress(comic) == label)
         precondition(launched.lastPage(comic) == 2 && launched.opens(comic.id) == 1)
         precondition(launched.layout == home)
-        precondition(launched.titles(in: home.slots[2], day: Date(), rotation: 0).isEmpty)
-        let ranked = launched.titles(in: home.slots[3], day: Date(), rotation: 0)
+        precondition(launched.titles(in: home.slots[2], current: launched.layout, day: 20_000, batch: 0).books.isEmpty)
+        let ranked = launched.titles(in: home.slots[3], current: launched.layout, day: 20_000, batch: 0).books
         precondition(launched.recent.map(\.id) == [comic.id], "Reopened history must contain the imported CBZ ID")
         precondition(ranked.map(\.id) == [comic.id], "The authorized ranking should resolve the same ID")
         precondition(ranked[0].file?.path == privateFile.path)
         precondition(manager.contentsEqual(atPath: ranked[0].file!.path, andPath: elsewhere.path))
         precondition(ranked == [comic], "Reconstructed shelf title must match the imported title")
+        var updated = home
+        updated.slots[2].authorize(true)
+        launched.modules(updated)
+        let a = updated.slots[2], b = updated.slots[3]
+        func card(_ slot: LocalModule) -> ShelfTitle? {
+            launched.moduleBook(comic.id, in: slot, current: launched.layout, day: 20_000, batch: 0)
+        }
+        precondition(card(a) == comic && card(b) == comic)
+        updated.slots[2].authorize(false)
+        launched.modules(updated)
+        precondition(card(a) == nil && card(b) == comic)
+        updated.slots[3].collection = .favorites
+        launched.modules(updated)
+        precondition(card(b) == nil)
+        updated.slots[3].authorize(true)
+        launched.modules(updated)
+        precondition(card(updated.slots[3]) == comic)
+        launched.toggleFavorite(comic.id)
+        precondition(card(updated.slots[3]) == nil)
+        launched.toggleFavorite(comic.id)
         let point = launched.mark(comic, page: 2, key: key, label: label)
         launched.toggleMark(point)
         precondition(launched.marked(launched.mark(comic, page: 3, key: key)))

@@ -169,7 +169,8 @@ struct ReaderWindow: View {
             navigation[tab] = updated
         })
         return NavigationStack(path: trail.path) {
-            LibraryScreens(tab: tab, trail: trail, wide: wide, edit: { editing = true }, pick: pick,
+            LibraryScreens(tab: tab, trail: trail, wide: wide, editing: $editing,
+                           edit: { editing = true }, pick: pick,
                            resume: { reading = $0 })
                 .navigationDestination(for: ReaderRoute.self) { route in
                     switch route {

@@ -5,6 +5,7 @@ struct LibraryScreens: View {
     let tab: ReaderTab
     @Binding var trail: ReaderTrail
     let wide: Bool
+    @Binding var editing: Bool
     let edit: () -> Void
     let pick: () -> Void
     let resume: (ShelfTitle) -> Void
@@ -158,7 +159,8 @@ struct LibraryScreens: View {
                             TitleRow(book: first).readingSurface()
                         }
                     case .daily, .ranking:
-                        LocalPanel(slot: slot, library: library, open: { trail.path.append(.work($0.id)) }, edit: edit)
+                        LocalPanel(slot: slot, library: library, open: { trail.path.append(.work($0.id)) },
+                                   edit: edit, current: { library.layout }, editing: { editing })
                     }
                 }
                 if library.layout.visible.isEmpty {
