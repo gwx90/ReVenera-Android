@@ -366,7 +366,7 @@ impl SourceShelf {
             let asset = inner.media.get(&item.key, ticket)?;
             if let Some(value) = inner.media.cached(ticket) {
                 drop(inner);
-                return asset.view(value);
+                return asset.view(self, ticket, value);
             }
             Some(asset)
         } else {
@@ -406,20 +406,41 @@ impl SourceShelf {
         let (data, session) = result?;
         // Simultaneous readers may set cookies. A late snapshot can never
         // replace a more recent session or bring back a logged-out account.
-        if let Some(session) = session {
-            if session != item.session && inner.registry.items[index].session == item.session {
+        if session != item.session {
+            let current = &inner.registry.items[index];
+            let plan = crate::source_write(
+                "data".into(),
+                item.script_digest(),
+                current.script_digest(),
+                true,
+                session.changed_media_fields(&item.session),
+            )
+            .ok_or("stale")?;
+            if current.session == item.session {
                 let mut registry = inner.registry.clone();
                 let entry = &mut registry.items[index];
                 entry.session = session;
                 self.vault.seal(entry)?;
                 self.save(&mut inner, registry)?;
+                if plan.rotate_media {
+                    // Retire the old session BEFORE publishing this response's
+                    // new cover/page tickets. A fetch using an old ticket cannot
+                    // populate a different account's cache.
+                    inner.cancel(&item.key);
+                    inner.media.revoke(&item.key);
+                    if asset.is_some() {
+                        return Err("stale");
+                    }
+                }
+            } else if plan.rotate_media {
+                return Err("stale");
             }
         }
         inner.media.publish(batch, &item);
         if let Some(asset) = asset {
             inner.media.cache(text(req, "url"), &data);
             drop(inner);
-            return asset.view(data);
+            return asset.view(self, text(req, "url"), data);
         }
         Ok(data)
     }
@@ -431,7 +452,7 @@ impl SourceShelf {
         asset: Option<&media::Media>,
         token: Arc<SourceCancellation>,
         batch: &mut media::Batch,
-    ) -> Result<(Value, Option<super::Session>)> {
+    ) -> Result<(Value, super::Session)> {
         let op = text(req, "op");
         if item.builtin == "komga" && op != "browseInfo" && !item.logged() {
             return Err("login_required");
@@ -447,14 +468,16 @@ impl SourceShelf {
                 .map_err(|e| classify(transport.error(e)))?;
             serde_json::from_str(&encoded).map_err(|_| "source_error")
         };
-        if let Some(media) = asset {
-            let pixels = media.load(&transport, &token, &invoke).map_err(classify)?;
-            let session = super::Session {
+        let snapshot = || -> Result<super::Session> {
+            Ok(super::Session {
                 data: invoke("#snapshot", json!([]))?,
                 cookies: transport.snapshot()?,
                 preferences: item.session.preferences.clone(),
-            };
-            return Ok((pixels, Some(session)));
+            })
+        };
+        if let Some(media) = asset {
+            let pixels = media.load(&transport, &token, &invoke).map_err(classify)?;
+            return Ok((pixels, snapshot()?));
         }
         let meta: Value = serde_json::from_str(&vm.metadata()).map_err(|_| "invalid_source")?;
         let mut browser = Browser {
@@ -494,11 +517,6 @@ impl SourceShelf {
             "pages" => browser.pages(req)?,
             _ => return Err("unsupported"),
         };
-        let session = super::Session {
-            data: invoke("#snapshot", json!([]))?,
-            cookies: transport.snapshot()?,
-            preferences: item.session.preferences.clone(),
-        };
-        Ok((response, Some(session)))
+        Ok((response, snapshot()?))
     }
 }

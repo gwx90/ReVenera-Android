@@ -127,6 +127,8 @@ pub(crate) fn validate(operation: &str, args: &[Value]) -> Result<(), &'static s
     valid.then_some(()).ok_or("invalid_arguments")
 }
 
+pub(crate) const MEDIA_FIELDS: [&str; 3] = ["account", "_localStorage", "settings"];
+
 /// A native adapter may own credentials and script objects. Only the kinds
 /// of fields touched, not their values, cross this decision boundary.
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -160,9 +162,7 @@ pub fn source_write(
     let clear_session = account != "keep";
     let rotate_media = clear_session
         || action == "setting"
-        || fields
-            .iter()
-            .any(|s| matches!(s.as_str(), "account" | "_localStorage" | "settings"));
+        || fields.iter().any(|s| MEDIA_FIELDS.contains(&s.as_str()));
     Some(SourceWrite {
         clear_session,
         rotate_media,

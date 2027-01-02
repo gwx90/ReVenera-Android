@@ -41,7 +41,7 @@ impl Media {
 
     // Keep the sheet in the shared cache. Cropping is per ticket and must
     // run after validating/transforming the original, outside the shelf lock.
-    pub fn view(&self, value: Value) -> Result<Value> {
+    pub fn view(&self, shelf: &super::SourceShelf, ticket: &str, value: Value) -> Result<Value> {
         if !self.url.contains("@x=") {
             return Ok(value);
         }
@@ -58,7 +58,14 @@ impl Media {
             return Err("source_error");
         }
         let tile = image.crop_imm(x, y, right - x, bottom - y);
-        png(tile)
+        let result = png(tile)?;
+        // Cropping can outlive a sign out or source replacement. No old
+        // sheet may reappear after revocation while the lock was released.
+        let inner = shelf.inner.lock().map_err(|_| "storage")?;
+        if !inner.media.items.contains_key(ticket) {
+            return Err("stale");
+        }
+        Ok(result)
     }
 
     pub fn load(

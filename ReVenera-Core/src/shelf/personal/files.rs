@@ -263,7 +263,7 @@ impl SourceShelf {
             }
             (media, inner.media.cached(url)?)
         };
-        let data = media.view(data).ok()?;
+        let data = media.view(self, url, data).ok()?;
         let bytes = STANDARD.decode(text(&data, "bytes")).ok()?;
         let img = image::load_from_memory(&bytes).ok()?;
         let mut out = std::io::Cursor::new(Vec::new());

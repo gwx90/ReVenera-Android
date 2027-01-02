@@ -232,3 +232,95 @@ fn modifiers_cannot_allocate_huge_surfaces_or_read_outside_the_source() {
         assert_eq!(s.execute(&request(&s, "invalid", "01")), Err(reason));
     }
 }
+
+#[test]
+fn a_script_session_change_revokes_old_pictures_but_publishes_the_new_cover_and_pages() {
+    let (_dir, s) = setup(|_, _| Ok(Response::new(png())));
+    script(
+        &s,
+        "turn",
+        r#"
+        onImageLoad: () => ({url:"https://img.invalid/page"}),
+        onThumbnailLoad: () => ({url:"https://img.invalid/cover"}),
+        loadEp: (id,chapter)=>{
+            this.saveData("lastChapter", chapter)
+            if (chapter === "sign-in") this.saveData("account", "new")
+            return {images:["opaque"]}
+        },
+        loadInfo: id=>{
+            this.saveData("_localStorage", {branch:"second"})
+            return {title:"Book",cover:"sheet"}
+        }"#,
+    );
+    let original = request(&s, "turn", "A");
+    s.execute(&original).unwrap();
+    // A script's ordinary counters/data must not disturb other source users.
+    let unrelated = request(&s, "turn", "B");
+    s.execute(&original).unwrap();
+    let recent = request(&s, "turn", "sign-in");
+    assert_eq!(s.execute(&original), Err("stale"));
+    assert_eq!(s.execute(&unrelated), Err("stale"));
+    s.execute(&recent).unwrap();
+    let book = s
+        .execute(&json!({"op":"detail","key":"turn","id":"007"}))
+        .unwrap();
+    assert_eq!(s.execute(&recent), Err("stale"));
+    s.execute(&json!({"op":"image","key":"turn","url":book["book"]["cover"]}))
+        .unwrap();
+}
+
+#[test]
+fn the_image_which_changes_account_cannot_seed_the_new_accounts_cache() {
+    let (_dir, s) = setup(|_, _| Ok(Response::new(png())));
+    script(
+        &s,
+        "privacy",
+        r#"onImageLoad: () => {
+        this.saveData("account","other")
+        return {url:"https://img.invalid/page"}
+    }"#,
+    );
+    let old = request(&s, "privacy", "A");
+    assert_eq!(s.execute(&old), Err("stale"));
+    assert_eq!(s.execute(&old), Err("stale"));
+    s.execute(&request(&s, "privacy", "A")).unwrap();
+}
+
+#[test]
+fn unrelated_progress_keeps_inflight_pixels_but_switched_accounts_discard_them() {
+    let (ready, started) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let (_dir, s) = setup(move |_, _| {
+        ready.send(()).unwrap();
+        wait.lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        Ok(Response::new(png()))
+    });
+    script(
+        &s,
+        "parallel",
+        r#"onImageLoad:()=>({url:"https://img.invalid/page"}),
+        loadEp: (id,chapter)=>{
+            this.saveData("reading", chapter)
+            if (chapter === "switch") this.saveData("account","updated")
+            return {images:["opaque"]}
+        }"#,
+    );
+    for (chapter, other) in [("A", "B"), ("C", "switch")] {
+        let image = request(&s, "parallel", chapter);
+        let worker = s.clone();
+        let slow = thread::spawn(move || worker.execute(&image));
+        started.recv_timeout(Duration::from_secs(10)).unwrap();
+        request(&s, "parallel", other);
+        release.send(()).unwrap();
+        let result = slow.join().unwrap();
+        if other == "switch" {
+            assert_eq!(result, Err("cancelled"));
+        } else {
+            result.unwrap();
+        }
+    }
+}

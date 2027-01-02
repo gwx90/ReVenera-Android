@@ -59,6 +59,16 @@ struct Session {
 }
 
 impl Session {
+    // Cookies and per-chapter counters change routinely during reads. Only
+    // actual changes to the session identity should invalidate other tickets.
+    fn changed_media_fields(&self, previous: &Session) -> Vec<String> {
+        crate::source_host::MEDIA_FIELDS
+            .into_iter()
+            .filter(|key| self.data[*key] != previous.data[*key])
+            .map(String::from)
+            .collect()
+    }
+
     // Only preferences explicitly saved by the user survive a logout.
     fn reset(&mut self) {
         self.cookies.clear();
@@ -545,7 +555,7 @@ impl SourceShelf {
             item.script_digest(),
             current.script_digest(),
             true,
-            vec![],
+            item.session.changed_media_fields(&current.session),
         )
         .ok_or("stale")?;
         if action == "expired" {
@@ -560,13 +570,13 @@ impl SourceShelf {
         if text(req, "op") == "settings" {
             return Ok(response);
         }
+        current.session = std::mem::take(&mut item.session);
+        self.vault.seal(current)?;
+        let state = self.save(&mut inner, registry)?;
         if plan.rotate_media {
             inner.cancel(&item.key);
             inner.media.revoke(&item.key);
         }
-        current.session = std::mem::take(&mut item.session);
-        self.vault.seal(current)?;
-        let state = self.save(&mut inner, registry)?;
         if matches!(text(req, "op"), "probe" | "rank" | "setting") {
             Ok(response)
         } else {
