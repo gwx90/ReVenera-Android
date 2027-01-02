@@ -42,11 +42,16 @@ impl Ui {
         collection.add(&notify);
         page.add(&collection);
         let profile = profile::Editor::add(self, &page);
-        let draft = Rc::new(RefCell::new(self.library.borrow().state.layout.clone()));
+        // The in-memory shelf catalog is safe to inspect while editing. Do not
+        // run scripts or fetch an online preview until the saved home is visible.
+        let draft = Rc::new(ModuleDraft {
+            layout: RefCell::new(self.library.borrow().state.layout.clone()),
+            installed: self.sources.state().map_or_else(Vec::new, |s| s.items),
+        });
         let group = adw::PreferencesGroup::builder()
             .title(tr("首页模块"))
             .description(tr(
-                "仅访问本地书库。换来源后需要重新授权。关闭全部后仍可从侧栏进入书库。",
+                "可选本地书目或已启用的漫画源。选择漫画源后，保存并返回首页才会加载。更换来源需重新授权。",
             ))
             .build();
         let rows = gtk::ListBox::new();
@@ -93,7 +98,7 @@ impl Ui {
                 automatic.set_active(false);
                 notify.set_active(false);
                 mode.set_selected(0);
-                draft.replace(Layout::default());
+                draft.layout.replace(Layout::default());
                 edit_rows(&rows, &draft, None);
             }
         ));
@@ -122,7 +127,7 @@ impl Ui {
                         .map(|o| o.string().to_string())
                         .unwrap_or_default()
                 };
-                let changed_daily = draft.borrow().modules.get(DAILY)
+                let changed_daily = draft.layout.borrow().modules.get(DAILY)
                     != ui.library.borrow().state.layout.modules.get(DAILY);
                 let result = ui.library.borrow_mut().save(|s| {
                     if order.is_sensitive() {
@@ -135,7 +140,7 @@ impl Ui {
                     }
                     profile.apply(&mut s.profile);
                     s.direct_read = direct.is_active();
-                    s.layout = draft.borrow().clone();
+                    s.layout = draft.layout.borrow().clone();
                     s.auto_hide = auto_hide.is_active();
                     s.automatic_updates = automatic.is_active();
                     s.notify_updates = notify.is_active();
@@ -146,6 +151,17 @@ impl Ui {
                         if changed_daily {
                             ui.daily_batch.set(None);
                         }
+                        // A saved revocation drops even cached results on dormant
+                        // Home entries in the Back stack. Leave siblings untouched.
+                        let layout = draft.layout.borrow();
+                        for place in &ui.nav.borrow().history {
+                            place.browse.borrow_mut().home.retain(|_, entry| {
+                                let source =
+                                    draft.installed.iter().find(|s| s.key == entry.access.scope);
+                                layout.permits(&entry.access, "read", false, source)
+                            });
+                        }
+                        drop(layout);
                         if order.is_sensitive() {
                             ui.save_order(order.selected(), insert.selected());
                         }
@@ -215,15 +231,22 @@ impl Ui {
     }
 }
 
-type Draft = Rc<RefCell<Layout>>;
+struct ModuleDraft {
+    layout: RefCell<Layout>,
+    installed: Vec<crate::sources::Source>,
+}
+type Draft = Rc<ModuleDraft>;
 
 fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
     while let Some(row) = rows.first_child() {
         rows.remove(&row);
     }
-    let layout = draft.borrow().clone();
+    let layout = draft.layout.borrow().clone();
     for (index, key) in layout.order.iter().enumerate() {
-        let title = modules::title(key);
+        let title = modules::title(
+            key,
+            layout.modules.get(key).is_some_and(|m| m.online.is_some()),
+        );
         let row = adw::SwitchRow::builder()
             .title(&title)
             .active(!layout.hidden.contains(key))
@@ -233,7 +256,10 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
             #[strong]
             draft,
             move |toggle| {
-                draft.borrow_mut().set_visible(&id, toggle.is_active());
+                draft
+                    .layout
+                    .borrow_mut()
+                    .set_visible(&id, toggle.is_active());
             }
         ));
         let moves = gtk::Box::new(Horizontal, 0);
@@ -255,7 +281,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
                 #[strong]
                 draft,
                 move |_| {
-                    draft.borrow_mut().move_to(index, target);
+                    draft.layout.borrow_mut().move_to(index, target);
                     edit_rows(&rows, &draft, Some(target));
                 }
             ));
@@ -267,7 +293,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
             row.grab_focus();
         }
         if let Some(config) = layout.modules.get(key) {
-            let editor = module_editor(draft, key, config);
+            let editor = module_editor(rows, draft, key, index, config);
             let remove = icon_button(
                 "user-trash-symbolic",
                 &tr_format!("移除{title}", "移除{title}", "Remove {title}"),
@@ -281,7 +307,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
                 #[strong]
                 draft,
                 move |_| {
-                    draft.borrow_mut().remove(&id);
+                    draft.layout.borrow_mut().remove(&id);
                     edit_rows(&rows, &draft, Some(index.saturating_sub(1)));
                 }
             ));
@@ -300,7 +326,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
         );
         return;
     }
-    for (daily, title) in [(true, tr("添加每日推荐")), (false, tr("添加本地阅读榜"))] {
+    for (daily, title) in [(true, tr("添加每日推荐")), (false, tr("添加阅读榜"))] {
         if !layout.can_add(daily) {
             continue;
         }
@@ -314,8 +340,8 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
             #[strong]
             draft,
             move |_| {
-                draft.borrow_mut().add(daily);
-                let last = draft.borrow().order.len() - 1;
+                draft.layout.borrow_mut().add(daily);
+                let last = draft.layout.borrow().order.len() - 1;
                 edit_rows(&rows, &draft, Some(last));
             }
         ));
@@ -323,8 +349,14 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
     }
 }
 
-fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::ExpanderRow {
-    let title = modules::title(key);
+fn module_editor(
+    rows: &gtk::ListBox,
+    draft: &Draft,
+    key: &str,
+    index: usize,
+    config: &modules::Config,
+) -> adw::ExpanderRow {
+    let title = modules::title(key, config.online.is_some());
     let editor = adw::ExpanderRow::builder()
         .title(tr_format!(
             "配置{title}",
@@ -332,10 +364,37 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
             "Configure {title}"
         ))
         .build();
+    let mut names = Source::ALL.map(|s| s.title().to_string()).to_vec();
+    let mut choices = Vec::new();
+    let mut selected = None;
+    for (i, installed) in draft.installed.iter().enumerate() {
+        if installed.enabled
+            && installed.key != "local"
+            && (key == DAILY || !installed.ranking.is_empty())
+        {
+            if config.online.as_ref().is_some_and(|o| o.matches(installed)) {
+                selected = Some(names.len());
+            }
+            names.push(format!("{} · {}", tr("漫画源"), installed.name));
+            choices.push(i);
+        }
+    }
+    let current = selected.and_then(|n| draft.installed.get(choices[n - Source::ALL.len()]));
+    let selection = selected.unwrap_or_else(|| {
+        if config.online.is_some() {
+            names.push(tr("原漫画源不可用，请重新选择").into());
+            names.len() - 1
+        } else {
+            config.source as usize
+        }
+    });
     let source = adw::ComboRow::builder()
+        .use_markup(false)
         .title(tr("来源"))
-        .model(&gtk::StringList::new(&Source::ALL.map(Source::title)))
-        .selected(config.source as u32)
+        .model(&gtk::StringList::new(
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        ))
+        .selected(selection as u32)
         .build();
     let view = adw::ComboRow::builder()
         .title(tr("视图"))
@@ -353,32 +412,110 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
         ))
         .selected(LIMITS.iter().position(|n| *n == config.limit).unwrap() as u32)
         .build();
+    let id = key.to_owned();
     let grant = adw::SwitchRow::builder()
         .title(tr_format!("授权{title}", "授權{title}", "Allow {title}"))
-        .subtitle(tr("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。"))
+        .subtitle(match (&config.online, current) {
+            (None, _) => tr("允许读取所选来源的书目、打开次数与进度。关闭即可撤销。"),
+            (Some(_), None) => tr("原漫画源不可用，请重新选择"),
+            _ if key == DAILY => tr("读取漫画源的首个发现栏目，排除已读、已下载和屏蔽的漫画。"),
+            (_, Some(s)) if !s.granted => tr("还需在「发现」中允许此漫画源读取排行榜。"),
+            _ => tr("允许此实例查询所选榜单并打开漫画详情。"),
+        })
+        .sensitive(config.online.is_none() || current.is_some() || config.authorized())
         .active(config.authorized())
         .build();
     editor.add_row(&source);
+    if let Some(installed) = current.filter(|_| key != DAILY) {
+        let periods: Vec<_> = installed
+            .ranking
+            .iter()
+            .map(|value| value.split_once('-').unwrap_or((value, value)))
+            .collect();
+        let row = adw::ComboRow::builder()
+            .use_markup(false)
+            .title(tr("榜单"))
+            .model(&gtk::StringList::new(
+                &periods.iter().map(|(_, name)| *name).collect::<Vec<_>>(),
+            ))
+            .selected(
+                periods
+                    .iter()
+                    .position(|(period, _)| {
+                        config.online.as_ref().is_some_and(|o| o.period == *period)
+                    })
+                    .unwrap_or(0) as u32,
+            )
+            .build();
+        let source_index = choices[selection - Source::ALL.len()];
+        row.connect_selected_notify(glib::clone!(
+            #[strong]
+            draft,
+            #[strong]
+            id,
+            #[weak]
+            grant,
+            move |row| {
+                let installed = &draft.installed[source_index];
+                if let Some(value) = installed.ranking.get(row.selected() as usize) {
+                    let period = value.split('-').next().unwrap_or_default();
+                    draft
+                        .layout
+                        .borrow_mut()
+                        .modules
+                        .get_mut(&id)
+                        .unwrap()
+                        .select_online(installed, period);
+                    grant.set_active(false);
+                }
+            }
+        ));
+        editor.add_row(&row);
+    }
     editor.add_row(&view);
     editor.add_row(&limit);
     editor.add_row(&grant);
-    let id = key.to_owned();
     source.connect_selected_notify(glib::clone!(
         #[strong]
         draft,
         #[strong]
         id,
         #[weak]
+        rows,
+        #[weak]
         grant,
         move |row| {
-            if let Some(&source) = Source::ALL.get(row.selected() as usize) {
-                draft
-                    .borrow_mut()
-                    .modules
-                    .get_mut(&id)
-                    .unwrap()
-                    .select(source);
-                grant.set_active(false);
+            let choice = row.selected() as usize;
+            let rebuild = {
+                let mut layout = draft.layout.borrow_mut();
+                let Some(config) = layout.modules.get_mut(&id) else {
+                    return;
+                };
+                if let Some(&source) = Source::ALL.get(choice) {
+                    let was_online = config.online.is_some();
+                    config.select(source);
+                    was_online
+                } else if let Some(&i) = choices.get(choice - Source::ALL.len()) {
+                    let installed = &draft.installed[i];
+                    let period = if id == DAILY {
+                        ""
+                    } else {
+                        installed
+                            .ranking
+                            .first()
+                            .and_then(|p| p.split('-').next())
+                            .unwrap_or_default()
+                    };
+                    config.select_online(installed, period);
+                    true
+                } else {
+                    row.set_selected(selection as u32);
+                    return;
+                }
+            };
+            grant.set_active(false);
+            if rebuild {
+                edit_rows(&rows, &draft, Some(index));
             }
         }
     ));
@@ -391,7 +528,7 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
             if let Some(&view) =
                 [View::List, View::Grid, View::Carousel].get(row.selected() as usize)
             {
-                draft.borrow_mut().modules.get_mut(&id).unwrap().view = view;
+                draft.layout.borrow_mut().modules.get_mut(&id).unwrap().view = view;
             }
         }
     ));
@@ -402,7 +539,13 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
         id,
         move |row| {
             if let Some(&limit) = LIMITS.get(row.selected() as usize) {
-                draft.borrow_mut().modules.get_mut(&id).unwrap().limit = limit;
+                draft
+                    .layout
+                    .borrow_mut()
+                    .modules
+                    .get_mut(&id)
+                    .unwrap()
+                    .limit = limit;
             }
         }
     ));
@@ -413,6 +556,7 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
         id,
         move |toggle| {
             draft
+                .layout
                 .borrow_mut()
                 .modules
                 .get_mut(&id)
@@ -420,7 +564,7 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
                 .authorize(toggle.is_active());
         }
     ));
-    if key == DAILY {
+    if key == DAILY && config.online.is_none() {
         let unread = adw::SwitchRow::builder()
             .title(tr("只推荐未读漫画"))
             .active(config.unread_only)
@@ -441,7 +585,13 @@ fn module_editor(draft: &Draft, key: &str, config: &modules::Config) -> adw::Exp
             #[strong]
             draft,
             move |toggle| {
-                draft.borrow_mut().modules.get_mut(&id).unwrap().unread_only = toggle.is_active();
+                draft
+                    .layout
+                    .borrow_mut()
+                    .modules
+                    .get_mut(&id)
+                    .unwrap()
+                    .unread_only = toggle.is_active();
             }
         ));
         editor.add_row(&unread);

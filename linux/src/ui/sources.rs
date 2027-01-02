@@ -6,6 +6,7 @@ mod collections;
 mod detail;
 mod discover;
 mod feeds;
+mod home;
 mod search;
 mod settings;
 

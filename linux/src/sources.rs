@@ -26,6 +26,8 @@ pub struct Source {
     pub name: String,
     pub version: String,
     pub url: String,
+    #[serde(rename = "scriptDigest")]
+    pub script_digest: String,
     pub enabled: bool,
     pub granted: bool,
     pub logged: bool,

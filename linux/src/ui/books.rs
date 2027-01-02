@@ -591,6 +591,17 @@ impl Ui {
             .build();
         toolbar.append(&edit);
         body.append(&toolbar);
+        let catalog = modules
+            .iter()
+            .any(|key| {
+                lib.state
+                    .layout
+                    .modules
+                    .get(key)
+                    .is_some_and(|c| c.online.is_some())
+            })
+            .then(|| self.sources.state())
+            .flatten();
         for module in &modules {
             if module == SHORTCUTS {
                 let shortcuts = flow(4, 12);
@@ -615,7 +626,9 @@ impl Ui {
                     body.append(&self.resume_card(last));
                 }
             } else {
-                self.suggestions(body, module);
+                let slot = gtk::Box::new(Vertical, 12);
+                body.append(&slot);
+                self.suggestions(&slot, module, catalog.as_ref());
             }
         }
         if modules.is_empty() {
@@ -893,49 +906,137 @@ fn civil_day(now: &glib::DateTime) -> i32 {
     (now.to_unix() + now.utc_offset().as_seconds()).div_euclid(86_400) as i32
 }
 
+pub(super) enum HomeItem {
+    Local(String),
+    Online(Rc<crate::browse::Book>),
+}
+
 impl Ui {
-    fn home_permits(&self, access: &revenera_core::ModuleAccess, action: &str) -> bool {
+    pub(super) fn home_permits(&self, access: &revenera_core::ModuleAccess, action: &str) -> bool {
+        let catalog = access
+            .capability
+            .starts_with("online.")
+            .then(|| self.sources.state())
+            .flatten();
+        let source = catalog
+            .as_ref()
+            .and_then(|state| state.items.iter().find(|s| s.key == access.scope));
         !self.closed.get()
             && !self.privacy.hidden()
             && self.library.borrow().state.layout.permits(
                 access,
                 action,
                 self.nav.borrow().page != Page::List(Section::Home),
+                source,
             )
     }
 
-    fn suggestions(self: &Rc<Self>, body: &gtk::Box, key: &str) {
-        let lib = self.library.borrow();
-        let config = &lib.state.layout.modules[key];
-        let name = modules::title(key);
-        let heading = gtk::Box::new(Horizontal, 6);
-        let title = label(&format!("{name} · {}", config.source.title()), "title-2");
-        title.set_hexpand(true);
-        heading.append(&title);
-        body.append(&heading);
+    pub(super) fn daily_offset(&self) -> (i32, i32) {
         let day = glib::DateTime::now_local().map_or(0, |d| civil_day(&d));
         let batch = self
             .daily_batch
             .get()
             .filter(|(d, _)| *d == day)
             .map_or(0, |(_, n)| n);
-        let Some(modules::Suggestions {
+        (day, batch)
+    }
+
+    pub(super) fn suggestions(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        key: &str,
+        catalog: Option<&crate::sources::State>,
+    ) {
+        while let Some(child) = body.first_child() {
+            body.remove(&child);
+        }
+        let lib = self.library.borrow();
+        let config = &lib.state.layout.modules[key];
+        let name = modules::title(key, config.online.is_some());
+        let source = config
+            .online
+            .as_ref()
+            .and_then(|o| catalog?.items.iter().find(|s| o.matches(s)));
+        let origin = if let Some(online) = &config.online {
+            let source_name = source.map_or(&online.key, |s| &s.name);
+            let period = source.and_then(|s| {
+                s.ranking
+                    .iter()
+                    .filter_map(|r| r.split_once('-'))
+                    .find(|(id, _)| *id == online.period)
+            });
+            period.map_or_else(
+                || source_name.clone(),
+                |(_, title)| format!("{source_name} · {title}"),
+            )
+        } else {
+            config.source.title().to_string()
+        };
+        let heading = gtk::Box::new(Horizontal, 6);
+        let title = label(&format!("{name} · {origin}"), "title-2");
+        title.set_hexpand(true);
+        heading.append(&title);
+        body.append(&heading);
+        let (day, batch) = self.daily_offset();
+        if let Some(online) = &config.online {
+            if let Some(live) = source.filter(|_| config.authorized()) {
+                if key != DAILY && !live.granted {
+                    body.append(&label(
+                        tr("还需在「发现」中允许此漫画源读取排行榜。"),
+                        "dim-label",
+                    ));
+                    self.link(body, Section::Explore);
+                    return;
+                }
+                if let Some(access) = lib
+                    .state
+                    .layout
+                    .access(key, Some(live))
+                    .filter(|a| lib.state.layout.permits(a, "read", false, Some(live)))
+                {
+                    self.online_suggestions(body, &heading, access, &online.period, config.limit);
+                    return;
+                }
+            }
+        } else if let Some(modules::Suggestions {
             access,
             books,
             more,
         }) = lib.suggestions(key, day, batch)
-        else {
-            let grant = gtk::Button::builder()
-                .label(tr("前往设置授权"))
-                .action_name("win.settings")
-                .build();
-            heading.append(&grant);
-            body.append(&label(
-                &tr_format!("{name} 未授权", "{name} 未授權", "{name} needs permission"),
-                "dim-label",
-            ));
+        {
+            self.module_cards(
+                body,
+                &heading,
+                access,
+                books.into_iter().map(HomeItem::Local).collect(),
+                more,
+            );
             return;
-        };
+        }
+        let grant = gtk::Button::builder()
+            .label(tr("前往设置授权"))
+            .action_name("win.settings")
+            .build();
+        heading.append(&grant);
+        body.append(&label(
+            &tr_format!("{name} 未授权", "{name} 未授權", "{name} needs permission"),
+            "dim-label",
+        ));
+    }
+
+    pub(super) fn module_cards(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        heading: &gtk::Box,
+        access: revenera_core::ModuleAccess,
+        books: Vec<HomeItem>,
+        more: bool,
+    ) {
+        let key = access.instance.as_str();
+        let lib = self.library.borrow();
+        let config = &lib.state.layout.modules[key];
+        let name = modules::title(key, config.online.is_some());
+        let (day, batch) = self.daily_offset();
         if books.is_empty() {
             body.append(&label(tr("所选来源暂无符合条件的漫画"), "dim-label"));
             return;
@@ -969,62 +1070,105 @@ impl Ui {
         list.set_selection_mode(gtk::SelectionMode::None);
         let carousel = adw::Carousel::new();
         carousel.set_allow_mouse_drag(true);
-        for (i, book) in books.iter().enumerate() {
-            let progress = if key == DAILY {
-                lib.state.pages.get(book).map_or_else(
-                    || tr("未读").to_string(),
-                    |p| {
-                        tr_format!(
-                            "第 {} 页 / {} 页",
-                            "第 {} 頁 / {} 頁",
-                            "Page {} of {}",
-                            p.page + 1,
-                            p.total
-                        )
-                    },
-                )
-            } else {
-                tr_format!(
-                    "已打开 {} 次",
-                    "已打開 {} 次",
-                    "Opened {} times",
-                    lib.opens(book)
-                )
-            };
-            let text = if key == DAILY {
-                lib.display_name(book).into()
-            } else {
-                format!("{}   {}", i + 1, lib.display_name(book))
-            };
-            let focus = format!("{key}/{book}");
+        for (i, item) in books.iter().enumerate() {
             let cover = config.view == View::Grid;
             let card = gtk::Box::new(if cover { Vertical } else { Horizontal }, 12);
-            if cover {
-                card.append(&cover::Cover::new(&self.cover(book, 0)));
-            } else {
-                card.append(&self.cover(
-                    book,
-                    if config.view == View::Carousel {
-                        96
+            let (text, progress, focus, target, active) = match item {
+                HomeItem::Local(book) => {
+                    if cover {
+                        card.append(&cover::Cover::new(&self.cover(book, 0)));
                     } else {
-                        48
-                    },
-                ));
-            }
+                        card.append(&self.cover(
+                            book,
+                            if config.view == View::Carousel {
+                                96
+                            } else {
+                                48
+                            },
+                        ));
+                    }
+                    let progress = if key == DAILY {
+                        lib.state.pages.get(book).map_or_else(
+                            || tr("未读").to_string(),
+                            |p| {
+                                tr_format!(
+                                    "第 {} 页 / {} 页",
+                                    "第 {} 頁 / {} 頁",
+                                    "Page {} of {}",
+                                    p.page + 1,
+                                    p.total
+                                )
+                            },
+                        )
+                    } else {
+                        tr_format!(
+                            "已打开 {} 次",
+                            "已打開 {} 次",
+                            "Opened {} times",
+                            lib.opens(book)
+                        )
+                    };
+                    (
+                        lib.display_name(book),
+                        progress,
+                        format!("{key}/{book}"),
+                        Page::Details(book.clone()),
+                        true,
+                    )
+                }
+                HomeItem::Online(book) => {
+                    if cover {
+                        card.append(&self.online_cover(&book.key, &book.cover));
+                    } else {
+                        let width = if config.view == View::Carousel {
+                            96
+                        } else {
+                            48
+                        };
+                        // The adaptive grid cover negotiates height from available
+                        // width. Rows and carousel cards instead reserve a fixed slot.
+                        let frame = gtk::Overlay::builder()
+                            .width_request(width)
+                            .height_request(width * 4 / 3)
+                            .valign(gtk::Align::Center)
+                            .overflow(gtk::Overflow::Hidden)
+                            .build();
+                        frame.add_overlay(&self.online_stack(&book.key, &book.cover));
+                        card.append(&frame);
+                    }
+                    let work = book.work();
+                    (
+                        book.title.as_str(),
+                        book.subtitle.clone(),
+                        format!("{key}/{}", work.identity()),
+                        Page::Online(work),
+                        book.details,
+                    )
+                }
+            };
+            let text = if key == DAILY {
+                text.into()
+            } else {
+                format!("{}   {text}", i + 1)
+            };
             let info = gtk::Box::new(Vertical, 6);
             info.set_valign(gtk::Align::Center);
             info.set_hexpand(true);
             let name_label = label(&text, "heading");
             name_label.set_max_width_chars(12);
             info.append(&name_label);
-            info.append(&label(&progress, "dim-label"));
+            if !progress.is_empty() {
+                let caption = label(&progress, "dim-label");
+                caption.set_max_width_chars(16);
+                info.append(&caption);
+            }
             card.append(&info);
             let button = gtk::Button::builder().child(&card).hexpand(true).build();
             super::name(&button, &format!("{name}，{text}，{progress}"));
             self.buttons
                 .borrow_mut()
                 .insert(focus.clone(), button.clone());
-            let id = book.clone();
+            button.set_sensitive(active);
             button.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -1033,9 +1177,9 @@ impl Ui {
                 move |button| {
                     if button.root().is_some()
                         && ui.home_permits(&access, "open-details")
-                        && ui.library.borrow().books.contains(&id)
+                        && !matches!(&target,Page::Details(id) if !ui.library.borrow().books.contains(id))
                     {
-                        ui.navigate(Page::Details(id.clone()), Some(focus.clone()));
+                        ui.navigate(target.clone(), Some(focus.clone()));
                     }
                 }
             ));

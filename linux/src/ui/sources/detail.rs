@@ -3,13 +3,17 @@ use super::*;
 impl Ui {
     // Session image references are opaque. Only the core can resolve a cover,
     // a thumbnail or a page, with the same source and credentials that issued it.
-    pub(super) fn online_cover(self: &Rc<Self>, key: &str, url: &str) -> cover::Cover {
+    pub(in crate::ui) fn online_cover(self: &Rc<Self>, key: &str, url: &str) -> cover::Cover {
+        cover::Cover::new(self.online_stack(key, url).upcast_ref())
+    }
+
+    pub(in crate::ui) fn online_stack(self: &Rc<Self>, key: &str, url: &str) -> gtk::Stack {
         let slot = gtk::Stack::builder()
             .overflow(gtk::Overflow::Hidden)
             .transition_type(gtk::StackTransitionType::Crossfade)
             .css_classes(["card"])
             .build();
-        let cover = cover::Cover::new(slot.upcast_ref());
+        let cover = slot.clone();
         let fallback = gtk::Image::from_icon_name("image-missing-symbolic");
         fallback.add_css_class("dim-label");
         slot.add_child(&fallback);

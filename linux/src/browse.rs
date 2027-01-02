@@ -304,10 +304,18 @@ impl Feed {
     }
 }
 
+// Only the raw page is cached. Every render still reruns filtering and selection.
+pub struct HomeFeed {
+    pub access: revenera_core::ModuleAccess,
+    pub day: i32,
+    pub feed: Feed,
+}
+
 // Each navigation entry owns its query, its loaded pages, and its filters.
 // Source/account changes discard the affected responses, not user choices.
 #[derive(Default)]
 pub struct View {
+    pub home: HashMap<String, HomeFeed>,
     pub collection: crate::collection::Filters,
     pub bookmark: Option<String>,
     pub scope: Option<Scope>,
@@ -323,6 +331,8 @@ pub struct View {
 
 impl View {
     pub fn invalidate(&mut self, key: &str) {
+        self.home
+            .retain(|_, entry| !key.is_empty() && entry.access.scope != key);
         self.info.retain(|(k, _), _| !key.is_empty() && k != key);
         for ((k, _), feed) in &mut self.feeds {
             if key.is_empty() || k == key {

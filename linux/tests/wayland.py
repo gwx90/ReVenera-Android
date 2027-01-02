@@ -660,7 +660,7 @@ def reader_controls():
 def module_controls():
     press("自定义首页")
     for i in (1, 2):
-        press("添加本地阅读榜")
+        press("添加阅读榜")
         tabs(4)
         select_row("来源", i)
         if i == 1:
@@ -1031,6 +1031,49 @@ def source_settings_review():
           "no GTK diagnostics or settings value log output")
 
 
+def online_module_controls():
+    ctrl("1")
+    press("自定义首页")
+    for item, label in (("每日推荐", "每日推荐"), ("阅读榜", "漫画源排行 1")):
+        press("添加" + item)
+        tabs(4)
+        select_row("来源", 3)
+        press("授权" + label, "check box")
+    press("保存")
+    daily = "每日推荐，风眼"
+    rank = "漫画源排行 1，1   风眼"
+    control("button", daily)
+    control("label", "还需在「发现」中允许")
+    check(not find("button", rank), "a module grant alone cannot query a source ranking")
+    config = library()["layout"]["modules"]
+    check(all(item["online"]["key"] == "f5_a" and item["online"]["granted"]
+              and not item["authorized"] for item in config.values()),
+          "online module grants cannot be interpreted as offline library grants")
+    ctrl("3")
+    press("允许读取排行榜", "check box")
+    control("button", "加载更多 · 云帆 · 排行榜")
+    ctrl("1")
+    control("button", daily)
+    control("button", rank)
+    press("加载更多 · 漫画源排行 1")
+    check(control("button", "漫画源排行 1，2   风向"), "online ranking order and home cursor are independent")
+    press("自定义首页")
+    press("上移漫画源排行 1")
+    press("授权漫画源排行 1", "check box")
+    press("保存")
+    control("label", "漫画源排行 1 未授权")
+    check(not find("button", rank), "revoked source ranking discards its previous cards")
+    press(daily)
+    check(control("label", "灯塔旁的航海故事"), "authorized Discover picks still open the selected source")
+    key("Escape")
+    control("button", daily)
+    press("自定义首页")
+    press("恢复默认")
+    press("保存")
+    ctrl("3")
+    control("button", "加载更多 · 云帆 · 排行榜")
+
+
 def browse_review():
     fixtures = Path(__file__).resolve().parents[2] / "protocol/source/v1"
 
@@ -1057,8 +1100,7 @@ def browse_review():
     wait(lambda: not find("label", "已安装漫画源"), "install toast dismissal")
     shot("BrowseDiscover")
     control("label", "排行榜尚未获得")
-    press("允许读取排行榜", "check box")
-    control("button", "加载更多 · 云帆 · 排行榜")
+    online_module_controls()
     press("加载更多 · 云帆 · 排行榜")
     check(control("label", "02"), "rankings require consent and keep a separate page index")
     ctrl("4")

@@ -89,6 +89,18 @@ impl Ui {
             Value::Null,
             Box::new(|ui, _| {
                 ui.check_if_enabled();
+                if ui.nav.borrow().page == Page::List(Section::Home)
+                    && ui
+                        .library
+                        .borrow()
+                        .state
+                        .layout
+                        .modules
+                        .values()
+                        .any(|m| m.online.is_some())
+                {
+                    ui.refresh();
+                }
             }),
         ));
         self.drain_changes();

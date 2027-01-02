@@ -1,5 +1,6 @@
 use crate::i18n::tr;
 use crate::library::Library;
+use crate::sources::Source as Installed;
 use revenera_core::{
     edit_layout, home_local, home_permits, layout_can_add, layout_valid, resolve_layout, HomeBook,
     LayoutChange, LayoutConfig, LayoutEntry, ModuleAccess, MAX_LAYOUT_INSTANCES as MAX_INSTANCES,
@@ -51,10 +52,38 @@ pub enum View {
     Carousel,
 }
 
+// Keep the external source grant separate from the old local-only field so
+// an older client will never reinterpret it as access to the user's library.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Online {
+    pub key: String,
+    pub period: String,
+    pub digest: String,
+    granted: bool,
+}
+
+impl Online {
+    pub fn matches(&self, source: &Installed) -> bool {
+        source.enabled && self.key == source.key && self.digest == source.script_digest
+    }
+
+    fn available(&self, source: &Installed, daily: bool) -> bool {
+        self.matches(source)
+            && (daily
+                || source.granted
+                    && source
+                        .ranking
+                        .iter()
+                        .any(|pair| pair.split('-').next() == Some(self.period.as_str())))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     pub source: Source,
     pub view: View,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<Online>,
     authorized: bool,
     pub unread_only: bool,
     #[serde(default = "default_limit")]
@@ -70,6 +99,7 @@ impl Default for Config {
         Self {
             source: Source::Library,
             view: View::List,
+            online: None,
             authorized: false,
             unread_only: false,
             limit: default_limit(),
@@ -80,21 +110,37 @@ impl Default for Config {
 
 impl Config {
     pub fn authorized(&self) -> bool {
-        self.authorized
+        self.online.as_ref().map_or(self.authorized, |o| o.granted)
+    }
+
+    pub fn select_online(&mut self, source: &Installed, period: &str) {
+        self.authorize(false);
+        self.unread_only = false;
+        self.online = Some(Online {
+            key: source.key.clone(),
+            period: period.into(),
+            digest: source.script_digest.clone(),
+            granted: false,
+        });
     }
 
     pub fn authorize(&mut self, value: bool) {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        if self.authorized != value {
-            self.authorized = value;
+        if self.authorized() != value {
+            if let Some(online) = &mut self.online {
+                online.granted = value;
+            } else {
+                self.authorized = value;
+            }
             self.grant_epoch = NEXT.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     pub fn select(&mut self, source: Source) {
-        if self.source != source {
-            self.source = source;
+        if self.online.is_some() || self.source != source {
             self.authorize(false);
+            self.online = None;
+            self.source = source;
             if source == Source::History {
                 self.unread_only = false;
             }
@@ -120,11 +166,17 @@ impl Default for Layout {
     }
 }
 
-pub fn title(key: &str) -> String {
+pub fn title(key: &str, online: bool) -> String {
     match key {
         SHORTCUTS => tr("快捷入口").into(),
         RECENT => tr("最近阅读").into(),
         DAILY => tr("每日推荐").into(),
+        _ if online => tr_format!(
+            "漫画源排行 {}",
+            "漫畫來源排行 {}",
+            "Source Ranking {}",
+            key.trim_start_matches(RANK)
+        ),
         _ => tr_format!(
             "本地阅读榜 {}",
             "本機閱讀榜 {}",
@@ -150,7 +202,17 @@ impl Layout {
             .chain(self.modules.keys().cloned())
             .collect();
         layout_valid(self.snapshot(), expected)
-            && self.modules.values().all(|m| LIMITS.contains(&m.limit))
+            && self.modules.iter().all(|(key, m)| {
+                LIMITS.contains(&m.limit)
+                    && m.online.as_ref().is_none_or(|online| {
+                        !m.authorized
+                            && !online.key.trim().is_empty()
+                            && online.key != "local"
+                            && online.digest.len() == 64
+                            && online.digest.bytes().all(|b| b.is_ascii_hexdigit())
+                            && online.period.is_empty() == (key == DAILY)
+                    })
+            })
             && self.modules.keys().all(|id| {
                 id == DAILY
                     || id
@@ -228,10 +290,29 @@ impl Layout {
         }
     }
 
-    fn access(&self, key: &str) -> Option<ModuleAccess> {
+    pub fn access(&self, key: &str, source: Option<&Installed>) -> Option<ModuleAccess> {
         let config = self.modules.get(key)?;
         let mut actions = vec!["read".into(), "open-details".into()];
-        let capability = if key == DAILY {
+        let mut scope = config.source.scope();
+        let mut revision = format!(
+            "{}:{:?}:{}:{}",
+            config.grant_epoch, config.view, config.limit, config.unread_only
+        );
+        let capability = if let Some(online) = &config.online {
+            let live = source.filter(|s| online.available(s, key == DAILY))?;
+            scope = &online.key;
+            revision.push_str(&format!(
+                ":{}:{}:{}",
+                live.script_digest, live.logged, online.period
+            ));
+            actions.push("refresh".into());
+            if key == DAILY {
+                "online.daily"
+            } else {
+                actions.push("query-ranking".into());
+                "online.ranking"
+            }
+        } else if key == DAILY {
             actions.push("refresh".into());
             "local.daily"
         } else {
@@ -239,22 +320,25 @@ impl Layout {
         };
         Some(ModuleAccess {
             instance: key.into(),
-            revision: format!(
-                "{}:{:?}:{}:{}",
-                config.grant_epoch, config.view, config.limit, config.unread_only
-            ),
+            revision,
             capability: capability.into(),
-            scope: config.source.scope().into(),
+            scope: scope.into(),
             actions,
             enabled: !self.hidden.contains(key) && self.order.iter().any(|k| k == key),
             granted: config.authorized(),
         })
     }
 
-    pub fn permits(&self, rendered: &ModuleAccess, action: &str, editing: bool) -> bool {
+    pub fn permits(
+        &self,
+        rendered: &ModuleAccess,
+        action: &str,
+        editing: bool,
+        source: Option<&Installed>,
+    ) -> bool {
         home_permits(
             rendered.clone(),
-            self.access(&rendered.instance),
+            self.access(&rendered.instance, source),
             editing,
             action.into(),
             false,
@@ -286,9 +370,9 @@ pub struct Suggestions {
 impl Library {
     pub fn suggestions(&self, key: &str, day: i32, batch: i32) -> Option<Suggestions> {
         let layout = &self.state.layout;
-        let access = layout.access(key)?;
+        let access = layout.access(key, None)?;
         // No book, reading history or favorite lookups before read authorization.
-        if !layout.permits(&access, "read", false) {
+        if !layout.permits(&access, "read", false, None) {
             return None;
         }
         let config = &layout.modules[key];
@@ -421,33 +505,33 @@ mod tests {
             layout.add(key == DAILY);
             layout.modules.get_mut(key).unwrap().authorize(true);
         }
-        let first = layout.access(a).unwrap();
-        let second = layout.access(b).unwrap();
-        let daily = layout.access(DAILY).unwrap();
-        assert!(layout.permits(&first, "open-details", false));
-        assert!(!layout.permits(&first, "refresh", false));
-        assert!(!layout.permits(&first, "open-details", true));
-        assert!(layout.permits(&daily, "refresh", false));
+        let first = layout.access(a, None).unwrap();
+        let second = layout.access(b, None).unwrap();
+        let daily = layout.access(DAILY, None).unwrap();
+        assert!(layout.permits(&first, "open-details", false, None));
+        assert!(!layout.permits(&first, "refresh", false, None));
+        assert!(!layout.permits(&first, "open-details", true, None));
+        assert!(layout.permits(&daily, "refresh", false, None));
         layout.modules.get_mut(a).unwrap().authorize(false);
-        assert!(!layout.permits(&first, "open-details", false));
-        assert!(layout.permits(&second, "open-details", false));
+        assert!(!layout.permits(&first, "open-details", false, None));
+        assert!(layout.permits(&second, "open-details", false, None));
         layout.modules.get_mut(a).unwrap().authorize(true);
-        assert!(!layout.permits(&first, "open-details", false));
-        let restored = layout.access(a).unwrap();
+        assert!(!layout.permits(&first, "open-details", false, None));
+        let restored = layout.access(a, None).unwrap();
         layout.remove(a);
         layout.add(false);
         layout.modules.get_mut(a).unwrap().authorize(true);
-        assert!(!layout.permits(&restored, "open-details", false));
+        assert!(!layout.permits(&restored, "open-details", false, None));
         layout.set_visible(DAILY, false);
-        assert!(!layout.permits(&daily, "refresh", false));
+        assert!(!layout.permits(&daily, "refresh", false, None));
         layout.set_visible(DAILY, true);
         layout
             .modules
             .get_mut(DAILY)
             .unwrap()
             .select(Source::Favorites);
-        assert!(!layout.permits(&daily, "open-details", false));
-        assert!(layout.permits(&second, "open-details", false));
+        assert!(!layout.permits(&daily, "open-details", false, None));
+        assert!(layout.permits(&second, "open-details", false, None));
     }
 
     #[test]
@@ -487,9 +571,56 @@ mod tests {
         );
         lib.state.layout.modules.get_mut(DAILY).unwrap().limit = 10;
         assert!(!lib.suggestions(DAILY, 20001, 0).unwrap().more);
-        assert!(!lib.state.layout.permits(&first.access, "refresh", false));
+        assert!(!lib
+            .state
+            .layout
+            .permits(&first.access, "refresh", false, None));
         lib.state.layout.modules.get_mut(DAILY).unwrap().limit = 0;
         assert!(!lib.state.layout.valid());
+    }
+
+    #[test]
+    fn per_source_actions_require_current_script_and_two_distinct_grants() {
+        let mut source: Installed = serde_json::from_value(serde_json::json!({
+            "key":"f5_a","name":"云帆","version":"1","url":"","enabled":true,
+            "granted":false,"logged":false,"login":false,"cookies":[],"website":"",
+            "register":"","ranking":["day-日榜","week-周榜"],"search":true,"builtin":"",
+            "origins":[],"scriptDigest":"b".repeat(64)
+        }))
+        .unwrap();
+        let mut layout = Layout::default();
+        let rank = "local.ranking.1";
+        for key in [rank, DAILY] {
+            layout.add(key == DAILY);
+            let module = layout.modules.get_mut(key).unwrap();
+            module.authorize(true);
+            module.select_online(&source, if key == DAILY { "" } else { "day" });
+            assert!(!module.authorized());
+            module.authorize(true);
+            assert!(!module.authorized); // downgrade cannot silently access local books
+            assert!(layout.access(key, None).is_none());
+        }
+        assert!(layout.valid());
+        let daily = layout.access(DAILY, Some(&source)).unwrap();
+        assert!(layout.permits(&daily, "refresh", false, Some(&source)));
+        assert!(layout.access(rank, Some(&source)).is_none());
+        source.granted = true;
+        let old = layout.access(rank, Some(&source)).unwrap();
+        assert!(layout.permits(&old, "query-ranking", false, Some(&source)));
+        source.granted = false;
+        assert!(!layout.permits(&old, "open-details", false, Some(&source)));
+        source.granted = true;
+        let m = layout.modules.get_mut(rank).unwrap();
+        m.select_online(&source, "week");
+        assert!(!m.authorized());
+        m.authorize(true);
+        assert!(!layout.permits(&old, "open-details", false, Some(&source)));
+        assert!(layout.permits(&daily, "open-details", false, Some(&source)));
+        source.logged = true;
+        assert!(!layout.permits(&daily, "open-details", false, Some(&source)));
+        source.script_digest = "c".repeat(64);
+        assert!(layout.access(DAILY, Some(&source)).is_none());
+        assert!(layout.access(rank, Some(&source)).is_none());
     }
 
     #[test]
