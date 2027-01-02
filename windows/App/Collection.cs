@@ -22,6 +22,7 @@ internal sealed partial class ReaderWindow
     private async Task<SourceShelf> InitializeShelf()
     {
         var shelf = await Task.Run(() => SourceSession.Open(library.SourceRoot));
+        shelf.UiLanguage = locale;
         try { await shelf.Network(library.State.Network); return shelf; }
         catch { shelf.Dispose(); throw; }
     }

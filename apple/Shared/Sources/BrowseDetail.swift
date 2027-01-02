@@ -124,7 +124,8 @@ private struct BrowseDetailContent: View {
                     }
                 }
             }
-            let related = detail.related.filter { $0.key == source.key && $0.id != book.id }
+            let related = BrowseBook.visible(detail.related.filter { $0.key == source.key && $0.id != book.id },
+                                             blocked: settings.model.blockedWords)
             if !related.isEmpty {
                 Section("相关推荐") {
                     ForEach(related, id: \.identity) { item in
@@ -145,6 +146,7 @@ private struct BrowseDetailContent: View {
     private var metadata: some View {
         VStack(alignment: .leading, spacing: Space.related) {
             Text(book.title).font(ReadingFont.heading).accessibilityAddTraits(.isHeader).textSelection(.enabled)
+                .accessibilityIdentifier("browse.detail.title." + book.key + "." + book.id)
             Text(source.name).font(ReadingFont.metadata).foregroundStyle(.secondary)
             if !detail.author.isEmpty { Text(detail.author).textSelection(.enabled) }
             if !book.subtitle.isEmpty && book.subtitle != detail.author { Text(book.subtitle) }

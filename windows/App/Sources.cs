@@ -203,7 +203,7 @@ internal sealed partial class ReaderWindow
                 }
                 if (item.Logged)
                     actions.Children.Add(Command(L("退出登录", "Sign out"), "sources.logout." + key,
-                        () => Change(new { op = "logout", key, item.ScriptDigest }, key)));
+                        () => Change(new { op = "logout", key, item.ScriptDigest, item.SessionId }, key)));
                 StackPanel? settings = null;
                 if (state.External && item.Builtin.Length == 0)
                 {

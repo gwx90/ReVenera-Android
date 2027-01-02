@@ -2,7 +2,9 @@ package com.github.gwx90.revenera.feature.sources.domain
 
 import com.github.gwx90.revenera.core.jsengine.ComicSource
 import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
-import java.util.regex.PatternSyntaxException
+import com.github.gwx90.revenera.core.jsengine.JsValues
+import com.github.gwx90.revenera.core.model.ContentRules
+import com.github.gwx90.revenera.core.rustbridge.sourceSettings
 
 /** One dynamic settings entry declared by a comic source. */
 sealed interface SourceSettingSpec {
@@ -34,13 +36,11 @@ data class InputSetting(
     /** Mirrors RegExp.hasMatch in the reference dialog: a partial match is accepted. */
     fun validationError(value: String): String? {
         val pattern = validator ?: return null
-        val regex = try {
-            Regex(pattern)
-        } catch (_: PatternSyntaxException) {
-            // A third-party source must not be able to crash the settings screen.
-            return "校验规则无效"
+        return when (ContentRules.validSourceInput(pattern, value)) {
+            true -> null
+            false -> "输入格式不正确"
+            null -> "校验规则无效"
         }
-        return if (regex.containsMatchIn(value)) null else "输入格式不正确"
     }
 }
 
@@ -56,30 +56,25 @@ object SourceSettingSpecs {
     fun parse(
         settings: Map<String, Any?>,
         label: (String) -> String = { it },
-    ): List<SourceSettingSpec> = settings.mapNotNull { (key, raw) ->
-        val spec = raw as? Map<*, *> ?: return@mapNotNull null
-        val title = label((spec["title"] as? String)?.takeIf { it.isNotBlank() } ?: key)
-        when (spec["type"]?.toString()) {
-            "select" -> {
-                val options = (spec["options"] as? List<*>).orEmpty().mapNotNull { option ->
-                    val item = option as? Map<*, *> ?: return@mapNotNull null
-                    val value = item["value"] ?: return@mapNotNull null
-                    SelectOption(value.toString(), label((item["text"] ?: value).toString()))
+    ): List<SourceSettingSpec> {
+        // Pass data only. Keep the actual button callbacks in the declaring VM.
+        fun callback(key: String) = (settings[key] as? Map<*, *>)?.get("callback") as? JsCallbackRef
+        val entries = settings.map { (key, raw) ->
+            mapOf("key" to key, "spec" to raw, "callback" to (callback(key) != null))
+        }
+        return sourceSettings(JsValues.toSourceJson(entries)).mapNotNull { field ->
+            val title = label(field.title)
+            when (field.kind) {
+                "select" -> SelectSetting(
+                    field.key, title, field.options.map { SelectOption(it.id, label(it.title)) }, field.value,
+                )
+                "switch" -> SwitchSetting(field.key, title, field.value == "true")
+                "input" -> InputSetting(field.key, title, field.value, field.validator)
+                "callback" -> callback(field.key)?.let {
+                    CallbackSetting(field.key, title, label(field.buttonText), it)
                 }
-                options.takeIf { it.isNotEmpty() }
-                    ?.let { SelectSetting(key, title, it, spec["default"]?.toString()) }
+                else -> null
             }
-            "switch" -> SwitchSetting(key, title, spec["default"] == true)
-            "input" -> InputSetting(
-                key = key,
-                title = title,
-                defaultValue = spec["default"]?.toString().orEmpty(),
-                validator = (spec["validator"] as? String)?.takeIf { it.isNotBlank() },
-            )
-            "callback" -> (spec["callback"] as? JsCallbackRef)?.let {
-                CallbackSetting(key, title, (spec["buttonText"] as? String)?.takeIf(String::isNotBlank)?.let(label) ?: "执行", it)
-            }
-            else -> null
         }
     }
 }

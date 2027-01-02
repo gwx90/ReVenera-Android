@@ -59,6 +59,34 @@ impl Call<'_> {
         if request["method"] == "app_version" {
             return Some(crate::source_host::app_accepts(request["minimum"].as_str()?).to_string());
         }
+        // Host-only adapters ask the same bounded, dependency-light functions
+        // as the Android VM. None of these paths needs network access.
+        match request["method"].as_str()? {
+            "capabilities" => {
+                let methods = serde_json::from_value(request["methods"].clone()).ok()?;
+                let keys = crate::source_capabilities(methods, request["multiFolder"] == true);
+                return serde_json::to_string(&keys).ok();
+            }
+            "settings" => {
+                return serde_json::to_string(&crate::source_forms::settings_menu(
+                    &request["rows"],
+                ))
+                .ok();
+            }
+            "validator" => {
+                let valid = crate::source_setting_valid(
+                    request["pattern"].as_str()?.into(),
+                    request["input"].as_str()?.into(),
+                );
+                return Some((valid == Some(true)).to_string());
+            }
+            "exception" => {
+                return Some(crate::source_error_code(
+                    request["message"].as_str()?.into(),
+                ))
+            }
+            _ => {}
+        }
         if request["method"] == "relogin" {
             return Some(
                 crate::source_relogin(

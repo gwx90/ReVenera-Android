@@ -20,7 +20,7 @@ pub struct State {
     pub items: Vec<Source>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Default)]
 pub struct Source {
     pub key: String,
     pub name: String,
@@ -28,6 +28,8 @@ pub struct Source {
     pub url: String,
     #[serde(rename = "scriptDigest")]
     pub script_digest: String,
+    #[serde(default, rename = "sessionId")]
+    pub session_id: String,
     pub enabled: bool,
     pub granted: bool,
     pub logged: bool,
@@ -36,7 +38,13 @@ pub struct Source {
     pub website: String,
     pub register: String,
     pub ranking: Vec<String>,
+    #[serde(skip)]
+    pub rank_labels: Vec<crate::browse::Choice>,
     pub search: bool,
+    #[serde(default)]
+    pub direct: bool,
+    #[serde(default, rename = "tagSuggestions")]
+    pub tag_suggestions: bool,
     pub builtin: String,
     pub origins: Vec<String>,
 }
@@ -46,8 +54,23 @@ fn period(value: &str) -> (&str, &str) {
 }
 
 impl Source {
+    /// Only hold a non-secret revision in GTK. The shelf owns credentials
+    /// and rejects a delayed operation after an account or settings change.
+    pub fn scoped(&self, mut input: Value) -> Value {
+        input["key"] = Value::from(self.key.as_str());
+        input["scriptDigest"] = Value::from(self.script_digest.as_str());
+        if !self.session_id.is_empty() {
+            input["sessionId"] = Value::from(self.session_id.as_str());
+        }
+        input
+    }
+
     pub fn periods(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.ranking.iter().map(|value| period(value))
+        self.ranking.iter().map(|value| {
+            let (id, raw) = period(value);
+            let label = self.rank_labels.iter().find(|choice| choice.id == id);
+            (id, label.map_or(raw, |choice| choice.title.as_str()))
+        })
     }
 }
 
@@ -55,6 +78,18 @@ impl Source {
 fn display_name_does_not_replace_period_key() {
     assert_eq!(period("month-本月-热门"), ("month", "本月-热门"));
     assert_eq!(period("day"), ("day", "day"));
+    let source = Source {
+        ranking: vec!["day-日榜".into(), "month-月榜".into()],
+        rank_labels: vec![crate::browse::Choice {
+            id: "day".into(),
+            title: "Daily".into(),
+        }],
+        ..Source::default()
+    };
+    assert_eq!(
+        source.periods().collect::<Vec<_>>(),
+        [("day", "Daily"), ("month", "月榜")]
+    );
 }
 
 #[derive(Clone, Deserialize)]
@@ -80,7 +115,12 @@ pub struct Comic {
     pub title: String,
 }
 
-pub fn perform<T: DeserializeOwned>(shelf: &SourceShelf, request: Value) -> Result<T, String> {
+pub fn perform<T: DeserializeOwned>(shelf: &SourceShelf, mut request: Value) -> Result<T, String> {
+    if let Some(input) = request.as_object_mut() {
+        input
+            .entry("uiLanguage")
+            .or_insert_with(|| Value::from(crate::i18n::source_language()));
+    }
     let mut reply: Value =
         serde_json::from_str(&shelf.perform(request.to_string())).map_err(|_| "source_error")?;
     if reply["ok"] != true {

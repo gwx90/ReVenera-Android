@@ -21,6 +21,14 @@ python3 -B ReVenera-Core/build_swift.py --sources
 
 使用 `SourceSession` 加载可信的模拟源，按源保持独立状态。调用方在后台线程传入操作名、参数 JSON 和取消令牌。默认不提供网络、Cookie 或持久化。Apple、Windows 和 Linux 客户端使用下述管理器接入网络和账号。Swift [测试程序](./tests/sources.swift)展示了请求、取消及反向调用宿主的流程。
 
+### 漫画源与搜索规则
+
+Android 的精简绑定和 `shelf` 共用[输入与历史](./src/source_input.rs)、[能力与书目解析](./src/source_content.rs)、[表单和筛选](./src/source_forms.rs)、[分类与分页](./src/source_browse.rs)和[词典](./src/tags.rs)。客户端按原位置取回封面和交互对象。传给 `source_visible` 的标签可以同时包含原始值和译名，返回的索引指向未过滤的书目。先用完整页面计算续页，再过滤展示。
+
+`search_history` 的输入为从新到旧的字符串。读取时传空操作即可整理旧数据，写入时传新增词、删除词或清空标志。返回最多 50 个有效词。私密模式由宿主跳过新增。链接在识别、搜索和写历史三个入口分别检查，避免把私密网址当作普通关键字。
+
+Android 按需读入简繁标签资源。启用 `shelf` 时相同资源随库构建，并在来源启用翻译或补全时延迟解析。脚本正则由 `regex-lite` 限制大小并执行。含前后查找或反向引用等不支持的表达式不能用于直达或表单校验。
+
 ## 首页内容和模块
 
 [本地书库与在线列表](./src/home.rs)使用不同的候选类型。宿主传入当地日期距 1970-01-01 的天数、种子、显示数量和从零开始的批次。返回值是输入列表的下标和截取前的总数。阅读榜同分时按来源、作品 ID 的 UTF-8 字节序排序。在线排行保留原顺序。每日推荐在去重、过滤后换批，手动刷新可传入上一批的书目标识。
@@ -35,7 +43,7 @@ python3 -B ReVenera-Core/build_swift.py --sources
 
 在后台线程为每个本地配置目录打开一个 [`SourceShelf`](./src/shelf.rs)，所有窗口共用。传入目录、渠道是否允许外部源和系统安全存储中的 32 字节随机密钥。传空密钥时只在内存保存会话。调用 `perform(request_json)` 得到 `{"ok":true,"data":…}` 或 `{"ok":false,"error":"…"}`，不要记录原始请求。按源调用 `cancel(key)`，空键取消前台查询，保留队列和追更检查。取消会使结果立即失效，已经发出的同步网络请求可能等到网络时限才退出。
 
-Rust 宿主可以通过 `SourceShelf::with_adapters` 分别提供 `SourceNetwork` 和 `SourceRegistryStore`。前者收到已核准的 HTTP 请求，后者只读写序列化的注册信息和密封的会话。持久化失败时保留上次成功的状态，见[失败注入测试](./tests/source_store.rs)。单独使用 `SourceSession` 时通过 `SourceTransport` 处理脚本的网络和 Cookie 请求。原生账号窗口和分页请求应带上从 `state` 取得的 `scriptDigest`。更换脚本或 Komga 服务地址后，旧窗口的请求会返回 `stale`。
+Rust 宿主可以通过 `SourceShelf::with_adapters` 分别提供 `SourceNetwork` 和 `SourceRegistryStore`。前者收到已核准的 HTTP 请求，后者只读写序列化的注册信息和密封的会话。持久化失败时保留上次成功的状态，见[失败注入测试](./tests/source_store.rs)。单独使用 `SourceSession` 时通过 `SourceTransport` 处理脚本的网络和 Cookie 请求。原生账号窗口和分页请求带上从 `state` 取得的 `scriptDigest` 和 `sessionId`。前者识别脚本与服务地址，后者隔离不同登录和设置版本。任一不匹配时返回 `stale`。会话标识只在本次运行有效，不能代替登录凭据。用 `uiLanguage` 指定界面语言，搜索的 `language` 只负责关键词筛选。
 
 | 请求 | 行为 |
 |---|---|
@@ -46,7 +54,9 @@ Rust 宿主可以通过 `SourceShelf::with_adapters` 分别提供 `SourceNetwork
 | `select`、`enable`、`remove`、`grant` | 设置当前来源、启停、移除、授予或撤销该源的排行权限 |
 | `login`、`cookies`、`web`、`logout` | 执行源声明的账号流程。本地退出先清理账号与 Cookie，保留用户设置 |
 | `probe`、`rank` | 主动测试连接返回一部作品，排行按已授权的源和指定周期返回首屏标题与 ID |
-| `browseInfo`、`suggest` | 用 `kind` 标明搜索、发现、详情或分类。只在分类入口加载动态分类列表。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
+| `direct` | 将 `keyword` 按来源声明的编号规则或链接域名匹配。返回 `link`、`details` 和可空的 `id`。链接不能继续走关键词搜索 |
+| `suggest`、`tagInput` | 建议保留原值，`tagLabels` 提供译名。私密和多源草稿只向一个启用 `tagSuggestions` 的来源传 `localOnly=true`，不启动脚本。多源另传 `interactive=false`。仅在点选 `customTags` 中的词时调用 `tagInput` |
+| `browseInfo` | 返回带原始 ID 和显示标题的排行、分类和选项。用 `kind` 标明搜索、发现、详情或分类。只在分类入口加载动态分类列表。分类选定后再传 `channel` 获取适用于该分类的筛选项 |
 | `homeDaily` | [多源与标签推荐](./src/shelf/daily.rs)。传入已授权的 `origins`，每个含 `key`、`scriptDigest`、`logged` 及可选的 `channel`，另传 `tags`、`day`、`seed`、`batch`。空频道使用首个发现频道。有标签时按分类或搜索取数。可按实例指定 `lane`。结果与 `feed` 同形，交给 `home_online` 结合本机阅读和下载记录筛选 |
 | `feed` | 按 `kind` 读取 `discover`、`category`、`rank` 或 `search`。排行要求授权。请求含源键、频道或关键词、筛选值和从 1 开始的页码。仅当 `more` 为真时继续。成功后才递增页码，按原样传回 `cursor`，保留本次查询的 `knownCursors` 和 `lastPage`。重复游标会停止翻页 |
 | `tagTarget` | 将详情标签的 `keyword` 与 `namespace` 交给同一来源。按返回值进入搜索或带初始筛选项的分类 |

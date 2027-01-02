@@ -33,6 +33,16 @@ pub fn session() -> Language {
     SESSION.get().copied().unwrap_or_default()
 }
 
+// The UI language is fixed for the session. Search language is a separate
+// per-query filter and must not change script labels or settings.
+pub fn source_language() -> &'static str {
+    match session() {
+        Language::Traditional => "zh-TW",
+        Language::English => "en-US",
+        Language::Simplified | Language::System => "zh-CN",
+    }
+}
+
 macro_rules! tr_format {
     ($cn:literal, $tw:literal, $en:literal $(, $arg:expr)* $(,)?) => {
         match crate::i18n::session() {
@@ -266,7 +276,10 @@ pub fn tr(source:&'static str)->&'static str{
         "收藏尚未就绪，未清除阅读记录。请稍后重试。" => ("收藏尚未就緒，未清除閱讀記錄。請稍後重試。", "Favorites are unavailable. Your reading history is unchanged. Try again later."),
         "将清除所选漫画的历史、进度和打开次数。收藏、书库副本和外部原件会保留。" => ("將清除所選漫畫的歷史、進度和打開次數。收藏、書庫副本和外部原件會保留。", "Clear history, progress and open counts for selected comics. Favorites, local copies and originals will be kept."),
         "将清除此漫画源的登录信息。" => ("將清除此漫畫來源的登入信息。", "Remove the credentials for this source."),
-        "屏蔽书名或作者" => ("封鎖書名或作者", "Blocked titles or authors"),
+        "屏蔽书名、作者、简介或标签" => ("封鎖書名、作者、簡介或標籤", "Blocked titles, authors, descriptions or tags"),
+        "切换账号" => ("切換帳號", "Switch Account"),
+        "登录成功后才会替换当前账号。" => ("登入成功後才會取代目前帳號。", "Your current account stays active until the new sign-in succeeds."),
+        "所选漫画源无法识别这个链接或作品编号。" => ("所選漫畫來源無法識別這個連結或作品編號。", "The selected sources don’t recognize this link or comic ID."),
         "屏蔽评论关键词" => ("封鎖評論關鍵詞", "Blocked comment keywords"),
         "已保存偏好设置" => ("已儲存偏好設定", "Preferences saved"),
         "已停用" => ("已停用", "Disabled"),

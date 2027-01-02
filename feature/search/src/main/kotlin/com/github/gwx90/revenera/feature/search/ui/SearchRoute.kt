@@ -144,7 +144,7 @@ fun SearchRoute(
                             index = i,
                             count = state.suggestions.size,
                             onClick = { viewModel.useTag(tag) },
-                            supporting = { Text(tag.raw) },
+                            supporting = if (tag.translation == tag.raw) null else ({ Text(tag.raw) }),
                         ) { Text(tag.translation, style = MaterialTheme.typography.bodyLargeEmphasized) }
                     }
                 }
@@ -186,7 +186,7 @@ fun SearchRoute(
                     onClear = { confirmClear = true },
                 )
                 !state.submitted -> ReVeneraEmptyState(title = "输入漫画名、链接或 ID", modifier = Modifier.fillMaxSize())
-                state.results.isEmpty() -> ReVeneraEmptyState(title = "没有结果", modifier = Modifier.fillMaxSize())
+                state.results.isEmpty() && !state.hasMore -> ReVeneraEmptyState(title = "没有结果", modifier = Modifier.fillMaxSize())
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     ComicCardGrid(
                         comics = state.results,

@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.feature.details.data
 
 import com.github.gwx90.revenera.core.jsengine.JsValues
+import com.github.gwx90.revenera.core.rustbridge.BrowseJump
 import com.github.gwx90.revenera.core.rustbridge.browseJump
 
 /**
@@ -17,8 +18,8 @@ data class TagJump(
     enum class Kind { CATEGORY, SEARCH }
 }
 
-fun parsePageJump(raw: Any?, fallbackKeyword: String = ""): TagJump {
-    val result = browseJump(JsValues.toSourceJson(raw), fallbackKeyword)
-    val kind = if (result.category) TagJump.Kind.CATEGORY else TagJump.Kind.SEARCH
-    return TagJump(kind, result.keyword, result.param, result.options)
-}
+internal fun BrowseJump.toTagJump() =
+    TagJump(if (category) TagJump.Kind.CATEGORY else TagJump.Kind.SEARCH, keyword, param, options)
+
+fun parsePageJump(raw: Any?, fallbackKeyword: String = ""): TagJump =
+    raw as? TagJump ?: browseJump(JsValues.toSourceJson(raw), fallbackKeyword).toTagJump()

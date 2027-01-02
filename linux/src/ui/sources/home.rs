@@ -6,14 +6,7 @@ use crate::{
     modules::{Online, DAILY},
     ui::books::HomeItem,
 };
-use revenera_core::{daily_refresh, HomeSelection, ModuleAccess, RuleBookKey, RuleComic};
-
-fn key(book: &Book) -> RuleBookKey {
-    RuleBookKey {
-        source_key: book.key.clone(),
-        id: book.id.clone(),
-    }
-}
+use revenera_core::{daily_refresh, HomeSelection, ModuleAccess};
 
 impl Ui {
     fn online_picks(
@@ -24,19 +17,11 @@ impl Ui {
         limit: u8,
     ) -> HomeSelection {
         let library = self.library.borrow();
-        let blocked = library
-            .state
-            .profile
-            .blocked
-            .split([',', '，', '\n'])
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let blocked = library.state.profile.blocked_words();
         let read = books
             .iter()
             .filter(|b| library.state.online.resume(&b.work()).is_some())
-            .map(|b| key(b))
+            .map(|b| b.rule_key())
             .collect();
         let downloaded = self
             .snapshot()
@@ -45,20 +30,11 @@ impl Ui {
                 s.downloads
                     .iter()
                     .filter(|job| job.readable() && allowed.contains(&job.book.key))
-                    .map(|job| key(&job.book))
+                    .map(|job| job.book.rule_key())
                     .collect::<Vec<_>>()
             })
             .collect();
-        let candidates = books
-            .iter()
-            .map(|b| RuleComic {
-                key: key(b),
-                title: b.title.clone(),
-                subtitle: b.subtitle.clone(),
-                description: String::new(),
-                tags: b.tags.clone(),
-            })
-            .collect();
+        let candidates = books.iter().map(|b| b.candidate()).collect();
         let (day, batch) = self.daily_offset();
         let previous = self
             .daily_batch
@@ -89,6 +65,9 @@ impl Ui {
         origins: &[&Source],
         limit: u8,
     ) {
+        let Some(primary) = origins.first() else {
+            return;
+        };
         let ranking = access.instance != DAILY;
         let (day, batch) = self.daily_offset();
         let mixed = !ranking && online.mixed();
@@ -127,14 +106,20 @@ impl Ui {
         let request = loading.then(|| {
             if mixed {
                 // The application has one window and one daily instance.
-                let origins: Vec<_> = origins.iter().enumerate().map(|(i, source)| json!({
-                    "key":source.key, "scriptDigest":source.script_digest, "logged":source.logged,
-                    "channel":if i == 0 {online.period.as_str()} else {""}
-                })).collect();
+                let origins: Vec<_> = origins
+                    .iter()
+                    .enumerate()
+                    .map(|(i, source)| {
+                        source.scoped(json!({
+                            "logged":source.logged,
+                            "channel":if i == 0 {online.period.as_str()} else {""}
+                        }))
+                    })
+                    .collect();
                 json!({"op":"homeDaily","lane":access.instance,"origins":origins,
                     "tags":online.tags,"day":day,"seed":0,"batch":batch})
             } else {
-                feed.request(&access.scope, &online.digest, kind, "")
+                feed.request(primary, kind, "")
             }
         });
         let allowed = entry.keys.clone();
@@ -301,7 +286,7 @@ impl Ui {
                 return;
             }
             self.request(
-                json!({"op":"browseInfo","key":access.scope,"scriptDigest":request["scriptDigest"],"kind":"discover","channel":""}),
+                json!({"op":"browseInfo","key":access.scope,"scriptDigest":request["scriptDigest"],"sessionId":request["sessionId"],"kind":"discover","channel":""}),
                 move |ui, result: Result<Info, String>| {
                     if !ui.accept_home_response(&body, &access, &accounts, &result) {
                         return;

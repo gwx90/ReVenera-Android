@@ -132,11 +132,11 @@ struct ReaderPreferences: Codable, Equatable {
 
     mutating func clear(_ scope: PreferenceScope) { set(scope, to: ReadingOption()) }
 
+    var blockedWords: [String] { blocked.split(whereSeparator: \.isNewline).map(String.init) }
+
     func excludes(_ value: String, comments: Bool = false) -> Bool {
-        (comments ? hiddenComments : blocked).split(whereSeparator: \.isNewline).contains {
-            let token = $0.trimmingCharacters(in: .whitespaces)
-            return !token.isEmpty && value.localizedStandardContains(token)
-        }
+        let words = comments ? hiddenComments.split(whereSeparator: \.isNewline).map(String.init) : blockedWords
+        return !words.isEmpty && sourceBlocked(text: value, blocked: words)
     }
 
     static func validCatalog(_ text: String) -> Bool {

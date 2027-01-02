@@ -3,16 +3,20 @@ package com.github.gwx90.revenera.feature.details
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
+import com.github.gwx90.revenera.core.jsengine.SourceError
+import com.github.gwx90.revenera.core.jsengine.SourceRequestException
 import com.github.gwx90.revenera.core.jsengine.SourceHost
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.feature.details.data.CategoryPartType
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
+import com.github.gwx90.revenera.feature.details.data.buildTagGroups
 import com.github.gwx90.revenera.feature.details.data.call
 import com.github.gwx90.revenera.feature.details.data.clickTagTarget
 import com.github.gwx90.revenera.feature.details.data.categoryComics
 import com.github.gwx90.revenera.feature.details.data.categoryComicsOptionGroups
 import com.github.gwx90.revenera.feature.details.data.categoryData
 import com.github.gwx90.revenera.feature.details.data.categoryItems
+import com.github.gwx90.revenera.feature.details.data.directComicId
 import com.github.gwx90.revenera.feature.details.data.exploreBlocks
 import com.github.gwx90.revenera.feature.details.data.exploreEntries
 import com.github.gwx90.revenera.feature.details.data.exploreNext
@@ -31,6 +35,7 @@ import com.github.gwx90.revenera.feature.details.data.supportsRating
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -79,6 +84,38 @@ class DetailsContractTest {
         assertEquals(true, host.sourceRequest("account.login", listOf("fixture", "accept")))
         val ranked = source.rankingPage("day", 2, null).comics.single()
         assertEquals(details.sourceKey to details.id, ranked.sourceKey to ranked.id)
+    }
+
+    @Test fun sharedSourceKeepsLanguageSettingsAndSessionSeparate() = runBlocking {
+        val folder = java.io.File(checkNotNull(System.getProperty("source.fixture")))
+        environment.settings.update { it.copy(language = "en-US") }
+        val source = environment.manager.install(folder.resolve("browse.js").readText(), "browse.js")
+        suspend fun identity() = source.searchPage("whoami", emptyList(), 1).comics.single().title
+        assertEquals("en_US/guest/false", identity())
+        assertEquals("007", source.directComicId("007"))
+        assertEquals("007", source.directComicId("https://books.example/007"))
+        assertNull(source.directComicId("https://books.example.unrelated/007"))
+        assertEquals(true, source.sourceRequest("account.login", listOf("first", "accept")))
+        assertEquals("en_US/first/false", identity())
+        source.saveData("settings", mapOf("wide" to true))
+        assertEquals(false, source.sourceRequest("account.login", listOf("second", "reject")))
+        assertEquals("en_US/first/true", identity())
+        assertEquals(true, source.sourceRequest("account.login", listOf("second", "accept")))
+        assertEquals("en_US/second/true", identity())
+        val tags = source.loadDetails("007").tags
+        val groups = buildTagGroups(tags, null) { source.translate(it, "en-US") }
+        assertEquals(listOf("Genre", "Style"), groups.map { it.title })
+        val ocean = groups.map { it.tags.single { row -> row.label == "Ocean" } }
+        assertEquals(listOf("题材:海洋", "风格:海洋"), ocean.map { it.raw })
+        val targets = ocean.map { source.clickTagTarget(it.namespace, it.value)?.kind }
+        assertEquals(listOf(TagJump.Kind.SEARCH, TagJump.Kind.CATEGORY), targets)
+        environment.settings.update { it.copy(language = "zh_HK") }
+        assertEquals("zh_TW/second/true", identity())
+        val error = runCatching {
+            source.sourceRequest("search.load", listOf("expired", emptyList<String>(), 1))
+        }.exceptionOrNull()
+        assertEquals(SourceError.LOGIN_REQUIRED, (error as SourceRequestException).error)
+        assertEquals("zh_TW/guest/true", identity())
     }
 
     @Test

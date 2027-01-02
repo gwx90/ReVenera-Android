@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.core.jsengine.di
 
 import android.content.Context
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.jsengine.AndroidJsUiBridge
 import com.github.gwx90.revenera.core.jsengine.JsImageCanvasBridge
 import com.github.gwx90.revenera.core.jsengine.JsMessageDispatcher
@@ -27,6 +28,7 @@ object JsEngineModule {
         cookieJar: RoomCookieJar,
         workerPool: Lazy<QuickJsWorkerPool>,
         imageBridge: JsImageCanvasBridge,
+        settings: AppSettingsStore,
     ): JsMessageDispatcher = JsMessageDispatcher(
         context = context,
         httpClient = httpClient,
@@ -34,6 +36,7 @@ object JsEngineModule {
         cookieJar = cookieJar,
         workerPoolProvider = { workerPool.get() },
         imageBridge = imageBridge,
+        configuredLanguage = settings::sourceLanguage,
     )
 
     @Provides

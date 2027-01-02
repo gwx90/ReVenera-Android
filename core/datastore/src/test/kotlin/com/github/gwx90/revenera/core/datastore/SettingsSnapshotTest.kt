@@ -1,5 +1,6 @@
 package com.github.gwx90.revenera.core.datastore
 
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -11,6 +12,31 @@ class SettingsSnapshotTest {
     private val env = TestStoreEnvironment()
     private val store = env.settings
     @After fun close() = env.close()
+
+    @Test fun legacyHistoryAndRestoredHistoryUseTheSameRulesAfterReopening() = runBlocking {
+        val legacy = """[" 风 ","","风",null,{},false,"https://books.example/007","Wind","wind","  "]"""
+        env.settingsDataStore.edit { it[Prefs.SEARCH_HISTORY] = legacy }
+        val expected = listOf("风", "Wind", "wind")
+        assertEquals(expected, store.searchHistory.first())
+        val sanitized = JsonArray(expected.map(::JsonPrimitive))
+        assertEquals(sanitized, store.backupSnapshot()["searchHistory"])
+        store.clearSearchHistory()
+        store.restoreSnapshot(Json.parseToJsonElement("""{"searchHistory":$legacy}""").jsonObject)
+        assertEquals(expected, store.searchHistory.first())
+        store.addSearchHistory(" wind ")
+        store.addSearchHistory("https://books.example/007")
+        store.removeSearchHistory("风")
+        store.update { it.copy(privateReading = true) }
+        store.addSearchHistory("secret")
+        val reopened = env.reopen()
+        try {
+            assertEquals(listOf("wind", "Wind"), reopened.settings.searchHistory.first())
+            reopened.settings.clearSearchHistory()
+            assertEquals(JsonArray(emptyList()), reopened.settings.backupSnapshot()["searchHistory"])
+        } finally {
+            reopened.close()
+        }
+    }
 
     @Test fun restoreCannotReplaceLocalSecretsOrExcludedReaderValues() = runBlocking {
         store.update {

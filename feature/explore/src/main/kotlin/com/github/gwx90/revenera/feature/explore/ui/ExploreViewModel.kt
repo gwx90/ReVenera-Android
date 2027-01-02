@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.feature.details.data.BrowseProgress
 import com.github.gwx90.revenera.feature.details.data.PageResult
 import com.github.gwx90.revenera.feature.details.data.ExploreBlock
@@ -37,6 +38,7 @@ data class ExploreTabState(
     val progress: BrowseProgress = BrowseProgress(),
     val loadingMore: Boolean = false,
     val hasMore: Boolean = progress.more,
+    val browseRevision: String? = null,
 ) {
     val next get() = progress.next
     val comics: List<Comic> get() = blocks.flatMap { it.comics }
@@ -61,19 +63,26 @@ class ExploreViewModel @Inject constructor(
     val state: StateFlow<ExploreUiState> = _state.asStateFlow()
 
     /** Tab identity plus request numbers; a reorder or a newer request invalidates old work. */
+    private var blocked = emptyList<String>()
+    private var language = "system"
     private var epoch = 0
     private val requests = mutableMapOf<String, Int>()
 
     init {
         viewModelScope.launch {
             manager.initialize()
-            val configured = settings.settings.map { it.explorePages }.distinctUntilChanged()
-            configured.combine(manager.installedScripts) { ids, _ -> resolveExploreTabs(ids, manager.all()) }.collect { tabs ->
+            val configured = settings.settings.map { Triple(it.explorePages, it.blockedWords, it.language) }.distinctUntilChanged()
+            configured.combine(manager.installedScripts) { (ids, words, locale), _ ->
+                Triple(resolveExploreTabs(ids, manager.all()), words, locale)
+            }.collect { (tabs, words, locale) ->
                 val previous = _state.value
-                if (!previous.loading && previous.tabs.map { it.tab } == tabs) return@collect
+                val changed = blocked != words || language != locale
+                if (!changed && !previous.loading && previous.tabs.map { it.tab } == tabs) return@collect
+                blocked = words
+                language = locale
                 val previousId = previous.tabs.getOrNull(previous.selected)?.tab?.id
                 val selected = tabs.indexOfFirst { it.id == previousId }.coerceAtLeast(0)
-                val retained = previous.tabs.filter { it.loaded && !it.refreshing && !it.loadingMore }
+                val retained = previous.tabs.filter { !changed && it.loaded && !it.refreshing && !it.loadingMore }
                     .associateBy { it.tab.id }
                 val next = tabs.map { tab ->
                     retained[tab.id]?.takeIf { it.tab == tab } ?: ExploreTabState(tab)
@@ -104,6 +113,10 @@ class ExploreViewModel @Inject constructor(
         if (tab.loading || tab.refreshing || tab.loadingMore || !tab.hasMore) return
         if (entry.kind != ExploreKind.MULTI_PAGE_LIST && entry.kind != ExploreKind.MIXED) return
         val source = manager.find(tab.tab.sourceKey)?.takeIf { it.scriptDigest == tab.tab.scriptDigest } ?: return
+        if (source.browseRevision != tab.browseRevision) {
+            _state.update { it.copy(tabs = it.tabs.replace(index) { ExploreTabState(tab.tab) }) }
+            return load(index)
+        }
         val cursorPaged = entry.kind == ExploreKind.MULTI_PAGE_LIST && source.exploreUsesLoadNext(entry.index)
         val tabId = tab.tab.id
         val request = nextRequest(tabId)
@@ -116,9 +129,8 @@ class ExploreViewModel @Inject constructor(
                     cursorPaged -> source.exploreNext(entry.index, tab.next, tab.page + 1)
                     else -> source.explorePage(entry.index, tab.page + 1)
                 }
-                val pageBlocks = result.blocks.ifEmpty {
-                    if (result.comics.isEmpty()) emptyList() else listOf(ExploreBlock("", result.comics))
-                }
+                check(tab.browseRevision == source.browseRevision) { "漫画源或账号已变更，请刷新" }
+                val pageBlocks = visibleBlocks(result, entry.kind, source.labels(language))
                 val nextPage = tab.page + 1
                 val progress = tab.progress.accept(nextPage, cursorPaged, result)
                 val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
@@ -143,6 +155,14 @@ class ExploreViewModel @Inject constructor(
                 notify(error.message ?: "加载失败")
             }
         }
+    }
+
+    private fun visibleBlocks(page: PageResult, kind: ExploreKind, label: (String) -> String): List<ExploreBlock> {
+        // A list always has a section, including an empty page with a footer.
+        val blocks = if (page.blocks.isEmpty() && (kind == ExploreKind.MULTI_PAGE_LIST || page.comics.isNotEmpty())) {
+            listOf(ExploreBlock("", page.comics))
+        } else page.blocks
+        return blocks.map { it.copy(comics = ContentRules.visibleBooks(it.comics, blocked, label)) }
     }
 
     fun consumeMessage() = _state.update { it.copy(message = null) }
@@ -201,6 +221,7 @@ class ExploreViewModel @Inject constructor(
         }
         viewModelScope.launch {
             try {
+                val revision = source.browseRevision
                 val entry = current.tab.entry
                 val cursorPaged = entry.kind == ExploreKind.MULTI_PAGE_LIST && source.exploreUsesLoadNext(entry.index)
                 val result = when (entry.kind) {
@@ -210,9 +231,8 @@ class ExploreViewModel @Inject constructor(
                         if (cursorPaged) source.exploreNext(entry.index, null) else source.explorePage(entry.index, 1)
                     ExploreKind.MIXED -> source.exploreMixed(entry.index, 1)
                 }
-                val blocks = if (entry.kind == ExploreKind.MULTI_PAGE_LIST && result.blocks.isEmpty()) {
-                    listOf(ExploreBlock("", result.comics))
-                } else result.blocks
+                check(source.browseRevision == revision) { "漫画源或账号已变更，请刷新" }
+                val blocks = visibleBlocks(result, entry.kind, source.labels(language))
                 val terminal = entry.kind == ExploreKind.MULTI_PART_PAGE || entry.kind == ExploreKind.SINGLE_PAGE_MULTI_PART
                 val progress = BrowseProgress().accept(1, cursorPaged, result)
                 val target = targetIndex(tabId, request, requestEpoch) ?: return@launch
@@ -225,6 +245,7 @@ class ExploreViewModel @Inject constructor(
                                 loaded = true,
                                 error = null,
                                 blocks = blocks,
+                                browseRevision = revision,
                                 page = if (terminal) 0 else 1,
                                 progress = progress,
                                 hasMore = progress.more,

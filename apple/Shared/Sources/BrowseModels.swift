@@ -23,10 +23,27 @@ struct BrowseInfo: Decodable {
     let filters, categoryFilters: [BrowseFilter]
     let tags: [String]
     let suggest: Bool
+    var tagLabels: [String: String]?
+    var ranking: [BrowseChoice]?
+
+    func periods(for source: ManagedSource) -> [BrowseChoice] {
+        ranking ?? source.periods.map { BrowseChoice(id: $0.id, title: $0.name) }
+    }
 }
 
 struct BrowseTags: Decodable {
     let tags: [String]
+    var tagLabels: [String: String]?
+    var customTags: [String]?
+}
+
+struct BrowseTagInput: Decodable {
+    let keyword: String
+}
+
+struct BrowseDirect: Decodable {
+    let id: String?
+    let details, link: Bool
 }
 
 struct BrowseBook: Codable, Equatable {
@@ -35,8 +52,20 @@ struct BrowseBook: Codable, Equatable {
     let details: Bool
 
     var favoriteId: String?
+    var description: String?
+    var tagLabels: [String: String]?
 
     var identity: BrowseIdentity { BrowseIdentity(source: key, comic: id) }
+    var moduleKey: RuleBookKey { RuleBookKey(sourceKey: key, id: id) }
+    var rule: RuleComic {
+        RuleComic(key: moduleKey, title: title, subtitle: subtitle, description: description ?? "",
+                  tags: tags + (tagLabels.map { Array($0.values) } ?? []))
+    }
+
+    static func visible(_ books: [Self], blocked: [String]) -> [Self] {
+        guard !blocked.isEmpty else { return books }
+        return sourceVisible(books: books.map(\.rule), blocked: blocked).map { books[Int($0)] }
+    }
 }
 
 struct BrowseIdentity: Hashable, Codable {
@@ -74,9 +103,8 @@ struct BrowseQuery: Equatable {
     var options = [String]()
     var language = ""
 
-    // B1 only appends the language option for these two source keys.
     var supportsLanguage: Bool {
-        kind == .search && (key == "nhentai" || key == "ehentai") && !keyword.contains("language:")
+        kind == .search && sourceLanguageFilter(key: key, keyword: keyword)
     }
 }
 
@@ -159,7 +187,7 @@ struct BrowseDetail: Decodable {
 
     var displayTags: [BrowseDetailTag] {
         if let tagEntries, !tagEntries.isEmpty { return tagEntries }
-        return book.tags.map { BrowseDetailTag(keyword: $0, namespace: tagNamespaces?[$0] ?? "", label: $0) }
+        return book.tags.map { BrowseDetailTag(keyword: $0, namespace: tagNamespaces?[$0] ?? "", label: book.tagLabels?[$0] ?? $0) }
     }
 
     func target(for tag: BrowseDetailTag) -> SourceRequest {
@@ -246,6 +274,7 @@ struct BrowsePreferences {
         } else if let legacy = try? decoder.decode(Archive<LegacyPosition>.self, from: saved) {
             storage.searches = legacy.searches
             storage.targets = legacy.targets
+            storage.privateReading = legacy.privateReading
             let migrated = legacy.progress.map { mark in
                 Position(book: mark.book.digest,
                          chapter: Data(positionHex: readerIdentity(first: mark.group, second: mark.chapter))!,
@@ -257,6 +286,7 @@ struct BrowsePreferences {
             // An unreadable selection cannot authorize a different search target.
             storage.targets = []
         }
+        storage.searches = searchHistory(entries: storage.searches, add: nil, remove: nil, clear: false)
     }
 
     var encoded: Data? { try? JSONEncoder().encode(storage) }
@@ -337,21 +367,18 @@ struct BrowsePreferences {
     }
 
     mutating func remember(_ text: String) {
-        let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty, term.count <= 256, !term.contains("://") else { return }
-        storage.searches.removeAll { $0 == term }
-        storage.searches.insert(term, at: 0)
-        storage.searches = Array(storage.searches.prefix(50))
+        guard !privateReading else { return }
+        storage.searches = searchHistory(entries: storage.searches, add: text, remove: nil, clear: false)
     }
 
     mutating func forget(_ text: String?) {
-        if let text { storage.searches.removeAll { $0 == text } } else { storage.searches.removeAll() }
+        storage.searches = searchHistory(entries: storage.searches, add: nil, remove: text, clear: text == nil)
     }
 
     mutating func choose(_ keys: [String]) { storage.targets = keys }
 
-    func active(in keys: [String], defaultKey: String) -> [String] {
-        if let targets = storage.targets { return keys.filter { targets.contains($0) } }
+    func active(in keys: [String], defaultKey: String, selection: [String]? = nil) -> [String] {
+        if let targets = selection ?? storage.targets { return searchSources(available: keys, selected: targets) }
         if keys.contains(defaultKey) { return [defaultKey] }
         return Array(keys.prefix(1))
     }

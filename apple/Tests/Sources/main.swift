@@ -119,6 +119,10 @@ let cloud = BrowseBook(key: "source_1", id: "007", title: "风眼", subtitle: ""
                        tags: ["海洋"], details: true)
 let alternative = BrowseBook(key: "source_2", id: "007", title: "另一部", subtitle: "", cover: "",
                              tags: [], details: false)
+var described = cloud
+described.description = "Tropical island"
+precondition(BrowseBook.visible([described, alternative], blocked: [" island "]) == [alternative])
+precondition(BrowseBook.visible([cloud, alternative], blocked: ["海洋"]) == [alternative])
 let search = BrowseQuery(key: cloud.key, revision: 1, kind: .search, keyword: "风", options: ["forward"])
 precondition(!search.supportsLanguage)
 for name in ["nhentai", "ehentai"] {
@@ -205,6 +209,24 @@ restored.record(cloud.identity, chapter: one, page: 8)
 precondition(restored.last(in: detail)?.index == 0 && restored.page(cloud.identity, chapter: one) == 8)
 restored.forget(nil)
 precondition(restored.searches.isEmpty)
+do {
+    let archive = Data(#"{"searches":[" 风 ","风","Wind","wind","https://example.invalid/token"],"progress":[]}"#.utf8)
+    var recent = BrowsePreferences(saved: archive)
+    precondition(recent.searches == ["风", "Wind", "wind"])
+    recent.choose([alternative.key, "gone", cloud.key, alternative.key])
+    precondition(recent.active(in: [cloud.key, alternative.key], defaultKey: cloud.key) == [alternative.key, cloud.key])
+    for i in 1...49 { recent.remember("词\(i)") }
+    recent.remember(" 词2 ")
+    let restarted = BrowsePreferences(saved: recent.encoded)
+    precondition(restarted.searches.count == 50 && restarted.searches.first == "词2" && restarted.searches.last == "风")
+    recent.privateReading = true
+    recent.remember("private term")
+    precondition(BrowsePreferences(saved: recent.encoded).searches == restarted.searches)
+    recent.forget("词2")
+    precondition(BrowsePreferences(saved: recent.encoded).searches == Array(restarted.searches.dropFirst()))
+    recent.forget(nil)
+    precondition(BrowsePreferences(saved: recent.encoded).searches.isEmpty)
+}
 // The 2,048-row limit applies to each portable document. Importing a
 // disjoint second document must not evict a previously saved chapter.
 let batch = (0..<2048).map { number in

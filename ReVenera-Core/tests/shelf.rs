@@ -1441,3 +1441,250 @@ fn restore_confirmation_binds_scope_and_contents_and_skips_unmatched_stars() {
     assert_eq!(result["favorites"].as_array().unwrap().len(), 1);
     assert_eq!(result["favorites"][0]["book"]["key"], "f5_a");
 }
+
+#[test]
+fn source8_direct_input_is_never_a_broadcast_query() {
+    let (_dir, s) = browse_fixture();
+    let state = ok(&s, json!({"op":"state"}));
+    let source = &state["items"][0];
+    assert_eq!(source["direct"], true);
+    for term in ["007", "https://books.example/007"] {
+        let r = ok(
+            &s,
+            json!({"op":"direct","key":"f5_a","keyword":term,"scriptDigest":source["scriptDigest"]}),
+        );
+        assert_eq!(r["id"], "007");
+        assert_eq!(r["link"], term.contains("://"));
+        assert_eq!(r["details"], true);
+    }
+    let url = "https://else.example/007?private=1";
+    let no_match = ok(&s, json!({"op":"direct","key":"f5_a","keyword":url}));
+    assert_eq!(no_match["link"], true);
+    assert!(no_match["id"].is_null());
+    for op in ["feed", "suggest"] {
+        let r = call(
+            &s,
+            json!({"op":op,"kind":"search","key":"f5_a","keyword":url}),
+        );
+        assert_eq!(r["error"], "invalid_arguments");
+        assert!(!r.to_string().contains("private"));
+    }
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"direct","key":"f5_a","keyword":"007","scriptDigest":"old"})
+        )["error"],
+        "stale"
+    );
+}
+
+#[test]
+fn source8_language_is_per_request_and_never_changes_the_tag_target() {
+    let (_dir, s) = browse_fixture();
+    let request = |lang: &str| {
+        ok(
+            &s,
+            json!({"op":"detail","key":"f5_a","id":"007","uiLanguage":lang}),
+        )
+    };
+    for (lang, title) in [
+        ("en-GB", "Genre · Ocean"),
+        ("zh-HK", "題材 · 海洋"),
+        ("zh-CN", "题材 · 海洋"),
+    ] {
+        let data = request(lang);
+        let tags = data["tagEntries"].as_array().unwrap();
+        let label = |name: &str| {
+            tags.iter()
+                .find(|v| v["namespace"] == name && v["keyword"] == "海洋")
+                .unwrap()["label"]
+                .as_str()
+                .unwrap()
+        };
+        assert_eq!(label("题材"), title);
+        assert_ne!(label("题材"), label("风格"));
+    }
+    let menu = ok(
+        &s,
+        json!({"op":"browseInfo","key":"f5_a","uiLanguage":"en-US"}),
+    );
+    assert_eq!(menu["ranking"], json!([{"id":"day","title":"Daily"}]));
+    assert_eq!(menu["filters"][0]["title"], "Order");
+    assert_eq!(menu["categories"][0]["title"], "Adventure");
+    assert!(menu["categories"][0]["id"]
+        .as_str()
+        .unwrap()
+        .contains("冒险"));
+    assert_eq!(menu["filters"][0]["options"][1]["id"], "reverse");
+}
+
+#[test]
+fn source8_login_switch_expiry_and_preferences_survive_reopen() {
+    let (dir, s) = browse_fixture();
+    let config = ok(
+        &s,
+        json!({"op":"setting","key":"f5_a","field":"wide","input":"true","uiLanguage":"en"}),
+    );
+    assert_eq!(config[0]["title"], "Wide");
+    let me = |s: &SourceShelf| {
+        ok(s,json!({"op":"feed","key":"f5_a","kind":"search","keyword":"whoami","uiLanguage":"en-US"}))["comics"][0]["title"].clone()
+    };
+    let login = |name: &str, pass: &str| {
+        call(
+            &s,
+            json!({"op":"login","key":"f5_a","username":name,"password":pass}),
+        )
+    };
+    assert_eq!(login("first", "accept")["ok"], true);
+    assert_eq!(me(&s), "en_US/first/true");
+    assert_eq!(login("second", "refuse")["error"], "login_failed");
+    assert_eq!(me(&s), "en_US/first/true");
+    assert_eq!(login("second", "accept")["ok"], true);
+    drop(s);
+    let s = open(&dir, true, vec![7; 32]);
+    assert_eq!(me(&s), "en_US/second/true");
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"feed","key":"f5_a","kind":"search","keyword":"expired"})
+        )["error"],
+        "login_expired"
+    );
+    assert_eq!(me(&s), "en_US/guest/true");
+}
+
+#[test]
+fn source8_same_login_flag_cannot_replay_another_accounts_continuation() {
+    let (_dir, s) = browse_fixture();
+    let switch = |name: &str| {
+        ok(
+            &s,
+            json!({"op":"login","key":"f5_a","username":name,"password":"accept"}),
+        )["items"][0]["sessionId"]
+            .clone()
+    };
+    let request = |session: &Value, page: i32| json!({"op":"feed","key":"f5_a","kind":"search","keyword":"风","page":page,"sessionId":session});
+    let first = switch("first");
+    assert!(first.as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(ok(&s, request(&first, 1))["more"], true);
+    let second = switch("second");
+    assert_ne!(first, second);
+    assert_eq!(call(&s, request(&first, 2))["error"], "stale");
+    assert_eq!(ok(&s, request(&second, 1))["comics"][0]["id"], "007");
+    ok(
+        &s,
+        json!({"op":"setting","key":"f5_a","field":"wide","input":"true"}),
+    );
+    assert_eq!(call(&s, request(&second, 2))["error"], "stale");
+}
+
+#[test]
+fn source8_legacy_registry_and_builtin_links_do_not_require_network() {
+    let (dir, s) = browse_fixture();
+    drop(s);
+    let path = dir.path().join("registry.json");
+    let mut registry: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    registry["items"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("direct");
+    std::fs::write(path, serde_json::to_vec(&registry).unwrap()).unwrap();
+    let s = open(&dir, true, vec![7; 32]);
+    assert_eq!(ok(&s, json!({"op":"state"}))["items"][0]["direct"], true);
+    assert_eq!(
+        ok(&s, json!({"op":"direct","key":"f5_a","keyword":"007"}))["id"],
+        "007"
+    );
+    assert_eq!(
+        call(&s, json!({"op":"detail","key":"b2_other","id":"007"}))["error"],
+        "unsupported"
+    );
+    let s = open(&dir, false, vec![7; 32]);
+    install(&s, json!({"op":"prepare","builtin":"xkcd"}));
+    assert_eq!(
+        ok(
+            &s,
+            json!({"op":"direct","key":"xkcd","keyword":"https://xkcd.com/614/"})
+        )["id"],
+        "614"
+    );
+    assert!(ok(
+        &s,
+        json!({"op":"direct","key":"xkcd","keyword":"https://books.example/007"})
+    )["id"]
+        .is_null());
+}
+
+#[test]
+fn source8_bilingual_suggestions_only_call_the_selection_hook_on_a_real_tap() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(&dir, true, vec![5; 32]);
+    let source = r#"class Tags extends ComicSource {
+        name='Tags'
+        key='tags'
+        version='1.0.0'
+        search={enableTagsSuggestions:true,load:()=>({comics:[]}),
+            onTagSuggestionSelected:(ns,key)=>{if(this.loadData('tapped'))throw Error();this.saveData('tapped',true);return ns+'='+key}}
+        comic={enableTagsTranslate:true,loadInfo:()=>({title:'Demo',tags:{language:['chinese']}})}
+    }"#;
+    install(&s, json!({"op":"prepare","script":source}));
+    for (language, label) in [("zh-CN", "汉语"), ("zh-TW", "漢語"), ("en", "chinese")] {
+        let reply = ok(
+            &s,
+            json!({"op":"detail","key":"tags","id":"007","uiLanguage":language}),
+        );
+        assert_eq!(reply["tagEntries"][0]["keyword"], "chinese");
+        assert_eq!(reply["tagEntries"][0]["label"], label);
+    }
+    let data = ok(
+        &s,
+        json!({"op":"suggest","key":"tags","keyword":"wind language:汉语","uiLanguage":"zh-CN"}),
+    );
+    let chosen = "wind language:chinese";
+    assert!(data["customTags"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(chosen)));
+    assert!(data["tagLabels"][chosen].as_str().unwrap().contains("汉语"));
+    assert_eq!(
+        call(
+            &s,
+            json!({"op":"tagInput","key":"tags","keyword":"language:unknown-key"})
+        )["error"],
+        "invalid_arguments"
+    );
+    assert_eq!(
+        ok(&s, json!({"op":"tagInput","key":"tags","keyword":chosen}))["keyword"],
+        "wind language=chinese"
+    );
+}
+
+#[test]
+fn source8_private_and_aggregate_drafts_never_reach_a_source() {
+    let (_dir, s) = browse_fixture();
+    let state = ok(&s, json!({"op":"state"}));
+    assert_eq!(state["items"][0]["tagSuggestions"], true);
+    let local = |query: &str, interactive: bool| {
+        ok(
+            &s,
+            json!({"op":"suggest","key":"f5_a",
+        "keyword":query,"localOnly":true,"interactive":interactive}),
+        )
+    };
+    let scripted = ok(&s, json!({"op":"suggest","key":"f5_a","keyword":"draft"}));
+    assert_eq!(scripted["tags"], json!(["script suggestion"]));
+    for interactive in [false, true] {
+        assert!(!local("draft", interactive)["tags"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("script suggestion")));
+    }
+    let entry = json!("wind language:chinese");
+    let aggregate = local("wind language:汉语", false);
+    assert!(aggregate["tags"].as_array().unwrap().contains(&entry));
+    assert!(aggregate["customTags"].is_null());
+    assert!(local("wind language:汉语", true)["customTags"]
+        .as_array()
+        .unwrap()
+        .contains(&entry));
+}

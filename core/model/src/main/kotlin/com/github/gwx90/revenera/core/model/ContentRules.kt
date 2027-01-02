@@ -11,12 +11,18 @@ import com.github.gwx90.revenera.core.rustbridge.searchHasMore as nativeMore
 import com.github.gwx90.revenera.core.rustbridge.searchKeyword as nativeKeyword
 import com.github.gwx90.revenera.core.rustbridge.searchSelection as nativeSelection
 import com.github.gwx90.revenera.core.rustbridge.searchSources as nativeSources
+import com.github.gwx90.revenera.core.rustbridge.sourceIsLink
+import com.github.gwx90.revenera.core.rustbridge.sourceSettingValid
+import com.github.gwx90.revenera.core.rustbridge.sourceTagQuery
+import com.github.gwx90.revenera.core.rustbridge.sourceVisible
 
 data class RuleBookKey(val sourceKey: String, val id: String)
 data class RuleChapter(val id: String?, val ep: Int, val group: Int?)
 val Comic.ruleKey get() = RuleBookKey(sourceKey, id)
 
 private fun RuleBookKey.native() = NativeKey(sourceKey, id)
+
+private fun Comic.native() = NativeComic(ruleKey.native(), title, subtitle.orEmpty(), description, tags)
 
 /** Android adapter for shared rules v1. Indices refer to the input snapshot, starting at zero. */
 object ContentRules {
@@ -30,9 +36,20 @@ object ContentRules {
 
     fun dailyEligible(
         books: List<Comic>, allowed: List<String>, blocked: List<String>, previous: List<RuleBookKey>,
-    ) = nativeEligible(books.map {
-        NativeComic(it.ruleKey.native(), it.title, it.subtitle.orEmpty(), it.description, it.tags)
-    }, allowed, blocked, previous.map { it.native() })
+    ) = nativeEligible(books.map { it.native() }, allowed, blocked, previous.map { it.native() })
+
+    fun visibleBooks(books: List<Comic>, blocked: List<String>, label: (String) -> String): List<Comic> {
+        if (blocked.isEmpty() || books.isEmpty()) return books
+        val rows = books.map { book ->
+            val labels = book.tags.mapNotNull { tag -> label(tag).takeIf { it != tag } }
+            book.native().copy(tags = book.tags + labels)
+        }
+        return sourceVisible(rows, blocked).map(books::get)
+    }
+
+    fun isSourceLink(input: String): Boolean = sourceIsLink(input)
+
+    fun validSourceInput(pattern: String, value: String): Boolean? = sourceSettingValid(pattern, value)
 
     fun dailyPicks(
         ordered: List<RuleBookKey>, read: List<RuleBookKey>, downloaded: List<RuleBookKey>,
@@ -42,6 +59,9 @@ object ContentRules {
 
     fun searchKeyword(source: String, keyword: String, language: LanguageFilter) =
         nativeKeyword(source, keyword, language.key)
+
+    fun tagQuery(query: String, namespace: String?, key: String, replacement: String?) =
+        sourceTagQuery(query, namespace.orEmpty(), key, replacement)
 
     fun searchSelection(defaults: List<String>, initial: List<String>) = nativeSelection(defaults, initial)
 

@@ -531,6 +531,41 @@ mod tests {
     use crate::modules::{RECENT, SHORTCUTS};
     use tempfile::tempdir;
     #[test]
+    fn search_history_survives_reopening_legacy_and_current_files() {
+        let dir = tempdir().unwrap();
+        let open = || Library::open(dir.path().into()).unwrap();
+        let mut old = State::default();
+        old.online.history = (0..24).map(|i| format!("历史 {i}")).collect();
+        fs::write(
+            dir.path().join("Library.json"),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        let mut lib = open();
+        assert_eq!(lib.state.online.history, old.online.history);
+        lib.save(|s| {
+            for i in 0..26 {
+                s.online.remember(&format!("新书 {i}"));
+            }
+            s.online.remember(" 历史 3 ");
+            s.online.remember("https://books.example/007?token=secret");
+        })
+        .unwrap();
+        let mut current = open();
+        let history = &current.state.online.history;
+        assert_eq!(history.len(), 50);
+        assert_eq!(history[0], "历史 3");
+        assert_eq!(history[1], "新书 25");
+        assert_eq!(history[49], "历史 23");
+        current.save(|s| s.online.forget(Some("历史 3"))).unwrap();
+        let mut reopened = open();
+        assert_eq!(reopened.state.online.history.len(), 49);
+        assert_eq!(reopened.state.online.history[0], "新书 25");
+        reopened.save(|s| s.online.forget(None)).unwrap();
+        assert!(open().state.online.history.is_empty());
+    }
+
+    #[test]
     fn failures_preserve_originals_and_remove_partial_files() {
         let dir = tempdir().unwrap();
         let lib = Library::open(dir.path().join("data")).unwrap();

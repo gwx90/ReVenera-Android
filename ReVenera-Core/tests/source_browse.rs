@@ -118,3 +118,23 @@ fn next_page_is_stable_across_partial_failures_and_stops_cursor_cycles() {
     assert!(!browse_page(false, 3, None, None, vec![], None, false).more);
     assert!(!browse_page(false, i32::MAX, None, None, vec![], None, true).more);
 }
+
+#[test]
+fn static_and_loaded_categories_keep_the_original_parameter_index() {
+    use revenera_core::source_category_items;
+    let raw = r#"{"name":"group","categories":["A",null,"B",{"label":"C","target":"category:name@p"}],"categoryParams":[null,"wrong","right"]}"#;
+    let fixed = source_category_items(raw.into(), false);
+    assert_eq!(fixed.len(), 3);
+    assert_eq!(
+        fixed[1].target.as_ref().unwrap().param.as_deref(),
+        Some("right")
+    );
+    let dynamic = source_category_items(raw.into(), true);
+    assert_eq!(dynamic[0].target, None);
+    assert_eq!(dynamic[2].target.as_ref().unwrap().keyword, "name");
+    let ns = source_category_items(
+        r#"{"name":"genre","itemType":"search_with_namespace","categories":["sea"]}"#.into(),
+        false,
+    );
+    assert_eq!(ns[0].target.as_ref().unwrap().keyword, "genre:sea");
+}

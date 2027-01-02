@@ -60,7 +60,7 @@ internal sealed partial class ReaderWindow
                             Load(focus: id);
                         }));
                 }
-                if (search && key is "nhentai" or "ehentai")
+                if (search && SearchScope.SupportsLanguage(key, View.Keyword))
                 {
                     string id = "online.language." + key;
                     fields.Children.Add(owner.Choice(id, L("语言", "Language"), [L("跟随来源", "Source default"), L("中文", "Chinese"), L("英语", "English"), L("日语", "Japanese")],
@@ -80,7 +80,7 @@ internal sealed partial class ReaderWindow
                 if (search && key == "xkcd")
                     form.Children.Add(Text(L("输入期号（例如 614），或搜索最新一期的标题和简介。", "Enter an issue number (such as 614) or search the latest title and description."), "CaptionTextBlockStyle"));
                 if (search && View.Keyword.Length == 0 && info.Tags.Length != 0)
-                    Tags(form, key, info.Tags, "online.suggest." + key);
+                    Tags(form, key, info.Tags, "online.suggest." + key, labels: info.TagLabels);
             }
 
             async void Load(bool more = false, string? focus = null)
@@ -99,13 +99,14 @@ internal sealed partial class ReaderWindow
                     var kind = category ? "category" : search ? "search" : "discover";
                     bool direct = category && View.Tag != null;
                     feed.Info ??= await shelf.Browse<BrowseInfo>(
-                        new { op = "browseInfo", key, item.ScriptDigest, kind, channel = direct ? feed.Channel : "" }, request);
+                        new { op = "browseInfo", key, item.ScriptDigest, item.SessionId, kind, channel = direct ? feed.Channel : "" }, request);
                     request.ThrowIfCancellationRequested();
                     var info = feed.Info;
                     Channel[] channels = search || direct ? [] : category
                         ? info.Categories.Select(c => new Channel("category", c.Id, c.Title)).ToArray()
                         : [.. info.Discover.Select(c => new Channel("discover", c.Id, c.Title)),
-                           .. item.Ranking.Select(p => p.Split('-', 2)).Select(p => new Channel("rank", p[0], L("排行 · ", "Ranking · ") + p[^1]))];
+                           .. (info.Ranking ?? HomeOnline.Periods(item)).Select(p =>
+                               new Channel("rank", p.Id, L("排行 · ", "Ranking · ") + p.Title))];
                     if (direct) feed.CategoryFilters = info.CategoryFilters;
                     else if (search) feed.Kind = "search";
                     else if (channels.Length == 0)
@@ -125,7 +126,7 @@ internal sealed partial class ReaderWindow
                     {
                         RenderForm(info, [], channels);
                         var config = await shelf.Browse<BrowseInfo>(
-                            new { op = "browseInfo", key, item.ScriptDigest, channel = feed.Channel }, request);
+                            new { op = "browseInfo", key, item.ScriptDigest, item.SessionId, channel = feed.Channel }, request);
                         request.ThrowIfCancellationRequested();
                         feed.CategoryFilters = config.CategoryFilters;
                     }
@@ -146,7 +147,7 @@ internal sealed partial class ReaderWindow
                     }
                     foot.Children.Clear();
                     list.Children.Clear();
-                    var visible = feed.Books.Where(owner.library.Visible).ToArray();
+                    var visible = owner.library.Visible(feed.Books);
                     if (visible.Length == 0) list.Children.Add(Text(L("暂无符合条件的漫画。", "No matching comics.")));
                     else Cards(list, item, visible, active, "online.book", feed.Kind == "rank");
                     var commands = Row();

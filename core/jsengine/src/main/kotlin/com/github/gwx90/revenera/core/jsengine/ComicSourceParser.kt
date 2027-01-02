@@ -3,7 +3,10 @@ package com.github.gwx90.revenera.core.jsengine
 import android.content.Context
 import com.github.gwx90.revenera.core.network.RoomCookieJar
 import com.github.gwx90.revenera.core.rustbridge.SourceCatalogException
+import com.github.gwx90.revenera.core.rustbridge.sourceCapabilities
 import com.github.gwx90.revenera.core.rustbridge.sourceCatalog
+import com.github.gwx90.revenera.core.rustbridge.sourceErrorCode
+import com.github.gwx90.revenera.core.rustbridge.sourceLanguage
 import com.github.gwx90.revenera.core.rustbridge.sourceInstall
 import com.github.gwx90.revenera.core.rustbridge.sourceNewer
 import com.github.gwx90.revenera.core.rustbridge.sourceRelogin
@@ -51,20 +54,23 @@ class ComicSource internal constructor(
     internal val mount = SourceMount(key, scriptDigest, runtime)
     val mediaSession: String get() = mount.media
 
+    /** A cursor belongs to one installation and account, even for same-version source edits. */
+    val browseRevision: String get() = mount.browsing
+
     /** Translate labels only. Protocol keys and script arguments keep their original values. */
-    fun translate(text: String, language: String = "system"): String {
-        val translations = metadata["translation"] as? Map<*, *> ?: return text
-        val locale = if (language == "system" || language.isBlank()) Locale.getDefault()
-            else Locale.forLanguageTag(language.replace('_', '-'))
-        val code = locale.language
-        val variant = when {
-            code != "zh" -> if (locale.country.isEmpty()) code else "${code}_${locale.country}"
-            locale.script == "Hant" || (locale.script != "Hans" && locale.country in setOf("HK", "TW", "MO")) -> "zh_TW"
-            else -> "zh_CN"
+    fun translate(text: String, language: String = "system"): String = labels(language)(text)
+
+    /** Look up the locale once for a page of tags. Never change the source keys. */
+    fun labels(language: String): (String) -> String {
+        val translations = metadata["translation"] as? Map<*, *> ?: return { it }
+        val tables = sourceLanguage(language, Locale.getDefault().toLanguageTag()).keys
+            .mapNotNull { translations[it] as? Map<*, *> }
+        return { text ->
+            tables.firstNotNullOfOrNull { (it[text] as? String)?.takeIf(String::isNotBlank) } ?: text
         }
-        fun lookup(key: String) = ((translations[key] as? Map<*, *>)?.get(text) as? String)?.takeIf { it.isNotBlank() }
-        return lookup(variant) ?: lookup(code) ?: text
     }
+
+    suspend fun configuredLanguage(): String = runtime.dispatcherBridge.configuredLanguage()
 
     val capabilities: Map<String, Boolean>
         get() = (metadata["capabilities"] as? Map<*, *>)
@@ -75,10 +81,9 @@ class ComicSource internal constructor(
     override suspend fun sourceRequest(operation: String, args: List<Any?>): Any? = try {
         invokeSourceData(operation, args)
     } catch (error: JavaScriptRuntimeException) {
-        val text = error.message.orEmpty()
-        val code = when {
-            text.contains("Login required", true) || text.contains("Login expired", true) -> SourceError.LOGIN_REQUIRED
-            text.contains("Unsupported source operation") -> SourceError.UNSUPPORTED
+        val code = when (sourceErrorCode(error.message.orEmpty())) {
+            "login_required", "login_expired" -> SourceError.LOGIN_REQUIRED
+            "unsupported" -> SourceError.UNSUPPORTED
             else -> SourceError.SOURCE_ERROR
         }
         throw SourceRequestException(code)
@@ -132,6 +137,7 @@ class ComicSource internal constructor(
         }) { "漫画源函数路径无效" }
         val access = currentCoroutineContext()[SourceAccess] ?: SourceAccess(mount)
         val session = mediaSession
+        val browsing = browseRevision
         return try {
             withContext(access) {
                 runtime.call(
@@ -157,14 +163,15 @@ class ComicSource internal constructor(
                 }
             }
         } catch (error: JavaScriptRuntimeException) {
-            if (!error.message.orEmpty().contains("Login expired", ignoreCase = true) ||
+            if (sourceErrorCode(error.message.orEmpty()) != "login_expired" ||
                 session != mediaSession || access.staged || path.first() in setOf("loadData", "saveData", "deleteData", "account")
             ) throw error
-            if (sourceRelogin(path.first(), true, capabilities["account.login"] == true, !retryLogin) && reLogin()) {
+            if (sourceRelogin(path.first(), true, capabilities["account.login"] == true, !retryLogin) && reLogin(session)) {
+                if (browsing != browseRevision) throw error
                 return invokePath(path, args, false, requireFunction)
             }
             if (session == mediaSession && isLoggedWithoutRetry()) {
-                changeAccount("expired") { null }
+                changeAccount("expired", expectedSession = session) { null }
             }
             throw error
         }
@@ -188,11 +195,11 @@ class ComicSource internal constructor(
      * compatibility, but publish their data only after a successful callback. */
     private suspend fun changeAccount(
         action: String, credentials: List<String>? = null,
-        webCookies: RoomCookieJar? = null,
+        webCookies: RoomCookieJar? = null, expectedSession: String? = null,
         run: suspend () -> Any?,
     ): Any? {
         val store = runtime.dispatcherBridge
-        val draft = store.begin(mount, action, webCookies)
+        val draft = store.begin(mount, action, webCookies, expectedSession)
         var result: Any? = null
         try {
             withContext(Dispatchers.IO + draft) {
@@ -285,7 +292,7 @@ class ComicSource internal constructor(
 
     suspend fun isLogged(): Boolean = booleanResult("isLogged") == true
 
-    private suspend fun reLogin(): Boolean {
+    private suspend fun reLogin(session: String): Boolean {
         if (capabilities["account.login"] != true) return false
         val account = loadData("account")
         if (account !is List<*> || account.size != 2 || account.any { it !is String }) {
@@ -293,7 +300,10 @@ class ComicSource internal constructor(
             return false
         }
         return try {
-            val result = login(account[0] as String, account[1] as String)
+            val credentials = listOf(account[0] as String, account[1] as String)
+            val result = changeAccount("login", credentials, expectedSession = session) {
+                invoke("account.login", credentials)
+            }
             runtime.releaseCallbacks(result)
             result != false
         } catch (_: JavaScriptRuntimeException) {
@@ -454,7 +464,7 @@ class ComicSourceParser @Inject constructor(
                     (() => {
                         const source = ComicSource.sources[$literal];
                         const capabilities = {init: typeof source.init === 'function', settings: source.settings != null};
-                        const result = {capabilities};
+                        const result = {capabilities, methods: __reveneraMethods(source)};
                         for (const field of ['explore','category','categoryComics','search','favorites',
                             'comic','account','translation','link','idMatch']) {
                             const value = field === 'link' || field === 'idMatch'
@@ -463,10 +473,6 @@ class ComicSourceParser @Inject constructor(
                             // The bridge binds nested methods to their original receivers.
                             result[field] = typeof value === 'function' ? value.bind(source) : value;
                         }
-                        capabilities['account.login'] = typeof source.account?.login === 'function';
-                        capabilities['account.loginWithWebview'] = source.account?.loginWithWebview != null;
-                        capabilities['account.loginWithCookies'] = source.account?.loginWithCookies != null;
-                        capabilities['comic.link'] = capabilities.link;
                         capabilities['comic.idMatch'] = capabilities.idMatch;
                         return result;
                     })()
@@ -475,6 +481,19 @@ class ComicSourceParser @Inject constructor(
                 ) as? Map<*, *> ?: throw ComicSourceParseException("漫画源功能配置无效")
             }
             metadata.putAll(features.mapKeys { it.key.toString() })
+            // Keep the public metadata aliases while advertising only callable loaders.
+            val methods = (metadata.remove("methods") as? List<*>).orEmpty().filterIsInstance<String>()
+            val multi = (metadata["favorites"] as? Map<*, *>)?.get("multiFolder") == true
+            val callable = sourceCapabilities(methods, multi).toSet()
+            metadata["capabilities"] = source.capabilities + callable.associateWith { true } + mapOf(
+                "search" to ("search" in callable || "searchNext" in callable),
+                "categoryComics" to ("category" in callable),
+                "account.login" to ("login" in callable),
+                "account.loginWithCookies" to ("cookies" in callable),
+                "account.loginWithWebview" to ("web" in callable),
+                "link" to ("link" in callable),
+                "comic.link" to ("link" in callable),
+            )
             require(isSourceFile(filePath)) { "漫画源路径无效" }
             val previous = if (filePath.isFile) filePath.readText() else null
             if (previous != sourceText) writeAtomically(filePath, sourceText)

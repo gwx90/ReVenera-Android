@@ -32,6 +32,7 @@ import com.github.gwx90.revenera.feature.details.data.searchDeclared
 import com.github.gwx90.revenera.feature.details.data.searchNextPage
 import com.github.gwx90.revenera.feature.details.data.searchOptionGroups
 import com.github.gwx90.revenera.feature.details.data.searchPage
+import com.github.gwx90.revenera.feature.details.data.searchSuggestions
 import com.github.gwx90.revenera.feature.details.data.searchUsesLoadNext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
@@ -111,13 +112,13 @@ class SearchViewModel @Inject constructor(
         val sourceKey: String,
         val keyword: String,
         val selection: List<String>,
-        val scripts: Map<String, String>,
+        val revisions: Map<String, String>,
     )
 
-    /** Never pass a submitted query or a cursor to a replacement with the same source key. */
+    /** Never pass a query or a cursor to a different account or replacement script. */
     private fun SearchSnapshot.current(key: String): ComicSource {
         val source = manager.find(key) ?: error("源不存在")
-        check(scripts[key] == source.scriptDigest) { "漫画源已更新，请重新搜索" }
+        check(revisions[key] == source.browseRevision) { "漫画源或账号已变更，请重新搜索" }
         return source
     }
 
@@ -139,6 +140,7 @@ class SearchViewModel @Inject constructor(
         emit(manager.all().mapTo(mutableSetOf()) { it.key })
     }
 
+    private var blocked = emptyList<String>()
     private var languageFilter: LanguageFilter = LanguageFilter.NONE
     private var requestJob: Job? = null
     private var requestNumber = 0
@@ -174,13 +176,13 @@ class SearchViewModel @Inject constructor(
             val sources = manager.all()
                 .filter { it.searchDeclared() }
                 .map { SearchSource(it.key, it.translate(it.name, preferences.language)) }
+            blocked = preferences.blockedWords
             languageFilter = preferences.autoAddLanguageFilter
             ensureActive()
             variant = tagVariantFor(preferences.language)
-            aggregateSources = preferences.searchSources?.let { selected ->
-                val keys = ContentRules.searchSources(sources.map { it.key }, selected)
-                keys.mapNotNull { key -> sources.find { it.key == key } }
-            } ?: sources
+            val byKey = sources.associateBy { it.key }
+            aggregateSources = ContentRules.searchSources(byKey.keys.toList(), preferences.searchSources)
+                .mapNotNull(byKey::get)
             fun available(key: String) = key == AGGREGATED || sources.any { it.key == key }
             if (!initialSourceKey.isNullOrBlank() && !available(initialSourceKey)) {
                 _state.update {
@@ -233,13 +235,15 @@ class SearchViewModel @Inject constructor(
         snapshot = null
     }
 
-    fun setQuery(query: String) {
+    fun setQuery(query: String) = suggest(query, submittedLink = false)
+
+    private fun suggest(query: String, submittedLink: Boolean) {
         suggestionJob?.cancel()
         _state.update { it.copy(query = query, direct = emptyList(), suggestions = emptyList()) }
         if (query.isBlank()) return
         val key = state.value.sourceKey
         suggestionJob = viewModelScope.launch {
-            withContext(Dispatchers.Default) { delay(150) }
+            if (!submittedLink) withContext(Dispatchers.Default) { delay(150) }
             disabledSources.collectLatest { disabled ->
                 // A specifically chosen source keeps its own link and tag capabilities.
                 val sources = manager.all().filter { it.key == key || it.key !in disabled }
@@ -250,12 +254,36 @@ class SearchViewModel @Inject constructor(
                     _state.update { it.copy(direct = direct) }
                     return@collectLatest
                 }
+                if (ContentRules.isSourceLink(query)) {
+                    if (submittedLink) _state.update { it.copy(error = "没有可打开此链接的漫画源") }
+                    return@collectLatest
+                }
                 val token = query.substringAfterLast(' ')
+                if (token.isBlank()) return@collectLatest
+                // Only the selected source receives a draft. Aggregate and private
+                // search can still use the on-device bilingual dictionary.
+                val source = sources.firstOrNull { it.key == key && it.capabilities["suggest"] == true }
+                if (source != null && key != AGGREGATED && !settings.current().privateReading) {
+                    val revision = source.browseRevision
+                    val hints = try {
+                        source.searchSuggestions(query)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (manager.find(key)?.browseRevision != revision) return@collectLatest
+                    if (hints.isNotEmpty()) {
+                        _state.update { it.copy(suggestions = hints.map { text -> TagSuggestion(null, text, text) }) }
+                        return@collectLatest
+                    }
+                }
                 val allowTags = sources.any { source ->
                     source.searchFeature("enableTagsSuggestions") == true &&
                         (source.key == key || key == AGGREGATED && aggregateSources.any { it.key == source.key })
                 }
-                if (token.isBlank() || !allowTags) return@collectLatest
+                if (!allowTags) return@collectLatest
                 val index = tags.peek(variant) ?: tags.prewarm(this, variant).await().getOrNull() ?: return@collectLatest
                 val rows = withContext(Dispatchers.Default) { index.tagMatches(token) }
                 currentCoroutineContext().ensureActive()
@@ -269,7 +297,7 @@ class SearchViewModel @Inject constructor(
         val source = manager.find(draft.sourceKey)
         suggestionJob?.cancel()
         suggestionJob = viewModelScope.launch {
-            val value = if (source?.searchFeature("onTagSuggestionSelected") != null) {
+            val value = if (tag.namespace != null && source?.searchFeature("onTagSuggestionSelected") != null) {
                 try {
                     source.call("search.onTagSuggestionSelected", listOf(tag.namespace, tag.key)) { it as? String }
                 } catch (cancelled: CancellationException) {
@@ -278,10 +306,9 @@ class SearchViewModel @Inject constructor(
                     null
                 }
             } else null
-            val insert = value ?: if (' ' in tag.key) "${tag.namespace}:'${tag.key}'" else tag.raw
-            val prefix = draft.query.dropLastWhile { it != ' ' }
+            val query = ContentRules.tagQuery(draft.query, tag.namespace, tag.key, value)
             ensureActive()
-            _state.update { it.copy(query = "$prefix$insert ", suggestions = emptyList()) }
+            _state.update { it.copy(query = "$query ", suggestions = emptyList()) }
         }
     }
 
@@ -296,14 +323,24 @@ class SearchViewModel @Inject constructor(
     fun submit() {
         val state = _state.value
         val query = state.query.trim()
-        if (query.isEmpty() || state.sourceKey.isEmpty()) return
+        if (query.isEmpty()) return
+        if (ContentRules.isSourceLink(query)) {
+            // A share intent can submit before the debounced suggestion returns.
+            // A malformed or unsupported URL must never become a keyword.
+            cancelRequests()
+            _state.update { it.copy(loading = false, loadingMore = false, submitted = false,
+                sections = emptyList(), results = emptyList(), page = 0, progress = BrowseProgress(), error = null) }
+            suggest(query, submittedLink = true)
+            return
+        }
+        if (state.sourceKey.isEmpty()) return
         cancelRequests()
         _state.update { it.copy(direct = emptyList(), suggestions = emptyList()) }
         viewModelScope.launch { settings.addSearchHistory(query) }
         // Paging follows the submitted query and filters, even while the user edits a draft.
         val keyword = applyLanguageFilterKeyword(state.sourceKey, query, languageFilter)
         val committed = SearchSnapshot(state.sourceKey, keyword, state.selection,
-            manager.all().associate { it.key to it.scriptDigest })
+            manager.all().associate { it.key to it.browseRevision })
         snapshot = committed
         if (state.sourceKey != AGGREGATED) return requestPage(committed, page = 1, cursor = null)
         val request = requestNumber
@@ -332,7 +369,7 @@ class SearchViewModel @Inject constructor(
     fun expand(sourceKey: String) {
         val committed = snapshot ?: return
         val source = manager.find(sourceKey)
-        if (source == null || source.scriptDigest != committed.scripts[sourceKey]) {
+        if (source == null || source.browseRevision != committed.revisions[sourceKey]) {
             _state.update { it.copy(error = "漫画源已变更，请重新搜索") }
             return
         }
@@ -377,8 +414,9 @@ class SearchViewModel @Inject constructor(
                 else source.searchPage(keyword, options, 1)
             }
             currentCoroutineContext().ensureActive()
-            search.current(key)
-            publish(SearchSection(row.source, result.comics.take(20), loading = false))
+            val source = search.current(key)
+            val visible = ContentRules.visibleBooks(result.comics, blocked, source.labels(_state.value.language))
+            publish(SearchSection(row.source, visible.take(20), loading = false))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -421,11 +459,12 @@ class SearchViewModel @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 if (request != requestNumber || search.sourceKey != _state.value.sourceKey) return@launch
                 search.current(search.sourceKey)
+                val visible = ContentRules.visibleBooks(result.comics, blocked, source.labels(_state.value.language))
                 _state.update {
                     it.copy(
                         loading = false,
                         loadingMore = false,
-                        results = if (first) result.comics else it.results + result.comics,
+                        results = if (first) visible else it.results + visible,
                         page = page,
                         progress = it.progress.accept(page, cursorPaged, result),
                     )
@@ -435,7 +474,11 @@ class SearchViewModel @Inject constructor(
             } catch (error: Exception) {
                 if (request != requestNumber) return@launch
                 val message = error.message ?: if (first) "搜索失败" else "加载失败"
-                _state.update { it.copy(loading = false, loadingMore = false, error = message) }
+                val changed = manager.find(search.sourceKey)?.browseRevision != search.revisions[search.sourceKey]
+                _state.update {
+                    val result = if (changed) it.copy(results = emptyList(), progress = BrowseProgress()) else it
+                    result.copy(loading = false, loadingMore = false, error = message)
+                }
             }
         }
     }

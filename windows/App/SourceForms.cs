@@ -132,7 +132,7 @@ internal sealed partial class ReaderWindow
         {
             string key = item.Key;
             if (item.Login)
-                actions.Children.Add(Command(item.Logged ? L("重新登录", "Sign in again") : L("账号登录", "Sign in with password"),
+                actions.Children.Add(Command(item.Logged ? L("切换账号", "Switch account") : L("账号登录", "Sign in with password"),
                     "sources.login." + key, () => SignIn(item), true));
             if (item.Cookies.Length != 0)
                 actions.Children.Add(Command(L("Cookie 登录", "Sign in with cookies"), "sources.cookies." + key, () => Cookies(item)));
@@ -163,7 +163,7 @@ internal sealed partial class ReaderWindow
             try
             {
                 if (await Confirm(L("登录 ", "Sign in to ") + item.Name, form, L("登录", "Sign in")))
-                    await CompleteLogin(new { op = "login", key = item.Key, item.ScriptDigest, username = user.Text.Trim(),
+                    await CompleteLogin(new { op = "login", key = item.Key, item.ScriptDigest, item.SessionId, username = user.Text.Trim(),
                         password = password.Password }, item);
             }
             finally { password.Password = ""; user.Text = ""; }
@@ -177,7 +177,7 @@ internal sealed partial class ReaderWindow
             try
             {
                 if (await Confirm(L("登录 ", "Sign in to ") + item.Name, form, L("提交 Cookie", "Submit cookies")))
-                    await CompleteLogin(new { op = "cookies", key = item.Key, item.ScriptDigest,
+                    await CompleteLogin(new { op = "cookies", key = item.Key, item.ScriptDigest, item.SessionId,
                         values = fields.Select(field => field.Password).ToArray() }, item);
             }
             finally { foreach (var field in fields) field.Password = ""; }

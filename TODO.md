@@ -21,7 +21,7 @@
 
 ## 共享核心迁移
 
-Rust 1–7 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理回归测试，[Rust 7–12](#rust-712-迁移计划)按业务跟踪下一轮迁移。R1–R3 是早期布局验证。B1–B5、F1–F8 仍记录各项功能和兼容性验收。
+Rust 1–8 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理回归测试，[Rust 7–12](#rust-712-迁移计划)按业务跟踪下一轮迁移。R1–R3 是早期布局验证。B1–B5、F1–F8 仍记录各项功能和兼容性验收。
 
 | 层 | 职责和边界 |
 |---|---|
@@ -63,8 +63,7 @@ Rust 1–7 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
 - [x] **Rust 7 · P0　历史、阅读进度与恢复。** 同书各卷各章独立保存页码，历史与首页按每书最近一次阅读展示。统一已读合并、目录匹配、私密阅读和删除规则。[验收记录](#rust-7-验收记录) · [复跑方法](#复跑-rust-7)
   - 旧备份只恢复书名的反馈仍待确认文件格式。无法用跨平台 JSON 的双章缺陷解释所有旧备份。
   - Android 模拟器与 Windows 已验证升级和带书库副本回退。真机、系统权限和其他安装包组合继续在 C6 和 Rust 12 验收。
-- [ ] **Rust 8 · P0　漫画源、账号与找书。** 统一脚本接口和能力检测、语言与动态设置、账号切换和登录过期、内容解析、链接与作品编号识别、聚合搜索、分类、排行榜、搜索历史、屏蔽和标签翻译。由宿主处理 WebView、凭据与系统网络。
-  - 用同一离线源核对中英文、账号切换、同名标签、分页和不支持的调用。搜索记录上限当前分别为 Android 与 Apple 50、Windows 30、Linux 24。迁移前先确定共同策略，验证清空、去重、重启和旧记录保留。
+- [x] **Rust 8 · P0　漫画源、账号与找书。** 共用脚本能力、语言和动态设置、会话、列表解析、标签、链接和编号识别、聚合搜索、分类、排行、历史与屏蔽规则。保留各端的原生界面、脚本回调、凭据和系统网络适配。[验收记录](#rust-8-验收记录) · [复跑方法](#复跑-rust-8)
 - [ ] **Rust 9 · P1　详情、互动、收藏与追更。** 按来源能力统一评论、回复、章末评论、点赞、投票、评分、网络收藏、图片收藏统计与筛选、追更订阅和推送去重。客户端保留编辑器、通知授权、系统调度和推送服务。
   - 以跨源同编号、同章不同卷和失效会话核对目标。模拟重试、撤销和重复通知，一次用户操作至多产生一次有效写入，撤销后不再投递。核实收藏面板、卡片状态和本地优先等设置的实际效果。
 - [ ] **Rust 10 · P1　阅读器、图片与首页模块。** 统一在线和本地的阅读模式、自动翻页、首屏单图、横竖屏每屏图片数、预加载与图片处理策略，补齐 Apple 在线阅读。按[渠道限制](./docs/distribution.md)接入签名模块的安装、升级、停用、撤权和卸载。
@@ -75,6 +74,29 @@ Rust 1–7 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理�
   - 每项分别记录共享规则、客户端接入和设备或发行包的证据。区分模拟器、真机、桌面会话与受限渠道。暂缓或缺少环境的项目保留未勾选状态。
 
 每阶段先补复现用例和可比较的结果，随后接通六端实际入口并验证旧数据，最后删除对应旧算法与临时对照。一次写入只由一个实现执行。界面布局、交互、渲染及系统权限继续由各端实现。
+
+### Rust 8 验收记录
+
+**复现。** 在[上一版](https://github.com/gwx90/ReVenera-Android/tree/ad98a56)重放[同一离线源](./protocol/source/v1/browse.js)，英语界面收到「宽屏」和「题材 · 海洋」，也没有按原始编号直达的能力声明。旧版 Android 会读出空白、重复词和链接。Linux 在第 25 条开始丢弃较旧的有效搜索，Windows 上限为 30 条。
+
+- **搜索与隐私**　[历史规则](./ReVenera-Core/src/source_input.rs)沿用 Android 和 Apple 的 50 条上限。按最近使用顺序去掉首尾空白和完全重复的词，区分大小写。过滤空词、链接、控制字符和超过 256 个 Unicode 标量的词。保留旧库中仍存在的有效记录。删除、清空和重启均走同一规则。私密阅读期间不新增。多源或私密模式下，未提交的关键词只查本地词库。
+- **脚本与账号**　两种宿主共用[能力与内容识别](./ReVenera-Core/src/source_content.rs)、[动态设置和筛选](./ReVenera-Core/src/source_forms.rs)。缺少方法时禁用对应操作。换号失败保留原会话。换号成功、注销、过期或修改源设置后，旧查询不能继续翻页。密码会话自动续登最多一次。脚本回调留在原虚拟机，账号输入、WebView 和密钥存储留在平台。
+- **找书与标签**　按来源和原始 ID 区分作品，先检查链接主机。来源失败时可单独重试。按[屏蔽前的完整页面](./ReVenera-Core/src/source_browse.rs)判断能否继续翻页。分类的原始参数、排行周期和同名标签的命名空间在翻译后保持不变。[简繁词典](./ReVenera-Core/src/tags.rs)按源声明启用。源给出建议时优先使用，只有点选才调用自定义补全。
+- **客户端**　Android 在 Compose 页面使用精简的 Rust 绑定，保留一份 QuickJS-NG JNI。iPhone、iPad 和 Mac 共用 [SwiftUI 搜索](./apple/Shared/Sources/BrowseSearch.swift)。[Windows](./windows/App/Browse.cs) 使用 WinUI 控件，[Linux](./linux/src/ui/sources/) 使用 GTK 和 Adwaita。各端都保留原有书库与账户存储。
+- **共享测试**　`ffi,shelf` 离线测试 199 项通过，Android 精简 `ffi` 100 项通过。格式和 Clippy 全目标通过。兼容性、首页协议和构建脚本共 65 项通过。单独运行 [xkcd 联网检查](./docs/sources.md#复查命令)，从第 614 期的搜索结果取得详情、章节和正文图片。
+- **Android**　Linux 上复用宿主版 Rust 绑定和 QuickJS-NG，运行 `verifyShiftLeft` 及相关 8 个模块的 392 项单测，零跳过。覆盖动态分类、回调释放、登录续期与换号、搜索历史、译名屏蔽和整页隐藏后加载更多。
+- **原生客户端验证**　Swift 主机重放 38 条脚本请求并通过来源管理和书库集成。Windows Rust 桥 9 项、.NET Checks、WinUI 调试及发布配置的 C# 类型检查通过。Linux 默认和限制外部脚本两种配置各 59 项通过。独立 Sway 会话累计通过 62 项 GTK 实窗检查，包含搜索与切换账号 18 项、来源和设置 13 项、找书与首页 31 项。
+- **验证范围**　[离线样例](./docs/browse.md#离线复查)使用虚构账号和保留域名。登录过期、同名标签和分页可重复验证。外部脚本仍受[渠道](./docs/distribution.md)限制。真实第三方站点的登录风控、真机与辅助技术继续在 C6、Rust 12 核对。评论写入、评分、收藏和追更归 Rust 9。
+
+#### 复跑 Rust 8
+
+在仓库根目录运行以下命令。两个特性组合覆盖范围重叠。Apple 和 Windows 的验收入口分别见 [SourceShelf](./apple/Tests/SourceShelf/main.swift) 和 [BrowseChecks](./windows/Checks/BrowseChecks.cs)。Linux 可按 [Wayland 步骤](./linux/README.md#验收)运行 `REVENERA_SEARCH_ONLY=1` 和 `REVENERA_BROWSE_ONLY=1`。
+
+```sh
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --no-default-features --features ffi
+cargo test --locked --manifest-path ReVenera-Core/Cargo.toml --features ffi,shelf
+./gradlew verifyShiftLeft :core:common:testDebugUnitTest :core:datastore:testDebugUnitTest :core:jsengine:testDebugUnitTest :core:model:testDebugUnitTest :feature:details:testDebugUnitTest :feature:sources:testDebugUnitTest :feature:explore:testDebugUnitTest :feature:search:testDebugUnitTest
+```
 
 ### Rust 7 验收记录
 

@@ -168,6 +168,79 @@ do {
 print("Source settings, script identity, updates, login methods, expiry, ranking, restart and store channel passed.")
 
 do {
+    var shelf = try SourceClient(directory: directory.appendingPathComponent("search"), external: true, vaultKey: key)
+    shelf.uiLanguage = "en-US"
+    let preview: SourcePreview = try shelf.perform(SourceRequest.read(fixtures.appendingPathComponent("browse.js")))
+    let installed: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket))
+    let source = installed.item("f5_a")!
+    precondition(source.direct == true && source.sessionId?.isEmpty == false)
+    for term in ["007", "https://books.example/007", "https://else.example/007"] {
+        let target: BrowseDirect = try shelf.perform(SourceRequest(op: "direct", key: source.key, scriptDigest: source.scriptDigest,
+                                                                  keyword: term, sessionId: source.sessionId))
+        precondition(target.details && target.link == sourceIsLink(text: term))
+        precondition(target.id == (term.contains("else.") ? nil : "007"))
+    }
+    let info: BrowseInfo = try shelf.perform(SourceRequest(op: "browseInfo", key: source.key))
+    precondition(info.tags.contains("冒险") && info.tagLabels?["冒险"] == "Adventure")
+    precondition(info.filters[0].title == "Order" && info.filters[0].options[1].id == "reverse")
+    precondition(info.periods(for: source) == [BrowseChoice(id: "day", title: "Daily")])
+    var legacy = info
+    legacy.ranking = nil
+    precondition(legacy.periods(for: source) == [BrowseChoice(id: "day", title: "日榜")])
+    let tag = "wind language:chinese"
+    precondition(source.tagSuggestions == true)
+    let draft: BrowseTags = try shelf.perform(SourceRequest(op: "suggest", key: source.key, keyword: "draft"))
+    precondition(draft.tags.contains("script suggestion"))
+    let local: BrowseTags = try shelf.perform(SourceRequest(op: "suggest", key: source.key,
+        keyword: "draft", localOnly: true))
+    precondition(!local.tags.contains("script suggestion"))
+    let aggregate: BrowseTags = try shelf.perform(SourceRequest(op: "suggest", key: source.key,
+        keyword: tag, localOnly: true, interactive: false))
+    precondition(aggregate.tags.contains(tag) && aggregate.customTags == nil)
+    let suggestions: BrowseTags = try shelf.perform(SourceRequest(op: "suggest", key: source.key,
+        scriptDigest: source.scriptDigest, keyword: tag, sessionId: source.sessionId))
+    precondition(suggestions.tags.contains(tag) && suggestions.customTags?.contains(tag) == true)
+    let input: BrowseTagInput = try shelf.perform(SourceRequest(op: "tagInput", key: source.key,
+        scriptDigest: source.scriptDigest, keyword: tag, sessionId: source.sessionId))
+    precondition(input.keyword == "wind language=chinese")
+    let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: source.key, id: "007"))
+    let ocean = detail.displayTags.filter { $0.keyword == "海洋" }
+    precondition(ocean.map(\.label) == ["Genre · Ocean", "Style · Ocean"])
+    let first: BrowseTagTarget = try shelf.perform(detail.target(for: ocean[0]))
+    let second: BrowseTagTarget = try shelf.perform(detail.target(for: ocean[1]))
+    precondition(first.kind == .search && second.kind == .category)
+    let fields: [SourceSetting] = try shelf.perform(
+        SourceRequest(op: "setting", key: source.key, field: "wide", input: "true", sessionId: source.sessionId))
+    precondition(fields.first?.title == "Wide")
+    func account(_ name: String, _ answer: String = "accept") -> SourceRequest {
+        SourceRequest(op: "login", key: source.key, username: name, password: answer)
+    }
+    func identity(_ sessionId: String?) throws -> String {
+        let page: BrowsePage = try shelf.perform(SourceRequest(op: "feed", key: source.key, kind: "search", keyword: "whoami",
+                                                               page: 1, sessionId: sessionId))
+        return page.comics[0].title
+    }
+    let signedIn: SourceState = try shelf.perform(account("first"))
+    let old = signedIn.item(source.key)!.sessionId
+    let page = SourceRequest(op: "feed", key: source.key, kind: "search", keyword: "风", page: 2, sessionId: old)
+    try expect("login_failed", account("second", "refuse"), on: shelf)
+    let retained = try identity(old)
+    precondition(retained == "en_US/first/true")
+    let switched: SourceState = try shelf.perform(account("second"))
+    let session = switched.item(source.key)!.sessionId
+    precondition(session != nil && session != old)
+    try expect("stale", page, on: shelf)
+    shelf.uiLanguage = "zh-Hant"
+    let current = try identity(session)
+    precondition(current == "zh_TW/second/true")
+    try expect("login_expired", SourceRequest(op: "feed", key: source.key, kind: "search", keyword: "expired",
+                                               sessionId: session), on: shelf)
+    let guest = try identity(nil)
+    precondition(guest == "zh_TW/guest/true")
+    print("Apple: direct links and IDs, localized tag targets, account switch, stale page and expiry passed.")
+}
+
+do {
     let shelf = try SourceClient(directory: directory.appendingPathComponent("browse"), external: true, vaultKey: key)
     for file in ["second.js", "browse.js"] {
         let item: SourcePreview = try shelf.perform(SourceRequest.read(fixtures.appendingPathComponent(file)))

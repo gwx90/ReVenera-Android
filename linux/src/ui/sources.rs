@@ -33,6 +33,9 @@ pub(super) struct Sources {
     running: Cell<usize>,
     images: RefCell<std::collections::VecDeque<((String, String), gdk::MemoryTexture)>>,
     settings: RefCell<Option<Vec<settings::Setting>>>,
+    // Reuse titles loaded while browsing without running a script when
+    // rendering the home editor or module header.
+    rank_labels: RefCell<HashMap<(String, String), Vec<Choice>>>,
 }
 
 impl Sources {
@@ -50,7 +53,15 @@ impl Sources {
     }
 
     pub(super) fn state(&self) -> Option<State> {
-        perform(self.shelf.borrow().as_deref()?, json!({"op":"state"})).ok()
+        let mut state: State =
+            perform(self.shelf.borrow().as_deref()?, json!({"op":"state"})).ok()?;
+        let labels = self.rank_labels.borrow();
+        for source in &mut state.items {
+            if let Some(choices) = labels.get(&(source.key.clone(), source.session_id.clone())) {
+                source.rank_labels.clone_from(choices);
+            }
+        }
+        Some(state)
     }
 }
 
@@ -280,6 +291,9 @@ impl Ui {
                     done(ui, data);
                 }
                 Err(code) => {
+                    if code == "login_expired" {
+                        ui.invalidate_source(&key);
+                    }
                     ui.refresh();
                     ui.warn(message(&code), false);
                 }

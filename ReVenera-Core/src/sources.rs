@@ -102,6 +102,7 @@ impl SourceSession {
             script,
             transport,
             Value::Null,
+            "",
             SourceCancellation::new(),
         )
     }
@@ -141,11 +142,13 @@ impl SourceSession {
         script: String,
         transport: Option<Arc<dyn SourceTransport>>,
         saved: Value,
+        ui_language: &str,
         cancel: Arc<SourceCancellation>,
     ) -> Result<Arc<Self>> {
         if !crate::source_host::valid_source_key(&source_key) || script.len() > MAX_INPUT {
             return Err(SourceError::InvalidSource);
         }
+        let locale = crate::source_language(ui_language.into(), "zh_CN".into()).locale;
         let (tx, rx) = sync_channel::<Request>(0);
         let (ready, answer) = sync_channel(0);
         thread::Builder::new()
@@ -159,7 +162,9 @@ impl SourceSession {
                         return;
                     }
                 };
-                let init = json!({"key":source_key, "script":script, "saved":saved}).to_string();
+                let init =
+                    json!({"key":source_key, "script":script, "saved":saved,"locale":locale})
+                        .to_string();
                 let result = vm.execute(&init, cancel).map_err(|e| match e {
                     SourceError::Cancelled
                     | SourceError::Timeout

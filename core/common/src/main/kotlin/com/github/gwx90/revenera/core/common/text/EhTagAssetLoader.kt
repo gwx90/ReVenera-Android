@@ -37,7 +37,7 @@ class EhTagAssetLoader internal constructor(private val read: (TagVariant) -> St
     /** Blocking compatibility entry for details' existing IO worker only. */
     fun get(variant: TagVariant): EhTagTranslator = cache.computeIfAbsent(variant) {
         EhTagTranslator.fromJson(read(it), it).also { tags ->
-            require(tags.namespaces.any { tags.namespaceTable(it).isNotEmpty() }) { "Empty tag database" }
+            require(tags.hasTags()) { "Empty tag database" }
         }
     }
 }

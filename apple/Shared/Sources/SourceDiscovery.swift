@@ -107,22 +107,23 @@ private struct SourceChannels: View {
             if categories {
                 channels(info.categories, revision: revision)
             } else {
-                if !info.discover.isEmpty && !source.periods.isEmpty {
+                let periods = info.periods(for: source)
+                if !info.discover.isEmpty && !periods.isEmpty {
                     Picker("内容", selection: $ranking) {
                         Text("发现").tag(false)
                         Text("排行榜").tag(true)
                     }.pickerStyle(.segmented)
                 }
-                if !source.periods.isEmpty && (ranking || info.discover.isEmpty) {
-                    rankingSection(revision: revision)
+                if !periods.isEmpty && (ranking || info.discover.isEmpty) {
+                    rankingSection(periods, revision: revision)
                 } else if !info.discover.isEmpty {
-                    if source.periods.isEmpty {
+                    if periods.isEmpty {
                         Text("这个漫画源没有排行榜。").font(ReadingFont.metadata).foregroundStyle(.secondary)
                     }
                     channels(info.discover, revision: revision)
                 } else {
                     Text("这个漫画源没有发现频道或排行榜。").foregroundStyle(.secondary)
-                    if info.search { BrowseButton(destination: .search) }
+                    if info.search || source.direct == true { BrowseButton(destination: .search) }
                 }
             }
         }
@@ -150,7 +151,7 @@ private struct SourceChannels: View {
         }
     }
 
-    @ViewBuilder private func rankingSection(revision: Int) -> some View {
+    @ViewBuilder private func rankingSection(_ periods: [BrowseChoice], revision: Int) -> some View {
         if let problem = source.rankingProblem {
             Text(problem.message)
             if problem.code == "denied" {
@@ -159,13 +160,13 @@ private struct SourceChannels: View {
                 }.disabled(job.busy).accessibilityIdentifier("source.allow")
                 SourceActivity(job: job)
             }
-        } else if let current = source.periods.first(where: { $0.id == period }) ?? source.periods.first {
-            if source.periods.count > 1 {
+        } else if let current = periods.first(where: { $0.id == period }) ?? periods.first {
+            if periods.count > 1 {
                 Picker("周期", selection: Binding(get: { current.id }, set: { period = $0 })) {
-                    ForEach(source.periods) { Text($0.name).tag($0.id) }
+                    ForEach(periods) { Text($0.title).tag($0.id) }
                 }.pickerStyle(.menu)
             } else {
-                Text(current.name).font(ReadingFont.title)
+                Text(current.title).font(ReadingFont.title)
             }
             BrowseFeed(source: source, revision: revision, kind: .rank, channel: current.id)
         }

@@ -883,14 +883,25 @@ def source_press(title):
 def source_file(path, title="从文件导入"):
     source_press(title)
     control("dialog", "导入漫画源")
-    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "120", str(path), "-s", "350", "-k", "Return")
+    keys("-M", "ctrl", "-k", "l", "-m", "ctrl", "-s", "120", str(path), "-s", "350")
+    # GTK may consume Return for path completion before it accepts the
+    # selection. Activate the actual submit button in this dialog only.
+    def submit():
+        dialog = find("dialog", "导入漫画源")
+        if dialog is not None:
+            return next((node for node in nodes(dialog)
+                         if node.get_role_name() == "button" and node.get_name() == "检查"
+                         and node.get_state_set().contains(Atspi.StateType.SENSITIVE)), None)
+
+    if not wait(submit, "source file selection").do_action(0):
+        raise AssertionError("Unable to accept source selection")
     wait(lambda: not find("dialog", "导入漫画源"), "source picker dismissal")
 
 
-def source_login(password):
+def source_login(password, username="fixture"):
     source_press("账号登录")
     control("alert", "账号登录")
-    keys("fixture", "-k", "Tab", password)
+    keys(username, "-k", "Tab", password)
     respond("登录")
 
 
@@ -1177,6 +1188,132 @@ def mixed_review():
     stop()
     check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked", "data:image")),
           "clean GTK diagnostics for mixed daily recommendations")
+
+
+def search_review():
+    """Use two offline sources, two accounts and a temporary desktop profile."""
+    fixtures = Path(__file__).resolve().parents[2] / "protocol/source/v1"
+
+    def submit(term):
+        ctrl("f")
+        keys(term, "-k", "Return")
+
+    def switch(password):
+        ctrl("3")
+        press("管理漫画源")
+        source_press("云帆")
+        source_login(password, "second")
+        if password != "accept":
+            control("label", "登录失败")
+        else:
+            control("list item", "退出登录")
+        keys("-k", "Escape", "-k", "Escape", "-k", "Escape")
+
+    resize(1010, 830)
+    start()
+    ctrl("3")
+    press("管理漫画源")
+    for fixture in ("browse.js", "second.js"):
+        source_file(fixtures / fixture)
+        respond("确认安装")
+    source_press("云帆")
+    source_login("accept", "first")
+    source_press("源设置")
+    press("宽屏", "check box")
+    control("check box", "宽屏", Atspi.StateType.CHECKED)
+    key("Escape")
+    ctrl("f")
+    source_focus("搜索范围", "combo box")
+    select_row("搜索范围", 3)
+    press("设为默认")
+    submit("whoami")
+    check(control("button", "打开 zh_CN/first/true"), "source receives UI language, account and dynamic setting")
+    switch("wrong")
+    check(control("button", "打开 zh_CN/first/true"), "failed switch preserves the previous account")
+    switch("accept")
+    control("button", "打开 zh_CN/second/true")
+    check(not find("button", "打开 zh_CN/first"), "return to a search after switching drops the old account's row")
+    submit("007")
+    control("list item", "打开 云帆")
+    check(control("label", "另一部"), "ID shortcut and independent keyword results coexist")
+    submit("https://books.example/007")
+    control("list item", "打开 云帆")
+    check(not find("label", "另一部"), "a pasted link never enters aggregate keyword search")
+    shot("DirectLink")
+    source_press("打开 云帆")
+    control("label", "灯塔旁的航海故事")
+    key("Escape")
+    submit("https://books.example.other/007")
+    control("label", "所选漫画源无法识别")
+    check(not find("list item", "打开 云帆") and not find("label", "另一部"),
+          "a similar host cannot open a book or leak the query to another source")
+    ctrl("f")
+    keys("wind language:汉语")
+    press("搜索标签 language:chinese · 汉语")
+    control("label", "另一部")
+    check(library()["online"]["history"][0] == "wind language:chinese",
+          "a local dictionary suggestion keeps the aggregate scope and skips per-source callbacks")
+    key("Escape")
+    source_focus("搜索范围", "combo box")
+    select_row("搜索范围", 1)
+    ctrl("f")
+    keys("draft")
+    control("button", "搜索标签 script suggestion")
+    ctrl("f")
+    keys("wind language:汉语")
+    press("搜索标签 language:chinese · 汉语")
+    wait(lambda: library()["online"]["history"][0] == "wind language=chinese", "tag callback")
+    check(not find("label", "另一部"), "source-specific tag selection rewrites only its last token")
+    key("Escape")
+    submit("expired")
+    control("label", "登录已过期")
+    check(control("list item", "账号登录"), "expired account can reauthenticate within its source")
+    ctrl("f")
+    key("BackSpace")
+    press("删除搜索记录 007")
+    kept = ["expired", "wind language=chinese", "wind language:chinese", "whoami"]
+    check(library()["online"]["history"] == kept, "remove one query and do not persist links")
+    stop()
+
+    # Configure the isolated profile at rest. Settings controls and language
+    # selection are exercised separately in settings_review.
+    saved = library()
+    saved["profile"].update(language="English", private_reading=True, blocked="Ocean", blocked_comments="出航")
+    (DATA / "Library.json").write_text(json.dumps(saved))
+    start()
+    ctrl("f")
+    source_focus("Search in", "combo box")
+    select_row("Search in", 1)
+    ctrl("f")
+    keys("draft")
+    control("button", "Search Tag Ocean")
+    time.sleep(0.8)  # Past the normal 250 ms suggestion delay.
+    check(not find("button", "Search Tag script suggestion"), "a private draft skips script suggestions")
+    ctrl("f")
+    keys("language:chinese")
+    control("button", "Search Tag language:chinese")
+    submit("风")
+    control("label", "No visible comics")
+    check(not find("button", "Open 风眼") and not find("button", "Search Tag Ocean"),
+          "tag blocking hides both the cover and its result tags")
+    press("Load More · 云帆")
+    check(control("button", "Open 风向"), "blocking the first page does not hide later results")
+    submit("007")
+    source_press("Open 云帆")
+    control("button", "Search Tag Genre · Ocean")
+    check(not find("label", "Comments"), "a hidden comment leaves no empty group")
+    press("Search Tag Style · Ocean")
+    control("button", "Refresh Categories")
+    check(control("label", "Descending"), "translated, same-named tags keep their source namespaces and sort order")
+    ctrl("3")
+    source_focus("Current Source", "combo box")
+    select_row("Current Source", 0)
+    check(control("label", "Daily"), "ranking period uses the source translation in the active UI language")
+    shot("RankingLanguage")
+    stop()
+    check(library()["online"]["history"] == kept, "private searches leave the reopened history intact")
+    check(not any(item in LOG.read_text() for item in ("CRITICAL", "WARNING", "panicked", "accept", "books.example")),
+          "no GTK warnings, credentials or links in the process log")
 
 
 def browse_review():
@@ -2542,6 +2679,8 @@ def main():
             collection_review()
         elif os.environ.get("REVENERA_MIXED_ONLY"):
             mixed_review()
+        elif os.environ.get("REVENERA_SEARCH_ONLY"):
+            search_review()
         elif os.environ.get("REVENERA_BROWSE_ONLY"):
             browse_review()
         elif os.environ.get("REVENERA_SOURCE_SETTINGS_ONLY"):
@@ -2568,6 +2707,8 @@ def main():
                 DATA.rename(WORK / "settings-library")
                 browse_review()
                 DATA.rename(WORK / "browse-library")
+                search_review()
+                DATA.rename(WORK / "search-library")
                 mixed_review()
                 DATA.rename(WORK / "mixed-library")
                 collection_review()

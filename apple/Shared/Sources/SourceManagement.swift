@@ -207,9 +207,14 @@ struct SourceDetail: View {
                 if source.canLogin || source.logged {
                     Section("账号") {
                         if source.logged && !store.expired.contains(key) {
+                            if source.canLogin {
+                                Button("切换账号") { login = true }.disabled(!source.enabled)
+                                    .accessibilityIdentifier("source.switchAccount")
+                            }
                             Button("退出登录", role: .destructive) {
                                 verification = nil
-                                job.change(SourceRequest(op: "logout", key: key, scriptDigest: source.scriptDigest))
+                                job.change(SourceRequest(op: "logout", key: key, scriptDigest: source.scriptDigest,
+                                                         sessionId: source.sessionId))
                             }.accessibilityIdentifier("source.logout")
                         } else {
                             Button(store.expired.contains(key) ? "重新登录" : "登录") { login = true }.disabled(!source.enabled)

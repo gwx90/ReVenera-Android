@@ -100,6 +100,31 @@ enum Request {
         first: String,
         second: String,
     },
+    SearchHistory {
+        entries: Vec<String>,
+        add: Option<String>,
+        remove: Option<String>,
+        clear: bool,
+    },
+    SearchSources {
+        available: Vec<String>,
+        selected: Option<Vec<String>>,
+    },
+    SourceLanguageFilter {
+        key: String,
+        keyword: String,
+    },
+    SourceIsLink {
+        text: String,
+    },
+    SourceBlocked {
+        text: String,
+        blocked: Vec<String>,
+    },
+    SourceVisible {
+        books: Vec<RuleComic>,
+        blocked: Vec<String>,
+    },
     ReaderHistory {
         rows: Vec<revenera_core::ReaderEntry>,
         incoming: i32,
@@ -251,6 +276,26 @@ fn run(bytes: &[u8]) -> Result<Vec<u8>, i32> {
             json!({"schemaVersion": edited.schema_version, "orderedIds": edited.ordered_ids, "hiddenIds": edited.hidden_ids})
         }
         Request::Identity { first, second } => json!(reader_identity(first, second)),
+        Request::SearchHistory {
+            entries,
+            add,
+            remove,
+            clear,
+        } => json!(revenera_core::search_history(entries, add, remove, clear)),
+        Request::SearchSources {
+            available,
+            selected,
+        } => json!(revenera_core::search_sources(available, selected)),
+        Request::SourceLanguageFilter { key, keyword } => {
+            json!(revenera_core::source_language_filter(key, keyword))
+        }
+        Request::SourceIsLink { text } => json!(revenera_core::source_is_link(text)),
+        Request::SourceBlocked { text, blocked } => {
+            json!(revenera_core::source_blocked(text, blocked))
+        }
+        Request::SourceVisible { books, blocked } => {
+            json!(revenera_core::source_visible(books, blocked))
+        }
         Request::ReaderHistory {
             rows,
             incoming,

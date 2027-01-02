@@ -102,6 +102,7 @@ impl Vault {
         }
         for item in &mut r.items {
             item.session = self.decrypt(item).unwrap_or_default();
+            item.session_id = ticket()?;
         }
         Ok(r)
     }

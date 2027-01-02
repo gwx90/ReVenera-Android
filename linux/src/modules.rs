@@ -391,7 +391,7 @@ impl Layout {
             scope = &online.key;
             // Bind every selected script, account state, channel and tag. Their
             // order also affects which source contributes first.
-            let accounts: Vec<_> = origins.iter().map(|s| s.logged).collect();
+            let accounts: Vec<_> = origins.iter().map(|s| (s.logged, &s.session_id)).collect();
             revision.push_str(&serde_json::to_string(&(online, accounts)).ok()?);
             actions.push("refresh".into());
             if key == DAILY {
@@ -742,6 +742,9 @@ mod tests {
         assert!(layout.permits(&mixed, "open-details", false, &sources));
         sources[1].logged = true;
         assert!(!layout.permits(&mixed, "open-details", false, &sources));
+        let first_account = layout.access(DAILY, &sources).unwrap();
+        sources[1].session_id = "second".into();
+        assert!(!layout.permits(&first_account, "refresh", false, &sources));
         let current = layout.access(DAILY, &sources).unwrap();
         let module = layout.modules.get_mut(DAILY).unwrap();
         module.set_tags("风， 风, 海");

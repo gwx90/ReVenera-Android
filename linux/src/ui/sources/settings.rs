@@ -45,7 +45,7 @@ impl Ui {
         }
         let loading = row(tr("正在读取设置…"), "");
         group.add(&loading);
-        let request = json!({"op":"settings","key":key,"scriptDigest":source.script_digest});
+        let request = source.scoped(json!({"op":"settings"}));
         self.source_task(
             false,
             move |shelf| perform(&shelf, request),
@@ -75,11 +75,11 @@ impl Ui {
         }
         for field in settings {
             let weak = Rc::downgrade(self);
-            let key = source.key.clone();
-            let digest = source.script_digest.clone();
+            let request = source.scoped(json!({"op":"setting","field":field.key}));
             let save = move |input: &str| {
                 if let Some(ui) = weak.upgrade() {
-                    let request = json!({"op":"setting","key":key,"scriptDigest":digest,"field":field.key,"input":input});
+                    let mut request = request.clone();
+                    request["input"] = Value::from(input);
                     ui.source_call(request, |ui, settings| {
                         ui.sources.settings.replace(Some(settings));
                         ui.refresh();

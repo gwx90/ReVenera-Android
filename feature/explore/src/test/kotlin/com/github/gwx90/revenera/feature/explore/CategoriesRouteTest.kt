@@ -158,7 +158,7 @@ class CategoriesRouteTest {
                     }
                 """.trimIndent(), "ranking.js")
             }
-            val vm = CategoryComicsViewModel(env.manager)
+            val vm = CategoryComicsViewModel(env.manager, env.settings)
             withTab(vm, {
                 CategoryComicsRoute("demo", RANKING_TITLE, RANKING_PARAM, {}, { _, _, _, _, _ -> }, viewModel = vm)
             }) { root ->
@@ -215,7 +215,7 @@ class CategoriesRouteTest {
                 assertTrue(root.textNode("Adventure")!!.config[SemanticsActions.OnClick].action!!.invoke())
                 assertEquals(listOf("demo", "Action", "p", "a"), jump)
             }
-            val comics = CategoryComicsViewModel(env.manager)
+            val comics = CategoryComicsViewModel(env.manager, env.settings)
             withTab(comics, {
                 CategoryComicsRoute("demo", "Action", "p", {}, { _, _, _, _, _ -> }, viewModel = comics)
             }) { root ->
@@ -247,7 +247,7 @@ class CategoriesRouteTest {
                 dock.value = 96.dp
                 assertEquals(96f, original - root.endPosition("Category 79"), 1f)
             }
-            val comics = CategoryComicsViewModel(env.manager)
+            val comics = CategoryComicsViewModel(env.manager, env.settings)
             withTab(comics, {
                 CategoryComicsRoute("demo", "Tags", null, {}, { _, _, _, _, _ -> }, viewModel = comics)
             }) { root ->

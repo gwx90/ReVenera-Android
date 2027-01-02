@@ -315,6 +315,24 @@ final class ReaderUITests: XCTestCase {
         XCTAssertTrue(control("browse.more.f5_a").waitForExistence(timeout: 5))
     }
 
+    func testOpenSourceByNumber() {
+        let app = launch(["-browseReview"], isolated: true)
+        tab(app, "search", "搜索")
+        let online = app.buttons["browse.search"].firstMatch
+        XCTAssertTrue(online.waitForExistence(timeout: 8))
+        online.tap()
+        let query = app.textFields["browse.query"].firstMatch
+        XCTAssertTrue(query.waitForExistence(timeout: 12))
+        query.tap()
+        query.typeText("007\n")
+        let result = app.descendants(matching: .any).matching(identifier: "browse.direct.f5_a").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 12), app.debugDescription)
+        result.tap()
+        XCTAssertTrue(app.buttons["browse.read"].firstMatch.waitForExistence(timeout: 12))
+        let title = app.descendants(matching: .any).matching(identifier: "browse.detail.title.f5_a.007").firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+    }
+
     func testBrowseAndResumeAcrossVolumes() {
         let app = launch(["-browseReview"], isolated: true)
         func tap(_ id: String) {

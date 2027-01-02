@@ -1,7 +1,6 @@
 package com.github.gwx90.revenera.feature.details.data
 
 import com.github.gwx90.revenera.core.jsengine.ComicSource
-import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
 import com.github.gwx90.revenera.core.rustbridge.browsePage
 
 /** Keys are script arguments. Values are labels in the source's declared order. */
@@ -11,11 +10,10 @@ typealias RankingPage = PageResult
 
 /** Read the installed source's capabilities without invoking a loader or assuming a weekly period. */
 fun ComicSource.rankingSpec(): RankingSpec? {
-    if (!categoryComicsDeclared()) return null
     val rank = (metadata["categoryComics"] as? Map<*, *>)?.get("ranking") as? Map<*, *> ?: return null
     val cursor = when {
-        rank["load"] is JsCallbackRef -> false
-        rank["loadWithNext"] is JsCallbackRef -> true
+        capabilities["ranking"] == true -> false
+        capabilities["rankingNext"] == true -> true
         else -> return null
     }
     val periods = ComicMapping.optionGroups(listOf(rank)).firstOrNull()?.options

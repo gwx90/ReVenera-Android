@@ -11,9 +11,14 @@ internal class SourceMount(val key: String, val script: String = "", val runtime
     @Volatile var media: String = ""
     @Volatile var revision: String = UUID.randomUUID().toString()
 
-    fun invalidate() {
+    // A successful automatic login rotates media and write scopes, but the
+    // retry still belongs to this reader's current list and cursor.
+    @Volatile var browsing: String = revision
+
+    fun invalidate(preserveBrowsing: Boolean = false) {
         revision = UUID.randomUUID().toString()
         media = revision
+        if (!preserveBrowsing) browsing = revision
     }
 }
 
@@ -25,6 +30,7 @@ internal class SourceAccess(
     val action: String = "data",
     private val expected: String = mount.revision,
     val cookies: SourceCookies? = null,
+    val automaticLogin: Boolean = false,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SourceAccess> {
         // Keep the names in the same atomic .data write so logout also works

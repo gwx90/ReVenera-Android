@@ -385,7 +385,20 @@ internal sealed partial class ReaderWindow
         await Ready(first);
         Require(here.Browse!.Source == SearchScope.Custom && !here.Browse.Feeds.ContainsKey("b2_local")
             && new Library(Review.Temp).State.SearchScope.Keys.Length == 2, "Custom search limits and remembers the chosen sources");
+        var recent = library.State.Searches;
+        onlinePane!.Submit("https://books.example/007");
+        await Invoke(await Ready("online.direct.f5_a"));
+        await Ready("online.read");
+        Require(here.Online?.Detail?.Book is { Key: "f5_a", Id: "007" } && library.State.Searches.SequenceEqual(recent),
+            "Open the matching source without persisting the link");
+        Back();
+        await Ready("online.direct.f5_a");
+        onlinePane!.Submit("007");
+        await Ready("online.direct.f5_a");
+        await Ready("online.refresh.f5_a");
         onlinePane!.Submit("");
+        await Invoke(await Ready("online.history.remove.0"));
+        Require(library.State.Searches.SequenceEqual(recent), "Remove one search and preserve the others");
         await Ready("online.history.clear");
         await Invoke(controls["online.history.clear"]);
         Require(library.State.Searches.Length == 0, "Clear online search history");

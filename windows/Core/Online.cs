@@ -7,13 +7,21 @@ namespace ReVenera;
 internal sealed record BrowseChoice(string Id, string Title);
 internal sealed record BrowseFilter(string Title, BrowseChoice[] Options, string Value);
 internal sealed record BrowseInfo(bool Search, bool Details, bool Read, BrowseChoice[] Discover, BrowseChoice[] Categories,
-    BrowseFilter[] Filters, BrowseFilter[] CategoryFilters, string[] Tags, bool Suggest, bool Remote = false);
-internal sealed record Suggestions(string[] Tags);
+    BrowseFilter[] Filters, BrowseFilter[] CategoryFilters, string[] Tags, bool Suggest, bool Remote = false,
+    Dictionary<string, string>? TagLabels = null, BrowseChoice[]? Ranking = null);
+internal sealed record Suggestions(string[] Tags, Dictionary<string, string>? TagLabels = null, string[]? CustomTags = null);
+internal sealed record TagInput(string Keyword);
+internal sealed record DirectMatch(string? Id, bool Details, bool Link);
 internal sealed record OnlineBook(string Key, string Id, string Title, string Subtitle, string Cover, string[] Tags, bool Details,
-                                  string? FavoriteId = null)
+                                  string? FavoriteId = null, string? Description = null, Dictionary<string, string>? TagLabels = null)
 {
     internal bool Local => Key == "@local";
     internal bool Same(OnlineBook other) => (Key, Id) == (other.Key, other.Id);
+    internal object Rule() => new
+    {
+        key = HomeBookKey.From(this), Title, Subtitle, description = Description ?? "",
+        tags = TagLabels == null ? Tags.AsEnumerable() : Tags.Concat(TagLabels.Values)
+    };
 }
 internal sealed record OnlineChapter(string Id, string Title, string Group)
 {
@@ -37,11 +45,11 @@ internal sealed record OnlineDetails(OnlineBook Book, string Author, string Desc
     bool Archives = false)
 {
     internal OnlineTag[] DisplayTags => TagEntries is { Length: > 0 } entries ? entries :
-        Book.Tags.Select(tag => new OnlineTag(tag, TagNamespaces?.GetValueOrDefault(tag) ?? "", tag)).ToArray();
+        Book.Tags.Select(tag => new OnlineTag(tag, TagNamespaces?.GetValueOrDefault(tag) ?? "", Book.TagLabels?.GetValueOrDefault(tag) ?? tag)).ToArray();
 
-    internal object TagRequest(OnlineTag tag, string scriptDigest) => new
+    internal object TagRequest(OnlineTag tag, string scriptDigest, string? sessionId = null) => new
     {
-        op = "tagTarget", Book.Key, scriptDigest, keyword = tag.Keyword, @namespace = tag.Namespace
+        op = "tagTarget", Book.Key, scriptDigest, sessionId, keyword = tag.Keyword, @namespace = tag.Namespace
     };
 }
 internal sealed record TagDestination(string Kind, string Keyword, string Channel, string[] Options);
@@ -51,9 +59,10 @@ internal sealed record OnlineImage(byte[] Bytes);
 
 // Store one feed per source in the navigation entry, not in global source
 // preferences. A reader can then return to an aggregated search unchanged.
-internal sealed class OnlineFeed(string key, string scriptDigest)
+internal sealed class OnlineFeed(string key, string scriptDigest, string? sessionId = null)
 {
     public string Key => key;
+    internal string? SessionId { get; set; } = sessionId;
     public BrowseInfo? Info { get; set; }
     public string Kind { get; set; } = "";
     public string Channel { get; set; } = "";
@@ -71,7 +80,8 @@ internal sealed class OnlineFeed(string key, string scriptDigest)
 
     public object NextRequest(string keyword) => new
     {
-        op = "feed", key, scriptDigest, kind = Kind, keyword, channel = Channel, options = Options, language = Language,
+        op = "feed", key, scriptDigest, SessionId, kind = Kind, keyword, channel = Channel, options = Options,
+        language = Kind == "search" && SearchScope.SupportsLanguage(key, keyword) ? Language : "",
         page = Page + 1, cursor = Cursor, knownCursors = cursors.ToArray(), lastPage, lane = Lane
     };
 
@@ -120,13 +130,24 @@ internal sealed record SearchScope(string Target, string[] Keys)
     internal const string All = "*";
     internal const string Custom = "@";
 
-    internal SourceItem[] Resolve(IEnumerable<SourceItem> items) =>
-        items.Where(i => i.Enabled && i.Search && (Target switch
+    internal SourceItem[] Resolve(IEnumerable<SourceItem> items)
+    {
+        var sources = items.Where(i => i.Enabled && i.CanFind).ToDictionary(i => i.Key);
+        string[]? selected = Target switch
         {
-            All => true,
-            Custom => Keys.Contains(i.Key),
-            _ => i.Key == Target
-        })).ToArray();
+            All => null,
+            Custom => Keys,
+            _ => [Target]
+        };
+        return SharedRules.Call<string[]>(new { op = "searchSources", available = sources.Keys, selected })
+            .Select(key => sources[key]).ToArray();
+    }
+
+    internal static bool SupportsLanguage(string key, string keyword) =>
+        SharedRules.Call<bool>(new { op = "sourceLanguageFilter", key, keyword });
+
+    internal static bool IsLink(string text) =>
+        SharedRules.Call<bool>(new { op = "sourceIsLink", text });
 }
 
 internal sealed record OnlineMark(string Book, string Chapter, uint Page, uint Total = 0, long Order = 0);
@@ -196,12 +217,20 @@ internal sealed partial class Library
         });
     }
 
+    private static string[] SearchHistory(string[] entries, string? add = null, string? remove = null, bool clear = false) =>
+        SharedRules.Call<string[]>(new { op = "searchHistory", entries, add, remove, clear });
+
+    private void EditSearches(string[] entries)
+    {
+        if (!entries.SequenceEqual(state.Searches)) Save(state with { Searches = entries });
+    }
+
     internal void RememberSearch(string keyword)
     {
-        string query = keyword.Trim();
-        if (query.Length is 0 or > 256 || query.Any(char.IsControl) || query.Contains("://")) return;
-        Save(state with { Searches = [query, .. state.Searches.Where(t => t != query).Take(29)] });
+        if (!state.PrivateReading) EditSearches(SearchHistory(state.Searches, add: keyword));
     }
+    internal void RemoveSearch(string keyword) => EditSearches(SearchHistory(state.Searches, remove: keyword));
+    internal void ClearSearches() => EditSearches(SearchHistory(state.Searches, clear: true));
 
     internal void SetSearchScope(SearchScope scope)
     {
@@ -212,7 +241,6 @@ internal sealed partial class Library
         else Save(next);
     }
 
-    internal void ClearSearches() => Save(state with { Searches = [] });
 }
 
 internal sealed partial class SourceShelf

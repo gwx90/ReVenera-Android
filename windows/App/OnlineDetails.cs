@@ -71,7 +71,7 @@ internal sealed partial class ReaderWindow
 
         private async Task OpenTag(SourceItem source, OnlineDetails detail, OnlineTag tag, string focus)
         {
-            var target = await shelf.Browse<TagDestination>(detail.TagRequest(tag, source.ScriptDigest), token);
+            var target = await shelf.Browse<TagDestination>(detail.TagRequest(tag, source.ScriptDigest, source.SessionId), token);
             token.ThrowIfCancellationRequested();
             bool search = target.Kind == "search";
             if (search) owner.SaveSearch(target.Keyword);
@@ -83,12 +83,12 @@ internal sealed partial class ReaderWindow
         }
 
         private void Tags(StackPanel area, string key, string[] tags, string prefix,
-                          SourceItem? source = null, OnlineDetails? detail = null)
+                          SourceItem? source = null, OnlineDetails? detail = null, Dictionary<string, string>? labels = null)
         {
             if (tags.Length == 0) return;
             var grid = new Grid { RowSpacing = 8, ColumnSpacing = 8 };
             int index = 0;
-            var entries = detail?.DisplayTags ?? tags.Select(t => new OnlineTag(t, "", t)).ToArray();
+            var entries = detail?.DisplayTags ?? tags.Select(t => new OnlineTag(t, "", labels?.GetValueOrDefault(t) ?? t)).ToArray();
             foreach (var tag in entries.Where(t => !string.IsNullOrWhiteSpace(t.Keyword)).Distinct())
             {
                 string id = prefix + "." + index++;
@@ -128,7 +128,7 @@ internal sealed partial class ReaderWindow
                     card.Children.Add(owner.ButtonFor(cover, L($"打开 {title}，{book.Subtitle}，来自 {source.Name}", $"Open {title}, {book.Subtitle}, from {source.Name}"), () =>
                         owner.Navigate(new(owner.here.Section, Online: new(book)), id), id, "ShelfCard"));
                 else card.Children.Add(Identify(cover, id, title + L("，来自 ", ", from ") + source.Name));
-                if (source.Search) Tags(card, book.Key, book.Tags, id + ".tag");
+                if (source.Search) Tags(card, book.Key, book.Tags, id + ".tag", labels: book.TagLabels);
                 cards.Children.Add(card);
             }
             Arrange(cards, 288, 3);
@@ -186,7 +186,7 @@ internal sealed partial class ReaderWindow
                 if (work.Detail == null || work.Revision != Revision(item))
                 {
                     body.Children.Add(Identify(new ProgressBar { IsIndeterminate = true }, "online.loading", L("正在读取漫画详情", "Loading comic details")));
-                    var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, item.ScriptDigest, id = work.Book.Id }, active);
+                    var result = await shelf.Browse<OnlineDetails>(new { op = "detail", key, item.ScriptDigest, item.SessionId, id = work.Book.Id }, active);
                     active.ThrowIfCancellationRequested();
                     if (result.Book.Key != key || result.Book.Id != work.Book.Id) throw new SourceFailure("wrong_source");
                     owner.Saved(() => owner.library.LinkHistory(result));
@@ -239,15 +239,17 @@ internal sealed partial class ReaderWindow
                     Arrange(strip, 152, 6);
                     body.Children.Add(strip);
                 }
-                if (detail.Related.Length != 0)
+                var related = owner.library.Visible(detail.Related);
+                if (related.Length != 0)
                 {
                     body.Children.Add(Heading(L("相关推荐", "Related"), true));
-                    Cards(body, item, detail.Related, active, "online.related");
+                    Cards(body, item, related, active, "online.related");
                 }
-                if (detail.Comments.Length != 0)
+                var comments = owner.library.VisibleComments(detail.Comments);
+                if (comments.Length != 0)
                 {
                     body.Children.Add(Heading(L("评论", "Comments"), true));
-                    foreach (string text in detail.Comments) body.Children.Add(Text(text));
+                    foreach (string text in comments) body.Children.Add(Text(text));
                 }
                 owner.RestoreOnline();
             }

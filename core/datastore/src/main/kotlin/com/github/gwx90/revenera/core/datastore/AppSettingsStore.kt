@@ -42,9 +42,12 @@ class AppSettingsStore @Inject constructor(
     /** Lightweight slice for the theme/navigation shell. */
     val appearance: Flow<AppearanceSettings> = settings.map { AppearanceSettings.from(it) }
 
-    /** Search history, most recent first, at most [MAX_SEARCH_HISTORY] entries. */
+    /** Read only the configured locale before each script invocation. */
+    suspend fun sourceLanguage(): String = dataStore.data.first()[Prefs.LANGUAGE] ?: "system"
+
+    /** A legacy snapshot is normalized on read even before the next edit. */
     val searchHistory: Flow<List<String>> = dataStore.data.map {
-        SettingsJson.decodeStringList(it[Prefs.SEARCH_HISTORY])
+        it.searchEntries()
     }
 
     suspend fun current(): AppSettings {
@@ -128,28 +131,17 @@ class AppSettingsStore @Inject constructor(
         }
     }
 
-    suspend fun addSearchHistory(keyword: String) {
-        val normalized = keyword.trim()
-        if (normalized.isEmpty()) return
-        dataStore.edit { prefs ->
-            val current = SettingsJson.decodeStringList(prefs[Prefs.SEARCH_HISTORY])
-            val next = ArrayList<String>(minOf(current.size + 1, MAX_SEARCH_HISTORY))
-            next.add(normalized)
-            current.forEach { if (it != normalized && next.size < MAX_SEARCH_HISTORY) next.add(it) }
-            prefs[Prefs.SEARCH_HISTORY] = SettingsJson.encodeStringList(next)
-        }
-    }
+    suspend fun addSearchHistory(keyword: String) = editSearchHistory(add = keyword)
 
-    suspend fun removeSearchHistory(keyword: String) {
-        dataStore.edit { prefs ->
-            val next = SettingsJson.decodeStringList(prefs[Prefs.SEARCH_HISTORY])
-                .filterNot { it == keyword }
-            prefs[Prefs.SEARCH_HISTORY] = SettingsJson.encodeStringList(next)
-        }
-    }
+    suspend fun removeSearchHistory(keyword: String) = editSearchHistory(remove = keyword)
 
-    suspend fun clearSearchHistory() {
-        dataStore.edit { prefs -> prefs[Prefs.SEARCH_HISTORY] = SettingsJson.encodeStringList(emptyList()) }
+    suspend fun clearSearchHistory() = editSearchHistory(clear = true)
+
+    private suspend fun editSearchHistory(add: String? = null, remove: String? = null, clear: Boolean = false) {
+        dataStore.edit { prefs ->
+            if (add != null && prefs[Prefs.PRIVATE_READING] == true) return@edit
+            prefs[Prefs.SEARCH_HISTORY] = SettingsJson.encodeStringList(prefs.searchEntries(add, remove, clear))
+        }
     }
 
     // ---- per comic / per device reader overrides -------------------------
@@ -228,8 +220,6 @@ class AppSettingsStore @Inject constructor(
     }
 
     companion object {
-        const val MAX_SEARCH_HISTORY: Int = 50
-
         const val ENABLED: String = "enabled"
 
         /** Settings always excluded from sync, regardless of the user's exclusions. */

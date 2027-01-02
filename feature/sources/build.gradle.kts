@@ -41,6 +41,7 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     implementation(project(":core:jsengine"))
+    implementation(project(mapOf("path" to ":core:rustbridge", "configuration" to "bridgeAar")))
     implementation(project(":core:datastore"))
     implementation(project(":core:designsystem"))
 

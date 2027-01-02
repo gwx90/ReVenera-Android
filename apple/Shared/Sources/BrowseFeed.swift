@@ -80,6 +80,7 @@ struct BrowseFeed: View {
 
     var body: some View {
         let current = query
+        let visible = listing.query == current ? BrowseBook.visible(listing.books, blocked: settings.model.blockedWords) : []
         Section {
             ForEach(filters.indices, id: \.self) { index in
                 let filter = filters[index]
@@ -99,7 +100,7 @@ struct BrowseFeed: View {
                         Text("日语").tag("ja")
                     }.pickerStyle(.menu)
                 } else {
-                    Text("已加载 \(listing.query == current ? listing.books.count : 0) 部")
+                    Text("已加载 \(visible.count) 部")
                         .font(ReadingFont.metadata).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -112,10 +113,8 @@ struct BrowseFeed: View {
             .onChange(of: current) { value in load(value) }
 
             if listing.query == current {
-                ForEach(Array(listing.books.enumerated()), id: \.element.identity) { index, book in
-                    if !settings.model.excludes(([book.title, book.subtitle] + book.tags).joined(separator: " ")) {
-                        BrowseBookRow(book: book, revision: revision, rank: kind == .rank ? index + 1 : nil)
-                    }
+                ForEach(Array(visible.enumerated()), id: \.element.identity) { index, book in
+                    BrowseBookRow(book: book, revision: revision, rank: kind == .rank ? index + 1 : nil)
                 }
                 if let problem = job.problem {
                     BrowseProblem(key: source.key, problem: problem) { load(current) }
@@ -124,7 +123,7 @@ struct BrowseFeed: View {
                 } else if listing.more {
                     Button("加载更多") { load(current) }
                         .accessibilityIdentifier("browse.more." + source.key)
-                } else if listing.books.isEmpty {
+                } else if visible.isEmpty {
                     Text("没有找到作品。").foregroundStyle(.secondary)
                 }
             }
@@ -185,7 +184,7 @@ struct BrowseBookRow: View {
                 }
                 if !settings.model.compact && !book.subtitle.isEmpty { Text(book.subtitle).font(ReadingFont.metadata) }
                 if !settings.model.compact && !book.tags.isEmpty {
-                    Text(book.tags.prefix(4).joined(separator: " · "))
+                    Text(book.tags.prefix(4).map { book.tagLabels?[$0] ?? $0 }.joined(separator: " · "))
                         .font(ReadingFont.metadata).foregroundStyle(.secondary)
                 }
             }

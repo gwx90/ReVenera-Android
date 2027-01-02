@@ -200,7 +200,7 @@ class ExploreViewModelTest {
                 }
             }
         """.trimIndent(), "dynamic.js")
-        val vm = CategoryComicsViewModel(environment.manager)
+        val vm = CategoryComicsViewModel(environment.manager, environment.settings)
         try {
             vm.load("dynamic", "cat", "param", listOf("b"))
             if (interrupt) {
@@ -266,7 +266,7 @@ class ExploreViewModelTest {
                 }
             }
         """.trimIndent(), "pending.js")
-        val vm = CategoryComicsViewModel(environment.manager)
+        val vm = CategoryComicsViewModel(environment.manager, environment.settings)
         try {
             vm.load("pending", "category", null)
             awaitUntil { vm.state.value.comics.size == 1 }
@@ -405,7 +405,7 @@ class ExploreViewModelTest {
     }
 
     @Test fun rankingUsesPeriodAndSourceWithBothPagingProtocols() = runBlocking {
-        val vm = CategoryComicsViewModel(environment.manager)
+        val vm = CategoryComicsViewModel(environment.manager, environment.settings)
         try {
             for (method in listOf("load", "loadWithNext")) {
                 val key = "rank$method"
@@ -555,7 +555,7 @@ class CategoryComicsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         environment = ExploreTestEnvironment(ApplicationProvider.getApplicationContext<Context>())
         runBlocking { environment.manager.install(SCRIPT, "demo.js") }
-        viewModel = CategoryComicsViewModel(environment.manager)
+        viewModel = CategoryComicsViewModel(environment.manager, environment.settings)
     }
 
     @After
@@ -563,6 +563,17 @@ class CategoryComicsViewModelTest {
         viewModel.viewModelScope.cancel()
         environment.close()
         Dispatchers.resetMain()
+    }
+
+    @Test fun blockedFirstPageStillOffersTheNextPage() = runBlocking {
+        environment.settings.update { it.copy(blockedWords = listOf("new-x-1")) }
+        viewModel.load("demo", "Action", "p1")
+        awaitUntil { !viewModel.state.value.loading }
+        assertTrue(viewModel.state.value.comics.isEmpty())
+        assertTrue(viewModel.state.value.hasMore)
+        viewModel.loadMore()
+        awaitUntil { viewModel.state.value.page == 2 }
+        assertEquals(listOf("new-x-2"), viewModel.state.value.comics.map { it.title })
     }
 
     @Test
@@ -585,7 +596,7 @@ class CategoryComicsViewModelTest {
 
     @Test
     fun hiddenOptionsAreDroppedForOtherCategories() {
-        val other = CategoryComicsViewModel(environment.manager)
+        val other = CategoryComicsViewModel(environment.manager, environment.settings)
         try {
             other.load("demo", "Drama", null)
             awaitUntil { !other.state.value.loading }
@@ -598,7 +609,7 @@ class CategoryComicsViewModelTest {
     @Test
     fun switchingFiltersCancelsAndIgnoresTheStaleAnswer() {
         runBlocking { environment.manager.install(SLOW_CATEGORY_SCRIPT, "slowcat.js") }
-        val viewModel = CategoryComicsViewModel(environment.manager)
+        val viewModel = CategoryComicsViewModel(environment.manager, environment.settings)
         try {
             viewModel.load("slowcat", "Action", null)
             awaitUntil { viewModel.state.value.loading }

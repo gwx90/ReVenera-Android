@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Text.Encodings.Web;
 
 namespace ReVenera;
@@ -10,8 +11,10 @@ namespace ReVenera;
 internal sealed record SourceItem(
     string Key, string Name, string Version, string Url, bool Enabled, bool Granted, bool Logged,
     bool Login, string[] Cookies, string Website, string Register, string[] Ranking, bool Search,
-    string Builtin, string[] Origins, string ScriptDigest = "")
+    string Builtin, string[] Origins, string ScriptDigest = "", bool Direct = false, string? SessionId = null,
+    bool TagSuggestions = false)
 {
+    internal bool CanFind => Search || Direct;
     internal bool HasAccount => Login || Cookies.Length != 0 || Website.Length != 0;
     internal string AccountStatus => !Enabled ? "已停用" : Logged ? "已登录" : HasAccount ? "未登录" : "无需登录";
 }
@@ -85,6 +88,13 @@ internal sealed partial class SourceShelf : SafeHandleZeroOrMinusOneIsInvalid
     internal unsafe SourceShelf(string directory, bool external, byte[] vaultKey) : base(true)
     {
         if (vaultKey.Length is not (0 or 32)) throw new ArgumentException(nameof(vaultKey));
+        var resolver = new DefaultJsonTypeInfoResolver();
+        resolver.Modifiers.Add(WithLanguage);
+        requestOptions = new(JsonSerializerDefaults.Web)
+        {
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            TypeInfoResolver = resolver
+        };
         var path = Encoding.UTF8.GetBytes(directory);
         fixed (byte* name = path, key = vaultKey)
             SetHandle(Open(name, (nuint)path.Length, external ? 1 : 0, key));
@@ -105,17 +115,26 @@ internal sealed partial class SourceShelf : SafeHandleZeroOrMinusOneIsInvalid
 
     // Local JSON over a pinned buffer only. Escaping every CJK code unit can
     // push a valid UTF-8 script beyond the transport limit.
-    private static readonly JsonSerializerOptions RequestOptions = new(JsonSerializerDefaults.Web)
+    private readonly JsonSerializerOptions requestOptions;
+    internal volatile string? UiLanguage;
+
+    // Apply the window's language to command envelopes only. Source options,
+    // backup contents and the independent search language filter are untouched.
+    private void WithLanguage(JsonTypeInfo type)
     {
-        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-    };
+        if (!type.Properties.Any(p => p.Name == "op") || type.Properties.Any(p => p.Name == "uiLanguage")) return;
+        var language = type.CreateJsonPropertyInfo(typeof(string), "uiLanguage");
+        language.Get = _ => UiLanguage;
+        language.ShouldSerialize = (_, value) => value != null;
+        type.Properties.Add(language);
+    }
 
     private sealed record Response<T>(bool Ok, T? Data, string? Error);
 
     internal unsafe T Request<T>(object request, CancellationToken token = default, string? key = "") where T : class
     {
         token.ThrowIfCancellationRequested();
-        var json = JsonSerializer.SerializeToUtf8Bytes(request, RequestOptions);
+        var json = JsonSerializer.SerializeToUtf8Bytes(request, requestOptions);
         try
         {
             using var registration = key == null ? default : token.Register(() => Interrupt(key));

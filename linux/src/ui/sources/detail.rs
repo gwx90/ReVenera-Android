@@ -56,7 +56,7 @@ impl Ui {
         s: &Source,
         books: impl Iterator<Item = &'a Book>,
         rank: bool,
-    ) {
+    ) -> Vec<&'a Book> {
         let shelf = books::flow(6, 12);
         let layout = self.library.borrow().state.profile.cards;
         if layout == 2 {
@@ -66,15 +66,19 @@ impl Ui {
             shelf.set_min_children_per_line(2);
         }
         let collection = self.snapshot();
-        for (i, book) in books.filter(|b| b.key == s.key).enumerate() {
+        let books: Vec<_> = books.filter(|b| b.key == s.key).collect();
+        let indices = revenera_core::source_visible(
+            books.iter().map(|b| b.candidate()).collect(),
+            self.library.borrow().state.profile.blocked_words(),
+        );
+        let mut visible = Vec::with_capacity(indices.len());
+        for index in indices {
+            let i = index as usize;
+            let book = books[i];
+            visible.push(book);
             let (seen, starred) = {
                 let library = self.library.borrow();
                 let state = &library.state;
-                if state.profile.blocked(&book.title, false)
-                    || state.profile.blocked(&book.subtitle, false)
-                {
-                    continue;
-                }
                 (
                     state.profile.marks && state.online.resume(&book.work()).is_some(),
                     state.profile.favorite_marks
@@ -157,6 +161,7 @@ impl Ui {
             body.append(&label(tr("没有可显示的漫画，请检查屏蔽词。"), "dim-label"));
         }
         body.append(&shelf);
+        visible
     }
 
     pub(in crate::ui) fn online_detail(self: &Rc<Self>, body: &gtk::Box, work: &Work) {
@@ -189,7 +194,7 @@ impl Ui {
             let loading = label(tr("正在打开漫画…"), "dim-label");
             slot.append(&loading);
             ui.request(
-                json!({"op":"detail","key":work.key,"id":work.id,"scriptDigest":s.script_digest}),
+                s.scoped(json!({"op":"detail","id":work.id})),
                 move |ui, result: Result<Detail, String>| {
                     slot.remove(&loading);
                     match result {
@@ -235,9 +240,15 @@ impl Ui {
             body.append(&paragraph(&d.description, ""));
         }
         if info.search || d.tag_target {
-            self.tags(body, &s.key, &d.book.tags, Some((s, d)));
+            self.tags(
+                body,
+                s,
+                &d.book.tags,
+                &d.book.tag_labels,
+                search::TagAction::Details(d),
+            );
         } else if !d.book.tags.is_empty() {
-            let labels: Vec<_> = browse::display_tags(&d.book.tags, Some(d))
+            let labels: Vec<_> = browse::display_tags(&d.book.tags, &d.book.tag_labels, Some(d))
                 .into_iter()
                 .map(|tag| tag.label)
                 .collect();
@@ -257,14 +268,16 @@ impl Ui {
             body.append(&previews);
         }
         if self.library.borrow().state.profile.comments && !d.comments.is_empty() {
-            let comments = group(body, tr("评论"));
+            let mut comments = None;
             for comment in &d.comments {
-                if self.library.borrow().state.profile.blocked(comment, true) {
+                if self.library.borrow().state.profile.comment_blocked(comment) {
                     continue;
                 }
                 let line = paragraph(comment, "");
                 pad(&line, 12);
-                comments.add(&line);
+                comments
+                    .get_or_insert_with(|| group(body, tr("评论")))
+                    .add(&line);
             }
         }
         if !d.related.is_empty() {

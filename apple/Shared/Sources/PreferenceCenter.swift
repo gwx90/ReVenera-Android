@@ -9,6 +9,7 @@ final class PreferenceCenter: ObservableObject {
             if let data = try? JSONEncoder().encode(model) { defaults.set(data, forKey: "reader.preferences.v1") }
             if oldValue.cache != model.cache { BrowseImages.shared.resize(to: model.cache) }
             if oldValue.parallel != model.parallel { SavedStore.shared.reschedule() }
+            if oldValue.language != model.language { SourceStore.shared.changeLanguage(locale.identifier) }
         }
     }
 

@@ -1,6 +1,8 @@
 // F5 read-only browsing. A view may supersede its own request by reusing
 // a lane. Independent windows, aggregate searches and cover loads coexist.
-use super::{media, storage, text, Inner, Item, Result, SourceCancellation, SourceShelf, Value};
+use super::{
+    labels, media, storage, text, Inner, Item, Result, SourceCancellation, SourceShelf, Value,
+};
 use crate::search_selection;
 use serde_json::json;
 use std::collections::HashSet;
@@ -58,17 +60,6 @@ fn text_values(v: &Value) -> impl Iterator<Item = &str> {
 
 fn strings(v: &Value) -> Vec<String> {
     text_values(v).map(String::from).collect()
-}
-
-fn tags(v: &Value) -> Vec<String> {
-    let mut result = if let Some(groups) = v.as_object() {
-        groups.values().flat_map(strings).take(256).collect()
-    } else {
-        strings(v)
-    };
-    let mut seen = HashSet::new();
-    result.retain(|tag| seen.insert(tag.clone()));
-    result
 }
 
 // Keep the flat book labels and the first namespace for older clients. Only
@@ -157,17 +148,15 @@ struct Browser<'a> {
 
 impl Browser<'_> {
     fn book(&mut self, row: &Value, id: &str) -> Result<Value> {
-        let title = scalar(&row["title"]);
-        let subtitle = if row["subtitle"].is_null() {
-            scalar(&row["subTitle"])
-        } else {
-            scalar(&row["subtitle"])
-        };
+        let data = crate::SourceBook::parse(row, 0, Some(id)).ok_or("source_error")?;
         let cover = self.media.add(self.key, id, None, text(row, "cover"))?;
-        let mut book = json!({"key":self.key,"id":id,"title":if title.is_empty(){id}else{&title},
-            "subtitle":subtitle,"tags":tags(&row["tags"]),"cover":cover,"details":self.capabilities["info"]==true});
-        if !row["favoriteId"].is_null() {
-            book["favoriteId"] = json!(scalar(&row["favoriteId"]));
+        let mut book = json!({"key":self.key,"id":id,"title":data.title,
+            "subtitle":data.subtitle.unwrap_or_default(),"tags":data.tags,"cover":cover,"details":self.capabilities["info"]==true});
+        if !data.description.is_empty() {
+            book["description"] = json!(data.description);
+        }
+        if let Some(id) = data.favorite_id {
+            book["favoriteId"] = json!(id);
         }
         Ok(book)
     }
@@ -367,6 +356,17 @@ impl SourceShelf {
     ) -> Result<Value> {
         let item = &inner.registry.items[index];
         let op = text(req, "op");
+        if (matches!(op, "suggest" | "tagInput") || (op == "feed" && text(req, "kind") == "search"))
+            && crate::source_input::is_link(text(req, "keyword"))
+        {
+            return Err("invalid_arguments");
+        }
+        // A private or aggregate draft must not start the VM at all. Use only
+        // the opt-in capabilities captured when the source was installed.
+        if op == "suggest" && req["localOnly"] == true {
+            let interactive = item.tag_callback && req["interactive"] != false;
+            return labels::dictionary(req, item.tag_suggestions, interactive);
+        }
         if op == "feed" && text(req, "kind") == "rank" {
             if !item.granted {
                 return Err("denied");
@@ -414,13 +414,14 @@ impl SourceShelf {
         let mut inner = self.finish(&job, &token)?;
         let index = inner.registry.lookup(&item.key, self.external)?;
         let current = &inner.registry.items[index];
-        if !current.enabled || current.logged() != item.logged() {
+        if !current.enabled || current.session_id != item.session_id {
             return Err("stale");
         }
         if matches!(result, Err("login_expired")) && current.session == item.session {
             let mut registry = inner.registry.clone();
             let entry = &mut registry.items[index];
             entry.session.reset();
+            entry.session_id = storage::ticket()?;
             self.vault.seal(entry)?;
             inner.cancel(&item.key);
             inner.media.revoke(&item.key);
@@ -443,6 +444,9 @@ impl SourceShelf {
                 let mut registry = inner.registry.clone();
                 let entry = &mut registry.items[index];
                 entry.session = session;
+                if entry.logged() != item.logged() {
+                    entry.session_id = storage::ticket()?;
+                }
                 self.vault.seal(entry)?;
                 self.save(&mut inner, registry)?;
                 if plan.rotate_media {
@@ -480,7 +484,7 @@ impl SourceShelf {
         if item.builtin == "komga" && op != "browseInfo" && !item.logged() {
             return Err("login_required");
         }
-        let (vm, transport) = self.mount(item, token.clone())?;
+        let (vm, transport) = self.mount(item, token.clone(), text(req, "uiLanguage"))?;
         let classify = |error| match error {
             "login_required" if item.logged() => "login_expired",
             other => other,
@@ -509,7 +513,24 @@ impl SourceShelf {
             invoke: &invoke,
             media: batch,
         };
-        let response = match op {
+        let mut response = match op {
+            "direct" => {
+                let keyword = field(req, "keyword")?.trim();
+                let link = crate::source_input::is_link(keyword);
+                let details = browser.capabilities["info"] == true;
+                let matched = crate::source_match(
+                    keyword.into(),
+                    strings(&meta["domains"]),
+                    meta["idMatch"].as_str().map(str::to_owned),
+                );
+                let id = match matched.as_str() {
+                    "link" if details => scalar(&invoke("#link", json!([keyword]))?),
+                    "id" if details => keyword.to_owned(),
+                    _ => String::new(),
+                };
+                let id = (!id.trim().is_empty() && id.len() <= 8192).then_some(id);
+                json!({"id":id,"link":link,"details":details})
+            }
             "browseInfo" => {
                 // Some sources load categories over the network. Only the
                 // category picker needs the list. Opening a saved category
@@ -525,15 +546,17 @@ impl SourceShelf {
                     .transpose()?;
                 let mut menu = browser.menu(scope, target.as_ref())?;
                 menu["remote"] = browser.capabilities["remote"].clone();
+                menu["ranking"] = json!(crate::source_forms::ranking(&json!(&item.ranking)));
+                if meta["tagSuggestions"] == true {
+                    menu["suggest"] = json!(true);
+                }
                 menu
             }
             "remoteList" | "remoteFolders" | "remoteCreate" | "remoteDelete" | "remoteFavorite" => {
                 browser.remote(req)?
             }
-            "suggest" => {
-                let result = invoke("search.suggest", json!([text(req, "keyword")]))?;
-                json!({"tags":tags(&result)})
-            }
+            "suggest" => labels::suggest(&meta, req, &invoke)?,
+            "tagInput" => labels::selection(&meta, req, &invoke)?,
             "tagTarget" => browser.tag_target(req)?,
             "feed" => browser.feed(req)?,
             "detail" => browser.detail(req)?,
@@ -573,6 +596,9 @@ impl SourceShelf {
             "pages" => browser.pages(req)?,
             _ => return Err("unsupported"),
         };
+        if meta["labels"] == true || meta["translateTags"] == true {
+            labels::browse(&mut response, &meta, req, &invoke)?;
+        }
         Ok((response, snapshot()?))
     }
 }

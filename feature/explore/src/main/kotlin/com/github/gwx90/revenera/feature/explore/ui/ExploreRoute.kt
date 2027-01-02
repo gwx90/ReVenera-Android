@@ -251,7 +251,7 @@ internal fun ExploreTabContent(
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val columns = comicGridColumns(maxWidth)
-            if (tab.blocks.isEmpty()) {
+            if (tab.blocks.isEmpty() && !tab.hasMore) {
                 when {
                     tab.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         ReVeneraLoadingIndicator()

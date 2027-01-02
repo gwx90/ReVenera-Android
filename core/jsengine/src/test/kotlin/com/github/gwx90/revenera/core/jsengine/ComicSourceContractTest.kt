@@ -109,6 +109,27 @@ class ComicSourceContractTest {
     """.trimIndent()
 
     @Test
+    fun nonCallableDeclarationsNeverEnableSearchOrLogin() = runBlocking {
+        val source = manager.install("""
+            class Broken extends ComicSource {
+                key = 'broken'; name = 'Broken'; version = '1.0.0'
+                search = {load: true}
+                categoryComics = {ranking: {loadWithNext() { return {} }}}
+                account = {loginWithCookies: {fields:['sid']}, loginWithWebview: {url:'https://books.example'}}
+                link = {domains: ['books.example'], linkToId() { return '007' }}
+            }
+        """.trimIndent(), "broken")
+        assertFalse(source.capabilities["search"] == true)
+        assertFalse(source.capabilities["account.loginWithCookies"] == true)
+        assertFalse(source.capabilities["account.loginWithWebview"] == true)
+        assertTrue(source.capabilities["rankingNext"] == true)
+        assertTrue(source.capabilities["comic.link"] == true)
+        assertEquals(SourceError.UNSUPPORTED, (runCatching {
+            source.sourceRequest("search.load", listOf("term", emptyList<String>(), 1))
+        }.exceptionOrNull() as SourceRequestException).error)
+    }
+
+    @Test
     fun protocolV1ReplaysRealQuickJsCallsAndPreservesLegacyIdentifiers() = runBlocking {
         val fixture = java.io.File(checkNotNull(System.getProperty("source.fixture")))
         val protocol = JsValueCodec.decode(fixture.resolve("cases.json").readText()) as Map<*, *>

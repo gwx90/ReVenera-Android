@@ -23,7 +23,8 @@ final class SourceStore: ObservableObject {
                 #else
                 let profile: URL? = nil
                 #endif
-                let client = try await Task.detached { try SourceClient.open(reviewDirectory: profile) }.value
+                var client = try await Task.detached { try SourceClient.open(reviewDirectory: profile) }.value
+                client.uiLanguage = PreferenceCenter.shared.locale.identifier
                 let preferences = PreferenceCenter.shared.model
                 let _: NetworkPolicy = try client.perform(SourceRequest(op: "networkOptions", offline: preferences.offline,
                                                                          timeout: preferences.timeout))
@@ -46,6 +47,15 @@ final class SourceStore: ObservableObject {
 
     func revision(_ key: String) -> Int { revisions[key, default: 0] }
 
+    func changeLanguage(_ language: String) {
+        guard var client, client.uiLanguage != language else { return }
+        client.uiLanguage = language
+        self.client = client
+        // Invalidate in-flight menus and details from every open window.
+        for source in state?.items ?? [] { revisions[source.key, default: 0] += 1 }
+        if let latest: SourceState = try? client.perform(SourceRequest(op: "state")) { state = latest }
+    }
+
     /// Detail and aggregate-search navigation must never change the source used
     /// by Discover. Validate the origin again after crossing the async bridge.
     func browse<T: Decodable>(_ request: SourceRequest, revision: Int) async throws -> T {
@@ -62,6 +72,7 @@ final class SourceStore: ObservableObject {
         // The actor can yield before the worker starts. Pin the script seen by
         // this window so a replacement never receives the previous query.
         bound.scriptDigest = source.scriptDigest
+        bound.sessionId = source.sessionId
         let result: T = try await perform(bound)
         try Task.checkCancellation()
         guard state?.item(key) == source && self.revision(key) == revision else { throw SourceFailure("stale") }
@@ -83,7 +94,7 @@ final class SourceStore: ObservableObject {
         } catch let issue as SourceFailure where issue.code == "login_expired" {
             // The secondary source may have expired. Read back the core state
             // instead of showing the primary source's account form.
-            let latest: SourceState = try client.perform(SourceRequest(op: "state"))
+            let latest: SourceState = try (self.client ?? client).perform(SourceRequest(op: "state"))
             for origin in request.origins where origin.logged {
                 guard let current = latest.item(origin.key), !current.logged,
                       current.scriptDigest == origin.scriptDigest,
@@ -103,7 +114,7 @@ final class SourceStore: ObservableObject {
         defer {
             // Another window may already have changed the same source. Read
             // the latest in-memory state, even if this window has gone away.
-            if refresh, let latest: SourceState = try? client.perform(SourceRequest(op: "state")), latest != state {
+            if refresh, let latest: SourceState = try? self.client?.perform(SourceRequest(op: "state")), latest != state {
                 state = latest
             }
         }

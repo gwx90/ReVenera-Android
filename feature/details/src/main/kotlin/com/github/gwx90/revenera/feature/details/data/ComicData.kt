@@ -1,5 +1,6 @@
 package com.github.gwx90.revenera.feature.details.data
 
+import com.github.gwx90.revenera.core.jsengine.JsValues
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.ComicChapters
 import com.github.gwx90.revenera.core.model.ComicDetails
@@ -10,6 +11,12 @@ import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
 import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.RuleChapter
 import com.github.gwx90.revenera.core.model.repeatedChapterIds
+import com.github.gwx90.revenera.core.rustbridge.SourceBook
+import com.github.gwx90.revenera.core.rustbridge.sourceBook
+import com.github.gwx90.revenera.core.rustbridge.sourceBooks
+import com.github.gwx90.revenera.core.rustbridge.sourceCategoryItems
+import com.github.gwx90.revenera.core.rustbridge.sourceFilterVisible
+import com.github.gwx90.revenera.core.rustbridge.sourceFilters
 
 /** Explore page shape declared by a source script. */
 enum class ExploreKind {
@@ -52,7 +59,7 @@ data class PageResult(
 
 enum class CategoryPartType { FIXED, RANDOM, DYNAMIC }
 
-data class CategoryItem(val label: String, val target: Any? = null)
+data class CategoryItem(val label: String, val target: TagJump? = null)
 
 data class CategoryPart(
     val index: Int,
@@ -77,39 +84,53 @@ data class OptionGroup(
 
 /** JS Map/List to core model mapping shared by explore, search and details. */
 object ComicMapping {
-    fun comic(raw: Any?, sourceKey: String): Comic? {
-        val map = raw.asMap() ?: return null
-        val id = map["id"].text() ?: return null
-        return Comic(
-            id = id,
-            title = map["title"].text() ?: id,
-            sourceKey = sourceKey,
-            cover = map["cover"].text().orEmpty(),
-            subtitle = (map["subtitle"] ?: map["subTitle"]).text(),
-            tags = map["tags"].texts(),
-            description = map["description"].text().orEmpty(),
-            maxPage = map["maxPage"].number(),
-            language = map["language"].text(),
-            favoriteId = map["favoriteId"].text(),
-            stars = (map["stars"] as? Number)?.toDouble(),
-        )
+    // Keep image data, callbacks and nested recommendations out of summary payloads.
+    private val summaryFields = setOf("id", "title", "subtitle", "subTitle", "tags", "description",
+        "maxPage", "language", "favoriteId", "stars")
+
+    private fun summary(raw: Any?): Map<String, Any?>? {
+        val row = raw.asMap() ?: return null
+        return buildMap {
+            for ((key, value) in row) if (key is String && key in summaryFields) put(key, value)
+        }
     }
 
-    fun comics(raw: Any?, sourceKey: String): List<Comic> =
-        raw.asList().orEmpty().mapNotNull { comic(it, sourceKey) }
+    private fun SourceBook.toComic(sourceKey: String, original: Any?) = Comic(
+        id = id,
+        title = title,
+        sourceKey = sourceKey,
+        cover = original.asMap()?.get("cover").text().orEmpty(),
+        subtitle = subtitle,
+        tags = tags,
+        description = description,
+        maxPage = maxPage,
+        language = language,
+        favoriteId = favoriteId,
+        stars = stars,
+    )
+
+    fun comic(raw: Any?, sourceKey: String): Comic? =
+        sourceBook(JsValues.toSourceJson(summary(raw)))?.toComic(sourceKey, raw)
+
+    fun comics(raw: Any?, sourceKey: String): List<Comic> {
+        val rows = raw.asList() ?: return emptyList()
+        return sourceBooks(JsValues.toSourceJson(rows.map(::summary))).map { it.toComic(sourceKey, rows[it.index]) }
+    }
 
     fun details(raw: Any?, sourceKey: String, comicId: String): ComicDetails {
         val map = raw.asMap() ?: throw IllegalArgumentException("无法解析漫画详情")
+        val fields = requireNotNull(summary(map)) + ("id" to comicId)
+        val book = requireNotNull(sourceBook(JsValues.toSourceJson(fields))) { "无法解析漫画详情" }
         val tags = map["tags"].asMap().orEmpty().mapNotNull { (key, value) ->
             (key?.toString() ?: return@mapNotNull null) to value.texts()
         }.toMap()
         return ComicDetails(
             id = comicId,
             sourceKey = sourceKey,
-            title = map["title"].text() ?: comicId,
+            title = book.title,
             cover = map["cover"].text().orEmpty(),
-            subtitle = (map["subtitle"] ?: map["subTitle"]).text(),
-            description = map["description"].text(),
+            subtitle = book.subtitle,
+            description = book.description.ifEmpty { null },
             tags = tags,
             chapters = chapters(map["chapters"]),
             thumbnails = map["thumbnails"].asList()?.mapNotNull { it.text() },
@@ -124,8 +145,8 @@ object ComicMapping {
             uploadTime = map["uploadTime"].text(),
             updateTime = map["updateTime"].text(),
             url = map["url"].text(),
-            stars = (map["stars"] as? Number)?.toDouble(),
-            maxPage = map["maxPage"].number(),
+            stars = book.stars,
+            maxPage = book.maxPage,
         )
     }
 
@@ -208,16 +229,7 @@ object ComicMapping {
     private fun part(index: Int, map: Map<*, *>?): CategoryPart? {
         map ?: return null
         val name = map["name"].text() ?: return null
-        val raw = map["categories"].asList().orEmpty()
-        // New sources describe items as {label, target}; old ones list bare tags plus an itemType.
-        val items = if (raw.any { it !is String }) {
-            raw.mapNotNull { item ->
-                val entry = item.asMap() ?: return@mapNotNull null
-                CategoryItem(entry["label"].text() ?: return@mapNotNull null, entry["target"])
-            }
-        } else {
-            legacyItems(name, map, raw.mapNotNull { it.text() })
-        }
+        val items = categoryItems(map, dynamic = false)
         val type = when {
             map["loader"] != null && map["type"].text() == "dynamic" -> CategoryPartType.DYNAMIC
             map["type"].text() == "random" -> CategoryPartType.RANDOM
@@ -227,57 +239,26 @@ object ComicMapping {
         return CategoryPart(index, name, type, items, map["randomNumber"].number() ?: 1)
     }
 
-    /**
-     * Old category protocol (v1 parser.dart): tag strings plus itemType, with
-     * categoryParams (positional, nulls kept) or a single groupParam.
-     */
-    private fun legacyItems(name: String, map: Map<*, *>, tags: List<String>): List<CategoryItem> {
-        val groupParam = map["groupParam"].text()
-        val params = map["categoryParams"].asList()
-        val itemType = map["itemType"].text() ?: "category"
-        return tags.mapIndexed { index, tag ->
-            val param = groupParam ?: params?.getOrNull(index)?.text()
-            val target: Map<String, Any?> = when (itemType) {
-                "search" -> mapOf(
-                    "page" to "search",
-                    "attributes" to mapOf("text" to tag),
-                )
-                "search_with_namespace" -> mapOf(
-                    "page" to "search",
-                    "attributes" to mapOf("text" to name + ":" + tag),
-                )
-                "category" -> mapOf(
-                    "page" to "category",
-                    "attributes" to mapOf("category" to tag, "param" to param),
-                )
-                else -> mapOf("page" to itemType)
-            }
-            CategoryItem(tag, target)
-        }
+    internal fun categoryItems(part: Map<*, *>, dynamic: Boolean): List<CategoryItem> {
+        // The dynamic loader belongs to the source VM. Only its rows cross the bridge.
+        val fields = listOf("name", "itemType", "groupParam", "categoryParams", "categories")
+            .associateWith { part[it] }
+        return sourceCategoryItems(JsValues.toSourceJson(fields), dynamic)
+            .map { CategoryItem(it.title, it.target?.toTagJump()) }
     }
 
-    fun optionGroups(raw: Any?): List<OptionGroup> = raw.asList().orEmpty().mapNotNull { item ->
-        val map = item.asMap() ?: return@mapNotNull null
-        val options = LinkedHashMap<String, String>()
-        map["options"].asList().orEmpty().forEach { option ->
-            val text = option.text() ?: return@forEach
-            val separator = text.indexOf('-')
-            if (separator <= 0) return@forEach
-            options[text.substring(0, separator)] = text.substring(separator + 1)
-        }
-        if (options.isEmpty()) return@mapNotNull null
+    fun optionGroups(raw: Any?): List<OptionGroup> = sourceFilters(JsValues.toSourceJson(raw)).map { group ->
         OptionGroup(
-            label = map["label"].text() ?: "",
-            options = options,
-            showWhen = map["showWhen"].texts(),
-            notShowWhen = map["notShowWhen"].texts(),
-            default = map["default"].text()?.trim('"'),
+            label = group.title,
+            options = group.options.associateTo(linkedMapOf()) { it.id to it.title },
+            showWhen = group.showWhen,
+            notShowWhen = group.notShowWhen,
+            default = group.value,
         )
     }
 
-    /** Category-comics option groups can be limited to some categories. */
     fun visible(group: OptionGroup, category: String): Boolean =
-        category !in group.notShowWhen && (group.showWhen.isEmpty() || category in group.showWhen)
+        sourceFilterVisible(group.showWhen, group.notShowWhen, category)
 
     fun defaultSelection(groups: List<OptionGroup>): List<String> = groups.map { it.defaultValue }
 

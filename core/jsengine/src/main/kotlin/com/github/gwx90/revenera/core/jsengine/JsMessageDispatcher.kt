@@ -9,6 +9,7 @@ import com.github.gwx90.revenera.core.network.HttpResponse
 import com.github.gwx90.revenera.core.network.ReVeneraHttpClient
 import com.github.gwx90.revenera.core.network.RoomCookieJar
 import com.github.gwx90.revenera.core.rustbridge.mediaScopeKey
+import com.github.gwx90.revenera.core.rustbridge.sourceLanguage
 import java.nio.file.Files
 import java.util.Locale
 import java.util.UUID
@@ -52,6 +53,7 @@ class JsMessageDispatcher(
     workerPoolProvider: (() -> QuickJsWorkerPool)? = null,
     uiBridge: JsUiBridge = NoOpJsUiBridge,
     imageBridge: JsImageCanvasBridge = MemoryImageCanvasBridge,
+    internal val configuredLanguage: suspend () -> String = { "system" },
 ) : AutoCloseable {
     @Volatile var uiBridge: JsUiBridge = uiBridge
     @Volatile var imageBridge: JsImageCanvasBridge = imageBridge
@@ -82,6 +84,7 @@ class JsMessageDispatcher(
 
     internal fun dispatchScoped(
         encoded: String, owner: QuickJsRuntime?, active: Boolean, access: SourceAccess?,
+        language: String = "system",
     ): String {
         return runCatching {
             val message = JsValueCodec.decode(encoded, owner) as? Map<*, *> ?: error("脚本桥接消息无效")
@@ -96,7 +99,7 @@ class JsMessageDispatcher(
                         "save_data", "delete_data", "cookie" -> error("请求已取消")
                     }
                 }
-                val result = dispatchSyncMessage(message, owner, access)
+                val result = dispatchSyncMessage(message, owner, access, language)
                 if (loading && result != 0L) {
                     retained = message["onCancel"] as? JsCallbackRef
                 }
@@ -169,12 +172,16 @@ class JsMessageDispatcher(
         check(!access.closed && access.isCurrent() && mounts[access.mount.key] === access.mount) { "漫画源已变更，请重试" }
     }
 
-    internal fun begin(mount: SourceMount, action: String, webCookies: RoomCookieJar? = null): SourceAccess = synchronized(dataLock) {
+    internal fun begin(
+        mount: SourceMount, action: String, webCookies: RoomCookieJar? = null, expectedSession: String? = null,
+    ): SourceAccess = synchronized(dataLock) {
         val access = SourceAccess(mount)
         checkAccess(access)
+        check(expectedSession == null || mount.media == expectedSession) { "漫画源会话已变更，请重试" }
         // A later login or logout supersedes an already running form.
         mount.revision = UUID.randomUUID().toString()
-        SourceAccess(mount, action, cookies = SourceCookies(webCookies ?: cookieJar))
+        SourceAccess(mount, action, cookies = SourceCookies(webCookies ?: cookieJar),
+            automaticLogin = action == "login" && expectedSession != null)
     }
 
     internal fun finish(access: SourceAccess, accepted: Boolean) = synchronized(dataLock) {
@@ -193,12 +200,16 @@ class JsMessageDispatcher(
             if (updated != data) runCatching { persistData(key, data) }.exceptionOrNull()?.let(failure::addSuppressed)
             throw failure
         }
-        if (plan.rotateMedia && (plan.clearSession || updated != data)) access.mount.invalidate()
+        if (plan.rotateMedia && (plan.clearSession || updated != data)) {
+            access.mount.invalidate(preserveBrowsing = access.automaticLogin && updated["settings"] == data["settings"])
+        }
     }
 
     internal fun discard(access: SourceAccess) = synchronized(dataLock) { access.closed = true }
 
-    private fun dispatchSyncMessage(message: Map<*, *>, owner: QuickJsRuntime?, access: SourceAccess?): Any? {
+    private fun dispatchSyncMessage(
+        message: Map<*, *>, owner: QuickJsRuntime?, access: SourceAccess?, language: String,
+    ): Any? {
         return when (message["method"]?.toString()) {
             "convert" -> JsConvert.run(message)
             "UI" -> when (message["function"]) {
@@ -220,7 +231,7 @@ class JsMessageDispatcher(
                 }
                 null
             }
-            "getLocale" -> locale()
+            "getLocale" -> sourceLanguage(language, Locale.getDefault().toLanguageTag()).locale
             "getPlatform" -> "android"
             "image" -> imageMessage(message, checkNotNull(owner?.imageFrame) { "图片操作仅可在 modifyImage 中使用" })
             else -> null
@@ -459,11 +470,6 @@ class JsMessageDispatcher(
 
     private fun requireValidSourceKey(key: String) {
         require(sourceKeyPattern.matches(key)) { "漫画源标识无效" }
-    }
-
-    private fun locale(): String {
-        val locale = Locale.getDefault()
-        return "${locale.language}_${locale.country}".trimEnd('_')
     }
 
     private fun imageMessage(message: Map<*, *>, imageBridge: ImageFrame): Any? {

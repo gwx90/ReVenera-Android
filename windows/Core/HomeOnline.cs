@@ -39,10 +39,7 @@ internal sealed partial class Library
         {
             op = "homeOnline", ranking = feed.IsRanking, day = LocalDay(date), batch, limit, seed,
             allowed = feed.Online.Bindings.Select(binding => binding.Key), state.Blocked, read, downloaded, previous,
-            books = books.Select(book => new
-            {
-                key = HomeBookKey.From(book), book.Title, book.Subtitle, description = "", book.Tags
-            })
+            books = books.Select(book => book.Rule())
         });
         return new(order.Indices.Select(i => books[i]).ToArray(),
             !feed.IsRanking && order.Total > limit, feed.IsRanking && (order.Total > limit || more), order.Total);
@@ -82,7 +79,8 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
             if (source == null) throw new SourceFailure("no_source");
             if (!source.Enabled) throw new SourceFailure("disabled");
             if (source.ScriptDigest != binding.ScriptDigest ||
-                sources != null && sources[index].Logged != source.Logged) throw new SourceFailure("stale");
+                sources != null && (sources[index].Logged != source.Logged || sources[index].SessionId != source.SessionId))
+                throw new SourceFailure("stale");
             return source;
         }).ToArray();
         if (feed.IsRanking)
@@ -91,6 +89,7 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
             if (!Periods(selected[0]).Any(p => p.Id == list.Channel)) throw new SourceFailure("no_ranking");
         }
         sources = selected;
+        list.SessionId = selected[0].SessionId;
     }
 
     // Keep ordinary search and ranking pages strictly single-source. The Rust
@@ -105,7 +104,7 @@ internal sealed class HomeOnline(Library library, SourceShelf shelf, HomeFeed fe
             language = library.State.FilterLanguage, tags = origin.Tags ?? [],
             origins = sources!.Select((source, index) => new
             {
-                source.Key, source.ScriptDigest, source.Logged, channel = index == 0 ? origin.Channel : ""
+                source.Key, source.ScriptDigest, source.Logged, source.SessionId, channel = index == 0 ? origin.Channel : ""
             })
         }, token);
         daily = page.Comics;

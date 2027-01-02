@@ -11,17 +11,22 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.ProgressBar
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
 import androidx.startup.AppInitializer
 import androidx.test.core.app.ApplicationProvider
 import com.github.gwx90.revenera.core.database.ReVeneraDatabase
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.jsengine.di.JsEngineModule
 import com.github.gwx90.revenera.core.network.CloudflareChallengeCoordinator
 import com.github.gwx90.revenera.core.network.MemoryResponseCache
 import com.github.gwx90.revenera.core.network.OkHttpClientProvider
 import com.github.gwx90.revenera.core.network.ReVeneraHttpClient
 import com.github.gwx90.revenera.core.network.RoomCookieJar
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -49,6 +54,7 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class AndroidJsUiBridgeTest {
+    private val preferencesScope = CoroutineScope(Dispatchers.IO)
     private lateinit var database: ReVeneraDatabase
     private lateinit var dispatcher: JsMessageDispatcher
     private lateinit var runtime: QuickJsRuntime
@@ -69,6 +75,9 @@ class AndroidJsUiBridgeTest {
         )
         dispatcher = JsEngineModule.provideJsMessageDispatcher(
             context, http, RoomCookieJar(database.cookieDao()), { error("Unexpected compute") }, MemoryImageCanvasBridge,
+            AppSettingsStore(PreferenceDataStoreFactory.create(scope = preferencesScope) {
+                context.cacheDir.resolve("js-ui-test.preferences_pb")
+            }),
         )
         runtime = QuickJsRuntime(context, dispatcher)
     }
@@ -78,6 +87,7 @@ class AndroidJsUiBridgeTest {
         runtime.close()
         main.idle()
         dispatcher.close()
+        preferencesScope.cancel()
         database.close()
         ReflectionHelpers.setStaticField(AppInitializer::class.java, "sInstance", null)
     }

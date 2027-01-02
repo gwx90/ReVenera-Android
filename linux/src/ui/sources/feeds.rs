@@ -9,6 +9,11 @@ impl Ui {
 
     pub(super) fn invalidate_source(&self, key: &str) {
         self.sources.images.borrow_mut().clear();
+        self.sources.settings.take();
+        self.sources
+            .rank_labels
+            .borrow_mut()
+            .retain(|(source, _), _| !key.is_empty() && source != key);
         let nav = self.nav.borrow();
         nav.browse.borrow_mut().invalidate(key);
         for place in &nav.history {
@@ -78,12 +83,19 @@ impl Ui {
             if code == "login_expired" {
                 self.invalidate_source(&s.key);
             }
+            // Expiration rotates the session before the error reaches GTK.
+            // Bind the new form to that session, never to another script.
+            let state = self.sources.state();
+            let Some(current) = state.as_ref().and_then(|state| {
+                state.items.iter().find(|item| {
+                    item.enabled && item.key == s.key && item.script_digest == s.script_digest
+                })
+            }) else {
+                group.add(&row(message("stale"), ""));
+                return;
+            };
             group.add(&row(message(code), tr("登录后将在此处重试。")));
-            self.login_actions(
-                group,
-                s,
-                self.sources.state().is_some_and(|state| state.persistent),
-            );
+            self.login_actions(group, current, state.as_ref().is_some_and(|s| s.persistent));
         } else {
             let key = s.key.clone();
             group.add(&self.action(
@@ -113,6 +125,7 @@ impl Ui {
         let slot = gtk::Box::new(Vertical, 18);
         body.append(&slot);
         let key = (s.key.clone(), channel.to_owned());
+        self.view_state().borrow_mut().observe(s);
         let cached = self.view_state().borrow().info.get(&key).cloned();
         if let Some(info) = cached {
             done(self, &slot, s, &info);
@@ -128,11 +141,17 @@ impl Ui {
             _ => "search",
         };
         self.request(
-            json!({"op":"browseInfo","key":s.key,"channel":channel,"kind":kind,"scriptDigest":s.script_digest}),
+            s.scoped(json!({"op":"browseInfo","channel":channel,"kind":kind})),
             move |ui, result: Result<Info, String>| {
                 slot.remove(&loading);
                 match result {
                     Ok(info) => {
+                        if !source.session_id.is_empty() && !info.ranking.is_empty() {
+                            ui.sources.rank_labels.borrow_mut().insert(
+                                (source.key.clone(), source.session_id.clone()),
+                                info.ranking.clone(),
+                            );
+                        }
                         let info = Rc::new(info);
                         ui.view_state().borrow_mut().info.insert(key, info.clone());
                         done(ui, &slot, &source, &info);
@@ -149,7 +168,8 @@ impl Ui {
 
     pub(super) fn initial_feed(&self, key: &str, kind: Kind) -> Feed {
         let mut feed = Feed::default();
-        if kind == Kind::Search && matches!(key, "nhentai" | "ehentai") {
+        if kind == Kind::Search && revenera_core::source_language_filter(key.into(), String::new())
+        {
             feed.language = self.library.borrow().state.profile.search_language.clone();
         }
         feed
@@ -210,6 +230,7 @@ impl Ui {
             Kind::Discover => info.discover.clone(),
             Kind::Category if matches!(self.nav.borrow().page, Page::TagCategory { .. }) => vec![],
             Kind::Category => info.categories.clone(),
+            Kind::Rank if !info.ranking.is_empty() => info.ranking.clone(),
             Kind::Rank => s
                 .periods()
                 .map(|(id, title)| Choice {
@@ -256,12 +277,12 @@ impl Ui {
         }
         if kind == Kind::Category && !channel.is_empty() {
             self.with_info(body, s, &channel, move |ui, slot, source, dynamic| {
-                ui.filters(&header, source, kind, &dynamic.category_filters);
+                ui.filters(&header, source, kind, &dynamic.category_filters, "");
                 ui.load_feed(slot, source, kind, "");
             });
         } else {
             if kind == Kind::Search {
-                self.filters(&header, s, kind, &info.filters);
+                self.filters(&header, s, kind, &info.filters, keyword);
             }
             self.load_feed(body, s, kind, keyword);
         }
@@ -301,16 +322,17 @@ impl Ui {
         s: &Source,
         kind: Kind,
         filters: &[Filter],
+        keyword: &str,
     ) {
         let view = self.view_state();
         let mut view = view.borrow_mut();
         let feed = view.feeds.entry((s.key.clone(), kind)).or_default();
-        if !filters.is_empty() {
-            feed.options.resize(filters.len(), String::new());
-        }
+        feed.options = revenera_core::search_selection(
+            filters.iter().map(|f| f.value.clone()).collect(),
+            std::mem::take(&mut feed.options),
+        );
         for (i, filter) in filters.iter().enumerate() {
-            if feed.options[i].is_empty() || !filter.options.iter().any(|o| o.id == feed.options[i])
-            {
+            if !filter.options.iter().any(|o| o.id == feed.options[i]) {
                 feed.options[i] = filter.value.clone();
             }
             let key = s.key.clone();
@@ -327,7 +349,9 @@ impl Ui {
                 },
             ));
         }
-        if kind == Kind::Search && matches!(s.key.as_str(), "nhentai" | "ehentai") {
+        if kind == Kind::Search
+            && revenera_core::source_language_filter(s.key.clone(), keyword.into())
+        {
             let languages = [
                 ("", tr("全部语言")),
                 ("zh", tr("中文")),
@@ -375,7 +399,7 @@ impl Ui {
         let mut state = view.borrow_mut();
         let feed = state.feeds.entry((s.key.clone(), kind)).or_default();
         let load = (feed.page == 0 && feed.error.is_none()) || feed.request_next;
-        let data = load.then(|| feed.request(&s.key, &s.script_digest, kind, keyword));
+        let data = load.then(|| feed.request(s, kind, keyword));
         drop(state);
         self.feed_results(&results, s, kind, load);
         if let Some(request) = data {
@@ -404,18 +428,25 @@ impl Ui {
         let (books, error, more) = (feed.books.clone(), feed.error.clone(), feed.more);
         drop(state);
         if !books.is_empty() {
-            self.book_grid(slot, s, books.iter().map(Rc::as_ref), kind == Kind::Rank);
-            let mut tags = Vec::new();
-            for tag in books.iter().flat_map(|b| &b.tags) {
-                if !tags.contains(tag) {
-                    tags.push(tag.clone())
-                }
-                if tags.len() == 8 {
-                    break;
-                }
-            }
+            // Blocked comics cannot contribute tags or trigger image requests.
+            let visible = self.book_grid(slot, s, books.iter().map(Rc::as_ref), kind == Kind::Rank);
             if s.search && kind != Kind::Remote {
-                self.tags(slot, &s.key, &tags, None);
+                let mut tags = Vec::new();
+                let mut labels = HashMap::new();
+                'books: for book in visible {
+                    for tag in &book.tags {
+                        if !tags.contains(tag) {
+                            tags.push(tag.clone());
+                            if let Some(label) = book.tag_labels.get(tag) {
+                                labels.insert(tag.clone(), label.clone());
+                            }
+                            if tags.len() == 8 {
+                                break 'books;
+                            }
+                        }
+                    }
+                }
+                self.tags(slot, s, &tags, &labels, search::TagAction::Search);
             }
         }
         if loading {

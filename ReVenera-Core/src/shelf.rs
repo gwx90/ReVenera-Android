@@ -4,6 +4,7 @@ mod browse;
 mod catalog;
 mod daily;
 mod dav;
+mod labels;
 mod media;
 mod network;
 mod personal;
@@ -46,6 +47,17 @@ struct Item {
     register: String,
     ranking: Vec<String>,
     search: bool,
+    // v1 registries predate direct lookup. Probe existing external scripts
+    // lazily without running untrusted code while opening a library.
+    #[serde(default)]
+    direct: Option<bool>,
+    #[serde(default)]
+    tag_suggestions: bool,
+    #[serde(default)]
+    tag_callback: bool,
+    // An opaque lifetime for search pages, never derived from credentials.
+    #[serde(skip)]
+    session_id: String,
     sealed: String,
     #[serde(skip)]
     session: Session,
@@ -107,7 +119,9 @@ impl Item {
             "login":self.login, "cookies":self.cookies, "website":self.website,
             "register":self.register, "ranking":self.ranking, "search":self.search,
             "builtin":self.builtin, "origins":self.origins,
-            "scriptDigest":self.script_digest()
+            "tagSuggestions": self.tag_suggestions,
+            "direct":self.direct.unwrap_or(self.builtin.is_empty() || self.builtin == "xkcd"),
+            "sessionId":self.session_id, "scriptDigest":self.script_digest()
         })
     }
 
@@ -362,7 +376,7 @@ impl SourceShelf {
                 inner.pending.retain(|_, i| i.key != item.key);
                 let token = inner.begin(&item.key);
                 drop(inner);
-                return self.install(item, token);
+                return self.install(item, token, text(req, "uiLanguage"));
             }
             _ => {}
         }
@@ -377,6 +391,11 @@ impl SourceShelf {
                 return Err("stale");
             }
         }
+        if !req["sessionId"].is_null()
+            && req["sessionId"].as_str() != Some(&inner.registry.items[index].session_id)
+        {
+            return Err("stale");
+        }
         if matches!(op, "script" | "settings" | "setting")
             && !inner.registry.items[index].builtin.is_empty()
         {
@@ -388,7 +407,9 @@ impl SourceShelf {
         if matches!(
             op,
             "browseInfo"
+                | "direct"
                 | "suggest"
+                | "tagInput"
                 | "tagTarget"
                 | "feed"
                 | "detail"
@@ -447,6 +468,7 @@ impl SourceShelf {
                 inner.media.revoke(key);
                 let mut old = item.clone();
                 item.session.reset();
+                item.session_id = storage::ticket()?;
                 self.vault.seal(item)?;
                 let state = self.save(&mut inner, registry)?;
                 drop(inner);
@@ -506,8 +528,14 @@ impl SourceShelf {
         Ok(preview)
     }
 
-    fn install(&self, mut item: Item, token: Arc<SourceCancellation>) -> Result<Value> {
-        let session = self.mount(&item, token.clone());
+    fn install(
+        &self,
+        mut item: Item,
+        token: Arc<SourceCancellation>,
+        language: &str,
+    ) -> Result<Value> {
+        item.session_id = storage::ticket()?;
+        let session = self.mount(&item, token.clone(), language);
         let mut inner = self.finish(&item.key, &token)?;
         let (vm, _) = session?;
         catalog::metadata(&mut item, &vm.metadata())?;
@@ -536,6 +564,7 @@ impl SourceShelf {
         &self,
         item: &Item,
         token: Arc<SourceCancellation>,
+        language: &str,
     ) -> Result<(Arc<SourceSession>, Arc<Transport>)> {
         let transport = Arc::new(Transport::new(self.backend.clone(), item)?);
         let script = catalog::script(item, self.external)?;
@@ -544,6 +573,7 @@ impl SourceShelf {
             script,
             Some(transport.clone()),
             item.session.data.clone(),
+            language,
             token,
         )
         .map_err(|e| transport.error(e))?;
@@ -561,7 +591,10 @@ impl SourceShelf {
         let mut registry = inner.registry.clone();
         let index = registry.lookup(&item.key, self.external)?;
         let current = &mut registry.items[index];
-        if !current.enabled || current.script != item.script {
+        if !current.enabled
+            || current.script != item.script
+            || current.session_id != item.session_id
+        {
             return Err("stale");
         }
         let action = match (&result, text(req, "op")) {
@@ -577,6 +610,9 @@ impl SourceShelf {
             item.session.changed_media_fields(&current.session),
         )
         .ok_or("stale")?;
+        if plan.clear_session || action == "setting" || current.logged() != item.logged() {
+            current.session_id = storage::ticket()?;
+        }
         if action == "expired" {
             inner.cancel(&item.key);
             inner.media.revoke(&item.key);
@@ -625,7 +661,7 @@ impl SourceShelf {
                 return Err("login_required");
             }
         }
-        let (vm, transport) = self.mount(item, token.clone())?;
+        let (vm, transport) = self.mount(item, token.clone(), text(req, "uiLanguage"))?;
         let invoke = |name: &str, args: Value| -> Result<Value> {
             let raw = vm
                 .send(name, args, token.clone())
@@ -637,14 +673,18 @@ impl SourceShelf {
             serde_json::from_str(&raw).map_err(|_| "source_error")
         };
         let result = match op {
-            "settings" => return invoke("#settings", json!([])),
+            "settings" => {
+                let mut fields = invoke("#settings", json!([]))?;
+                labels::settings(&mut fields, &invoke)?;
+                return Ok(fields);
+            }
             "setting" => {
                 let field = text(req, "field");
                 let input = req["input"].as_str().ok_or("invalid_arguments")?;
                 if field.is_empty() || input.len() > 16384 {
                     return Err("invalid_arguments");
                 }
-                let updated = invoke("#setting", json!([field, input]))?;
+                let mut updated = invoke("#setting", json!([field, input]))?;
                 let spec = updated
                     .as_array()
                     .and_then(|v| v.iter().find(|v| text(v, "key") == field))
@@ -658,6 +698,7 @@ impl SourceShelf {
                 if let Some(value) = value {
                     item.session.preferences.insert(field.into(), value);
                 }
+                labels::settings(&mut updated, &invoke)?;
                 updated
             }
             "login" if item.login => {
@@ -720,18 +761,8 @@ impl SourceShelf {
                     .ok_or("source_error")?
                     .iter()
                     .take(200)
-                    .filter_map(|c| {
-                        let title = text(c, "title");
-                        let id = match &c["id"] {
-                            Value::Number(id) => id.to_string(),
-                            Value::String(id) => id.clone(),
-                            _ => return None,
-                        };
-                        if id.is_empty() || title.is_empty() {
-                            return None;
-                        }
-                        Some(json!({"id":id,"title":title}))
-                    })
+                    .filter_map(|c| crate::SourceBook::parse(c, 0, None))
+                    .map(|book| json!({"id":book.id,"title":book.title}))
                     .collect();
                 if op == "probe" {
                     comics

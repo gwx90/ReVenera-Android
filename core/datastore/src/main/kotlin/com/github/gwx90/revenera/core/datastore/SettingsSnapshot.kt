@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.core.datastore
 
 import androidx.datastore.preferences.core.*
+import com.github.gwx90.revenera.core.rustbridge.searchHistory
 import kotlinx.serialization.json.*
 
 /** Same wire types for the editor, Flutter settings and native backups. */
@@ -65,13 +66,24 @@ private fun Map<String, JsonElement>.filtered(excluded: Set<String>, local: AppS
         JsonObject(layers)
     })
 
+internal fun Preferences.searchEntries(
+    add: String? = null, remove: String? = null, clear: Boolean = false,
+    incoming: JsonArray? = null,
+): List<String> {
+    val entries = incoming ?: this[Prefs.SEARCH_HISTORY]?.let {
+        runCatching { SettingsJson.json.parseToJsonElement(it) as? JsonArray }.getOrNull()
+    }
+    val keywords = entries.orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }
+    return searchHistory(keywords, add, remove, clear)
+}
+
 internal fun Preferences.snapshot(includeVersion: Boolean = true): JsonObject {
     val settings = toAppSettings()
     val excluded = AppSettingsStore.NON_SYNCABLE_KEYS + settings.customSyncExcludedKeys
     return buildJsonObject {
         put("settings", settings.values().filtered(if (includeVersion) excluded else excluded + AppSettingsKeys.DATA_VERSION))
         if ("searchHistory" !in excluded) {
-            put("searchHistory", Json.parseToJsonElement(this@snapshot[Prefs.SEARCH_HISTORY] ?: "[]"))
+            put("searchHistory", JsonArray(this@snapshot.searchEntries().map(::JsonPrimitive)))
         }
     }
 }
@@ -81,9 +93,9 @@ internal fun MutablePreferences.restore(snapshot: JsonObject, version: Int?) {
     val excluded = AppSettingsStore.NON_SYNCABLE_KEYS + current.customSyncExcludedKeys
     val restored = current.patch(snapshot["settings"]?.jsonObject.orEmpty().filtered(excluded, current))
     writeAppSettings(restored.copy(dataVersion = version ?: maxOf(current.dataVersion, restored.dataVersion)))
-    if ("searchHistory" !in excluded) snapshot["searchHistory"]?.jsonArray?.let { array ->
+    if ("searchHistory" !in excluded) (snapshot["searchHistory"] as? JsonArray)?.let { array ->
         this[Prefs.SEARCH_HISTORY] = SettingsJson.encodeStringList(
-            array.map { it.jsonPrimitive.content }.distinct().take(AppSettingsStore.MAX_SEARCH_HISTORY),
+            searchEntries(incoming = array),
         )
     }
 }

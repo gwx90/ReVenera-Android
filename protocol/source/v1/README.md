@@ -20,6 +20,15 @@
 
 返回数据只包含 JSON 值。回调和二进制对象从对象字段中移除，在数组中以 `null` 占位。调用方按 `invalid_arguments`、`unsupported`、`login_required`、`source_error` 分别处理参数错误、缺少能力、登录问题和其他源错误。脚本异常文本可能含敏感信息，接口只传错误码。取消对应 `cancelled`，页面应丢弃该次请求的结果。Android 通过取消调用协程处理，Android 内部的验证页面仍可处理原始异常。
 
+## 找书与账号样例
+
+[云帆](./browse.js)和[第二个书架](./second.js)扩展了上面的离线用例。它们用于测试客户端的漫画源管理器，保留现有 38 条会话请求。具体输入和结果见[离线复查](../../../docs/browse.md#离线复查)。
+
+- `APP.locale` 取当前界面语言。源翻译优先查区域键，再查语言键。标签按原始命名空间和关键词跳转，选择筛选或排行周期时传原始选项 ID。
+- `comic.idMatch` 匹配原始文本。只有声明的域名才会触发 `comic.link.linkToId`。也兼容旧版顶层声明。来源缺少详情方法时不提供可打开的详情。
+- `search.suggest` 可返回关键词列表。单选云帆时用 `draft` 验证是否触发脚本。聚合或私密输入只做本地补全。`enableTagsSuggestions` 和 `enableTagsTranslate` 分别控制词典补全和中文标签翻译。
+- `first` 和 `second` 是虚构用户。脚本只接受测试口令 `accept`。`whoami` 返回语言、测试用户名和宽屏设置，`expired` 模拟续登后依然过期。勿在样例中使用真实凭据。
+
 ## 跨平台宿主
 
 在 Rust 启用 `sources`，生成 Swift 绑定时使用 `--sources`。Apple、Windows 和 Linux 构建使用包含此特性的 `shelf`，Swift 开关为 `--shelf`。Android 使用精简的 Rust 绑定和现有的 QuickJS-NG JNI。两种宿主先用[相同的请求校验](../../../ReVenera-Core/src/source_host.rs)，再调用脚本。目录版本下限、过期重登、分页、详情标签和媒体规则可单独在没有脚本引擎的构建中测试。漫画源与声明式首页模块的安装、授权彼此独立。

@@ -115,21 +115,22 @@ impl Profile {
         )[0]
         .expect("global mode")
     }
-    pub fn blocked(&self, text: &str, comment: bool) -> bool {
-        let words = if comment {
-            &self.blocked_comments
-        } else {
-            &self.blocked
-        };
-        if words.trim().is_empty() {
-            return false;
-        }
-        let lower = text.to_lowercase();
-        words
-            .split([',', '，', '\n'])
-            .map(str::trim)
-            .any(|word| !word.is_empty() && lower.contains(&word.to_lowercase()))
+    pub fn blocked_words(&self) -> Vec<String> {
+        words(&self.blocked)
     }
+
+    pub fn comment_blocked(&self, comment: &str) -> bool {
+        revenera_core::source_blocked(comment.into(), words(&self.blocked_comments))
+    }
+}
+
+fn words(entry: &str) -> Vec<String> {
+    entry
+        .split([',', '，', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 // A separate, local verifier protects the UI even if Library.json is missing,

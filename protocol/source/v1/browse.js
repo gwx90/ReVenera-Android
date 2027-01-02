@@ -4,6 +4,22 @@ class BrowseShelf extends ComicSource {
     key = 'f5_a'
     version = '1.0.0'
 
+    // No network. The two account names are public fixture inputs.
+    account = {
+        login: (name, answer) => {
+            if (!['first', 'second'].includes(name) || answer !== 'accept') return false
+            this.saveData('reader', name)
+            return true
+        },
+        logout: () => this.deleteData('reader')
+    }
+    translation = {
+        en: { '题材':'Genre', '风格':'Style', '冒险':'Adventure', '海洋':'Ocean',
+              '排序':'Order', '倒序':'Descending', '正序':'Ascending', '日榜':'Daily', '宽屏':'Wide' },
+        zh_TW: { '题材':'題材', '风格':'風格', '冒险':'冒險', '宽屏':'寬螢幕' }
+    }
+    settings = { wide: { type:'switch', title:'宽屏', default:false } }
+
     pages = [
         'iVBORw0KGgoAAAANSUhEUgAAAJAAAADACAIAAABkqn0YAAAB0ElEQVR4nO3RQQkAMAzAwArre/4lTcNeI3BwAgKZ3UPIfC/giWExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsUYFmNYjGExhsVc18ossQMQ1p4AAAAASUVORK5CYII=',
         'iVBORw0KGgoAAAANSUhEUgAAAJAAAADACAIAAABkqn0YAAAB2UlEQVR4nO3YsQnAMBAEwW/Ifbg196vAOFINjsTCwBRwsNnNc92EzPEF/CJYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAx836LEMFiBIsRLEawGMFiBIsRLEawGE9HjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsUIFiNYjGAxgsVsItrVTeTVhP8AAAAASUVORK5CYII=',
@@ -23,10 +39,15 @@ class BrowseShelf extends ComicSource {
         return { comics: hits.slice(page - 1, page), maxPage: hits.length }
     }
     search = {
+        enableTagsSuggestions: true,
+        onTagSuggestionSelected: (namespace, key) => namespace + '=' + key,
         optionList: this.order,
         tags: ['冒险', '海洋'],
-        suggest: keyword => ['冒险', '海洋'].filter(t => t.includes(keyword)),
+        suggest: keyword => keyword === 'draft' ? ['script suggestion'] : ['冒险', '海洋'].filter(t => t.includes(keyword)),
         load: (keyword, options, page) => {
+            if (keyword === 'whoami') return { comics:[{ id:'me',
+                title:[APP.locale, this.loadData('reader') || 'guest', this.loadSetting('wide')].join('/') }], maxPage:1 }
+            if (keyword === 'expired') throw new Error('Login expired')
             if (keyword === 'error') throw new Error('Source failure')
             return this.list(keyword, options, page)
         }
@@ -47,7 +68,7 @@ class BrowseShelf extends ComicSource {
         },
         ranking: { options: ['day-日榜'], load: (period, page) => this.list('', [], page) }
     }
-    // No account or network. Re-mounting restores the same folder state.
+    // No network. Re-mounting restores the same folder state.
     shelf = () => this.loadData("shelf") ?? {
         folders: {main: "书架", later: "稍后读"}, members: {main: [], later: []}, next: 0
     }
@@ -83,6 +104,8 @@ class BrowseShelf extends ComicSource {
         }
     }
     comic = {
+        idMatch: '^00[78]$',
+        link: { domains: ['books.example'], linkToId: url => url.match(/^https?:\/\/books\.example\/(007)\/?$/i)?.[1] },
         archive: {
             getArchives: id => id === "007" ? [{ id: "007", title: "Original", description: "Four pages" }] : [],
             getDownloadUrl: () => "https://books.invalid/chapters.cbz"

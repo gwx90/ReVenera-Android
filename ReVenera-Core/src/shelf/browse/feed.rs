@@ -133,11 +133,38 @@ impl Browser<'_> {
             None => json!([scope]),
         };
         let mut menu = (self.invoke)("#menu", args)?;
+        let caps = self.capabilities;
+        menu["search"] = json!(caps["search"] == true || caps["searchNext"] == true);
+        menu["read"] = caps["pages"].clone();
+        menu["details"] = caps["info"].clone();
+        menu["suggest"] = caps["suggest"].clone();
+        for name in ["filters", "categoryFilters"] {
+            let category = target
+                .filter(|j| name == "categoryFilters" && j.category)
+                .map_or("", |j| j.keyword.as_str());
+            let groups: Vec<_> = crate::source_forms::filters(&menu[name])
+                .into_iter()
+                .filter(|g| crate::source_forms::visible(&g.show_when, &g.not_show_when, category))
+                .map(|mut g| {
+                    if g.title.is_empty() {
+                        g.title = "筛选".into();
+                    }
+                    g
+                })
+                .collect();
+            menu[name] = json!(groups);
+        }
         let mut seen = HashSet::new();
         let mut categories = vec![];
-        for item in menu["categories"].as_array().into_iter().flatten() {
-            let title = text(item, "title");
-            let jump = BrowseJump::decode(&item["target"], title);
+        let parts = menu["categories"].as_array().into_iter().flatten();
+        for item in parts
+            .flat_map(|part| crate::source_browse::category_items(part, part["dynamic"] == true))
+        {
+            let title = item.title;
+            let jump = item.target.unwrap_or_else(|| BrowseJump {
+                keyword: title.clone(),
+                ..Default::default()
+            });
             if !self.supports(&jump) || jump.validate().is_err() {
                 continue;
             }
@@ -261,6 +288,9 @@ impl Browser<'_> {
                         let keyword = target
                             .as_ref()
                             .map_or(text(req, "keyword"), |t| t.keyword.as_str());
+                        if crate::source_input::is_link(keyword) {
+                            return Err("invalid_arguments");
+                        }
                         json!([
                             search_keyword(self.key.into(), keyword.into(), lang.into()),
                             selected,

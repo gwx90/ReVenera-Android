@@ -19,7 +19,7 @@ struct HomeSourceSelection: Hashable {
             guard let item = state.item(key), item.enabled, let digest = item.scriptDigest,
                   digest.utf8.count == 64 else { return nil }
             let channel = key == slot.sourceKey && !tagged ? slot.channel ?? "" : ""
-            items.append(.init(key: key, scriptDigest: digest, channel: channel, logged: item.logged))
+            items.append(.init(key: key, scriptDigest: digest, channel: channel, logged: item.logged, sessionId: item.sessionId))
         }
         guard let first = items.first else { return nil }
         origins = items
@@ -99,9 +99,7 @@ struct HomeSourceFeed: Hashable {
     func select(_ books: [BrowseBook], blocked: String, progress: BrowsePreferences, downloads: [SavedDownload],
                 batch: Int32, previous: [BrowseIdentity] = []) -> Result {
         let ranking = slot.kind == .sourceRanking
-        let candidates = books.map {
-            RuleComic(key: $0.moduleKey, title: $0.title, subtitle: $0.subtitle, description: "", tags: $0.tags)
-        }
+        let candidates = books.map(\.rule)
         let allowed = slot.sourceKeys
         let selected = Set(allowed)
         let read = ranking ? [] : books.filter { selected.contains($0.key) && progress.hasRead($0.identity) }.map(\.moduleKey)
@@ -137,8 +135,4 @@ struct HomeSourceMenus {
                                 revisions: revisions, day: day) else { return [] }
         return menu.channels
     }
-}
-
-private extension BrowseBook {
-    var moduleKey: RuleBookKey { RuleBookKey(sourceKey: key, id: id) }
 }

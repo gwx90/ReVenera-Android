@@ -65,6 +65,10 @@ struct SourceRequest: Encodable {
     var etag: String?
     var offline: Bool?
     var timeout: Int?
+    var uiLanguage: String?
+    var sessionId: String?
+    var localOnly: Bool?
+    var interactive: Bool?
 
     enum SettingValue: Encodable, ExpressibleByBooleanLiteral {
         case flag(Bool)
@@ -120,6 +124,7 @@ struct HomeDailyRequest: Encodable {
     struct Origin: Encodable, Hashable {
         let key, scriptDigest, channel: String
         let logged: Bool
+        var sessionId: String?
     }
 
     let op = "homeDaily"
@@ -130,6 +135,7 @@ struct HomeDailyRequest: Encodable {
     let language: String
     let seed: Int32 = 0
     let batch: Int32
+    var uiLanguage: String?
 
     func accepts(_ page: BrowsePage) -> Bool {
         let keys = Set(origins.map(\.key))
@@ -211,6 +217,9 @@ struct ManagedSource: Decodable, Identifiable, Equatable {
     let builtin: String
     let origins: [String]
     var scriptDigest: String?
+    var direct: Bool?
+    var sessionId: String?
+    var tagSuggestions: Bool?
 
     var id: String { key }
     var canLogin: Bool { login || !cookies.isEmpty || !website.isEmpty }

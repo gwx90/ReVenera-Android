@@ -5,12 +5,13 @@ struct SourcePreferences: View {
     @ObservedObject private var store = SourceStore.shared
     @StateObject private var job = SourceJob()
     @State private var settings: [SourceSetting]?
+    @State private var savedSource: ManagedSource?
     @State private var executed: String?
     @State private var drafts: [String: String] = [:]
 
     var body: some View {
         Form {
-            if store.state?.item(source.key) == source, source.enabled && source.builtin.isEmpty,
+            if store.state?.item(source.key) == (savedSource ?? source), source.enabled && source.builtin.isEmpty,
                store.state?.external == true {
                 if store.state?.persistent != true {
                     Label("钥匙串不可用，源设置仅在本次会话有效。", systemImage: "key")
@@ -77,14 +78,19 @@ struct SourcePreferences: View {
     }
 
     private func load() {
-        job.send(SourceRequest(op: "settings", key: source.key, scriptDigest: source.scriptDigest)) { (items: [SourceSetting]) in
+        let current = savedSource ?? source
+        job.send(SourceRequest(op: "settings", key: source.key, scriptDigest: source.scriptDigest,
+                               sessionId: current.sessionId)) { (items: [SourceSetting]) in
             settings = items
         }
     }
 
     private func save(_ field: SourceSetting, _ input: String) {
         executed = nil
-        job.send(field.saving(input, in: source.key, digest: source.scriptDigest)) { (items: [SourceSetting]) in
+        var request = field.saving(input, in: source.key, digest: source.scriptDigest)
+        request.sessionId = (savedSource ?? source).sessionId
+        job.send(request) { (items: [SourceSetting]) in
+            savedSource = store.state?.item(source.key)
             if field.type == "callback" { executed = field.key }
             drafts[field.key] = nil
             settings = items

@@ -1,6 +1,10 @@
 //! Online navigation holds source-owned IDs and opaque, session-only image
 //! references. Never use a title, list index, or bare comic ID as an identity.
-use crate::{comic, pdf::Raster, sources::perform};
+use crate::{
+    comic,
+    pdf::Raster,
+    sources::{perform, Source},
+};
 use gtk::glib;
 use revenera_core::SourceShelf;
 use serde::{Deserialize, Serialize};
@@ -43,8 +47,12 @@ pub struct Book {
     pub id: String,
     pub title: String,
     pub subtitle: String,
+    #[serde(default, skip_serializing)]
+    pub description: String,
     pub cover: String,
     pub tags: Vec<String>,
+    #[serde(default, rename = "tagLabels", skip_serializing)]
+    pub tag_labels: HashMap<String, String>,
     pub details: bool,
     #[serde(
         rename = "favoriteId",
@@ -55,6 +63,28 @@ pub struct Book {
 }
 
 impl Book {
+    pub fn rule_key(&self) -> revenera_core::RuleBookKey {
+        revenera_core::RuleBookKey {
+            source_key: self.key.clone(),
+            id: self.id.clone(),
+        }
+    }
+
+    pub fn candidate(&self) -> revenera_core::RuleComic {
+        revenera_core::RuleComic {
+            key: self.rule_key(),
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            description: self.description.clone(),
+            tags: self
+                .tags
+                .iter()
+                .chain(self.tag_labels.values())
+                .cloned()
+                .collect(),
+        }
+    }
+
     pub fn work(&self) -> Work {
         Work {
             key: self.key.clone(),
@@ -94,7 +124,11 @@ pub struct Detail {
     pub comments: Vec<String>,
 }
 
-pub fn display_tags(tags: &[String], detail: Option<&Detail>) -> Vec<DetailTag> {
+pub fn display_tags(
+    tags: &[String],
+    labels: &HashMap<String, String>,
+    detail: Option<&Detail>,
+) -> Vec<DetailTag> {
     if let Some(d) = detail.filter(|d| !d.tag_entries.is_empty()) {
         return d.tag_entries.clone();
     }
@@ -105,7 +139,7 @@ pub fn display_tags(tags: &[String], detail: Option<&Detail>) -> Vec<DetailTag> 
                 .and_then(|d| d.tag_namespaces.get(tag))
                 .cloned()
                 .unwrap_or_default(),
-            label: tag.clone(),
+            label: labels.get(tag).unwrap_or(tag).clone(),
         })
         .collect()
 }
@@ -206,9 +240,32 @@ pub enum Scope {
     Multi(Vec<String>),
 }
 
+impl Scope {
+    // The GTK picker stores "all" as an empty Multi. An explicit selection
+    // which no longer exists must never broaden the user's search.
+    pub fn targets(&self, available: Vec<String>) -> Vec<String> {
+        let selected = match self {
+            Scope::Local => return vec![],
+            Scope::One(key) => Some(vec![key.clone()]),
+            Scope::Multi(keys) => (!keys.is_empty()).then(|| keys.clone()),
+        };
+        revenera_core::search_sources(available, selected)
+    }
+}
+
+fn read_history<'de, D: serde::Deserializer<'de>>(data: D) -> Result<Vec<String>, D::Error> {
+    Ok(revenera_core::search_history(
+        Vec::deserialize(data)?,
+        None,
+        None,
+        false,
+    ))
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Preferences {
     pub scope: Scope,
+    #[serde(default, deserialize_with = "read_history")]
     pub history: Vec<String>,
     // The old JSON map remains the latest position per work. "earlier"
     // stores the remaining chapters, newest first. Old files default to an
@@ -267,13 +324,21 @@ impl Origin {
 
 impl Preferences {
     pub fn remember(&mut self, keyword: &str) {
-        let term = keyword.trim();
-        if term.is_empty() || term.contains("://") || term.chars().count() > 256 {
-            return;
-        }
-        self.history.retain(|s| s != term);
-        self.history.insert(0, term.into());
-        self.history.truncate(24);
+        self.history = revenera_core::search_history(
+            std::mem::take(&mut self.history),
+            Some(keyword.into()),
+            None,
+            false,
+        );
+    }
+
+    pub fn forget(&mut self, keyword: Option<&str>) {
+        self.history = revenera_core::search_history(
+            std::mem::take(&mut self.history),
+            None,
+            keyword.map(str::to_owned),
+            keyword.is_none(),
+        );
     }
 
     pub fn resume(&self, work: &Work) -> Option<&Progress> {
@@ -460,11 +525,15 @@ pub struct Info {
     pub details: bool,
     pub read: bool,
     pub discover: Vec<Choice>,
+    #[serde(default)]
+    pub ranking: Vec<Choice>,
     pub categories: Vec<Choice>,
     pub filters: Vec<Filter>,
     #[serde(rename = "categoryFilters")]
     pub category_filters: Vec<Filter>,
     pub tags: Vec<String>,
+    #[serde(default, rename = "tagLabels")]
+    pub tag_labels: HashMap<String, String>,
     pub suggest: bool,
 }
 
@@ -536,13 +605,15 @@ impl Feed {
             ..Self::default()
         };
     }
-    pub fn request(&self, key: &str, digest: &str, kind: Kind, term: &str) -> Value {
+    pub fn request(&self, source: &Source, kind: Kind, term: &str) -> Value {
         if kind == Kind::Remote {
-            return json!({"op":"remoteList","key":key,"scriptDigest":digest,"folder":self.channel,"page":self.page+1,"cursor":self.cursor});
+            return source.scoped(json!({"op":"remoteList","folder":self.channel,"page":self.page+1,"cursor":self.cursor}));
         }
-        json!({"op":"feed","key":key,"scriptDigest":digest,"kind":kind.name(),"channel":self.channel,"keyword":term,
+        source.scoped(
+            json!({"op":"feed","kind":kind.name(),"channel":self.channel,"keyword":term,
         "page":self.page+1,"cursor":self.cursor,"knownCursors":self.known_cursors,
-        "lastPage":self.last_page,"options":self.options,"language":self.language})
+        "lastPage":self.last_page,"options":self.options,"language":self.language}),
+        )
     }
     pub fn accept(&mut self, key: &str, result: Result<ResultPage, String>) {
         self.accept_from(|candidate| candidate == key, result)
@@ -608,6 +679,7 @@ pub struct View {
     pub selecting: bool,
     pub reverse: bool,
     pub chapter_batch: usize,
+    sessions: HashMap<String, String>,
     pub info: HashMap<(String, String), Rc<Info>>,
     pub feeds: HashMap<(String, Kind), Feed>,
     pub detail: Option<Rc<Detail>>,
@@ -615,10 +687,27 @@ pub struct View {
 }
 
 impl View {
+    // Returning to an old navigation entry must not reuse a cursor, remote
+    // folder or sensitive row from a different session of the same script.
+    pub fn observe(&mut self, source: &Source) {
+        if !source.session_id.is_empty()
+            && self
+                .sessions
+                .insert(source.key.clone(), source.session_id.clone())
+                .is_some_and(|old| old != source.session_id)
+        {
+            self.invalidate(&source.key);
+        }
+    }
+
     pub fn invalidate(&mut self, key: &str) {
         self.home
             .retain(|_, entry| !key.is_empty() && !entry.keys.iter().any(|k| k == key));
         self.info.retain(|(k, _), _| !key.is_empty() && k != key);
+        // Remote folders belong to the previous account. A new login may
+        // reuse folder identifiers, so drop the selected folder as well.
+        self.feeds
+            .retain(|(k, kind), _| *kind != Kind::Remote || (!key.is_empty() && k != key));
         for ((k, _), feed) in &mut self.feeds {
             if key.is_empty() || k == key {
                 feed.reset();
@@ -671,6 +760,21 @@ mod tests {
         serde_json::from_value(json!({"comics":[{"key":key,"id":id,"title":"风","subtitle":"","tags":[],"details":true,"cover":""}],"more":true,"cursor":"二:+/风","lastPage":3})).unwrap()
     }
     #[test]
+    fn selected_sources_keep_their_order_without_falling_back_to_all() {
+        let available = || vec!["a".into(), "b".into(), "c".into()];
+        assert_eq!(Scope::Multi(vec![]).targets(available()), available());
+        assert_eq!(
+            Scope::Multi(vec!["c".into(), "missing".into(), "a".into(), "c".into()])
+                .targets(available()),
+            ["c", "a"]
+        );
+        assert!(Scope::One("missing".into()).targets(available()).is_empty());
+        assert!(Scope::Multi(vec!["missing".into()])
+            .targets(available())
+            .is_empty());
+    }
+
+    #[test]
     fn detail_tags_keep_namespaces_and_read_legacy_labels() {
         let mut data = json!({
             "book":Book { tags:vec!["海洋".into()], ..Book::default() },
@@ -678,7 +782,7 @@ mod tests {
             "tagNamespaces":{"海洋":"题材"}
         });
         let old: Detail = serde_json::from_value(data.clone()).unwrap();
-        let flat = display_tags(&old.book.tags, Some(&old));
+        let flat = display_tags(&old.book.tags, &old.book.tag_labels, Some(&old));
         assert_eq!(flat[0].keyword, "海洋");
         assert_eq!(flat[0].namespace, "题材");
         data["tagEntries"] = json!([
@@ -686,7 +790,7 @@ mod tests {
             {"keyword":"海洋","namespace":"风格","label":"风格 · 海洋"}
         ]);
         let grouped: Detail = serde_json::from_value(data).unwrap();
-        let entries = display_tags(&grouped.book.tags, Some(&grouped));
+        let entries = display_tags(&grouped.book.tags, &grouped.book.tag_labels, Some(&grouped));
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].keyword, entries[1].keyword);
         assert_ne!(entries[0].label, entries[1].label);
@@ -699,7 +803,14 @@ mod tests {
         feed.accept("A", Ok(page("A", "007")));
         feed.accept("A", Err("offline".into()));
         feed.accept("A", Ok(page("B", "007")));
-        let retry = feed.request("A", "script", Kind::Search, "风");
+        let source = Source {
+            key: "A".into(),
+            script_digest: "script".into(),
+            session_id: "first".into(),
+            ..Source::default()
+        };
+        let retry = feed.request(&source, Kind::Search, "风");
+        assert_eq!(retry["sessionId"], "first");
         assert_eq!(retry["scriptDigest"], "script");
         assert_eq!(retry["page"], 2);
         assert_eq!(retry["cursor"], "二:+/风");
@@ -711,6 +822,35 @@ mod tests {
         feed.reset();
         assert!(feed.books.is_empty() && feed.page == 0 && feed.cursor.is_empty());
         assert!(feed.known_cursors.is_empty() && feed.last_page.is_none());
+    }
+
+    #[test]
+    fn changing_accounts_discards_only_the_affected_pages_and_remote_folder() {
+        let mut view = View::default();
+        let mut source = Source {
+            key: "A".into(),
+            logged: true,
+            session_id: "first".into(),
+            ..Source::default()
+        };
+        view.observe(&source);
+        for key in ["A", "B"] {
+            let feed = view.feeds.entry((key.into(), Kind::Search)).or_default();
+            feed.accept(key, Ok(page(key, "007")));
+            view.feeds
+                .entry((key.into(), Kind::Remote))
+                .or_default()
+                .channel = "folder".into();
+        }
+        view.observe(&source);
+        assert_eq!(view.feeds[&("A".into(), Kind::Search)].page, 1);
+        source.session_id = "second".into();
+        view.observe(&source);
+        let reset = &view.feeds[&("A".into(), Kind::Search)];
+        assert!(reset.cursor.is_empty() && reset.books.is_empty() && reset.page == 0);
+        assert!(!view.feeds.contains_key(&("A".into(), Kind::Remote)));
+        assert_eq!(view.feeds[&("B".into(), Kind::Search)].page, 1);
+        assert_eq!(view.feeds[&("B".into(), Kind::Remote)].channel, "folder");
     }
 
     #[test]

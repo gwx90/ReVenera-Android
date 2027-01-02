@@ -1,6 +1,7 @@
 package com.github.gwx90.revenera.feature.details.data
 
 import com.github.gwx90.revenera.core.jsengine.ComicSource
+import com.github.gwx90.revenera.core.rustbridge.sourceBlocked
 import com.github.gwx90.revenera.core.model.ArchiveInfo
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.ComicDetails
@@ -36,7 +37,7 @@ internal fun parseComments(raw: Any?): List<Comment> = (raw as? List<*>).orEmpty
 }
 
 internal fun List<Comment>.visibleToReader(blocked: List<String>) = filter { row ->
-    blocked.none { it.isNotBlank() && row.content.contains(it, ignoreCase = true) }
+    blocked.isEmpty() || !sourceBlocked(row.content, blocked)
 }
 
 data class CommentPage(val rows: List<Comment>, val more: Boolean)

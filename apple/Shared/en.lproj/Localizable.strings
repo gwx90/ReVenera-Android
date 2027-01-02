@@ -446,7 +446,7 @@
 "跟随系统" = "System";
 "身份验证未完成，请检查设备密码或生物识别设置。" = "Authentication incomplete. Check your device passcode or biometrics.";
 "软件许可" = "License";
-"输入作品名或标签" = "Enter a title or tag";
+"作品名、标签、编号或链接" = "Title, tag, ID, or link";
 "输入页码" = "Enter page number";
 "返回" = "Back";
 "返回添加方式" = "Back to methods";
@@ -532,7 +532,7 @@
 "按章节下载" = "By chapter";
 "正在读取下载选项" = "Loading download options";
 "私密阅读" = "Private reading";
-"不记录本地或在线阅读进度、阅读次数，也不会调整收藏顺序。已有记录会保留。" = "Reading on this device won’t update positions, read counts or favorite order. Existing history stays available.";
+"不记录搜索词、阅读进度和阅读次数，也不会调整收藏顺序。已有记录会保留。" = "New searches aren’t saved. Reading won’t update positions, read counts or favorite order. Existing history is kept.";
 "查找作品" = "Find comic";
 "待匹配的在线漫画 · %@" = "Unmatched online comic · %@";
 "搜索并打开对应作品的详情，即可匹配保存的进度。" = "Find the comic and open its details to match this saved position.";
@@ -541,3 +541,7 @@
 "在线进度按分卷和章节合并。相同章节使用备份页码，其他章节保留。只有摘要的记录需打开作品详情后匹配目录。" = "Progress is merged by volume and chapter. Matching chapters take the backup page. Others stay unchanged. Open the comic’s details to match entries that only have identifiers.";
 "有 %lld 本书的 Android 旧版已读标记或章序号无法移植，请保留原备份。" = "Legacy Android read markers or chapter numbers cannot be transferred for %lld books. Keep the original backup.";
 "选中未收藏的作品" = "Select comics outside Favorites";
+"切换账号" = "Switch account";
+"正在识别作品" = "Looking up comic";
+"打开漫画 · %@" = "Open comic · %@";
+"所选漫画源无法识别这个编号或链接。" = "No selected source recognizes this ID or link.";

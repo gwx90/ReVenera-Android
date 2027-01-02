@@ -92,7 +92,7 @@ pub fn daily_candidates(
 }
 
 // Kotlin/JVM Char.isWhitespace is Character.isWhitespace || isSpaceChar.
-fn space(c: char) -> bool {
+pub(crate) fn space(c: char) -> bool {
     matches!(c, '\u{1c}'..='\u{1f}') || c != '\u{85}' && c.is_whitespace()
 }
 
@@ -121,11 +121,7 @@ pub fn daily_eligible(
     blocked: Vec<String>,
     previous: Vec<RuleBookKey>,
 ) -> Vec<i32> {
-    let words: Vec<_> = blocked
-        .iter()
-        .filter(|s| !blank(s))
-        .map(|s| folded(s))
-        .collect();
+    let words = crate::source_input::Blocked::new(&blocked);
     let mut fresh = Vec::new();
     let mut repeat = Vec::new();
     for (index, book) in books.iter().enumerate() {
@@ -137,15 +133,7 @@ pub fn daily_eligible(
         {
             continue;
         }
-        if !words.is_empty()
-            && [&book.title, &book.subtitle, &book.description]
-                .into_iter()
-                .chain(&book.tags)
-                .any(|field| {
-                    let value = folded(field);
-                    words.iter().any(|word| value.contains(word))
-                })
-        {
+        if words.hides(book) {
             continue;
         }
         if previous.contains(key) {
@@ -190,7 +178,7 @@ pub fn search_sources(available: Vec<String>, selected: Option<Vec<String>>) -> 
 
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn search_keyword(source: String, keyword: String, language: String) -> String {
-    if matches!(source.as_str(), "nhentai" | "ehentai")
+    if crate::source_input::language_filter_source(&source)
         && matches!(language.as_str(), "chinese" | "english" | "japanese")
     {
         let text = keyword.trim_matches(space);

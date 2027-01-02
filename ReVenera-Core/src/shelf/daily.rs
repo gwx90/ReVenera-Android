@@ -16,6 +16,8 @@ struct Origin {
     script_digest: String,
     logged: bool,
     #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
     channel: String,
 }
 
@@ -26,7 +28,13 @@ impl Origin {
         if !item.enabled {
             return Err("disabled");
         }
-        if item.logged() != self.logged || item.script_digest() != self.script_digest {
+        if item.logged() != self.logged
+            || item.script_digest() != self.script_digest
+            || self
+                .session_id
+                .as_ref()
+                .is_some_and(|id| id != &item.session_id)
+        {
             return Err("stale");
         }
         Ok(index)
@@ -44,6 +52,8 @@ struct Request {
     lane: String,
     #[serde(default)]
     language: String,
+    #[serde(default, rename = "uiLanguage")]
+    ui_language: String,
 }
 
 struct Selection<'a> {
@@ -86,8 +96,9 @@ impl SourceShelf {
         }
         let name = format!("@daily:{}", r.lane);
         let mut inner = self.inner.lock().map_err(|_| "storage")?;
-        for origin in &r.origins {
-            origin.check(&inner, self.external)?;
+        for origin in &mut r.origins {
+            let i = origin.check(&inner, self.external)?;
+            origin.session_id = Some(inner.registry.items[i].session_id.clone());
         }
         let token = inner.begin(&name);
         drop(inner);
@@ -118,6 +129,7 @@ impl Selection<'_> {
     fn fetch(&self, index: usize, slot: usize, mut req: Value) -> Result<Value> {
         let origin = &self.request.origins[index];
         req["key"] = json!(origin.key);
+        req["uiLanguage"] = json!(self.request.ui_language);
         req["lane"] = json!(format!("daily:{}:{slot}", self.request.lane));
         let inner = self.shelf.inner.lock().map_err(|_| "storage")?;
         if self.token.is_cancelled() {
@@ -180,11 +192,12 @@ impl Selection<'_> {
                 // payloads per source. The planner only uses the first match.
                 let mut matched = HashSet::new();
                 for option in menu["categories"].as_array().into_iter().flatten() {
-                    let title = text(option, "title");
-                    let key = crate::rules::folded(title.trim());
-                    if wanted.contains(&key) && matched.insert(key) {
-                        endpoint.categories.push(title.to_owned());
-                        ids.push(text(option, "id").to_owned());
+                    for title in ["rawTitle", "title"].map(|field| text(option, field)) {
+                        let key = crate::rules::folded(title.trim());
+                        if wanted.contains(&key) && matched.insert(key) {
+                            endpoint.categories.push(title.to_owned());
+                            ids.push(text(option, "id").to_owned());
+                        }
                     }
                 }
             } else {

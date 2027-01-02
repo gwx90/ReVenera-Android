@@ -16,6 +16,12 @@ Android 沿用现有 QuickJS-NG JNI、账号存储、HTTP 和 Cookie 处理。�
 
 [每次调用](src/main/kotlin/com/github/gwx90/revenera/core/jsengine/SourceSession.kt)携带已挂载的来源。脚本初始化、密码、Cookie 与网页登录先暂存数据，确认时复查是否仍在使用该来源。拒绝或取消时不提交草稿。注销后，较早发出的读取不能再写回账号。登录钩子新增的会话字段名随原有数据文件一起保存，保留常规脚本数据与设置。调用方无法借助操作名直接访问私有源数据或任意脚本方法。这个限制只约束客户端请求。脚本本身仍在已安装源的运行环境中执行，只应安装可信来源的脚本。
 
+## 漫画源和找书
+
+[init.js](src/main/assets/init.js)只探测可调用的方法路径。Android 和其他端把路径交给同一份 [Rust 能力表](../../ReVenera-Core/src/source_content.rs)。安装时读取脚本声明，表单和选项按[共享规则](../../ReVenera-Core/src/source_forms.rs)整理。跨语言传输的值不包含回调句柄。按钮回调和动态分类加载器仍由所属的 VM 调用。
+
+浏览操作使用 `browseRevision` 绑定脚本与账号。切换账号或改变设置时作废旧的下一页。保留原账号的自动续登不打断当前分页。聚合和私密模式不向脚本请求输入建议。链接只交给域名匹配的来源。历史读写参见 [Rust 8 验收记录](../../TODO.md#rust-8-验收记录)。
+
 ## 验证
 
 在仓库根目录使用 Android SDK、NDK、CMake 和 JDK 运行以下测试。

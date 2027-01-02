@@ -41,7 +41,9 @@ class QuickJsRuntime(
         var value: Any? = null
     }
     // Only the VM thread touches the maps. Cancellation must reach IO even while the VM is busy.
-    private class Invocation(var response: Pending?, parent: Job, val access: SourceAccess?) {
+    private class Invocation(
+        var response: Pending?, parent: Job, val access: SourceAccess?, val language: String,
+    ) {
         val signal = Job(parent)
         val tasks = mutableMapOf<Long, Job>()
     }
@@ -55,21 +57,24 @@ class QuickJsRuntime(
 
     // Only one processImage call is admitted by the pool. The VM owns the pending result and
     // cancellation hook until we take the bytes or cancel, without exporting callback handles.
-    internal suspend fun processImage(runner: String, bytes: ByteArray): ByteArray = onOwner {
-        val limit = QuickJsWorkerPool.MAX_PROCESS_IMAGE_BYTES
-        var cancelled = false
-        var output: ByteArray? = null
-        try {
-            execute { token ->
-                QuickJsNative.nativeProcessImage(nativeHandle, token, runner, bytes, limit)
+    internal suspend fun processImage(runner: String, bytes: ByteArray): ByteArray {
+        val language = dispatcherBridge.configuredLanguage()
+        return onOwner {
+            val limit = QuickJsWorkerPool.MAX_PROCESS_IMAGE_BYTES
+            var cancelled = false
+            var output: ByteArray? = null
+            try {
+                execute(language = language) { token ->
+                    QuickJsNative.nativeProcessImage(nativeHandle, token, runner, bytes, limit)
+                }
+            } catch (failure: CancellationException) {
+                cancelled = true
+                throw failure
+            } finally {
+                if (nativeHandle != 0L) output = QuickJsNative.nativeFinishImage(nativeHandle, cancelled, limit)
             }
-        } catch (failure: CancellationException) {
-            cancelled = true
-            throw failure
-        } finally {
-            if (nativeHandle != 0L) output = QuickJsNative.nativeFinishImage(nativeHandle, cancelled, limit)
+            checkNotNull(output) { "processImage returned no bytes" }
         }
-        checkNotNull(output) { "processImage returned no bytes" }
     }
 
     internal suspend fun modifyImage(script: String, input: Long): Long =
@@ -118,7 +123,9 @@ class QuickJsRuntime(
     private suspend fun evaluate(start: (Long) -> Unit): Any? {
         val response = Pending()
         try {
-            return onOwner { execute(response, start) }
+            // A synchronous APP.locale callback must never wait for DataStore on the VM thread.
+            val language = dispatcherBridge.configuredLanguage()
+            return onOwner { execute(response, language, start) }
         } catch (error: Throwable) {
             // Cancellation can win after JS settled, even on dispatch back to the caller.
             if (response.value != null) releaseCallbacks(response.value)
@@ -166,8 +173,10 @@ class QuickJsRuntime(
 
     private fun activeCall(id: Long) = calls[id]?.takeUnless { closed.get() || it.signal.isCancelled }
 
-    fun onSyncMessage(encoded: String, callId: Long): String =
-        dispatcherBridge.dispatchScoped(encoded, this, activeCall(callId) != null, calls[callId]?.access)
+    fun onSyncMessage(encoded: String, callId: Long): String {
+        val call = calls[callId]
+        return dispatcherBridge.dispatchScoped(encoded, this, activeCall(callId) != null, call?.access, call?.language ?: "system")
+    }
 
     @OptIn(DelicateCoroutinesApi::class)
     fun onAsyncMessage(encoded: String, token: Long, callId: Long): Boolean {
@@ -216,11 +225,13 @@ class QuickJsRuntime(
         }
     }
 
-    private suspend fun execute(response: Pending = Pending(), start: (Long) -> Unit): Any? {
+    private suspend fun execute(
+        response: Pending = Pending(), language: String = "system", start: (Long) -> Unit,
+    ): Any? {
         val token = ++sequence
         val access = currentCoroutineContext()[SourceAccess]
         access?.let { dispatcherBridge.checkAccess(it) }
-        val call = Invocation(response, currentCoroutineContext().job, access)
+        val call = Invocation(response, currentCoroutineContext().job, access, language)
         calls[token] = call
         return try {
             // A synchronously fulfilled Promise can settle inside this very call.

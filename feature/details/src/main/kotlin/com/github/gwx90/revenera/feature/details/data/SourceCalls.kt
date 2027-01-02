@@ -5,6 +5,8 @@ import com.github.gwx90.revenera.core.jsengine.JsCallbackRef
 import com.github.gwx90.revenera.core.jsengine.JsValues
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.rustbridge.browseRequest
+import com.github.gwx90.revenera.core.rustbridge.sourceMatch
+import com.github.gwx90.revenera.core.rustbridge.sourceTags
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
@@ -37,10 +39,37 @@ fun ComicSource.searchDeclared(): Boolean = capabilities["search"] == true
 
 private fun ComicSource.member(name: String): Map<*, *>? = metadata[name] as? Map<*, *>
 
+/** Dispatch links only to their matching domain, preserving legacy top-level link declarations. */
+suspend fun ComicSource.directComicId(text: String): String? {
+    val domains = (member("link")?.get("domains") as? List<*>)?.filterIsInstance<String>().orEmpty()
+    return when (sourceMatch(text, domains, metadata["idMatch"] as? String)) {
+        "id" -> text.trim()
+        "link" -> {
+            if (capabilities["link"] != true) return null
+            val path = if (member("comic")?.get("link") != null) "comic.link.linkToId" else "link.linkToId"
+            call(path, listOf(text.trim())) { result ->
+                when (result) {
+                    is String -> result.takeIf { it.isNotBlank() }
+                    is Number -> result.toString()
+                    else -> null
+                }
+            }
+        }
+        else -> null
+    }
+}
+
+suspend fun ComicSource.searchSuggestions(query: String): List<String> {
+    if (capabilities["suggest"] != true) return emptyList()
+    return call("search.suggest", listOf(query)) { result ->
+        sourceTags(JsValues.toSourceJson(result))
+    }
+}
+
 fun ComicSource.searchOptionGroups(): List<OptionGroup> =
     ComicMapping.optionGroups(member("search")?.get("optionList"))
 
-fun ComicSource.searchUsesLoadNext(): Boolean = member("search")?.get("loadNext") is JsCallbackRef
+fun ComicSource.searchUsesLoadNext(): Boolean = capabilities["searchNext"] == true
 
 fun ComicSource.categoryComicsOptionGroups(): List<OptionGroup>? {
     val declared = member("categoryComics") ?: return null
@@ -51,7 +80,7 @@ fun ComicSource.categoryComicsOptionGroups(): List<OptionGroup>? {
 fun ComicSource.categoryComicsHasOptionLoader(): Boolean =
     member("categoryComics")?.get("optionLoader") is JsCallbackRef
 
-fun ComicSource.supportsClickTag(): Boolean = member("comic")?.get("onClickTag") is JsCallbackRef
+fun ComicSource.supportsClickTag(): Boolean = capabilities["tagTarget"] == true
 
 fun ComicSource.supportsLike(): Boolean = member("comic")?.get("likeComic") != null
 
@@ -86,14 +115,7 @@ suspend fun ComicSource.exploreMixed(index: Int, page: Int): PageResult =
 /** Dynamic category loader; keeps each item label together with its jump target. */
 suspend fun ComicSource.categoryItems(partIndex: Int): List<CategoryItem> =
     call("category.parts[" + partIndex + "].loader") { raw ->
-        (raw as? List<*>).orEmpty().mapNotNull { item ->
-            if (item is String) {
-                CategoryItem(item)
-            } else {
-                val map = item as? Map<*, *> ?: return@mapNotNull null
-                CategoryItem(map["label"]?.toString().orEmpty(), map["target"])
-            }
-        }
+        ComicMapping.categoryItems(mapOf("categories" to raw), dynamic = true)
     }
 
 suspend fun ComicSource.categoryComics(

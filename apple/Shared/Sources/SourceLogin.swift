@@ -43,7 +43,8 @@ struct SourceLogin: View {
                         SecureField("密码", text: $password)
                             .accessibilityIdentifier("source.password")
                         Button("登录") {
-                            submit(SourceRequest(op: "login", key: key, scriptDigest: source.scriptDigest, username: username, password: password))
+                            submit(SourceRequest(op: "login", key: key, scriptDigest: source.scriptDigest,
+                                                 username: username, password: password, sessionId: source.sessionId))
                         }
                         .disabled(username.isEmpty || password.isEmpty)
                         .accessibilityIdentifier("source.submit")
@@ -65,7 +66,8 @@ struct SourceLogin: View {
                             SecureField(source.cookies[index], text: $cookies[index])
                         }
                         Button("使用 Cookie 登录") {
-                            submit(SourceRequest(op: "cookies", key: key, scriptDigest: source.scriptDigest, values: cookies))
+                            submit(SourceRequest(op: "cookies", key: key, scriptDigest: source.scriptDigest,
+                                                 values: cookies, sessionId: source.sessionId))
                         }.disabled(cookies.contains(""))
                     }
                 }
@@ -240,7 +242,7 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
               let storage = object["storage"] as? [String: String] else { throw SourceFailure("invalid_origin") }
         return SourceRequest(op: "web", key: source.key, scriptDigest: source.scriptDigest, url: location,
                              cookies: WebsiteScope.header(for: expected, cookies: cookies),
-                             title: object["title"] as? String ?? "", storage: storage)
+                             title: object["title"] as? String ?? "", storage: storage, sessionId: source.sessionId)
     }
 }
 

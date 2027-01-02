@@ -29,6 +29,11 @@ class Xkcd extends ComicSource {
     }
     explore = [{title: "最新一期", type: "multiPageComicList", load: () => this.search.load("")}]
     comic = {
+        idMatch: "^[1-9][0-9]{0,8}$",
+        link: {
+            domains: ["xkcd.com", "www.xkcd.com"],
+            linkToId: text => text.match(/^https?:\/\/(?:www\.)?xkcd\.com\/([1-9][0-9]{0,8})\/?(?:[?#].*)?$/i)?.[1]
+        },
         loadInfo: id => this.issue(id),
         loadEp: async id => ({images: [(await this.issue(id)).cover]})
     }

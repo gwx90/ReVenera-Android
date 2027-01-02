@@ -162,7 +162,9 @@ impl Editor {
         let show_comments = toggle(&filter, tr("显示详情页评论"));
         let chapters = toggle(&filter, tr("默认倒序显示章节"));
         let marks = toggle(&filter, tr("标记已读作品"));
-        let blocked = adw::EntryRow::builder().title(tr("屏蔽书名或作者")).build();
+        let blocked = adw::EntryRow::builder()
+            .title(tr("屏蔽书名、作者、简介或标签"))
+            .build();
         let comments = adw::EntryRow::builder().title(tr("屏蔽评论关键词")).build();
         filter.add(&blocked);
         filter.add(&comments);

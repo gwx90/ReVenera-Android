@@ -85,11 +85,11 @@ internal sealed partial class Library
                 || saved.OnlineMarks == null || saved.OnlineMarks.Any(m =>
                     m is not { Book: not null, Chapter: not null, Page: <= int.MaxValue })
                 || saved.SearchScope is not { Target: not null, Keys: not null } || saved.SearchScope.Keys.Any(string.IsNullOrEmpty)
-                || saved.Searches == null || saved.Searches.Any(string.IsNullOrEmpty)
+                || saved.Searches == null || saved.Searches.Any(s => s == null)
                 || !Enum.IsDefined(saved.Selected) || !Enum.IsDefined(saved.Mode) || !Enum.IsDefined(saved.Direction)
                 || !Enum.IsDefined(saved.Theme) || !IsLayout(saved.Layout, saved.Feeds))
                 throw new InvalidDataException();
-            state = saved;
+            state = saved with { Searches = SearchHistory(saved.Searches) };
         }
         catch (Exception error) when (error is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
         {

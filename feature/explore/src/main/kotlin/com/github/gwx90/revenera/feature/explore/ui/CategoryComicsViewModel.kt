@@ -2,8 +2,10 @@ package com.github.gwx90.revenera.feature.explore.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.ContentRules
 import com.github.gwx90.revenera.feature.details.data.BrowseProgress
 import com.github.gwx90.revenera.feature.details.data.ComicMapping
 import com.github.gwx90.revenera.feature.details.data.OptionGroup
@@ -47,6 +49,7 @@ data class CategoryComicsUiState(
 @HiltViewModel
 class CategoryComicsViewModel @Inject constructor(
     private val manager: ComicSourceManager,
+    private val settings: AppSettingsStore,
 ) : ViewModel() {
     internal fun source(key: String) = manager.find(key)
 
@@ -54,7 +57,7 @@ class CategoryComicsViewModel @Inject constructor(
     val state: StateFlow<CategoryComicsUiState> = _state.asStateFlow()
 
     private var sourceKey: String = ""
-    private var scriptDigest: String? = null
+    private var browseRevision: String? = null
     private var category: String = ""
     private var param: String? = null
     private var pendingOptions: List<String>? = null
@@ -83,15 +86,16 @@ class CategoryComicsViewModel @Inject constructor(
             manager.initialize()
             if (request != requestNumber) return@launch
             val source = manager.find(sourceKey)
-            scriptDigest = source?.scriptDigest
-            if (source == null || !source.categoryComicsDeclared()) {
+            browseRevision = source?.browseRevision
+            val ranking = category == RANKING_TITLE && param == RANKING_PARAM
+            if (source == null || (!ranking && !source.categoryComicsDeclared())) {
                 if (request == requestNumber) {
                     _state.update { it.copy(loading = false, error = "该源不支持分类漫画") }
                 }
                 return@launch
             }
             try {
-                if (category == RANKING_TITLE && param == RANKING_PARAM) {
+                if (ranking) {
                     val rank = source.rankingSpec() ?: error("该源没有可用的排行榜")
                     if (request != requestNumber) return@launch
                     pendingOptions = null
@@ -142,7 +146,7 @@ class CategoryComicsViewModel @Inject constructor(
 
     fun reload() {
         pendingOptions?.let { return load(sourceKey, category, param, it) }
-        if (scriptDigest != manager.find(sourceKey)?.scriptDigest) return load(sourceKey, category, param)
+        if (browseRevision != manager.find(sourceKey)?.browseRevision) return load(sourceKey, category, param)
         job?.cancel()
         val request = ++requestNumber
         job = viewModelScope.launch {
@@ -182,21 +186,23 @@ class CategoryComicsViewModel @Inject constructor(
 
     private suspend fun fetch(page: Int, append: Boolean, request: Int) {
         val source = manager.find(sourceKey) ?: error("源不存在")
-        check(source.scriptDigest == scriptDigest) { "漫画源已更新，请重新加载" }
+        if (source.browseRevision != browseRevision) return load(sourceKey, category, param)
         val current = _state.value
         val result = if (current.periods.isEmpty()) {
             source.categoryComics(category, param, current.selection, page)
         } else {
             source.rankingPage(current.selection.single(), page, current.next)
         }
+        val prefs = settings.current()
+        val visible = ContentRules.visibleBooks(result.comics, prefs.blockedWords, source.labels(prefs.language))
         if (request != requestNumber) return
-        check(manager.find(sourceKey)?.scriptDigest == scriptDigest) { "漫画源已更新，请重新加载" }
+        check(manager.find(sourceKey)?.browseRevision == browseRevision) { "漫画源已更新，请重新加载" }
         _state.update {
             it.copy(
                 loading = false,
                 loadingMore = false,
                 error = null,
-                comics = if (append) it.comics + result.comics else result.comics,
+                comics = if (append) it.comics + visible else visible,
                 page = page,
                 progress = current.progress.accept(page, current.cursorPaging, result),
             )

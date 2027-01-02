@@ -19,6 +19,7 @@ internal sealed partial class ReaderWindow
                 language.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh-CN" : "en-US";
         }
         nav.Language = locale;
+        if (sourceSession is { IsCompletedSuccessfully: true }) sourceSession.Result.UiLanguage = locale;
     }
 
     internal static string L(string zh, string en)
@@ -124,8 +125,8 @@ internal sealed partial class ReaderWindow
             privateReading.IsOn = library.State.PrivateReading;
         };
         page.Children.Add(privateReading);
-        page.Children.Add(Text(L("不记录本地或在线阅读进度、阅读次数，也不会调整收藏顺序。已有记录会保留。",
-            "Keep existing history. Reading on this device won’t update positions, read counts or favorite order."), "CaptionTextBlockStyle"));
+        page.Children.Add(Text(L("不记录搜索词、阅读进度和阅读次数，也不会调整收藏顺序。已有记录会保留。",
+            "New searches aren’t saved. Reading won’t update positions, read counts or favorite order. Existing history is kept."), "CaptionTextBlockStyle"));
         var mask = Identify(Switch(L("切换窗口时隐藏内容", "Hide when inactive"), Private), "prefs.mask", L("后台遮罩", "Hide when inactive"));
         mask.IsEnabled = !useHello && !library.ReadOnly;
         controls["prefs.mask"] = mask;
@@ -165,8 +166,10 @@ internal sealed partial class ReaderWindow
             }), "prefs.apply"));
         page.Children.Add(Heading(L("发现与搜索", "Discovery and search"), true));
         var reverse = Switch(L("默认章节倒序", "Reverse chapter lists by default"), state.ReverseChapters);
-        var words = new TextBox { Header = L("屏蔽书名、作者或标签（每行一项）", "Block titles, authors or tags (one per line)"),
+        var words = new TextBox { Header = L("屏蔽书名、作者、简介或标签（每行一项）", "Block titles, authors, descriptions or tags (one per line)"),
             MaxLength = 4096, AcceptsReturn = true, MinHeight = 88, MaxHeight = 176, Text = string.Join("\n", state.Blocked) };
+        var comments = new TextBox { Header = L("屏蔽评论关键词（每行一项）", "Hide comments containing these words (one per line)"),
+            MaxLength = 4096, AcceptsReturn = true, MinHeight = 88, MaxHeight = 176, Text = string.Join("\n", state.HiddenComments) };
         string[] filters = ["", "zh", "en", "ja"];
         var language = Choice("prefs.filter", L("支持筛选的来源默认语言", "Default search language where supported"),
             [L("跟随来源", "Source default"), L("中文", "Chinese"), L("英语", "English"), L("日语", "Japanese")],
@@ -174,9 +177,10 @@ internal sealed partial class ReaderWindow
         page.Children.Add(language);
         page.Children.Add(reverse);
         page.Children.Add(words);
+        page.Children.Add(comments);
         page.Children.Add(ActionButton(L("保存筛选", "Save filters"), "\uE74E", () => Saved(() =>
         {
-            library.SetFilters(filters[language.SelectedIndex], reverse.IsOn, words.Text);
+            library.SetFilters(filters[language.SelectedIndex], reverse.IsOn, words.Text, comments.Text);
             Inform(L("筛选已保存。", "Filters saved."));
         }), "prefs.filters"));
     }

@@ -183,6 +183,32 @@ class ComicMappingTest {
         )
     }
 
+    @Test fun invalidRowsCannotShiftCoversOrLoseGroupedTags() {
+        val rows = ComicMapping.comics(listOf(
+            mapOf("id" to "  ", "cover" to "ignored"),
+            mapOf("id" to "007", "cover" to "wanted", "subTitle" to "guest",
+                "tags" to mapOf("a" to listOf("Ocean"), "b" to listOf("Ocean"))),
+        ), "demo")
+        val comic = rows.single()
+        assertEquals("007", comic.title)
+        assertEquals("wanted", comic.cover)
+        assertEquals("guest", comic.subtitle)
+        assertEquals(listOf("Ocean"), comic.tags)
+    }
+
+    @Test fun detailsUseTheRequestedIdAndTheSameSummaryFieldsAsListRows() {
+        val raw = mapOf("id" to "unrelated", "title" to false, "subtitle" to "", "subTitle" to "guest",
+            "maxPage" to -1, "cover" to "cover", "stars" to 3.5)
+        val list = requireNotNull(ComicMapping.comic(raw + ("id" to "007"), "demo"))
+        val details = ComicMapping.details(raw, "demo", "007")
+        assertEquals("007", details.id)
+        assertEquals(list.title, details.title)
+        assertEquals(list.subtitle, details.subtitle)
+        assertEquals(list.cover, details.cover)
+        assertEquals(list.stars, details.stars)
+        assertNull(details.maxPage)
+    }
+
     @Test
     fun comicCarriesEveryMappedField() {
         val comic = ComicMapping.comic(

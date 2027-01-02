@@ -29,6 +29,7 @@ internal partial record Preferences
     public Dictionary<string, ReaderLayer> PerBook { get; init; } = [];
     public bool ReverseChapters { get; init; }
     public string[] Blocked { get; init; } = [];
+    public string[] HiddenComments { get; init; } = [];
     public string[] Exclude { get; init; } = [];
     public string FilterLanguage { get; init; } = "";
     public int DownloadThreads { get; init; } = 1;
@@ -39,6 +40,7 @@ internal partial record Preferences
         Global.Valid && Device is { Valid: true } && PerBook != null && PerBook.All(p => p.Value is { Valid: true }) &&
         Network is { Timeout: 5 or 10 or 20 or 30 } && DownloadThreads is >= 1 and <= 4 &&
         Blocked != null && Blocked.All(s => !string.IsNullOrWhiteSpace(s)) && FilterLanguage is "" or "zh" or "en" or "ja" &&
+        HiddenComments != null && HiddenComments.All(s => !string.IsNullOrWhiteSpace(s)) &&
         Pending != null && PendingImages != null &&
         Pending.Concat(PendingImages).All(p => p is { Id.Length: > 0, Page: > 0 }) &&
         Exclude != null && Exclude.All(x => x is "history" or "favorites" or "downloads" or "preferences" or "pictures");
@@ -63,15 +65,29 @@ internal sealed partial class Library
     internal void SetNetwork(NetworkSettings network, int? threads = null) =>
         EditOptions(state with { Network = network, DownloadThreads = threads ?? state.DownloadThreads });
     internal void SetExclude(string[] excluded) => EditOptions(state with { Exclude = [.. excluded.Distinct()] });
-    internal void SetFilters(string language, bool reverse, string words) => EditOptions(state with
+    private static string[] FilterWords(string words) =>
+        words.Split(['\n', ',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    internal void SetFilters(string language, bool reverse, string words, string? comments = null) => EditOptions(state with
     {
         FilterLanguage = language, ReverseChapters = reverse,
-        Blocked = words.Split(['\n', ',', '，'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+        Blocked = FilterWords(words),
+        HiddenComments = comments == null ? state.HiddenComments : FilterWords(comments)
     });
 
-    internal bool Visible(OnlineBook book) => !state.Blocked.Any(word =>
-        new[] { book.Title, book.Subtitle }.Concat(book.Tags).Any(t => t.Contains(word, StringComparison.OrdinalIgnoreCase)));
+    internal string[] VisibleComments(string[] comments) => state.HiddenComments.Length == 0 ? comments :
+        comments.Where(text => !SharedRules.Call<bool>(new { op = "sourceBlocked", text, blocked = state.HiddenComments })).ToArray();
+
+    internal OnlineBook[] Visible(IReadOnlyList<OnlineBook> books)
+    {
+        if (state.Blocked.Length == 0) return [.. books];
+        var indices = SharedRules.Call<int[]>(new
+        {
+            op = "sourceVisible", books = books.Select(book => book.Rule()), state.Blocked
+        });
+        return indices.Select(index => books[index]).ToArray();
+    }
 
     internal ReaderLayer Effective(string id) => state.PerBook.GetValueOrDefault(id, new())
         .Over(state.Global, state.Device);

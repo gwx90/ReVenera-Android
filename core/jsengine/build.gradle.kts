@@ -82,6 +82,7 @@ tasks.withType<Test>().configureEach {
 
 dependencies {
     api(project(":core:network"))
+    implementation(project(":core:datastore"))
     implementation(project(mapOf("path" to ":core:rustbridge", "configuration" to "bridgeAar")))
     implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
     testImplementation(project(":core:database"))

@@ -8,17 +8,22 @@ import Security
 /// UserDefaults, SwiftUI restoration or the general-purpose reader library.
 struct SourceClient {
     private let shelf: SourceShelf
+    var uiLanguage: String?
 
     init(directory: URL, external: Bool, vaultKey: Data) throws {
         shelf = try SourceShelf(directory: directory.path, external: external, vaultKey: vaultKey)
     }
 
     func perform<T: Decodable>(_ request: SourceRequest) throws -> T {
-        try SourceReply<T>.decode(shelf.perform(requestJson: try request.json()))
+        var localized = request
+        localized.uiLanguage = request.uiLanguage ?? uiLanguage
+        return try SourceReply<T>.decode(shelf.perform(requestJson: try localized.json()))
     }
 
     func perform(_ request: HomeDailyRequest) throws -> BrowsePage {
-        let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        var localized = request
+        localized.uiLanguage = request.uiLanguage ?? uiLanguage
+        let json = String(decoding: try JSONEncoder().encode(localized), as: UTF8.self)
         let page = try SourceReply<BrowsePage>.decode(shelf.perform(requestJson: json))
         guard request.accepts(page) else { throw SourceFailure("wrong_source") }
         return page

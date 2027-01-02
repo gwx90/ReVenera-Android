@@ -211,7 +211,7 @@ class SourceDetailViewModel @Inject constructor(
     }
 
     private suspend fun loadValues(source: ComicSource) {
-        val specs = source.settingsSpecs()
+        val specs = source.settingsSpecs(source.configuredLanguage())
         val stored = source.storedSettings()
         _state.update {
             it.copy(

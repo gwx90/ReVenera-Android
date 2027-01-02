@@ -19,8 +19,96 @@ internal static class BrowseChecks
         throw new InvalidOperationException("Expected " + code);
     }
 
+    private static void SearchHistory(string root)
+    {
+        var path = Directory.CreateDirectory(Path.Combine(root, "旧搜索记录")).FullName;
+        string file = Path.Combine(path, "Library.json");
+        var previous = new Preferences
+        {
+            Searches = [" 风 ", "风", "Wind", "wind", "https://example.invalid/private",
+                        .. Enumerable.Range(1, 25).Select(i => $"旧{i}")]
+        };
+        File.WriteAllBytes(file, JsonSerializer.SerializeToUtf8Bytes(previous));
+        var library = new Library(path);
+        Check(!library.ReadOnly && library.State.Searches.Length == 28);
+        Check(library.State.Searches.Take(3).SequenceEqual(["风", "Wind", "wind"]));
+        for (int i = 1; i <= 22; i++) library.RememberSearch($"词{i}");
+        library.RememberSearch(" 词2 ");
+        library.RememberSearch("https://example.invalid/private");
+        var reopened = new Library(path);
+        Check(reopened.State.Searches is ["词2", "词22", .., "旧25"] && reopened.State.Searches.Length == 50);
+        reopened.SetPrivateReading(true);
+        reopened.RememberSearch("private term");
+        Check(new Library(path).State.Searches.SequenceEqual(library.State.Searches));
+        reopened.RemoveSearch("词2");
+        Check(new Library(path).State.Searches.SequenceEqual(library.State.Searches.Skip(1)));
+        reopened.ClearSearches();
+        Check(new Library(path).State.Searches.Length == 0);
+    }
+
+    private static async Task SourceSession(string root)
+    {
+        using var shelf = new SourceShelf(Path.Combine(root, "source-language"), true, RandomNumberGenerator.GetBytes(32))
+            { UiLanguage = "en-US" };
+        Task<T> Call<T>(object request) where T : class => shelf.Browse<T>(request, CancellationToken.None);
+        string script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SourceFixtures", "browse.js"));
+        var preview = await Call<InstallPreview>(new { op = "prepare", script });
+        var installed = await Call<ShelfState>(new { op = "commit", ticket = preview.Ticket });
+        var item = installed.Items.Single();
+        Check(item.Direct && !string.IsNullOrEmpty(item.SessionId));
+        string key = item.Key;
+        foreach (string keyword in new[] { "007", "https://books.example/007", "https://else.example/007" })
+        {
+            var target = await Call<DirectMatch>(new { op = "direct", key, item.ScriptDigest, item.SessionId, keyword });
+            Check(target.Details && target.Link == SearchScope.IsLink(keyword));
+            Check(target.Id == (keyword.Contains("else.") ? null : "007"));
+        }
+        var info = await Call<BrowseInfo>(new { op = "browseInfo", key });
+        Check(info.Tags.Contains("冒险") && info.TagLabels?["冒险"] == "Adventure");
+        Check(info.Filters[0].Title == "Order" && info.Filters[0].Options[1].Id == "reverse");
+        Check(info.Ranking is [{ Id: "day", Title: "Daily" }]);
+        Check(HomeOnline.Periods(item) is [{ Id: "day", Title: "日榜" }]);
+        string input = "wind language:chinese";
+        Check(item.TagSuggestions);
+        var draft = await Call<Suggestions>(new { op = "suggest", key, keyword = "draft" });
+        Check(draft.Tags.Contains("script suggestion"));
+        var local = await Call<Suggestions>(new { op = "suggest", key, keyword = "draft", localOnly = true });
+        Check(!local.Tags.Contains("script suggestion"));
+        var aggregate = await Call<Suggestions>(new { op = "suggest", key, keyword = input, localOnly = true, interactive = false });
+        Check(aggregate.Tags.Contains(input) && aggregate.CustomTags == null);
+        var hints = await Call<Suggestions>(new { op = "suggest", key, item.ScriptDigest, item.SessionId, keyword = input });
+        Check(hints.Tags.Contains(input) && hints.CustomTags?.Contains(input) == true);
+        var query = await Call<TagInput>(new { op = "tagInput", key, item.ScriptDigest, item.SessionId, keyword = input });
+        Check(query.Keyword == "wind language=chinese");
+        var detail = await Call<OnlineDetails>(new { op = "detail", key, id = "007" });
+        var tags = detail.DisplayTags.Where(t => t.Keyword == "海洋").ToArray();
+        Check(tags.Select(tag => tag.Label).SequenceEqual(["Genre · Ocean", "Style · Ocean"]));
+        Check((await Call<TagDestination>(detail.TagRequest(tags[0], item.ScriptDigest, item.SessionId))).Kind == "search");
+        Check((await Call<TagDestination>(detail.TagRequest(tags[1], item.ScriptDigest, item.SessionId))).Kind == "category");
+        var fields = await Call<SourceSetting[]>(new { op = "setting", key, item.SessionId, field = "wide", input = "true" });
+        Check(fields.Single().Title == "Wide");
+        async Task<SourceItem> Login(string username, string password = "accept") =>
+            (await Call<ShelfState>(new { op = "login", key, username, password })).Items.Single();
+        var first = await Login("first");
+        var old = new OnlineFeed(key, item.ScriptDigest, first.SessionId) { Kind = "search" };
+        await Reject("login_failed", () => Login("second", "refuse"));
+        old.Append(await Call<OnlinePage>(old.NextRequest("whoami")));
+        Check(old.Books.Single().Title == "en_US/first/true");
+        var second = await Login("second");
+        Check(second.SessionId != null && second.SessionId != first.SessionId);
+        await Reject("stale", () => Call<OnlinePage>(old.NextRequest("whoami")));
+        shelf.UiLanguage = "zh-TW";
+        var current = new OnlineFeed(key, item.ScriptDigest, second.SessionId) { Kind = "search" };
+        Check((await Call<OnlinePage>(current.NextRequest("whoami"))).Comics.Single().Title == "zh_TW/second/true");
+        await Reject("login_expired", () => Call<OnlinePage>(current.NextRequest("expired")));
+        Check(!(await Call<ShelfState>(new { op = "state" })).Items.Single().Logged);
+        Console.WriteLine("Windows: direct links and IDs, localized tag targets, account switch, stale page and expiry passed.");
+    }
+
     internal static async Task Run(string root)
     {
+        SearchHistory(root);
+        await SourceSession(root);
         await MixedDaily(root);
         string directory = Path.Combine(root, "在线阅读");
         var library = new Library(directory);
@@ -49,6 +137,14 @@ internal static class BrowseChecks
         second.Append(both[1]);
         Check(search.Books[0] is { Key: key, Title: "风眼", Id: "007", Details: true } && search.More);
         Check(second.Books[0] is { Key: other, Title: "另一部", Id: "007", Details: false });
+        library.SetFilters("", false, "island", "Spoiler\n广告");
+        Check(library.Visible([search.Books[0] with { Description = "Tropical ISLAND" }, second.Books[0]])
+            .SequenceEqual([second.Books[0]]));
+        Check(library.VisibleComments(["ISLAND", "含广告", "Spoilers"]).SequenceEqual(["ISLAND"]));
+        library.SetFilters("", false, "", "");
+        Check(library.VisibleComments(["广告"]).Single() == "广告");
+        Check(SearchScope.SupportsLanguage("ehentai", "风") && !SearchScope.SupportsLanguage("ehentai", "风 language:english"));
+        Check(SearchScope.IsLink("https://books.example/007") && !SearchScope.IsLink("007"));
         Check((await Request<ShelfState>(new { op = "state" })).Selected == other);
         await Reject("unsupported", () => Request<OnlineDetails>(new { op = "detail", key = other, id = "007" }));
         search.Append(await Request<OnlinePage>(search.NextRequest("风")));
@@ -184,9 +280,11 @@ internal static class BrowseChecks
         var subset = new Library(directory).State.SearchScope;
         Check(subset.Keys.SequenceEqual([key, other]));
         Check(subset.Resolve(installed).Select(i => i.Key).SequenceEqual([key, other]));
+        Check(subset.Resolve(installed.Reverse()).Select(i => i.Key).SequenceEqual([key, other]));
         var unavailable = installed.Where(i => i.Key != key).Select(i => i.Key == other ? i with { Enabled = false } : i).ToArray();
         Check(subset.Resolve(unavailable).Length == 0);
-        Check(subset.Resolve(installed.Select(i => i.Key == key ? i with { Search = false } : i)).Single().Key == other);
+        Check(subset.Resolve(installed.Select(i => i.Key == key ? i with { Search = false, Direct = false } : i)).Single().Key == other);
+        Check(subset.Resolve(installed.Select(i => i.Key == key ? i with { Search = false, Direct = true } : i)).Length == 2);
         library.SetSearchScope(subset with { Target = key });
         var one = new Library(directory).State.SearchScope;
         Check(one.Resolve(installed).Single().Key == key && one.Resolve(unavailable).Length == 0);

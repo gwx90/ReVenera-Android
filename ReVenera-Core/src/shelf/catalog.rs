@@ -211,6 +211,14 @@ pub(super) fn metadata(item: &mut Item, encoded: &str) -> Result<()> {
     let caps = &data["capabilities"];
     item.search = caps["search"] == true || caps["searchNext"] == true;
     item.login = caps["login"] == true;
+    item.tag_suggestions = data["tagSuggestions"] == true;
+    item.tag_callback = data["tagCallback"] == true;
+    item.direct = Some(
+        caps["info"] == true
+            && (!text(&data, "idMatch").trim().is_empty()
+                || (caps["link"] == true
+                    && data["domains"].as_array().is_some_and(|d| !d.is_empty()))),
+    );
     let strings = |field: &str| -> Vec<String> {
         data[field]
             .as_array()

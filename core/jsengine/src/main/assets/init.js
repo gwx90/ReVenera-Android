@@ -1212,14 +1212,37 @@ class ComicSource {
      * @since 1.2.5
      */
     translate(key) {
-        let locale = APP.locale;
-        return this.translation[locale]?.[key] ?? key;
+        const locale = APP.locale;
+        for (const code of [locale, locale.split('_')[0]]) {
+            const text = this.translation?.[code]?.[key];
+            if (typeof text === 'string' && text.trim()) return text;
+        }
+        return key;
     }
 
     init() { }
 
     static sources = {}
 }
+
+// Both hosts inspect the same callable paths after init. Omit function
+// handles here. The shared core decides which capabilities this list enables.
+void Object.defineProperty(globalThis, '__reveneraMethods', {
+    value(source) {
+        const methods = [
+            'favorites.loadComics', 'favorites.loadNext', 'favorites.loadFolders',
+            'search.load', 'search.loadNext', 'search.suggest',
+            'categoryComics.load', 'categoryComics.ranking.load', 'categoryComics.ranking.loadWithNext',
+            'comic.onClickTag', 'comic.loadInfo', 'comic.loadThumbnails', 'comic.loadComments',
+            'comic.archive.getArchives', 'comic.archive.getDownloadUrl', 'comic.loadEp',
+            'account.login', 'account.loginWithCookies.validate', 'account.loginWithWebview.onLoginSuccess'
+        ].filter(path => typeof path.split('.').reduce((owner, key) => owner?.[key], source) === 'function');
+        if (typeof (source.comic?.link ?? source.link)?.linkToId === 'function') {
+            methods.push('comic.link.linkToId');
+        }
+        return methods;
+    }
+});
 
 /// A reference to dart object.
 /// The api can only be used in the comic.onImageLoad.modifyImage function

@@ -286,7 +286,7 @@ fun CategoryComicsRoute(
                     ReVeneraLoadingIndicator()
                 }
                 state.error != null -> ReVeneraEmptyState(title = state.error.orEmpty(), modifier = Modifier.fillMaxSize())
-                state.comics.isEmpty() -> ReVeneraEmptyState(title = "该分类下没有漫画", modifier = Modifier.fillMaxSize())
+                state.comics.isEmpty() && !state.hasMore -> ReVeneraEmptyState(title = "该分类下没有漫画", modifier = Modifier.fillMaxSize())
                 else -> key(sourceKey, state.selection) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val columns = comicGridColumns(maxWidth)

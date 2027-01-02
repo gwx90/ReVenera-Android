@@ -285,6 +285,54 @@ class SearchViewModelTest {
         awaitUntil { vm.state.value.results.singleOrNull()?.title == "only-here-1" }
     }
 
+    @Test fun automaticReloginRetriesTheSameReaderWithoutLosingTheirPage() = runBlocking {
+        val source = environment.manager.install("""
+            class Renew extends ComicSource {
+                key = 'renew'; name = 'Renew'; version = '1.0.0'
+                account = {login: () => true}
+                search = { loadNext(query, options, next) {
+                    if (next && !this.retried) {
+                        this.retried = true
+                        throw new Error('Login expired')
+                    }
+                    return {comics: [{id: next || '007'}], next: next ? null : '008'}
+                }}
+            }
+        """.trimIndent(), "renew.js")
+        source.login("first", "accept")
+        val vm = newViewModel()
+        vm.start("renew", "open")
+        awaitUntil { vm.state.value.hasMore }
+        vm.loadMore()
+        awaitUntil { vm.state.value.page == 2 || vm.state.value.error != null }
+        assertNull(vm.state.value.error)
+        assertEquals(listOf("007", "008"), vm.state.value.results.map { it.id })
+        assertFalse(vm.state.value.hasMore)
+    }
+
+    @Test fun changedAccountCannotReceiveThePreviousAccountsCursor() = runBlocking {
+        val source = environment.manager.install("""
+            class Sessions extends ComicSource {
+                key = 'sessions'; name = 'Sessions'; version = '1.0.0'
+                account = {login: () => true}
+                search = { loadNext(query, options, next) {
+                    if (next) globalThis.leakedCursor = next
+                    return {comics: [{id: '007'}], next: 'first-account'}
+                }}
+            }
+        """.trimIndent(), "sessions.js")
+        source.login("first", "accept")
+        val vm = newViewModel()
+        vm.start("sessions", "open")
+        awaitUntil { vm.state.value.hasMore }
+        source.login("second", "accept")
+        vm.loadMore()
+        awaitUntil { vm.state.value.error != null }
+        assertEquals("undefined", environment.manager.evaluateDebugJs("typeof globalThis.leakedCursor"))
+        assertTrue(vm.state.value.results.isEmpty())
+        assertFalse(vm.state.value.hasMore)
+    }
+
     @Test fun aSameVersionReplacementCannotReceiveTheOldCursor() = runBlocking {
         val vm = newViewModel()
         vm.start("nhentai", "before")
@@ -452,6 +500,61 @@ class SearchViewModelTest {
         awaitUntil { vm.state.value.direct.singleOrNull()?.id == "book4" }
     }
 
+    @Test fun submittingALinkNeverSharesItWithKeywordSearchOrSearchHistory() = runBlocking {
+        environment.manager.install("""
+            class RootLink extends ComicSource {
+                key = 'root'; name = 'Root'; version = '1.0.0'
+                link = {domains: ['books.example'], linkToId(url) {
+                    return this.domains[0] === 'books.example' ? '007' : null
+                }}
+            }
+        """.trimIndent(), "root.js")
+        val vm = newViewModel()
+        vm.start(AGGREGATED, "https://books.example/007")
+        awaitUntil { vm.state.value.direct.singleOrNull()?.id == "007" }
+        assertTrue(vm.state.value.history.isEmpty())
+        assertTrue(vm.state.value.sections.isEmpty())
+        vm.setQuery("https://reader@books.example/007")
+        vm.submit()
+        awaitUntil { vm.state.value.error != null }
+        assertTrue(vm.state.value.direct.isEmpty())
+        assertTrue(vm.state.value.sections.isEmpty())
+        assertEquals("undefined", environment.manager.evaluateDebugJs("typeof globalThis.lastKeyword"))
+    }
+
+    @Test fun filteredPageDoesNotDisableNextPageOrLeakItsResultsIntoAggregate() = runBlocking {
+        environment.settings.update { it.copy(blockedWords = listOf("HIDE-1")) }
+        val vm = newViewModel()
+        vm.start("paged", "hide")
+        awaitUntil { vm.state.value.page == 1 }
+        assertTrue(vm.state.value.results.isEmpty())
+        assertTrue(vm.state.value.hasMore)
+        vm.loadMore()
+        awaitUntil { vm.state.value.page == 2 }
+        assertEquals(listOf("hide-2"), vm.state.value.results.map { it.title })
+        vm.selectSource(AGGREGATED)
+        vm.submit()
+        awaitUntil { vm.state.value.sections.any { it.source.key == "paged" && !it.loading } }
+        assertTrue(vm.state.value.sections.single { it.source.key == "paged" }.comics.isEmpty())
+    }
+
+    @Test fun translatedTagBlocksTheSameBookWithoutRewritingSourceKeywords() = runBlocking {
+        environment.manager.install("""
+            class Labels extends ComicSource {
+                key = 'labels'; name = 'Labels'; version = '1.0.0';
+                translation = {en: {'海洋': 'Ocean'}};
+                search = {load: q => ({comics: [
+                    {id:'1', title:'Sea', tags:['海洋']}, {id:'2', title:q, tags:['山']}
+                ], maxPage:1})};
+            }
+        """.trimIndent(), "labels.js")
+        environment.settings.update { it.copy(language = "en", blockedWords = listOf("OCEAN")) }
+        val vm = newViewModel()
+        vm.start("labels", "海洋")
+        awaitUntil { vm.state.value.page == 1 }
+        assertEquals(listOf("海洋"), vm.state.value.results.map { it.title })
+    }
+
     @Test fun linksAndIdsAreResolvedOnlyByMatchingSources() = runBlocking {
         environment.manager.install("""
             class Links extends ComicSource {
@@ -473,6 +576,41 @@ class SearchViewModelTest {
         delay(300)
         assertTrue(vm.state.value.direct.isEmpty())
         assertNull(tags.peek(TagVariant.SIMPLIFIED))
+    }
+
+    @Test fun scriptSuggestionsAreScopedToAnIndividualSourceAndOrdinaryKeywords() = runBlocking {
+        environment.manager.install("""
+            class Hints extends ComicSource {
+                key = 'hints'; name = 'Hints'; version = '1.0.0'
+                idMatch = '^007$'
+                search = {
+                    load() { return { comics: [] } },
+                    suggest(text) { globalThis.lastHint = text; return ['海洋', '', '海洋'] },
+                    onTagSuggestionSelected() { return 'wrong' }
+                }
+            }
+        """.trimIndent(), "hints.js")
+        val vm = newViewModel()
+        vm.start("hints", "")
+        awaitUntil { vm.state.value.sourceKey == "hints" }
+        vm.setQuery("海")
+        awaitUntil { vm.state.value.suggestions.singleOrNull()?.raw == "海洋" }
+        vm.useTag(vm.state.value.suggestions.single())
+        awaitUntil { vm.state.value.query == "海洋 " }
+        vm.setQuery("007")
+        awaitUntil { vm.state.value.direct.singleOrNull()?.id == "007" }
+        vm.setQuery("https://unrelated.example/private")
+        vm.submit()
+        awaitUntil { vm.state.value.error != null }
+        vm.selectSource(AGGREGATED)
+        vm.setQuery("aggregate")
+        delay(350)
+        environment.settings.update { it.copy(privateReading = true) }
+        vm.selectSource("hints")
+        vm.setQuery("private reading")
+        delay(350)
+        assertEquals("海", environment.manager.evaluateDebugJs("globalThis.lastHint"))
+        assertTrue(vm.state.value.suggestions.isEmpty())
     }
 
     @Test fun suggestionsAreLazyBilingualAndSearchSpecific() = runBlocking {

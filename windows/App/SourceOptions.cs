@@ -68,7 +68,8 @@ internal sealed partial class ReaderWindow
                 panel.Children.Clear();
             }
             if (panel.Children.Count > 0) { Clear(); return; }
-            var fields = await shelf.Run<SourceSetting[]>(new { op = "settings", key, item.ScriptDigest }, token, key);
+            var sessionId = item.SessionId;
+            var fields = await shelf.Run<SourceSetting[]>(new { op = "settings", key, item.ScriptDigest, sessionId }, token, key);
             token.ThrowIfCancellationRequested();
             // A callback can change the options in other rows. Rebuild from the
             // host response but keep unsaved text in this expanded panel only.
@@ -80,8 +81,10 @@ internal sealed partial class ReaderWindow
                     try
                     {
                         fields = await shelf.Run<SourceSetting[]>(new
-                            { op = "setting", key, item.ScriptDigest, field = field.Key, input }, token, key);
+                            { op = "setting", key, item.ScriptDigest, sessionId, field = field.Key, input }, token, key);
                         owner.sourceRevision[key] = owner.sourceRevision.GetValueOrDefault(key) + 1;
+                        var state = await shelf.Browse<ShelfState>(new { op = "state" }, token);
+                        sessionId = state.Items.First(i => i.Key == key).SessionId;
                         drafts.Remove(field.Key);
                     }
                     catch (SourceFailure failure)

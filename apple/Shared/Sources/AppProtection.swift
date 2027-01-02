@@ -126,7 +126,7 @@ struct PrivacySettings: View {
                 Toggle("私密阅读", isOn: $history.value.privateReading)
                     .accessibilityIdentifier("privacy.reading")
             } footer: {
-                Text("不记录本地或在线阅读进度、阅读次数，也不会调整收藏顺序。已有记录会保留。")
+                Text("不记录搜索词、阅读进度和阅读次数，也不会调整收藏顺序。已有记录会保留。")
             }
             Section {
                 Button("清空搜索历史", role: .destructive) { removing = true }.disabled(history.value.searches.isEmpty)

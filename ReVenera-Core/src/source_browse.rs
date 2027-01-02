@@ -160,3 +160,61 @@ pub fn browse_jump(target_json: String, fallback: String) -> BrowseJump {
         &fallback,
     )
 }
+
+/// The host runs dynamic loaders. Bare strings from those loaders are searches,
+/// while static legacy declarations use itemType and positional parameters.
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+#[derive(Debug, PartialEq, Eq)]
+pub struct SourceCategoryItem {
+    pub title: String,
+    pub target: Option<BrowseJump>,
+}
+
+pub(crate) fn category_items(part: &Value, dynamic: bool) -> Vec<SourceCategoryItem> {
+    let namespace = part["name"].as_str().unwrap_or_default();
+    let kind = part["itemType"].as_str().unwrap_or("category");
+    part["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(1024)
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let title = item.as_str().or_else(|| item["label"].as_str())?.to_owned();
+            if blank(&title) {
+                return None;
+            }
+            let target = if !item["target"].is_null() {
+                Some(BrowseJump::decode(&item["target"], &title))
+            } else if !dynamic && item.is_string() {
+                let category = kind == "category";
+                let keyword = if kind == "search_with_namespace" {
+                    format!("{namespace}:{title}")
+                } else {
+                    title.clone()
+                };
+                let param = if category {
+                    text(&part["groupParam"])
+                        .or_else(|| text(&part["categoryParams"][index]))
+                        .filter(|v| !blank(v))
+                } else {
+                    None
+                };
+                Some(BrowseJump {
+                    category,
+                    keyword,
+                    param,
+                    options: vec![],
+                })
+            } else {
+                None
+            };
+            Some(SourceCategoryItem { title, target })
+        })
+        .collect()
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn source_category_items(part_json: String, dynamic: bool) -> Vec<SourceCategoryItem> {
+    serde_json::from_str(&part_json).map_or_else(|_| vec![], |part| category_items(&part, dynamic))
+}

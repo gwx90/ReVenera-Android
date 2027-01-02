@@ -43,13 +43,15 @@ class SourceTestEnvironment(context: Context) : AutoCloseable {
         cache = MemoryResponseCache(),
         cloudflare = CloudflareChallengeCoordinator(),
     )
-    private val dispatcher = JsMessageDispatcher(context, http, RoomCookieJar(database.cookieDao()))
 
     private fun preferences(name: String) = PreferenceDataStoreFactory.create(scope = scope) {
         File(directory, "$name.preferences_pb")
     }
 
     val settings = AppSettingsStore(preferences("settings"))
+    private val dispatcher = JsMessageDispatcher(
+        context, http, RoomCookieJar(database.cookieDao()), configuredLanguage = settings::sourceLanguage,
+    )
     val runtime = QuickJsRuntime(context, dispatcher)
     val manager = ComicSourceManager(context, ComicSourceParser(context, runtime), runtime)
 

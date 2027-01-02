@@ -73,8 +73,9 @@ internal sealed partial class ReaderWindow : Window
         Identify(search, "search", L("搜索漫画或来源", "Search comics or sources"));
         search.QuerySubmitted += (_, e) =>
         {
-            if (OnlineSearch) onlinePane?.Submit(e.ChosenSuggestion as string ?? e.QueryText);
-            else Find(e.QueryText);
+            if (!OnlineSearch) Find(e.QueryText);
+            else if (e.ChosenSuggestion is string hint) onlinePane?.SubmitSuggestion(hint);
+            else onlinePane?.SubmitText(e.QueryText);
         };
         search.TextChanged += (_, e) =>
         {
@@ -307,7 +308,7 @@ internal sealed partial class ReaderWindow : Window
         here = destination;
         search.ItemsSource = null;
         search.IsSuggestionListOpen = false;
-        search.PlaceholderText = OnlineSearch ? L("搜索在线漫画，按 Enter 确认", "Search online, then press Enter") : L("搜索本地漫画或来源", "Search local comics or sources");
+        search.PlaceholderText = OnlineSearch ? L("作品名、标签、编号或链接", "Title, tag, ID, or link") : L("搜索本地漫画或来源", "Search local comics or sources");
         AutomationProperties.SetName(search, search.PlaceholderText);
         string input = OnlineSearch ? here.Browse!.Draft : here.Query;
         if (search.Text != input) search.Text = input;

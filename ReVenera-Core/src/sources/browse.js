@@ -6,49 +6,27 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
     const callable = fn => typeof fn === 'function';
     const blocks = new Set(['multiPartPage', 'singlePageWithMultiPart']);
 
-    function filters(raw, category) {
-        const result = [];
-        for (const group of list(raw).slice(0, 32)) {
-            if (!group || list(group.notShowWhen).includes(category) ||
-                (list(group.showWhen).length && !group.showWhen.includes(category))) continue;
-            const options = new Map();
-            for (const option of list(group.options).slice(0, 256)) {
-                if (typeof option !== 'string') continue;
-                const i = option.indexOf('-');
-                if (i > 0) options.set(option.slice(0, i), option.slice(i + 1));
-            }
-            if (!options.size) continue;
-            const value = String(group.default ?? '').replace(/^"|"$/g, '');
-            result.push({
-                title: String(group.label || '筛选'),
-                options: [...options].map(([id, title]) => ({id, title})),
-                value: options.has(value) ? value : options.keys().next().value
-            });
-        }
-        return result;
-    }
+    // Keep only declarations. Rust resolves defaults, duplicates and visibility.
+    const groups = raw => list(raw).slice(0, 32).map(group => ({
+        label: group?.label, default: group?.default,
+        options: list(group?.options).slice(0, 256),
+        showWhen: group?.showWhen, notShowWhen: group?.notShowWhen
+    }));
 
-    // Legacy category declarations turn strings into targets. Android treats
-    // a bare tag returned by a loader as a search for that label instead.
     async function categories(source) {
         const result = [];
+        let remaining = 1024;
         for (const part of list(source.category?.parts).slice(0, 64)) {
             if (!part) continue;
             const dynamic = part.type === 'dynamic' && callable(part.loader);
             const values = dynamic ? await part.loader() : part.categories;
-            for (const [index, item] of list(values).entries()) {
-                const label = typeof item === 'string' ? item : item?.label;
-                if (!label) continue;
-                let target = item.target;
-                if (!dynamic && typeof item === 'string') {
-                    const page = part.itemType ?? 'category';
-                    target = page === 'search_with_namespace'
-                        ? {page: 'search', keyword: part.name + ':' + label}
-                        : {page, keyword: label, param: part.groupParam ?? part.categoryParams?.[index] ?? null};
-                }
-                result.push({title:String(label), target});
-                if (result.length === 1024) return result;
-            }
+            const categories = list(values).slice(0, remaining).map(item =>
+                typeof item === 'string' ? item : {label: item?.label, target: item?.target});
+            const {name, itemType, groupParam} = part;
+            result.push({name, dynamic, categories, itemType, groupParam,
+                categoryParams: list(part.categoryParams).slice(0, categories.length)});
+            remaining -= categories.length;
+            if (!remaining) break;
         }
         return result;
     }
@@ -66,13 +44,11 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
         }
         const raw = target === 'category' && callable(category?.optionLoader)
             ? await category.optionLoader(name, param) : category?.optionList;
-        const categoryFilters = target === 'search' ? filters(search?.optionList) : filters(raw, name);
         return {
-            discover, categoryFilters, filters: filters(search?.optionList),
+            discover, categoryFilters: groups(target === 'search' ? search?.optionList : raw),
+            filters: groups(search?.optionList),
             categories: kind === 'menu' ? await categories(source) : [],
-            suggest: callable(search?.suggest), tags: list(search?.tags).filter(t => typeof t === 'string').slice(0, 100),
-            search: callable(search?.load) || callable(search?.loadNext),
-            details: callable(source.comic?.loadInfo), read: callable(source.comic?.loadEp)
+            tags: list(search?.tags).filter(t => typeof t === 'string').slice(0, 100)
         };
     }
 
