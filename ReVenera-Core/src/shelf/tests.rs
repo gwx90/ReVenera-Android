@@ -1,3 +1,5 @@
+mod images;
+
 use super::*;
 use std::{sync::mpsc, thread, time::Duration};
 use ureq::http::{Request, Response};
@@ -576,7 +578,7 @@ fn large_pages_are_decoded_individually_and_cache_is_bounded() {
     for i in 0..24 {
         let mut batch = media::Batch::default();
         let ticket = batch.add("key", "book", Some("c"), &i.to_string()).unwrap();
-        refs.publish(batch);
+        refs.publish(batch, &Item::default());
         refs.cache(&ticket, &payload);
     }
     assert_eq!(refs.cache_bytes, 32 << 20);

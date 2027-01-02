@@ -1,6 +1,6 @@
 // Source-provided URLs, request headers and page IDs stay in the core.
 // The client holds a short-lived reference, never a generic fetch capability.
-use super::{storage, Result};
+use super::{network::Transport, storage, Item, Result, SourceCancellation};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -16,18 +16,108 @@ pub(super) struct Media {
     pub url: String,
     pub id: String,
     pub chapter: Option<String>,
+    cache_key: String,
 }
 
 impl Media {
     fn size(&self) -> usize {
         self.url.len()
+            + self.cache_key.len()
             + self.key.len()
             + self.id.len()
             + self.chapter.as_ref().map_or(0, String::len)
     }
 
-    pub fn arguments(&self) -> Value {
-        json!([self.url, self.id, self.chapter, self.chapter.is_none()])
+    fn original(&self) -> String {
+        if self.url.contains("@x=") {
+            if let Some(sprite) = crate::media_sprite(self.url.clone()) {
+                return sprite.original;
+            }
+        }
+        self.url.clone()
+    }
+
+    // Keep the sheet in the shared cache. Cropping is per ticket and must
+    // run after validating/transforming the original, outside the shelf lock.
+    pub fn view(&self, value: Value) -> Result<Value> {
+        if !self.url.contains("@x=") {
+            return Ok(value);
+        }
+        let Some(sprite) = crate::media_sprite(self.url.clone()) else {
+            return Ok(value);
+        };
+        let bytes = STANDARD
+            .decode(value["bytes"].as_str().ok_or("source_error")?)
+            .map_err(|_| "source_error")?;
+        let image = image::load_from_memory(&bytes).map_err(|_| "source_error")?;
+        let (x, y) = (sprite.left as u32, sprite.top as u32);
+        let (right, bottom) = (sprite.right as u32, sprite.bottom as u32);
+        if right > image.width() || bottom > image.height() {
+            return Err("source_error");
+        }
+        let tile = image.crop_imm(x, y, right - x, bottom - y);
+        let mut out = Cursor::new(Vec::new());
+        tile.write_to(&mut out, image::ImageFormat::Png)
+            .map_err(|_| "source_error")?;
+        if out.position() > MAX_IMAGE as u64 {
+            return Err("limit");
+        }
+        Ok(json!({"bytes":STANDARD.encode(out.into_inner())}))
+    }
+
+    pub fn load(
+        &self,
+        transport: &Transport,
+        token: &SourceCancellation,
+        invoke: &dyn Fn(&str, Value) -> Result<Value>,
+    ) -> Result<Value> {
+        let mut config = invoke(
+            "#media",
+            json!([
+                self.original(),
+                self.id,
+                self.chapter,
+                self.chapter.is_none()
+            ]),
+        )?;
+        let mut attempt = 0;
+        loop {
+            if token.is_cancelled() {
+                return Err("cancelled");
+            }
+            let result = transport.image(&config, token).and_then(|mut bytes| {
+                if token.is_cancelled() {
+                    return Err("cancelled");
+                }
+                if config["transform"] == true {
+                    // Leave headroom for the JSON envelope and base64 in the
+                    // VM's 8 MiB message budget. Unmodified pages avoid JS.
+                    if bytes.len() >= 6 << 20 {
+                        return Err("limit");
+                    }
+                    let result = invoke("#media", json!([{"response":STANDARD.encode(bytes)}]))?;
+                    bytes = STANDARD
+                        .decode(result.as_str().ok_or("source_error")?)
+                        .map_err(|_| "source_error")?;
+                }
+                response(bytes)
+            });
+            match result {
+                Err(err @ ("source_error" | "timeout" | "offline"))
+                    if config["retry"] == true && crate::media_retry(attempt) =>
+                {
+                    if token.is_cancelled() {
+                        return Err("cancelled");
+                    }
+                    config = invoke("#media", json!([{"retry":true}]))?;
+                    if config.is_null() {
+                        return Err(err);
+                    }
+                    attempt += 1;
+                }
+                other => return other,
+            }
+        }
     }
 }
 
@@ -36,7 +126,10 @@ pub(super) struct References {
     fifo: VecDeque<String>,
     items: HashMap<String, Media>,
     bytes: usize,
-    cached: VecDeque<(String, Value)>,
+    // Only a live, source-bound ticket can reach an original. The internal
+    // cache identity is stable across fresh tickets until explicit revocation.
+    scopes: HashMap<String, (String, String)>,
+    cached: VecDeque<(String, String, Value)>,
     pub cache_bytes: usize,
 }
 
@@ -50,23 +143,28 @@ impl References {
     }
 
     pub fn cached(&self, ticket: &str) -> Option<Value> {
+        let key = &self.items.get(ticket)?.cache_key;
         self.cached
             .iter()
-            .find(|(id, _)| id == ticket)
-            .map(|(_, v)| v.clone())
+            .find(|(_, id, _)| id == key)
+            .map(|(_, _, v)| v.clone())
     }
 
     pub fn cache(&mut self, ticket: &str, data: &Value) {
         let Some(bytes) = data["bytes"].as_str() else {
             return;
         };
-        if !self.items.contains_key(ticket) || self.cached.iter().any(|(id, _)| id == ticket) {
+        let Some(media) = self.items.get(ticket) else {
+            return;
+        };
+        if self.cached.iter().any(|(_, id, _)| id == &media.cache_key) {
             return;
         }
         self.cache_bytes += bytes.len();
-        self.cached.push_back((ticket.into(), data.clone()));
+        self.cached
+            .push_back((media.key.clone(), media.cache_key.clone(), data.clone()));
         while self.cache_bytes > 32 << 20 || self.cached.len() > 128 {
-            if let Some((_, v)) = self.cached.pop_front() {
+            if let Some((_, _, v)) = self.cached.pop_front() {
                 self.cache_bytes -= v["bytes"].as_str().unwrap_or_default().len();
             }
         }
@@ -78,15 +176,29 @@ impl References {
     }
 
     pub fn revoke(&mut self, key: &str) {
-        self.clear();
+        self.scopes.remove(key);
+        self.cached.retain(|(source, _, _)| source != key);
+        self.cache_bytes = self
+            .cached
+            .iter()
+            .map(|(_, _, v)| v["bytes"].as_str().unwrap_or_default().len())
+            .sum();
         self.items.retain(|_, m| m.key != key);
         self.fifo.retain(|ticket| self.items.contains_key(ticket));
         self.bytes = self.items.values().map(Media::size).sum();
     }
 
     // Publish only after the request passes its cancellation and session checks.
-    pub fn publish(&mut self, batch: Batch) {
-        for (ticket, media) in batch.entries {
+    pub fn publish(&mut self, batch: Batch, item: &Item) {
+        for (ticket, mut media) in batch.entries {
+            // The first random ticket after mounting/sign-in is a generation
+            // identifier. Do not derive it from passwords or cookie values.
+            let (script, generation) = self
+                .scopes
+                .entry(media.key.clone())
+                .or_insert_with(|| (item.script_digest(), ticket.clone()));
+            media.cache_key =
+                crate::media_scope_key(media.cache_key, script.clone(), generation.clone());
             self.bytes += media.size();
             self.fifo.push_back(ticket.clone());
             self.items.insert(ticket, media);
@@ -116,12 +228,22 @@ impl Batch {
         if self.entries.len() >= MAX_BOOKMARKS || id.len() > 8192 || url.len() > super::MAX_SCRIPT {
             return Err("limit");
         }
-        let media = Media {
+        let mut media = Media {
             key: key.into(),
             id: id.into(),
             chapter: chapter.map(String::from),
             url: url.into(),
+            cache_key: String::new(),
         };
+        media.cache_key = crate::media_cache_key(
+            Some(key.into()),
+            Some(id.into()),
+            // The shelf represents an unchaptered page with an empty ID.
+            // Android uses null and distinguishes covers by the thumbnail flag.
+            media.chapter.clone().filter(|id| !id.is_empty()),
+            chapter.is_none(),
+            media.original(),
+        );
         self.bytes += media.size();
         if self.bytes > MAX_REFERENCE_BYTES {
             return Err("limit");
@@ -130,20 +252,6 @@ impl Batch {
         self.entries.push((ticket.clone(), media));
         Ok(ticket)
     }
-}
-
-pub(super) fn inline(url: &str) -> Result<Vec<u8>> {
-    let (header, body) = url.split_once(',').ok_or("invalid_source")?;
-    if !matches!(
-        header,
-        "data:image/png;base64"
-            | "data:image/jpeg;base64"
-            | "data:image/webp;base64"
-            | "data:image/gif;base64"
-    ) {
-        return Err("unsupported");
-    }
-    STANDARD.decode(body).map_err(|_| "invalid_source")
 }
 
 pub(super) fn response(bytes: Vec<u8>) -> Result<Value> {

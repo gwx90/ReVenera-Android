@@ -355,7 +355,8 @@ impl SourceShelf {
             let ticket = field(req, "url")?;
             let asset = inner.media.get(&item.key, ticket)?;
             if let Some(value) = inner.media.cached(ticket) {
-                return Ok(value);
+                drop(inner);
+                return asset.view(value);
             }
             Some(asset)
         } else {
@@ -376,7 +377,7 @@ impl SourceShelf {
         let token = inner.begin(&job);
         drop(inner);
         let mut batch = media::Batch::default();
-        let result = self.load(&item, req, asset, token.clone(), &mut batch);
+        let result = self.load(&item, req, asset.as_ref(), token.clone(), &mut batch);
         let mut inner = self.finish(&job, &token)?;
         let index = inner.registry.lookup(&item.key, self.external)?;
         let current = &inner.registry.items[index];
@@ -404,9 +405,11 @@ impl SourceShelf {
                 self.save(&mut inner, registry)?;
             }
         }
-        inner.media.publish(batch);
-        if op == "image" {
+        inner.media.publish(batch, &item);
+        if let Some(asset) = asset {
             inner.media.cache(text(req, "url"), &data);
+            drop(inner);
+            return asset.view(data);
         }
         Ok(data)
     }
@@ -415,7 +418,7 @@ impl SourceShelf {
         &self,
         item: &Item,
         req: &Value,
-        asset: Option<media::Media>,
+        asset: Option<&media::Media>,
         token: Arc<SourceCancellation>,
         batch: &mut media::Batch,
     ) -> Result<(Value, Option<super::Session>)> {
@@ -435,8 +438,13 @@ impl SourceShelf {
             serde_json::from_str(&encoded).map_err(|_| "source_error")
         };
         if let Some(media) = asset {
-            let config = invoke("#media", media.arguments())?;
-            return Ok((transport.image(&config, &token).map_err(classify)?, None));
+            let pixels = media.load(&transport, &token, &invoke).map_err(classify)?;
+            let session = super::Session {
+                data: invoke("#snapshot", json!([]))?,
+                cookies: transport.snapshot()?,
+                preferences: item.session.preferences.clone(),
+            };
+            return Ok((pixels, Some(session)));
         }
         let meta: Value = serde_json::from_str(&vm.metadata()).map_err(|_| "invalid_source")?;
         let mut browser = Browser {

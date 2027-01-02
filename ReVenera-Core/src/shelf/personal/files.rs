@@ -255,14 +255,15 @@ impl SourceShelf {
     pub(super) fn saved_cover(&self, req: &Value) -> Option<Vec<u8>> {
         let book = &req["book"];
         let url = text(book, "cover");
-        let data = {
+        let (media, data) = {
             let inner = self.inner.lock().ok()?;
             let media = inner.media.get(text(book, "key"), url).ok()?;
             if media.id != text(book, "id") || media.chapter.is_some() {
                 return None;
             }
-            inner.media.cached(url)?
+            (media, inner.media.cached(url)?)
         };
+        let data = media.view(data).ok()?;
         let bytes = STANDARD.decode(text(&data, "bytes")).ok()?;
         let img = image::load_from_memory(&bytes).ok()?;
         let mut out = std::io::Cursor::new(Vec::new());

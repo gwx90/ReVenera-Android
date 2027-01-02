@@ -1,0 +1,187 @@
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn png() -> Vec<u8> {
+    STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAFUlEQVR4nGP4z8DAAMIM////h5L/AU7GCPiowcu0AAAAAElFTkSuQmCC").unwrap()
+}
+
+fn script(s: &SourceShelf, key: &str, comic: &str) {
+    let source = format!(
+        r#"class Pictures extends ComicSource {{
+        key="{key}"; name="Pictures"; version="1.0.0";
+        search={{load: () => ({{comics:[{{id:"007",title:"Book",cover:"cover.007"}}]}})}};
+        comic={{loadEp: () => ({{images:["opaque"]}}), {comic}}}
+    }}"#
+    );
+    let preview = s.execute(&json!({"op":"prepare","script":source})).unwrap();
+    s.execute(&json!({"op":"commit","ticket":preview["ticket"],"origins":["https://img.invalid"]}))
+        .unwrap();
+}
+
+fn request(s: &SourceShelf, key: &str, episode: &str) -> Value {
+    let page = s
+        .execute(&json!({"op":"pages","key":key,"id":"007","chapter":episode}))
+        .unwrap();
+    assert!(!page.to_string().contains("opaque"));
+    json!({"op":"image","key":key,"url":page["images"][0]})
+}
+
+#[test]
+fn scripted_post_retries_only_with_fresh_callback_and_processes_bytes_before_decoding() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let (_dir, s) = setup(move |req, _| {
+        assert_eq!(req.method(), "POST");
+        assert_eq!(req.uri().host(), Some("img.invalid"));
+        assert!(!req.headers().contains_key("host"));
+        match count.fetch_add(1, Ordering::Relaxed) {
+            0 => {
+                assert_eq!(req.uri().path(), "/fail");
+                assert_eq!(req.headers()["content-type"], "application/json");
+                assert_eq!(req.headers()["x-source"], "custom");
+                let data: Value = serde_json::from_slice(req.body()).unwrap();
+                assert_eq!(data, json!({"cid":"007","eid":"01","key":"opaque"}));
+                Ok(Response::builder().status(503).body(vec![]).unwrap())
+            }
+            1 => {
+                assert_eq!(req.uri().path(), "/retry");
+                assert_eq!(req.body(), &[7, 9]);
+                Ok(Response::new([vec![42], png()].concat()))
+            }
+            _ => panic!("POST without an explicit replacement request"),
+        }
+    });
+    script(
+        &s,
+        "pictures",
+        r#"onImageLoad: (key,cid,eid) => ({
+        url: "https://img.invalid/fail", method:"post", data:{key,cid,eid},
+        headers:{"X-Source":"custom","Host":"other.invalid"},
+        onResponse: () => { throw Error("stale") },
+        onLoadFailed: async () => ({
+            url:"//img.invalid/retry",method:"POST",data:new Uint8Array([1,7,9]).subarray(1),
+            onResponse: async bytes => new Uint8Array(bytes).subarray(1)
+        })
+    })"#,
+    );
+    let result = s.execute(&request(&s, "pictures", "01")).unwrap();
+    assert_eq!(result, json!({"bytes":STANDARD.encode(png())}));
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn two_tickets_can_share_pixels_but_a_different_source_chapter_or_session_cannot() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let (_dir, s) = setup(move |_, _| {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(Response::new(png()))
+    });
+    for key in ["one", "two"] {
+        script(
+            &s,
+            key,
+            r#"onImageLoad: () => ({url:"https://img.invalid/page"})"#,
+        );
+    }
+    let first = request(&s, "one", "A");
+    let second = request(&s, "one", "A");
+    assert_ne!(first, second);
+    s.execute(&first).unwrap();
+    s.execute(&second).unwrap();
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    let other = request(&s, "two", "A");
+    s.execute(&other).unwrap();
+    s.execute(&request(&s, "one", "B")).unwrap();
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    s.execute(&json!({"op":"logout","key":"one"})).unwrap();
+    assert_eq!(s.execute(&first), Err("stale"));
+    s.execute(&other).unwrap();
+    assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    s.execute(&request(&s, "one", "A")).unwrap();
+    assert_eq!(attempts.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn retry_cannot_leave_the_approved_origin_or_repeat_indefinitely() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let (_dir, s) = setup(move |req, _| {
+        assert_eq!(req.uri().host(), Some("img.invalid"));
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(Response::builder().status(500).body(vec![]).unwrap())
+    });
+    script(
+        &s,
+        "retries",
+        r#"onImageLoad: function next(){return {
+        url:"https://img.invalid/broken",onLoadFailed:next
+    }}"#,
+    );
+    assert_eq!(s.execute(&request(&s, "retries", "1")), Err("source_error"));
+    assert_eq!(attempts.load(Ordering::Relaxed), 6);
+    script(
+        &s,
+        "foreign",
+        r#"onImageLoad: () => ({
+        url:"https://img.invalid/broken",onLoadFailed:()=>({url:"https://other.invalid/secret"})
+    })"#,
+    );
+    assert_eq!(
+        s.execute(&request(&s, "foreign", "1")),
+        Err("invalid_origin")
+    );
+    assert_eq!(attempts.load(Ordering::Relaxed), 7);
+}
+
+#[test]
+fn deferred_cover_uses_the_source_thumbnail_handler_and_crops_only_after_loading() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let count = attempts.clone();
+    let (_dir, s) = setup(move |req, _| {
+        count.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(req.uri().path(), "/sheet");
+        assert_eq!(req.headers()["x-book"], "007");
+        Ok(Response::new(png()))
+    });
+    script(
+        &s,
+        "cover",
+        r#"loadInfo:id=>({cover:"https://img.invalid/sheet",title:id}),
+        onThumbnailLoad:url=>({url,headers:{"X-Book":"007"}})"#,
+    );
+    let result = s
+        .execute(&json!({"op":"feed","key":"cover","kind":"search","keyword":"Book"}))
+        .unwrap();
+    let url = &result["comics"][0]["cover"];
+    let image = s
+        .execute(&json!({"op":"image","key":"cover","url":url}))
+        .unwrap();
+    assert_eq!(image, json!({"bytes":STANDARD.encode(png())}));
+    script(
+        &s,
+        "cropped",
+        r#"onImageLoad: key=>({url:"https://img.invalid/sheet",headers:{"X-Book":"007"}}),
+        loadEp:()=>({images:["opaque@x=0-1&y=1-2","opaque@x=1-2&y=1-2"]})"#,
+    );
+    let urls = s
+        .execute(&json!({"op":"pages","key":"cropped","id":"007","chapter":"01"}))
+        .unwrap();
+    for (url, pixel) in urls["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([[0, 0, 255], [255, 255, 0]])
+    {
+        let image = s
+            .execute(&json!({"op":"image","key":"cropped","url":url}))
+            .unwrap();
+        let data = STANDARD.decode(text(&image, "bytes")).unwrap();
+        let bitmap = image::load_from_memory(&data).unwrap().to_rgb8();
+        assert_eq!(bitmap.dimensions(), (1, 1));
+        assert_eq!(bitmap.get_pixel(0, 0).0, pixel);
+    }
+    // One fetch for the cover and one for both cells of a different source's sheet.
+    assert_eq!(attempts.load(Ordering::Relaxed), 2);
+}

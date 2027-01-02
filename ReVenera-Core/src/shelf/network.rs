@@ -261,16 +261,32 @@ impl Transport {
         }
         Ok(())
     }
-    pub fn image(&self, config: &Value, cancel: &SourceCancellation) -> Result<Value> {
-        let url = text(config, "url");
-        if url.starts_with("data:") {
-            return super::media::response(super::media::inline(url)?);
+    pub fn image(&self, config: &Value, cancel: &SourceCancellation) -> Result<Vec<u8>> {
+        let headers =
+            serde_json::from_value(config["headers"].clone()).map_err(|_| "invalid_arguments")?;
+        let plan = crate::media_request(
+            text(config, "url").into(),
+            text(config, "method").into(),
+            headers,
+            !config["data"].is_null(),
+            config["json"] == true,
+        )
+        .ok_or("invalid_arguments")?;
+        if let Some(bytes) = plan.inline_bytes {
+            return Ok(bytes);
         }
-        let req =
-            json!({"method":"http", "url":url,"http_method":"GET","headers":config["headers"]});
-        self.process(&req, cancel, true)
+        let req = json!({"method":"http", "url":plan.url, "http_method":plan.method,
+            "headers":plan.headers, "data":config["data"], "binary":config["binary"]});
+        let mut bytes = Vec::new();
+        self.process(&req, cancel, Some(&mut bytes))?;
+        Ok(bytes)
     }
-    fn process(&self, req: &Value, cancel: &SourceCancellation, image: bool) -> Result<Value> {
+    fn process(
+        &self,
+        req: &Value,
+        cancel: &SourceCancellation,
+        image: Option<&mut Vec<u8>>,
+    ) -> Result<Value> {
         let url = self.scoped(text(req, "url"))?;
         let mut stores = self.stores.lock().map_err(|_| "storage")?;
         let store = stores
@@ -304,20 +320,7 @@ impl Transport {
             for (name, value) in fields {
                 let name =
                     HeaderName::from_bytes(name.as_bytes()).map_err(|_| "invalid_arguments")?;
-                if matches!(
-                    name.as_str(),
-                    "host"
-                        | "connection"
-                        | "content-length"
-                        | "transfer-encoding"
-                        | "proxy-authorization"
-                        | "proxy-connection"
-                        | "upgrade"
-                        | "te"
-                        | "trailer"
-                        | "expect"
-                        | "accept-encoding"
-                ) {
+                if crate::source_media::transport_header(name.as_str()) {
                     continue;
                 }
                 let value = value.as_str().ok_or("invalid_arguments")?;
@@ -340,6 +343,10 @@ impl Transport {
         }
         let data = match &req["data"] {
             Value::Null => vec![],
+            Value::String(s) if image.is_some() && req["binary"] == true => {
+                use base64::{engine::general_purpose::STANDARD, Engine};
+                STANDARD.decode(s).map_err(|_| "invalid_arguments")?
+            }
             Value::String(s) => s.as_bytes().to_vec(),
             v => serde_json::to_vec(v).map_err(|_| "invalid_arguments")?,
         };
@@ -349,7 +356,7 @@ impl Transport {
             .body(data)
             .map_err(|_| "invalid_arguments")?;
         *request.headers_mut() = headers;
-        if image {
+        if image.is_some() {
             request.extensions_mut().insert(ImageRequest);
         }
         // Only retry idempotent reads, never a remote favorite or login POST.
@@ -381,12 +388,12 @@ impl Transport {
                 response_headers.insert(name.to_string(), json!(value));
             }
         }
-        if image {
+        if let Some(bytes) = image {
             if !reply.status().is_success() {
                 return Err("source_error");
             }
-            drop(stores);
-            return super::media::response(reply.into_body());
+            *bytes = reply.into_body();
+            return Ok(Value::Null);
         }
         let body = if req["bytes"] == true {
             if reply.body().len() > 1 << 20 {
@@ -406,7 +413,7 @@ impl SourceTransport for Transport {
         }
         match serde_json::from_str(&input)
             .map_err(|_| "invalid_arguments")
-            .and_then(|v| self.process(&v, &cancel, false))
+            .and_then(|v| self.process(&v, &cancel, None))
         {
             Ok(v) => v.to_string(),
             Err(e) => {

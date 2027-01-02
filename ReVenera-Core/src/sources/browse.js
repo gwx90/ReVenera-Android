@@ -114,19 +114,59 @@ globalThis.__browseAdapter = (getSource, denied, invoke) => {
         return {...info, chapters};
     }
 
+    // Keep the current callbacks in their owning VM. Only a bounded byte
+    // string and plain request fields can cross the private media boundary.
+    let pending;
+    function bytes(value) {
+        if (value instanceof ArrayBuffer || Array.isArray(value)) value = new Uint8Array(value);
+        if (!ArrayBuffer.isView(value)) throw new Error();
+        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength).toBase64();
+    }
+
+    async function media(source, [key, id, chapter, thumbnail]) {
+        let config;
+        if (typeof key === 'object') {
+            if (key.response != null) {
+                const buffer = Uint8Array.fromBase64(key.response).buffer;
+                return bytes(await pending.config.onResponse(buffer));
+            }
+            config = await pending.config.onLoadFailed();
+            if (config == null) return null;
+            key = pending.key;
+        } else if (thumbnail) {
+            config = await source.comic?.onThumbnailLoad?.(key);
+            if ((config?.url ?? key).startsWith("cover.")) {
+                const info = await invoke("comic.loadInfo", [id]);
+                if (!info?.cover || typeof info.cover !== 'string') throw new Error();
+                key = info.cover;
+                config = await source.comic?.onThumbnailLoad?.(key);
+            }
+        } else {
+            config = await source.comic?.onImageLoad?.(key, id, chapter || null);
+        }
+        config ??= {};
+        if (typeof config !== 'object' || config.modifyImage) throw denied;
+        pending = {config, key};
+        const headers = Object.create(null);
+        for (const [name, value] of entries(config.headers)) {
+            if (['string', 'number', 'boolean'].includes(typeof value)) headers[name] = String(value);
+        }
+        let data = config.data ?? null;
+        const binary = data instanceof ArrayBuffer || ArrayBuffer.isView(data);
+        const json = !binary && data !== null && typeof data === 'object';
+        if (binary) data = bytes(data);
+        if (json) data = JSON.stringify(data);
+        return {url: config.url ?? key, method: config.method ?? 'GET', headers, data, binary, json,
+            transform: callable(config.onResponse), retry: callable(config.onLoadFailed)};
+    }
+
     return async (operation, args) => {
         const source = getSource();
         switch (operation) {
             case '#menu': return menu(source, ...args);
             case '#feed': return load(source, ...args);
             case '#detail': return detail(source, ...args);
-            case '#media': {
-                const [url, id, chapter, thumbnail] = args;
-                const config = thumbnail ? await source.comic?.onThumbnailLoad?.(url) :
-                    await source.comic?.onImageLoad?.(url, id, chapter || null);
-                if (config?.modifyImage || config?.onResponse || (config?.method && config.method !== 'GET')) throw denied;
-                return {url: config?.url || url, headers: config?.headers || {}};
-            }
+            case '#media': return media(source, args);
             default: throw denied;
         }
     };
