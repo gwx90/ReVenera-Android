@@ -25,6 +25,8 @@ pub struct Index {
     #[serde(default)]
     pub missing: bool,
     pages: Vec<Sheet>,
+    #[serde(skip)]
+    pub starts: Vec<i32>,
 }
 
 pub struct Chapter {
@@ -72,7 +74,17 @@ impl Index {
         }
         let json = revenera_core::comic_index(checked_path(path)?, verify, key, fallback)
             .map_err(|_| "无法打开漫画，请检查压缩包和图片是否完整、未加密且格式受支持。")?;
-        serde_json::from_str(&json).map_err(|_| "无法读取漫画目录。")
+        let mut index: Self = serde_json::from_str(&json).map_err(|_| "无法读取漫画目录。")?;
+        index.starts = index
+            .pages
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, pages)| {
+                (pages[0].chapter != pages[1].chapter || pages[0].group != pages[1].group)
+                    .then_some(i as i32 + 1)
+            })
+            .collect();
+        Ok(index)
     }
 
     pub fn render(&self, path: &Path, page: u32, width: i32) -> Result<Raster> {
@@ -98,26 +110,18 @@ impl Index {
     }
 
     pub fn chapters(&self, total: u32) -> Vec<Chapter> {
-        let mut chapters = Vec::new();
-        for (i, page) in self.pages.iter().enumerate() {
-            if i == 0
-                || page.chapter != self.pages[i - 1].chapter
-                || page.group != self.pages[i - 1].group
-            {
-                chapters.push(Chapter {
-                    label: self.position(i as u32, total).location(),
-                    start: i as u32,
-                    end: total,
-                });
-            }
-        }
-        if chapters.is_empty() {
-            chapters.push(Chapter {
-                label: "正文".into(),
-                start: 0,
+        let mut chapters: Vec<_> = std::iter::once(0)
+            .chain(self.starts.iter().map(|&n| n as u32))
+            .map(|start| Chapter {
+                label: if self.pages.is_empty() {
+                    "正文".into()
+                } else {
+                    self.position(start, total).location()
+                },
+                start,
                 end: total,
-            });
-        }
+            })
+            .collect();
         for i in 1..chapters.len() {
             chapters[i - 1].end = chapters[i].start;
         }

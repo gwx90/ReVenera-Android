@@ -609,6 +609,15 @@ def select_row(title, index):
     time.sleep(0.3)
 
 
+def choose_chapter(index):
+    key("g")
+    control("alert", "章节与阅读方式")
+    tabs(1)
+    select_row("章节", index)
+    respond("应用")
+    control("button", "章节与阅读方式", Atspi.StateType.SENSITIVE)
+
+
 def reader_controls():
     def mode(index, name):
         key("g")
@@ -1065,16 +1074,19 @@ def browse_review():
     control("label", "上卷 · 启程")
     control("label", "1 / 2")
     key("Right")
-    control("button", "下一章", Atspi.StateType.SENSITIVE)
     control("label", "2 / 2")
     first = progress()[0]
     key("Right")
+    key("bracketright")
+    check(not find("button", "下一章", Atspi.StateType.SENSITIVE) and progress()[0] == first,
+          "page and chapter shortcuts stop at the end of a volume")
+    choose_chapter(1)
     control("label", "下卷 · 归途")
     control("label", "1 / 2")
     key("Right")
     control("label", "2 / 2")
     check(progress()[0]["chapter"] != first["chapter"] and progress()[0]["page"] == 1,
-          "page boundary enters the next volume without reusing previous progress")
+          "explicit selection enters the next volume without reusing previous progress")
     final_color = bytes.fromhex("ac4e47ff")
     fitted = bytes(shot("BrowseReader").get_data()).count(final_color)
     check(fitted > 50_000, "reader displays the fourth source page pixels")
@@ -1083,9 +1095,11 @@ def browse_review():
     check(bytes(shot("BrowseZoom").get_data()).count(final_color) > fitted, "online zoom enlarges the page pixels")
     key("minus")
     key("bracketleft")
+    control("label", "下卷 · 归途")
+    choose_chapter(0)
     control("label", "上卷 · 启程")
     control("label", "1 / 2")
-    key("bracketright")
+    choose_chapter(1)
     control("label", "下卷 · 归途")
     key("Right")
     control("label", "2 / 2")
@@ -1428,7 +1442,7 @@ def collection_review():
     control("label", "灯塔旁的航海故事")
     press("继续阅读")
     control("label", "1 / 2")
-    key("bracketright")
+    choose_chapter(1)
     key("Right")
     control("label", "下卷 · 归途")
     control("label", "2 / 2")

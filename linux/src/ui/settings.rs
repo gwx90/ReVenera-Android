@@ -228,11 +228,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
             #[strong]
             draft,
             move |toggle| {
-                if toggle.is_active() {
-                    draft.borrow_mut().hidden.remove(&id);
-                } else {
-                    draft.borrow_mut().hidden.insert(id.clone());
-                }
+                draft.borrow_mut().set_visible(&id, toggle.is_active());
             }
         ));
         let moves = gtk::Box::new(Horizontal, 0);
@@ -254,7 +250,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
                 #[strong]
                 draft,
                 move |_| {
-                    draft.borrow_mut().order.swap(index, target);
+                    draft.borrow_mut().move_to(index, target);
                     edit_rows(&rows, &draft, Some(target));
                 }
             ));
@@ -290,7 +286,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
         }
     }
 
-    if layout.order.len() >= modules::MAX_INSTANCES {
+    if !layout.can_add(false) {
         rows.append(
             &adw::ActionRow::builder()
                 .title(tr("模块数量已达上限"))
@@ -300,7 +296,7 @@ fn edit_rows(rows: &gtk::ListBox, draft: &Draft, focus: Option<usize>) {
         return;
     }
     for (daily, title) in [(true, tr("添加每日推荐")), (false, tr("添加本地阅读榜"))] {
-        if daily && layout.modules.contains_key(DAILY) {
+        if !layout.can_add(daily) {
             continue;
         }
         let add = gtk::Button::builder()

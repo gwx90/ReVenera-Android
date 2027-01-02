@@ -37,13 +37,15 @@ pub struct LocalPicture {
     pub position: Position,
 }
 impl LocalPicture {
+    fn bookmark(&self) -> String {
+        revenera_core::reader_bookmark_key(
+            self.id.clone(),
+            self.position.key.clone(),
+            self.position.page as i32,
+        )
+    }
     pub fn matches(&self, other: &Self) -> bool {
-        self.id == other.id
-            && if self.position.key.is_empty() {
-                other.position.key.is_empty() && other.position.page == self.position.page
-            } else {
-                self.position.key == other.position.key
-            }
+        self.bookmark() == other.bookmark()
     }
 }
 

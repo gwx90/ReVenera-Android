@@ -24,11 +24,7 @@ impl Work {
 }
 
 fn fingerprint(first: &str, second: &str) -> String {
-    // Some sources use URLs as IDs. No URL or query token goes into Library.json.
-    let bytes = format!("{}:{first}{second}", first.len());
-    glib::compute_checksum_for_data(glib::ChecksumType::Sha256, bytes.as_bytes())
-        .unwrap()
-        .into()
+    revenera_core::reader_identity(first.into(), second.into())
 }
 
 fn legacy(first: &str, second: &str) -> String {
@@ -91,23 +87,38 @@ impl Chapter {
         fingerprint(&self.group, &self.id)
     }
     pub fn matches_id(&self, key: &str) -> bool {
-        self.identity() == key || legacy(&self.group, &self.id) == key
+        Self::locate(std::slice::from_ref(self), key, false).is_some()
     }
-    // Android can supply an episode ID without its volume. Only the full
-    // catalog can establish uniqueness. A subset of downloads cannot.
+
+    pub fn target(
+        chapters: &[Self],
+        progress: Option<(&str, u32)>,
+        complete: bool,
+        selected: Option<i32>,
+    ) -> revenera_core::ReaderTarget {
+        revenera_core::reader_target(
+            chapters
+                .iter()
+                .map(|ch| revenera_core::ReaderChapter {
+                    group: ch.group.clone(),
+                    id: ch.id.clone(),
+                    legacy: legacy(&ch.group, &ch.id),
+                })
+                .collect(),
+            progress
+                .into_iter()
+                .map(|(key, page)| revenera_core::ReaderMark {
+                    key: key.into(),
+                    page: i32::try_from(page).unwrap_or(i32::MAX),
+                })
+                .collect(),
+            complete,
+            selected,
+        )
+    }
+
     pub fn locate(chapters: &[Self], key: &str, complete: bool) -> Option<usize> {
-        if let Some(exact) = chapters.iter().position(|c| c.matches_id(key)) {
-            return Some(exact);
-        }
-        if !complete {
-            return None;
-        }
-        let mut matches = chapters
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| fingerprint("", &c.id) == key);
-        let (first, _) = matches.next()?;
-        matches.next().is_none().then_some(first)
+        usize::try_from(Self::target(chapters, Some((key, 0)), complete, None).index).ok()
     }
     pub fn label(&self) -> String {
         [&self.group[..], &self.title[..]]

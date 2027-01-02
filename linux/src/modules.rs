@@ -1,6 +1,9 @@
 use crate::i18n::tr;
 use crate::library::Library;
-use revenera_core::{resolve_layout, LayoutConfig, LayoutEntry};
+use revenera_core::{
+    edit_layout, layout_can_add, layout_valid, resolve_layout, LayoutChange, LayoutConfig,
+    LayoutEntry, MAX_LAYOUT_INSTANCES as MAX_INSTANCES,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,9 +11,6 @@ pub const SHORTCUTS: &str = "local.shortcuts";
 pub const RECENT: &str = "local.recent";
 pub const DAILY: &str = "local.daily";
 const RANK: &str = "local.ranking.";
-// Same limit as Android HomeLayoutConfig, including the two built-ins.
-pub const MAX_INSTANCES: usize = 128;
-
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Source {
     #[default]
@@ -88,34 +88,72 @@ pub fn title(key: &str) -> String {
 }
 
 impl Layout {
+    fn snapshot(&self) -> LayoutConfig {
+        LayoutConfig {
+            schema_version: 1,
+            ordered_ids: self.order.clone(),
+            hidden_ids: self.hidden.iter().cloned().collect(),
+            is_customized: true,
+        }
+    }
+
     pub fn valid(&self) -> bool {
-        let unique: BTreeSet<&String> = self.order.iter().collect();
-        self.order.len() <= MAX_INSTANCES
-            && unique.len() == self.order.len()
-            && unique.len() == self.modules.len() + 2
-            && self.order.iter().any(|id| id == SHORTCUTS)
-            && self.order.iter().any(|id| id == RECENT)
-            && self.hidden.iter().all(|id| unique.contains(id))
+        let expected = [SHORTCUTS.to_string(), RECENT.to_string()]
+            .into_iter()
+            .chain(self.modules.keys().cloned())
+            .collect();
+        layout_valid(self.snapshot(), expected)
             && self.modules.keys().all(|id| {
-                unique.contains(id)
-                    && (id == DAILY
-                        || id
-                            .strip_prefix(RANK)
-                            .and_then(|n| n.parse::<usize>().ok())
-                            .is_some_and(|n| {
-                                (1..=MAX_INSTANCES).contains(&n) && *id == format!("{RANK}{n}")
-                            }))
+                id == DAILY
+                    || id
+                        .strip_prefix(RANK)
+                        .and_then(|n| n.parse::<usize>().ok())
+                        .is_some_and(|n| {
+                            (1..=MAX_INSTANCES).contains(&n) && *id == format!("{RANK}{n}")
+                        })
             })
     }
 
+    fn edit(&mut self, action: LayoutChange, id: &str, target: &str) {
+        let result = edit_layout(
+            self.snapshot(),
+            self.order.clone(),
+            self.modules.keys().cloned().collect(),
+            action,
+            id.into(),
+            target.into(),
+        );
+        self.order = result.ordered_ids;
+        self.hidden = result.hidden_ids.into_iter().collect();
+    }
+
+    pub fn set_visible(&mut self, key: &str, visible: bool) {
+        self.edit(
+            if visible {
+                LayoutChange::Show
+            } else {
+                LayoutChange::Hide
+            },
+            key,
+            "",
+        );
+    }
+
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        if let (Some(key), Some(target)) = (self.order.get(from), self.order.get(to)) {
+            self.edit(LayoutChange::Move, &key.clone(), &target.clone());
+        }
+    }
+
+    pub fn can_add(&self, daily: bool) -> bool {
+        layout_can_add(self.snapshot(), DAILY.into(), !daily)
+    }
+
     pub fn add(&mut self, daily: bool) {
-        if self.order.len() >= MAX_INSTANCES {
+        if !self.can_add(daily) {
             return;
         }
         let key = if daily {
-            if self.modules.contains_key(DAILY) {
-                return;
-            }
             DAILY.into()
         } else {
             (1..)
@@ -123,20 +161,22 @@ impl Layout {
                 .find(|id| !self.modules.contains_key(id))
                 .unwrap()
         };
-        self.modules.insert(
-            key.clone(),
-            Config {
-                view: if daily { View::Carousel } else { View::List },
-                ..Config::default()
-            },
-        );
-        self.order.push(key);
+        self.edit(LayoutChange::Add, &key, "");
+        if self.order.contains(&key) {
+            self.modules.insert(
+                key,
+                Config {
+                    view: if daily { View::Carousel } else { View::List },
+                    ..Config::default()
+                },
+            );
+        }
     }
 
     pub fn remove(&mut self, key: &str) {
-        if self.modules.remove(key).is_some() {
-            self.order.retain(|id| id != key);
-            self.hidden.remove(key);
+        self.edit(LayoutChange::Remove, key, "");
+        if !self.order.iter().any(|id| id == key) {
+            self.modules.remove(key);
         }
     }
 
@@ -150,13 +190,7 @@ impl Layout {
                 hidden_by_default: false,
             })
             .collect();
-        let saved = LayoutConfig {
-            schema_version: 1,
-            ordered_ids: self.order.clone(),
-            hidden_ids: self.hidden.iter().cloned().collect(),
-            is_customized: true,
-        };
-        resolve_layout(entries, Some(saved))
+        resolve_layout(entries, Some(self.snapshot()))
             .expect("validated module IDs")
             .visible_ids
     }
@@ -270,6 +304,23 @@ mod tests {
         assert!(lib.suggestions(a, 0).is_none());
         assert_eq!(lib.state.layout.modules[b].view, View::Grid);
         assert_eq!(lib.state.layout.visible(), [SHORTCUTS, RECENT, b, a]);
+    }
+
+    #[test]
+    fn native_edits_preserve_grants_and_never_remove_built_ins() {
+        let mut layout = Layout::default();
+        layout.add(false);
+        let id = "local.ranking.1";
+        layout.modules.get_mut(id).unwrap().authorized = true;
+        layout.move_to(2, 0);
+        layout.set_visible(id, false);
+        layout.remove(RECENT);
+        assert_eq!(layout.visible(), [SHORTCUTS, RECENT]);
+        layout.set_visible(id, true);
+        assert_eq!(layout.visible(), [id, SHORTCUTS, RECENT]);
+        assert!(layout.valid() && layout.modules[id].authorized);
+        layout.order.push(id.into());
+        assert!(!layout.valid());
     }
 
     #[test]

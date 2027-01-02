@@ -106,11 +106,12 @@ impl Profile {
         }
     }
     pub fn reader(&self, id: &str, global: Mode) -> Mode {
-        self.overrides
-            .get(id)
-            .copied()
-            .or(self.device_mode)
-            .unwrap_or(global)
+        revenera_core::reader_layers(
+            vec![Some(global)],
+            vec![self.device_mode],
+            vec![self.overrides.get(id).copied()],
+        )[0]
+        .expect("global mode")
     }
     pub fn blocked(&self, text: &str, comment: bool) -> bool {
         let words = if comment {

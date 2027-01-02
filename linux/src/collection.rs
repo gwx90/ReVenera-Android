@@ -176,6 +176,16 @@ pub fn reconcile(
 }
 
 impl Reading {
+    pub fn adjacent(&self, delta: i32) -> Option<usize> {
+        let current = &self.chapters[self.chapter].group;
+        let groups = self
+            .chapters
+            .iter()
+            .map(|ch| Some(i32::from(ch.group == *current)))
+            .collect();
+        revenera_core::reader_adjacent(groups, self.chapter as i32, delta).map(|i| i as usize)
+    }
+
     /// A picture/selected download always wins over the most recent page.
     /// Honor a stored page only within its own volume and chapter.
     pub fn resolve(
@@ -184,25 +194,24 @@ impl Reading {
         target: Option<(&Chapter, Option<u32>)>,
         offline: bool,
     ) -> Result<Self, String> {
-        let resume = progress.and_then(|p| Chapter::locate(&detail.chapters, &p.chapter, !offline));
-        let found = match target {
-            Some((ch, _)) => Chapter::locate(&detail.chapters, &ch.identity(), false),
-            None => resume,
-        };
-        if detail.chapters.is_empty() || (target.is_some() && found.is_none()) {
+        if detail.chapters.is_empty() {
             return Err("missing_page".into());
         }
-        // A direct read saves the first rendered page. Never let a missing
-        // or ambiguous position turn into a silent jump to the first page.
-        if target.is_none() && progress.is_some() && resume.is_none() {
-            return Err("unresolved_chapter".into());
-        }
-        let chapter = found.unwrap_or(0);
-        let page = target.and_then(|(_, p)| p).unwrap_or_else(|| {
-            progress
-                .filter(|_| resume == Some(chapter))
-                .map_or(0, |p| p.page)
-        });
+        let selected = target
+            .map(|(ch, _)| {
+                Chapter::locate(&detail.chapters, &ch.identity(), false)
+                    .ok_or("missing_page")
+                    .map(|i| i as i32)
+            })
+            .transpose()?;
+        let point = Chapter::target(
+            &detail.chapters,
+            progress.map(|p| (p.chapter.as_str(), p.page)),
+            !offline,
+            selected,
+        );
+        let chapter = usize::try_from(point.index).map_err(|_| "unresolved_chapter")?;
+        let page = target.and_then(|(_, p)| p).unwrap_or(point.page as u32);
         Ok(Self {
             work: detail.book.work(),
             book: Arc::new(detail.book),
@@ -236,6 +245,7 @@ mod tests {
             Reading::resolve(detail(), Some(&progress), Some((&ch, Some(2))), true).unwrap();
         assert_eq!((target.chapter, target.page), (1, 2));
         assert!(target.offline);
+        assert_eq!(target.adjacent(-1), None);
         ch.group = "一".into();
         assert_eq!(
             Reading::resolve(detail(), Some(&progress), Some((&ch, None)), false)

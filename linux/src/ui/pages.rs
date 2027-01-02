@@ -70,6 +70,7 @@ pub struct Batch {
     pub current: u32,
     pub total: u32,
     pub missing: bool,
+    pub spread: revenera_core::ReaderSpread,
     images: Vec<Raster>,
 }
 
@@ -130,6 +131,15 @@ impl Batch {
         };
         let main = render(target, width)?;
         let (current, total) = (main.page, main.total);
+        let spread = revenera_core::reader_spread(
+            current as i32,
+            total as i32,
+            index
+                .as_ref()
+                .map_or_else(Vec::new, |idx| idx.starts.clone()),
+            if mode.spread() { 2 } else { 1 },
+            false,
+        );
         let mut images = Vec::with_capacity(3);
         if mode.continuous() && current > 0 {
             if let Ok(prev) = render(current - 1, width) {
@@ -137,7 +147,7 @@ impl Batch {
             }
         }
         images.push(main);
-        if (mode.continuous() || mode.spread()) && current + 1 < total {
+        if (mode.continuous() && current + 1 < total) || spread.count > 1 {
             match render(current + 1, width) {
                 Ok(next) => images.push(next),
                 // Never skip an unreadable half of a spread.
@@ -153,6 +163,7 @@ impl Batch {
             current,
             total,
             missing,
+            spread,
             images,
         })
     }

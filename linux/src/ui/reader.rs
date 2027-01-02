@@ -38,6 +38,7 @@ pub(super) struct Reader {
     images: RefCell<Vec<pages::Sheet>>,
     tiles: RefCell<Vec<pages::Tile>>,
     page: Cell<u32>,
+    spread: Cell<Option<revenera_core::ReaderSpread>>,
     ready: Cell<bool>,
     opened: Cell<bool>,
     auto_hide: bool,
@@ -177,6 +178,7 @@ impl Reader {
             ready: Cell::new(false),
             opened: Cell::new(false),
             page: Cell::new(0),
+            spread: Cell::new(None),
         });
         for panel in [top, bottom] {
             let hover = gtk::EventControllerMotion::new();
@@ -218,7 +220,13 @@ impl Reader {
                     && !reader.hovering.get()
                     && reader.zoom_level.get() == 1.
                 {
-                    reader.next.emit_clicked();
+                    if let Some(next) = reader
+                        .spread
+                        .get()
+                        .and_then(|s| u32::try_from(s.auto_next).ok())
+                    {
+                        reader.open_page(next, 0.);
+                    }
                 }
                 glib::ControlFlow::Continue
             });
@@ -293,16 +301,18 @@ impl Reader {
                 #[weak(rename_to=reader)]
                 self,
                 move |_| {
-                    let distance = if reader.mode.get().spread() { 2 } else { 1 };
-                    let forward = step > 0;
-                    let target = reader.page.get().saturating_add_signed(step * distance);
-                    if reader.remote.is_some()
-                        && ((forward && target >= reader.total.get())
-                            || (!forward && reader.page.get() == 0))
-                    {
-                        reader.change_chapter(forward);
+                    let Some(spread) = reader.spread.get() else {
+                        return;
+                    };
+                    let next = if step > 0 {
+                        spread.next
                     } else {
+                        spread.previous
+                    };
+                    if let Ok(target) = u32::try_from(next) {
                         reader.open_page(target, 0.);
+                    } else if reader.remote.is_some() {
+                        reader.change_chapter(step > 0);
                     }
                 }
             ));
@@ -624,6 +634,8 @@ impl Reader {
         } else {
             batch.index.as_ref().unwrap().position(current, total)
         };
+        let spread = batch.spread;
+        reader.spread.set(Some(spread));
         reader.index.replace(batch.index.clone());
         reader.retry_key.take();
         let Ok(images) = batch.surfaces() else {
@@ -663,11 +675,7 @@ impl Reader {
                 current + 1
             ),
         );
-        let end = if mode.spread() {
-            (current + 2).min(total)
-        } else {
-            current + 1
-        };
+        let end = current + spread.count as u32;
         let range = if current + 1 == end {
             end.to_string()
         } else {
@@ -693,7 +701,7 @@ impl Reader {
         reader.next.set_icon_name(forward);
         let (prev_ch, next_ch) = reader.remote.as_ref().map_or((false, false), |r| {
             let r = r.borrow();
-            (r.chapter > 0, r.chapter + 1 < r.chapters.len())
+            (r.adjacent(-1).is_some(), r.adjacent(1).is_some())
         });
         for (button, label, enabled) in [
             (
@@ -872,8 +880,8 @@ impl Reader {
 
     fn change_chapter(self: &Rc<Self>, forward: bool) {
         if let Some(remote) = &self.remote {
-            let current = remote.borrow().chapter;
-            if let Some(i) = current.checked_add_signed(if forward { 1 } else { -1 }) {
+            let next = remote.borrow().adjacent(if forward { 1 } else { -1 });
+            if let Some(i) = next {
                 self.go_to(i, 0);
             }
             return;
