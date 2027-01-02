@@ -215,7 +215,13 @@ impl SourceShelf {
                     return Ok((json!({"etag":etag}), None));
                 }
                 let archive = Archive::reviewed(&data, &excluded)?;
-                let content = archive.content()?;
+                // Keep repeated records visible to backupInspect. Serializing
+                // a deduplicated file here would erase its skipped count.
+                let content = if excluded.is_empty() && archive.omits_data() {
+                    data
+                } else {
+                    archive.content()?
+                };
                 let etag = if archive.omits_data() { "" } else { &etag };
                 let next =
                     (!etag.is_empty()).then(|| crate::shelf::dav::Review::new(req, &content, etag));

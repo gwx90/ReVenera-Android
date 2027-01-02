@@ -598,14 +598,18 @@ fn large_pages_are_decoded_individually_and_cache_is_bounded() {
 
 #[test]
 fn webdav_never_overwrites_a_newer_copy_or_reuses_credentials_in_a_source() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let first_read = AtomicBool::new(true);
     let remote = Mutex::new(Vec::new());
     let (_dir, s) = setup(move |req, _| {
         assert_eq!(req.uri().host(), Some("dav.invalid"));
         assert!(!req.headers().contains_key("cookie"));
         let mut body = remote.lock().unwrap();
         if req.method() == "GET" {
-            if let Some(auth) = req.headers().get("authorization") {
-                assert_eq!(auth, "Basic cmVhZGVyOnBhc3M=");
+            if first_read.swap(false, Ordering::Relaxed) {
+                assert!(!req.headers().contains_key("authorization"));
+            } else {
+                assert_eq!(req.headers()["authorization"], "Basic cmVhZGVyOnBhc3M=");
             }
         } else {
             assert_eq!(req.method(), "PUT");

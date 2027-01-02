@@ -44,6 +44,8 @@ fn conditional_put_checks_applied_document_against_actual_export_before_sending(
     assert_eq!(s.execute(&request), Err("conflict"));
     assert_eq!(sent.load(Ordering::Relaxed), 0);
     let request = merge(&s, &pull(&s), json!([]));
+    // Refreshing a view can cancel unrelated foreground image loads.
+    s.cancel(String::new());
     s.execute(&request).unwrap();
     assert_eq!(s.execute(&request), Err("conflict"));
     assert_eq!(sent.load(Ordering::Relaxed), 1);
@@ -144,6 +146,11 @@ fn ambiguous_server_revisions_and_lossy_documents_never_authorize_replacement() 
         });
         let remote = pull(&s);
         assert_eq!(remote["etag"], "");
+        let preview = s
+            .execute(&json!({"op":"backupInspect","content":remote["content"]}))
+            .unwrap();
+        assert_eq!(preview["omitsData"], duplicated);
+        assert_eq!(preview["skipped"], usize::from(duplicated));
         let mut request = merge(&s, &remote, json!([]));
         request["etag"] = json!("\"v1\"");
         assert_eq!(s.execute(&request), Err("conflict"));

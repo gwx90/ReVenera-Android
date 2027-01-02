@@ -165,7 +165,10 @@ impl Inner {
     }
 
     fn cancel(&mut self, key: &str) {
-        if key.is_empty() || key == "@sync" {
+        // An empty key interrupts active foreground operations (including
+        // a running DAV transfer), e.g. during a refresh of the library.
+        // Only an explicit sync cancellation revokes a completed review.
+        if key == "@sync" {
             self.review = None;
         }
         self.cancel_requests(key, !key.is_empty());
