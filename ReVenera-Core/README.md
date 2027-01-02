@@ -85,9 +85,9 @@ B3、F6 和 F7 复用同一个 `SourceShelf`。每个应用数据目录只打开
 
 ## 书库迁移与手动同步
 
-[书库交换 v1](../protocol/library/v1/README.md)分开可迁移记录和设备权限。宿主通过 `backupExport`、`backupInspect`、`backupApply` 交换进度和存储清单，预览修订号过期时拒绝写入。重试合并不会重复添加同一作品或下载。按源章节创建的下载在另一设备恢复为暂停计划，需自行恢复来源与授权。
+[书库交换 v1](../protocol/library/v1/README.md)分开可迁移记录和设备权限。[计划](./src/backup.rs)统一校验、范围、去重和回滚类别。[文件匹配](./src/backup_match.rs)返回待计算摘要的副本索引和准确页序。Android 精简绑定通过 `backup_plan` 使用同一套规则。[历史格式适配](./src/legacy.rs)核对旧章节序号、页码、来源及原生备份的表和文件清单。Apple、Windows 和 Linux 通过 `backupExport`、`backupInspect`、`backupApply` 交换进度和存储清单，预览修订号过期时拒绝写入。重试合并不会重复添加同一作品或下载。按源章节创建的下载在另一设备恢复为暂停计划，需自行恢复来源与授权。
 
-`syncPull`、`syncPush` 使用单个 HTTPS 文件和条件请求，不使用来源 Cookie，不跟随跳转。离线开关和网络超时在网络层检查。应用锁、系统凭据与文件选择由客户端负责。Android 的 Room 数据库只由 Android 写入。样本和故障注入用例见 [shelf.rs](./tests/shelf.rs)。
+`syncPull`、`syncPush` 使用单个 HTTPS 文件和条件请求，不使用来源 Cookie，不跟随跳转。[条件写入与记录核对](./src/sync.rs)在合并完成后检查所选类别与实际导出内容。离线开关和网络超时在网络层检查。应用锁、系统凭据与文件选择由客户端负责。Android 的 Room 数据库只由 Android 写入。样本和故障注入用例见 [shelf.rs](./tests/shelf.rs)。
 
 ## 本地漫画
 
