@@ -18,7 +18,7 @@ required-features = ["cli"]
 [features]
 default = ["comics"]
 sources = ["dep:cc", "dep:serde_json"]
-shelf = ["sources", "dep:image", "dep:serde", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:ring", "dep:base64", "dep:semver", "dep:regex-lite"]
+shelf = ["sources", "dep:image", "dep:serde", "dep:ureq", "dep:rustls", "dep:url", "dep:cookie_store", "dep:ring", "dep:semver", "dep:regex-lite"]
 comics = ["dep:image", "dep:serde", "dep:serde_json", "dep:sevenz-rust2", "dep:zip"]
 ffi = ["dep:uniffi"]
 cli = ["ffi", "uniffi/cli", "uniffi/cargo-metadata"]
@@ -29,7 +29,7 @@ rustls = { version = "0.23", optional = true, default-features = false, features
 url = { version = "2", optional = true }
 cookie_store = { version = "0.22", optional = true, default-features = false, features = ["serde_json"] }
 ring = { version = "0.17", optional = true }
-base64 = { version = "0.22", optional = true }
+base64 = "0.22"
 semver = { version = "1", optional = true }
 regex-lite = { version = "0.1", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"], optional = true }

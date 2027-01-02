@@ -197,7 +197,7 @@ pub fn reader_adjacent(groups: Vec<Option<i32>>, index: i32, delta: i32) -> Opti
 }
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReaderSpread {
     pub first: i32,
     pub count: i32,
@@ -293,11 +293,19 @@ pub fn reader_screen_start(screen: i32, columns: i32, first_single: bool) -> i32
 /// the parent, only absence means inherit. No platform enum is parsed here.
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn reader_preferences(
-    mut global: Vec<Option<String>>,
+    global: Vec<Option<String>>,
     device: Vec<Option<String>>,
     book: Vec<Option<String>>,
 ) -> Vec<Option<String>> {
-    global.resize(global.len().max(device.len()).max(book.len()), None);
+    reader_layers(global, device, book)
+}
+
+pub fn reader_layers<T>(
+    mut global: Vec<Option<T>>,
+    device: Vec<Option<T>>,
+    book: Vec<Option<T>>,
+) -> Vec<Option<T>> {
+    global.resize_with(global.len().max(device.len()).max(book.len()), || None);
     for layer in [device, book] {
         for (slot, value) in global.iter_mut().zip(layer) {
             if value.is_some() {
@@ -306,4 +314,99 @@ pub fn reader_preferences(
         }
     }
     global
+}
+
+/// Resolve an Android shelf snapshot without treating the downloaded chapters
+/// as a complete catalog. Only the shelf may explicitly open another available
+/// chapter, always at its first page. An online resume never calls this policy.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_shelf(
+    chapters: Vec<crate::RuleChapter>,
+    downloaded: Vec<bool>,
+    saved: Option<crate::RuleChapter>,
+    page: i32,
+) -> Option<ReaderTarget> {
+    if chapters.len() != downloaded.len() {
+        return None;
+    }
+    let index = saved.and_then(|old| {
+        if let Some(id) = old.id.filter(|s| !s.trim().is_empty()) {
+            crate::locate_chapter(chapters, Some(id), old.ep, old.group)
+        } else if old.group.is_some() {
+            chapters
+                .iter()
+                .position(|ch| ch.group == old.group && ch.ep == old.ep)
+                .map(|i| i as i32)
+        } else {
+            old.ep.checked_sub(1)
+        }
+    });
+    if let Some(i) = index.filter(|&i| downloaded.get(i as usize) == Some(&true)) {
+        return Some(ReaderTarget {
+            index: i,
+            page: reader_page_number(page, true, false),
+            kind: ReaderTargetKind::Resumed,
+        });
+    }
+    downloaded.iter().position(|&ok| ok).map(|i| ReaderTarget {
+        index: i as i32,
+        page: 0,
+        kind: ReaderTargetKind::Unread,
+    })
+}
+
+/// Android's packed column predates stable IDs. Only a repeated episode ID
+/// needs the group ordinal. Preserve the original unpadded Base64 wire format.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_mark_id(id: Option<String>, duplicate_group: Option<i32>) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
+    let id = id.filter(|id| !id.trim().is_empty())?;
+    let group = duplicate_group.map(|g| g.to_string()).unwrap_or_default();
+    Some(format!("eid:{group}:{}", STANDARD_NO_PAD.encode(id)))
+}
+
+/// Membership probes are performed by the host so rendering N rows doesn't
+/// marshal N copies of the entire history through FFI.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_is_read(
+    saved: crate::RuleChapter,
+    chapter: crate::RuleChapter,
+    repeated: bool,
+    stable_mark: bool,
+    ordinal_mark: bool,
+    saved_mark: bool,
+) -> bool {
+    if stable_mark {
+        return true;
+    }
+    if !saved_mark || saved.id.as_deref().is_none_or(|id| id.trim().is_empty()) {
+        return ordinal_mark;
+    }
+    (saved.id == chapter.id && (!repeated || saved.group == chapter.group))
+        || (ordinal_mark && (saved.group != chapter.group || saved.ep != chapter.ep))
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn reader_mark_read(
+    mut marks: Vec<String>,
+    chapter: crate::RuleChapter,
+    repeated: bool,
+    preserve_only: bool,
+) -> Vec<String> {
+    let ordinal = match chapter.group {
+        Some(g) => format!("{g}-{}", chapter.ep),
+        None => chapter.ep.to_string(),
+    };
+    if preserve_only && !marks.contains(&ordinal) {
+        return marks;
+    }
+    let key = reader_mark_id(chapter.id, chapter.group.filter(|_| repeated))
+        .unwrap_or_else(|| ordinal.clone());
+    if key != ordinal {
+        marks.retain(|mark| mark != &ordinal);
+    }
+    if !marks.contains(&key) {
+        marks.push(key);
+    }
+    marks
 }
