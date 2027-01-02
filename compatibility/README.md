@@ -49,10 +49,10 @@ compatibility/android.sh --max-workers=2
 
 [Shared core compatibility](../.github/workflows/shared-core.yml) 在主分支推送、拉取请求和手动运行时复查。只改 Markdown 文档或文档插图时跳过自动运行。
 
-- 兼容矩阵检查构建版本、协议声明、签名样例和离线结果。
-- Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。
+- 兼容矩阵检查构建版本、协议声明、签名样例和离线结果，同时运行首页协议与工程脚本测试。
+- Linux 与 Windows 使用 Rust 1.89 编译并执行[内容规则](../protocol/rules/v1/)和[漫画源](../protocol/source/v1/)样例。Linux 另测关闭默认功能的绑定、格式和 Clippy。独立的客户端任务安装 GTK、Libadwaita 和 Poppler，运行 Linux 客户端单元测试。
 - macOS 在 Swift 消费端重放相同的漫画源请求，再构建并链接 iOS 设备和模拟器的框架。三个架构的链接检查不覆盖设备运行。
-- Android 先复查 A3 数据，再跑共享 Rust 规则、QuickJS JNI、搜索、排行、详情、首页、收藏、追更、下载和阅读器用例。JVM 直接调用原生绑定，检查内容规则的 1,000 轮输出，另用 14 组固定样例和 10,000 组生成输入对照首页布局。最后编译 FOSS 调试包，检查两种 ABI 的动态库、原生导出和绑定类。
+- Android 先复查 A3 数据，再按 Gradle 模块运行全部库的 Debug 单测和 FOSS 应用单测，包含 QuickJS JNI、各功能入口和原生导航。JVM 直接调用原生绑定，核对 14 组布局样例，重放 1,000 轮内容规则和 10,000 组布局输入并检查输出摘要。最后编译 FOSS 调试包，检查两种 ABI 的动态库、原生导出和绑定类。
 
 ## Android 模拟器切换测试
 

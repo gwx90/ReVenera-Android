@@ -21,7 +21,7 @@
 
 ## 共享核心迁移
 
-以下六阶段在功能里程碑之上收拢各端重复的业务规则。R1–R3 是早期布局验证。B1–B5、F1–F8 仍记录各项功能和兼容性验收。
+Rust 1–6 记录已接入的共享规则。[T1–T3](#t1t3-测试整理)整理回归测试，[Rust 7–12](#rust-712-迁移计划)继续迁移剩余业务。R1–R3 是早期布局验证。B1–B5、F1–F8 仍记录各项功能和兼容性验收。
 
 | 层 | 职责和边界 |
 |---|---|
@@ -32,7 +32,7 @@
 先固化输入、预期结果和旧版样本，再验证核心、桥接和实际客户端调用。对照测试只重放输入，不重复联网或写入用户数据。切换生产路径后删除重复算法，保留旧格式读取与失败恢复。每阶段核对相同输入的业务结果，允许不同的显示密度和交互。
 
 - [x] **Rust 1　首页布局。** 统一注册冲突、默认顺序、隐藏、复制、删除、版本与保存条件。Android 移除旧布局计算、后台对照和切换开关。复跑 14 个固定样例和 10,000 组随机输入，验证升级、全部隐藏、缺失模块重装、独立副本、重启与未来版本防覆盖。
-  - [注册与编辑](./ReVenera-Core/src/layout_editor.rs)区分可信内置模块和扩展，按默认序号与 ID 排序。客户端提交能力清单和实例快照，授权仍按实例分别保存。Android 继续读取布局 v1 和本机实例格式 v2，安装后还没放置的包不消耗实例名额。旧算法只在[对照测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutContractTest.kt)中存在。
+  - [注册与编辑](./ReVenera-Core/src/layout_editor.rs)区分可信内置模块和扩展，按默认序号与 ID 排序。客户端提交能力清单和实例快照，授权仍按实例分别保存。Android 继续读取布局 v1 和本机实例格式 v2，安装后还没放置的包不消耗实例名额。旧布局算法和迁移对照工具已在 T1 清理。
 - [x] **Rust 2　书目与阅读。** 统一来源与作品、分组与章节身份，兼容历史标记和不同页码起点。覆盖未读、手选、续读和原章不可用，目录重排、同 ID 分卷、部分下载、已读标记、书签、上下章、自动停止、双页边界和单本／设备／全局逐字段继承。缺少分组时只在完整目录内按唯一 ID 回退。
   - [共享阅读规则](./ReVenera-Core/src/reader.rs)按 UTF-8 字节长度编码二元组并计算 SHA-256，兼容旧记录。精确分卷记录优先。只有 Android 的下载书架允许在原章节不可用时另开已下载章节，并从第一页起读。在线手动上下章限当前分卷，跨卷请从目录选章。自动翻页在章节末尾停止，已有界面的功能范围仍见[各端对照](./docs/client-coverage.md)。
   - [回归用例](./ReVenera-Core/tests/reader.rs)覆盖同源重排、跨源同 ID、分卷歧义、目录不完整、单页封面、奇数尾页和显式关闭偏好。Android 的脚本和历史页码仍从 1 开始，核心统一使用从 0 开始的页索引。
@@ -40,6 +40,41 @@
 - [x] **Rust 4　漫画源与媒体。** 拆分脚本传输、网络与注册信息存储。Android 通过精简绑定接入读取、安装和会话写入规则，保留唯一的 QuickJS-NG JNI 宿主。统一发现、分类、排行、搜索、详情标签、分页、更新、重试、取消、图片请求和缓存键。参见[验收记录](#rust-4-验收记录)。
 - [x] **Rust 5　个人书库与离线。** 统一收藏夹、图片定位、阅读后排序、追更冲突、队列调度、断点与归档目录规则。各端按本机存储能力执行发布和清理。见[验收记录](#rust-5-验收记录)。
 - [x] **Rust 6　备份与同步。** 各端共用备份校验、预览、匹配、去重、回滚计划、同步范围和 WebDAV 条件写入。旧版数据和原生存储继续由各端读写。见[验收记录](#rust-6-验收记录)。
+
+### T1–T3 测试整理
+
+- [x] **T1　移除迁移期的双实现。** 删除旧 Kotlin 布局算法、独立 Cargo 工具和临时 Gradle 开关。[Rust 布局测试](./ReVenera-Core/tests/layout.rs)和 [Android 注册表](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutContractTest.kt)读取[同一批样例](./protocol/home/layout-v1-cases.json)。删除前用 14 个固定样例和 10,000 组生成输入核对三条路径，之后 Android 只调用生产绑定，按旧版输出摘要复查生成输入。
+- [x] **T2　按行为组织 Android 测试。** 首页、详情、发现、搜索通过 `testImplementation` 复用 [Room、DataStore 和 QuickJS 环境](./testing/source/src/main/kotlin/com/github/gwx90/revenera/testing/source/SourceTestEnvironment.kt)。首页 65 条、追更 87 条、阅读器 63 条、导航 39 条按功能拆为 26 个测试类。共享准备与释放逻辑，每条用例独立初始化。
+- [x] **T3　把共享规则的边界测试放在 Rust。** 核心测试覆盖布局容错和容量、[推荐换批](./ReVenera-Core/tests/home.rs)、[去重与数量上限](./ReVenera-Core/tests/rules.rs)、[多图与页码映射](./ReVenera-Core/tests/reader.rs)。客户端验证参数和返回值转换、持久化、授权与实际交互。保留旧库升级、备份恢复、进度、收藏顺序及历史缺陷回归。见[贡献指南](./CONTRIBUTING.md)与[持续集成](./.github/workflows/shared-core.yml)。
+
+#### T1–T3 验收记录
+
+基于 [`b84399b`](https://github.com/gwx90/ReVenera-Android/tree/b84399b) 在 Linux 主机验证。本轮调整测试与构建检查，原有业务入口保持不变。
+
+- **测试规模**　四个原测试类的 254 个方法逐一对应到新的 JUnit 报告，每条各运行一次。拆分涉及的最长文件从 2,535 行降到 527 行。Kotlin 文件合计净增 421 行，其中 `import` 净增 467 行。共享了初始化和清理代码，移除了旧布局算法与临时工具，保留跨端回归。
+- **共享核心**　最小入门命令通过 29 项，精简 `ffi` 构建通过 79 项，`ffi,shelf` 构建通过 169 项。另行通过 4,096 页 CBZ 内存测试和公开源 xkcd 联网测试。格式检查和 Clippy 通过。各组合有重叠，分开计数。
+- **Android**　库和 FOSS 应用共 1,312 项单测通过，零跳过。另行复查 A3 客户端兼容 4 项、模块存储 14 项与布局迁移 10 项。重放 10,000 组首页和 1,000 轮内容输入，摘要均与迁移前一致。四个功能模块的测试依赖包含 `:testing:source`，FOSS 和 FCM 的 Debug、Release 运行时依赖均不包含它。AAR 及两种版本的 ARM64、x86_64 四个调试 APK 通过绑定检查，APK 的 DEX 中未发现测试环境类。紧凑和宽屏首页均生成了验收截图。
+- **其他客户端**　Linux 客户端 52 项测试通过。Swift 主机测试和 Windows C# 数据层与原生桥接检查通过。三组客户端各自通过 13 个首页场景。Python 兼容性、协议、脚本和 Apple 工具共 75 项通过。本轮未复测设备和桌面界面，已知数据缺口仍按下列计划跟踪。
+
+### Rust 7–12 迁移计划
+
+以 [`b84399b`](https://github.com/gwx90/ReVenera-Android/tree/b84399b) 为核对起点。Android 使用精简 `ffi` 构建，仍有自己的脚本宿主、存储和归档读取路径。Apple 使用 `ffi,shelf`，Windows 与 Linux 使用 `shelf`。Linux 客户端里的独有规则也要迁入共享库。逐项对齐 Android 已验证的行为，其他端已有的多章节进度、PDF 等能力也要反向核对。
+
+- [ ] **Rust 7 · P0　历史、阅读进度与恢复。** 区分每本书的最近阅读位置和每个分卷、章节的独立进度。统一已读合并、缺章处理、私密模式、删除与续读目标。先验证导入预览、实际写入、重启和再次导出，再切换 Android Room 与 Linux JSON 等旧库的写入路径。
+  - 基线缺陷为同书两章备份在 Android 的恢复计划中只保留一条。Linux 预览显示两条、跳过零条，落库后再导出却只剩一条。Apple 与 Windows 数据层保留了两条。旧备份只恢复书名的用户反馈仍待确认格式，单独跟踪。
+  - 验收时两章均能独立恢复。首页、历史、详情和离线书架能够在切源、目录重排与重启后回到正确的卷、章、页。预览应明确列出无法恢复的内容，并阻止不完整结果覆盖远端。
+- [ ] **Rust 8 · P0　漫画源、账号与找书。** 统一脚本接口和能力检测、语言与动态设置、账号切换和登录过期、内容解析、链接与作品编号识别、聚合搜索、分类、排行榜、搜索历史、屏蔽和标签翻译。由宿主处理 WebView、凭据与系统网络。
+  - 用同一离线源核对中英文、账号切换、同名标签、分页和不支持的调用。搜索记录上限当前分别为 Android 与 Apple 50、Windows 30、Linux 24。迁移前先确定共同策略，验证清空、去重、重启和旧记录保留。
+- [ ] **Rust 9 · P1　详情、互动、收藏与追更。** 按来源能力统一评论、回复、章末评论、点赞、投票、评分、网络收藏、图片收藏统计与筛选、追更订阅和推送去重。客户端保留编辑器、通知授权、系统调度和推送服务。
+  - 以跨源同编号、同章不同卷和失效会话核对目标。模拟重试、撤销和重复通知，一次用户操作至多产生一次有效写入，撤销后不再投递。核实收藏面板、卡片状态和本地优先等设置的实际效果。
+- [ ] **Rust 10 · P1　阅读器、图片与首页模块。** 统一在线和本地的阅读模式、自动翻页、首屏单图、横竖屏每屏图片数、预加载与图片处理策略，补齐 Apple 在线阅读。按[渠道限制](./docs/distribution.md)接入签名模块的安装、升级、停用、撤权和卸载。
+  - 旋转、调整窗口、分屏和重启后仍定位到同一原图，自动翻页不越章。校验副本授权隔离、升级失败回滚和卸载重装。受限渠道要能解释哪些操作不可用。
+- [ ] **Rust 11 · P1　下载、本地书库与数据传输。** 统一排队、并发、断点、发布与清理，整库重建、归档和 PDF 读取、CBZ／EPUB／PDF 导出、EhViewer 与 `.venera`、`.picadata` 旧数据转换、图片文件、WebDAV 冲突处理和自动同步计划。文件许可、后台额度和网络执行由系统适配器提供。
+  - 同一套脱敏旧库和离线样本在六端导入、重启、再导出后逐项核对。覆盖在线图片收藏的独立文件、断网、进程中断、空间不足、远端冲突和回退。失败不发布半本书，重试不重复写入。
+- [ ] **Rust 12 · P2　清理与六端发行验收。** 按[跨端功能对照表](./docs/client-coverage.md)追踪 Android、iOS、iPadOS、macOS、Windows、Linux 的生产入口，检查残留规则、旧开关与重复测试。逐项确认列表翻页、启动时检查更新等设置从保存到生效的行为。验证安装、升级、回退、离线重开、原生导航、键盘与辅助技术。
+  - 每项分别记录共享规则、客户端接入和设备或发行包的证据。区分模拟器、真机、桌面会话与受限渠道。暂缓或缺少环境的项目保留未勾选状态。
+
+每阶段先补复现用例和可比较的结果，随后接通六端实际入口并验证旧数据，最后删除对应旧算法与临时对照。一次写入只由一个实现执行。界面布局、交互、渲染及系统权限继续由各端实现。
 
 ### Rust 6 验收记录
 
@@ -187,7 +222,7 @@ scripts/verify-rustbridge.sh
 
 ### Rust 1 与 Rust 2 验收记录
 
-[实现版本 ed55084](https://github.com/gwx90/ReVenera-Android/commit/ed550845469805652290b4835fdaac761c7d54af)保留既有布局和历史格式。Android 的旧布局算法只参与对照测试。
+[实现版本 ed55084](https://github.com/gwx90/ReVenera-Android/commit/ed550845469805652290b4835fdaac761c7d54af)保留既有布局和历史格式。该版本仅在测试中保留旧布局算法。
 
 - **[共享核心](https://github.com/gwx90/ReVenera-Android/actions/runs/53227290252)**　精简构建通过 22 项测试，含归档和漫画源的构建通过 73 项，另有 1 项按需运行的 xkcd 联网测试未执行。14 组固定样例和 10,000 组随机输入在旧版 Kotlin 算法、Rust 命令行与 Android 绑定之间结果一致。
 - **Android**　Linux 和 Mac 分别通过全部 1,275 项单测。FOSS 和 FCM 都验证了 arm64-v8a 与 x86_64 的调试包。两套图标配置共 8 个未签名发布包，均通过 R8 优化后的绑定检查、动态库导出、16 KiB 对齐和哈希校验。[Android 13 离线模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53227289891)从 `25871f7` 覆盖升级，重启后检查实例顺序、授权、卸载重装、分卷定位和漫画源登录隔离。
@@ -246,7 +281,7 @@ scripts/verify-rustbridge.sh
 
 ## R · 用首页布局验证 Rust 共享核心
 
-- [x] **R1 先定替换边界。** 提取[布局计算接口](./ReVenera-Core/src/lib.rs)。从[注册与布局测试][registry-tests]提炼 [14 组共享样例](./protocol/home/layout-v1-cases.json)。[对照测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutContractTest.kt)还用固定种子 `0x52455631` 生成 10,000 组输入。两端的注册结果、顺序、隐藏集合、可见项、可添加项和保存权限全部一致。故意注入保存权限差异的测试验证了缩减与重放。
+- [x] **R1 先定替换边界。** 提取[布局计算接口](./ReVenera-Core/src/lib.rs)。从[注册与布局测试][registry-tests]提炼 [14 组共享样例](./protocol/home/layout-v1-cases.json)。[Android 回归测试](./feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeLayoutContractTest.kt)还用固定种子 `0x52455631` 生成 10,000 组输入。迁移时逐项比对注册结果、顺序、隐藏集合、可见项、可添加项和保存权限。现在保留固定样例与生成结果摘要。
 - [x] **R2 接入真实客户端。** [ReVenera-Core 0.1.0](./ReVenera-Core/README.md) 用 [UniFFI][uniffi] 0.29.5 生成 Kotlin、Swift 绑定。布局计算不访问网络或数据库。Android 已通过 [`:core:rustbridge` 的 AAR](./core/rustbridge/build.gradle.kts)接入内容规则和首页布局。
   - Kotlin/JVM 和 Linux Swift 通过[同一组 5 个用例](./ReVenera-Core/tests/bindings.json)，覆盖空配置、中文和结构化错误。在 Android 13 x86_64 模拟器上，单独用 ART 加载 AAR 中的绑定和调试 APK 中的动态库，复跑这 5 个用例也全部通过。
   - 开启 Rust 布局后，14 组固定样例及 10,000 组生成输入与 Kotlin 一致。FOSS、FCM 的 ARM64 和 x86_64 调试 APK 均含核心库和 JNA。
@@ -457,9 +492,9 @@ python3 -m pip install -r protocol/home/v1/requirements.txt
 scripts/verify-home.sh
 ```
 
-脚本先[检查跨端功能对照表](./docs/client-coverage.md#怎样避免再次遗漏)，再运行[协议与样例测试](./protocol/home/v1/README.md)，生成 `build/home-acceptance-v1.zip`，验证 Android 的主场景，并对照冻结的 Kotlin 预期、Rust 命令行和实际 UniFFI 绑定。只需要生成跨端测试包或比对某个客户端时，可[单独运行 C1](./protocol/home/v1/README.md#跨端验收包)，无需 Android 工具链。
+脚本先[检查跨端功能对照表](./docs/client-coverage.md#怎样避免再次遗漏)，再运行[协议与样例测试](./protocol/home/v1/README.md)，生成 `build/home-acceptance-v1.zip`，运行共享布局测试和 Android 绑定回归，验证紧凑与宽屏下的实际首页。只需要生成跨端测试包或比对某个客户端时，可[单独运行 C1](./protocol/home/v1/README.md#跨端验收包)，无需 Android 工具链。
 
-Android 的两张 Robolectric 截图保存在 `feature/home/build/reports/home-acceptance/testDebugUnitTest/`。布局对照结果写入 `feature/home/build/reports/home-layout/`。发现差异时保存原始输入、最小复现输入和两端结果，详见[重放步骤](./tools/home-layout/README.md)。
+Android 的两张 Robolectric 截图保存在 `feature/home/build/reports/home-acceptance/testDebugUnitTest/`。布局回归结果见 `feature/home/build/reports/tests/testDebugUnitTest/`。发现差异时按[回归排查步骤](./CONTRIBUTING.md#回归排查)缩小范围。
 
 若要额外验证 Android 绑定、AAR 和四个调试 APK，运行以下命令。单独复跑 Swift 样例需要安装 `swiftc`。版本和构建产物见[核心说明](./ReVenera-Core/README.md)。
 
@@ -483,7 +518,7 @@ ReVenera-Core/verify-swift.sh
 
 ```sh
 ./gradlew :core:datastore:testDebugUnitTest --tests '*HomeLayoutMigrationTest' --tests '*ImplicitDataStoreTest'
-./gradlew :feature:home:testDebugUnitTest --tests '*HomeModuleRegistryTest' --tests '*HomeViewModelTest.fullLegacyLayout*' --tests '*HomeViewModelTest.moduleSettings*'
+./gradlew :feature:home:testDebugUnitTest --tests '*HomeModuleRegistryTest' --tests '*HomeLayoutEditingTest.fullLegacyLayout*' --tests '*HomeLayoutEditingTest.moduleSettings*'
 ```
 
 单独复跑 A2 的签名包校验、安装和设置交互测试。手动验证可按[安装说明](./README.md#安装本地模块包)依次选择两个周榜版本。
@@ -497,22 +532,22 @@ ReVenera-Core/verify-swift.sh
 
 ```sh
 ./gradlew :core:datastore:testDebugUnitTest --tests '*HomeLayoutMigrationTest'
-./gradlew :feature:home:testDebugUnitTest --tests '*HomePackageIntegrationTest' --tests '*HomeViewModelTest.routeSigned*'
-./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.manageHomeModules*'
+./gradlew :feature:home:testDebugUnitTest --tests '*HomePackageIntegrationTest' --tests '*HomePackageRouteTest.routeSigned*'
+./gradlew :app:testFossDebugUnitTest --tests '*HomeNavHostTest.manageHomeModules*'
 ```
 
 单独复跑 A4 的实例授权、真实数据、原生交互和排行查询测试。测试使用本机数据库与 QuickJS 测试源，不依赖线上漫画站点。
 
 ```sh
 ./gradlew :core:datastore:testDebugUnitTest --tests '*HomePackageStoreTest'
-./gradlew :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest' --tests '*HomePackageIntegrationTest' --tests '*HomeViewModelTest.routeSigned*' --tests '*HomeHeaderSlotsTest'
+./gradlew :feature:home:testDebugUnitTest --tests '*HomePackageRuntimeTest' --tests '*HomePackageIntegrationTest' --tests '*HomePackageRouteTest.routeSigned*' --tests '*HomeHeaderSlotsTest'
 ./gradlew :feature:details:testDebugUnitTest --tests '*RankingSourceTest' :feature:explore:testDebugUnitTest
 ```
 
 验证首页与应用导航的衔接，并构建两个调试版本。
 
 ```sh
-./gradlew :app:testFossDebugUnitTest --tests '*BrowseNavHostTest.*ome*' --tests '*BrowseNavHostTest.settings*' --tests '*HomeShortcutsTest*'
+./gradlew :app:testFossDebugUnitTest --tests '*NavHostTest.*ome*' --tests '*SettingsNavHostTest.settings*' --tests '*HomeShortcutsTest*'
 ./gradlew :app:assembleFossDebug :app:assembleFcmDebug
 ```
 
@@ -533,7 +568,7 @@ scripts/verify-home-android.sh emulator-5554
 只复跑双实例交互和升级写入失败的回归测试可用以下命令。
 
 ```sh
-./gradlew :feature:home:testDebugUnitTest --tests '*HomeViewModelTest.routeSignedCopiesKeepTheirSourcesAndViewsAcrossFailureDragHideAndReopen'
+./gradlew :feature:home:testDebugUnitTest --tests '*HomePackageRouteTest.routeSignedCopiesKeepTheirSourcesAndViewsAcrossFailureDragHideAndReopen'
 ./gradlew :core:datastore:testDebugUnitTest --tests '*HomePackageStoreTest.failedUpgradePreservesBothBindingsOnDiskAndReinstallKeepsLayoutWithoutGrants'
 ```
 
@@ -554,8 +589,8 @@ scripts/verify-home-android.sh emulator-5554
 [package-manifest]: ReVenera-Core/src/package.rs
 [package-tests]: core/datastore/src/test/kotlin/com/github/gwx90/revenera/core/datastore/HomePackageStoreTest.kt
 [settings-tests]: feature/settings/src/test/kotlin/com/github/gwx90/revenera/feature/settings/SettingsPlatformTest.kt
-[nav-tests]: app/src/test/kotlin/com/github/gwx90/revenera/BrowseNavHostTest.kt
-[home-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeViewModelTest.kt
+[nav-tests]: app/src/test/kotlin/com/github/gwx90/revenera/HomeNavHostTest.kt
+[home-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/
 [registry-tests]: feature/home/src/test/kotlin/com/github/gwx90/revenera/feature/home/HomeModuleRegistryTest.kt
 [vm]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeViewModel.kt
 [route]: feature/home/src/main/kotlin/com/github/gwx90/revenera/feature/home/ui/HomeRoute.kt

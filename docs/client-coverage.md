@@ -229,7 +229,7 @@ iPhone 的[后续构建](https://github.com/gwx90/ReVenera-Android/actions/runs/
 用以下命令复跑现有 [Android 导航回归][tests]、Swift 离线验证和 [Linux 窗口测试](../linux/README.md#验收)。它们覆盖当前实现，新增页面还需补充对应的界面测试。
 
 ```sh
-./gradlew :app:testFossDebugUnitTest --tests '*AppRoutesTest' --tests '*BrowseNavHostTest' --tests '*HomeShortcutsTest'
+./gradlew :app:testFossDebugUnitTest --tests '*AppRoutesTest' --tests '*NavHostTest' --tests '*HomeShortcutsTest'
 apple/verify.sh
 linux/verify.sh --wayland
 ```
@@ -241,4 +241,4 @@ linux/verify.sh --wayland
 [settings]: ../feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/SettingsCatalog.kt
 [options]: ../feature/settings/src/main/kotlin/com/github/gwx90/revenera/feature/settings/SettingsScreen.kt
 [backup]: ../core/storage/src/main/kotlin/com/github/gwx90/revenera/core/storage/LibraryBackup.kt
-[tests]: ../app/src/test/kotlin/com/github/gwx90/revenera/BrowseNavHostTest.kt
+[tests]: ../app/src/test/kotlin/com/github/gwx90/revenera/

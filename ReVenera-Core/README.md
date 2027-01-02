@@ -104,7 +104,7 @@ Apple、Windows 和 Linux 用[同一个读取器](./src/comics.rs)打开宿主�
 
 | 项目 | 固定版本 | 约束位置 |
 |---|---|---|
-| 核心与 Android 桥接库 | `0.1.0` | [Cargo.toml](./Cargo.toml)、[Android 版本目录](../gradle/libs.versions.toml)、[对照工具](../tools/home-layout/Cargo.toml) |
+| 核心与 Android 桥接库 | `0.1.0` | [Cargo.toml](./Cargo.toml)、[Android 版本目录](../gradle/libs.versions.toml) |
 | UniFFI 库及绑定生成器 | `0.29.5` | 同一份 [Cargo.lock](./Cargo.lock) 与 [绑定配置](./uniffi.toml) |
 | JNA | `5.17.0` | Android 使用 AAR，JVM 测试另加开发机的 JAR |
 
@@ -130,7 +130,7 @@ python3 -m pip install -r protocol/home/v1/requirements.txt
 scripts/verify-rustbridge.sh
 ```
 
-脚本运行 Rust 测试、协议校验和 [Kotlin 绑定测试](../core/rustbridge/src/test/kotlin/com/github/gwx90/revenera/core/rustbridge/BindingsTest.kt)。[布局对照](../tools/home-layout/README.md)用 14 组固定样例和 10,000 组生成输入，逐一核对测试专用的旧版行为、Rust 命令行工具与实际 Android 绑定。脚本还验证布局迁移、模块重装、实例授权和 AAR、四个调试 APK 内的绑定类、原生导出及各 ABI 的 Rust 和 JNA 库。
+脚本运行 Rust 测试、协议校验和 [Kotlin 绑定测试](../core/rustbridge/src/test/kotlin/com/github/gwx90/revenera/core/rustbridge/BindingsTest.kt)。[布局测试](./tests/layout.rs)和 Android 的真实注册表共用 [14 组固定输入](../protocol/home/layout-v1-cases.json)。Android 另用 10,000 组生成输入复查迁移前的输出摘要，详见[贡献指南](../CONTRIBUTING.md#回归排查)。脚本还验证布局迁移、模块重装、实例授权和 AAR、四个调试 APK 内的绑定类、原生导出及各 ABI 的 Rust 和 JNA 库。
 
 单独构建桥接库或 Android 客户端时，可分别运行以下命令。
 

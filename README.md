@@ -97,7 +97,7 @@ Android 首页模块已通过[首版验收](./TODO.md#复跑-a5-首版验收)。
 
 Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Mac 使用 SwiftUI 与系统 Liquid Glass，Mac 按需使用 AppKit。Windows 使用 WinUI 3 与 Fluent，Linux 使用 GTK 4 与 Libadwaita。窗口、键盘、手势、动效和无障碍遵循各平台习惯。
 
-[六阶段迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 1–6 与早期布局验证 R1–R3 分开记录。[前两阶段的验收记录](./TODO.md#rust-1-与-rust-2-验收记录)包括 Android 旧版覆盖升级、各端分卷续读和安装包检查。
+[共享核心迁移与验收](./TODO.md#共享核心迁移)按业务逐步替换现有代码。这里的 Rust 1–6 与早期布局验证 R1–R3 分开记录。[前两阶段的验收记录](./TODO.md#rust-1-与-rust-2-验收记录)包括 Android 旧版覆盖升级、各端分卷续读和安装包检查。
 
 - [x] **Rust 1**　[首页布局](./ReVenera-Core/src/layout_editor.rs)。统一注册、排序、隐藏、副本和保存条件。Android 的调试包和发布包使用同一实现。
 - [x] **Rust 2**　[书目与阅读](./ReVenera-Core/src/reader.rs)。统一续读定位、已读标记、书签、翻页和偏好继承。双页不混排两个章节。原章缺失或分卷不明时不把进度带到其他章节。
@@ -105,6 +105,23 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **Rust 4**　[漫画源与媒体](./TODO.md#rust-4-验收记录)。共享目录安装、登录过期、浏览分页和取图规则。详情标签可按来源指定的分类和排序打开。[各端验证](./TODO.md#rust-4-各端验证)覆盖切换账号、更新脚本、同名标签跳转和离线重连。
 - [x] **Rust 5**　[个人书库与离线](./TODO.md#rust-5-验收记录)。一次阅读只调整一次收藏顺序，图片收藏区分同编号的分卷。各端共用追更、下载队列和归档目录规则。支持整包的漫画源可在[下载方式](./docs/collections.md#下载与存储)中选择版本。[各端验证](./TODO.md#rust-5-各端验证)覆盖分卷续读、断点续传、清缓存后离线阅读和版本回退。
 - [x] **Rust 6**　[备份、恢复与手动同步](./TODO.md#rust-6-验收记录)。各端共用传输范围、文件匹配、去重、回滚计划和 WebDAV 覆盖检查。Android 可单独迁移本地图片书签。读入旧版备份时，只有书名的记录会保留同源同书已有的阅读位置。[各端验证](./TODO.md#rust-6-各端验证) · [复跑方法](./TODO.md#复跑-rust-6)
+
+### 测试与维护
+
+- [x] **T1**　移除迁移用的 Kotlin 布局算法和临时命令行工具。Rust 与 Android 共用[布局样例](./protocol/home/layout-v1-cases.json)。
+- [x] **T2**　首页、详情、发现、搜索共享隔离的 Android 测试环境。按功能拆分首页、追更、阅读器和导航测试。
+- [x] **T3**　共享业务规则在 Rust 中验证，各端保留桥接、存储升级和原生交互测试。首次参与开发可按[贡献指南](./CONTRIBUTING.md)选择最小验证范围。
+
+### 下一轮核心迁移
+
+Rust 1–6 已接入一批共享规则，部分业务决策仍分散在客户端。下一轮优先保护阅读进度，再逐项对齐六端。具体缺口和验收条件见 [Rust 7–12 计划](./TODO.md#rust-712-迁移计划)。
+
+- [ ] **Rust 7**　统一历史、分卷与章节进度、续读和恢复。优先修复同书多章进度在 Android 恢复计划和 Linux 写回时丢失的问题。
+- [ ] **Rust 8**　统一漫画源宿主、账号、内容解析、搜索、分类、排行和标签。
+- [ ] **Rust 9**　统一详情、评论、评分、收藏、图片统计和追更订阅。
+- [ ] **Rust 10**　补齐高级阅读模式、图片处理和首页模块的安装、升级与授权管理。
+- [ ] **Rust 11**　统一下载执行、本地书库、导入导出、旧备份转换与同步。
+- [ ] **Rust 12**　清理残余重复实现，逐端验收业务一致性、原生交互和发行包升级与回退。
 
 ### 首页与模块
 
@@ -115,7 +132,7 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **P2**　为最近阅读、快捷计数、每日推荐和漫画源排行定义[数据格式与五种展示组件](./protocol/home/v1/README.md#数据与展示)。同一份排行可以换成网格或列表，缺少可选组件时回退到通用列表。
 - [x] **P3**　约定[模块操作和授权](./protocol/home/v1/README.md#操作与授权)。周榜只查询指定漫画源。续读按漫画源和作品 ID 重新查找，优先用章节 ID 定位，保留页码。
 - [x] **P4**　提供「继续阅读」和「本周热门」两个[离线交互样例](./protocol/home/v1/README.md#离线交互样例)。可点按续读卡核对第 12 话第 38 页，同时查看 A 源列表和 B 源网格，切换 13 个测试场景。
-- [x] **R1**　提取首页布局计算接口。Kotlin 与 Rust 在 [14 组固定样例和 10,000 组随机输入](./tools/home-layout/README.md)上结果一致。
+- [x] **R1**　提取首页布局计算接口。[14 组固定样例](./protocol/home/layout-v1-cases.json)和 10,000 组生成输入在切换前后结果一致。
 - [x] **R2**　Android 通过 AAR 调用 [ReVenera-Core](./ReVenera-Core/README.md) 计算首页布局。Kotlin 和 Swift 绑定通过了[同一组样例](./ReVenera-Core/tests/bindings.json)。
 - [x] **R3**　完成布局算法的灰度对照、冷启动和回退验证。[历史测试记录](./ReVenera-Core/README.md#r3-验证记录)保留当时的测试范围。当前构建已统一使用 Rust。
 - [x] **A1**　[升级本机布局](./TODO.md#a--android-首个可安装模块)。三个内置模块各有固定的默认实例，全部隐藏也能保留。新注册的扩展默认隐藏，由用户启用。
@@ -124,7 +141,7 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **A4**　接入最近阅读、快捷计数、每日推荐和漫画源排行。每份模块独立授权和选择视图，排行可单独选源、选周期和翻页。
 - [x] **A5**　在同一 APK 上验证双实例互不干扰、重启保留布局、更新失败保留旧版、重装需重新授权。断网且没有外部模块时仍能编辑首页、导入并阅读本地漫画。
 
-Android 的首页注册、布局和编辑均调用共享核心。旧布局算法只用于[回归对照](./tools/home-layout/README.md)。[升级检查](./ReVenera-Core/README.md#首页布局与升级)覆盖已有顺序、隐藏状态、模块副本和独立授权。
+Android 的首页注册、布局和编辑均调用共享核心。[布局回归](./ReVenera-Core/tests/layout.rs)可在开发机单独运行。[升级检查](./ReVenera-Core/README.md#首页布局与升级)覆盖已有顺序、隐藏状态、模块副本和独立授权。
 
 Android 关闭「快捷入口」后仍可从首页的「书库」打开本地漫画、历史、追更和图片收藏。下载队列在本地漫画的工具栏中。[体验优化](./TODO.md#android-体验优化)记录了排行登录提示和待优化的插件图标、首页动画。
 
@@ -216,6 +233,8 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 使用 UnifiedPush 时，请先安装分发器。部分国产系统会冻结后台应用，如推送延迟，请允许分发器自启动和后台运行，并将其移出冻结列表。
 
 ## 从源码构建
+
+首次 Fork 可先阅读[贡献指南](./CONTRIBUTING.md)。只修改共享业务规则时，可以先在本机用 Cargo 运行对应测试。
 
 使用 JDK 17 或更高版本启动 Gradle，项目指定 Gradle 守护进程使用 JDK 25。安装 Android SDK 37、NDK 28.2.13676358 和 CMake 3.22.1，配置 `ANDROID_HOME` 或在 `local.properties` 中设置 `sdk.dir`。
 
