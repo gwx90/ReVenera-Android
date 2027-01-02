@@ -194,6 +194,7 @@ struct BackupPreview: Decodable {
     let revision: Int
     let summary: Summary
     let omitsData: Bool
+    var skipped: Int?
     var fileHints: [String: String]?
 
     func requiredCopies(mapping: [String: String]) -> Set<String> {

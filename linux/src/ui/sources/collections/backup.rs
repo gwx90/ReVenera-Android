@@ -449,6 +449,14 @@ impl Ui {
             "Local positions {} · Online positions {}\nFolders {} · Favorites {}\nBookmarks {} · Downloads {}\n\nBackup positions and selected preferences replace their local equivalents. Other books, files and device permissions are preserved.",
             s.local, s.online, s.folders, s.favorites, s.pictures, s.downloads
         );
+        if plan.skipped > 0 {
+            text.push_str(&tr_format!(
+                "\n\n跳过 {} 项未选中或重复的内容。",
+                "\n\n略過 {} 項未選取或重複的內容。",
+                "\n\n{} excluded or duplicate items will be skipped.",
+                plan.skipped
+            ));
+        }
         if plan.missing > 0 {
             text.push_str(&tr_format!("\n\n未找到 {} 部本地漫画，相关进度和图片书签将跳过。请先导入原件再恢复。","\n\n未找到 {} 部本機漫畫，相關進度和圖片書簽將跳過。請先匯入原件再恢復。","\n\nMissing local comics {}. Their positions and bookmarks will be skipped. Import the originals before restoring.",
                 plan.missing

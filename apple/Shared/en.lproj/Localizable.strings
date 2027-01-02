@@ -464,7 +464,8 @@
 "这个漫画源没有排行榜。" = "No charts available.";
 "这个版本仅支持内置漫画源。" = "This version only supports built-in sources.";
 "这本漫画已不可用" = "Book unavailable";
-"远程备份包含未选择的数据。请扩大同步范围后重新拉取，或上传为新文件。" = "The remote backup includes unselected data. Select it and download again, or upload as a new file.";
+"不在所选范围内或重复的项目" = "Excluded or duplicate items";
+"部分远程数据将被跳过，无法覆盖原文件。请检查传输范围和重复项，或上传为新文件。" = "Some remote data will be skipped. To protect the original, review the selection and duplicates or upload to a new file.";
 "远程备份已保存。" = "Remote backup saved.";
 "远程文件将包含所选数据，系统不会自动合并未导入的远程内容。" = "The remote file will include selected data. Unimported remote items will not be merged automatically.";
 "远程文件已存在或已更改，请重新拉取并确认。" = "Remote file exists or has changed. Download it again before continuing.";

@@ -84,11 +84,13 @@ internal sealed partial class ReaderWindow
             $"{summary.Local} local reading positions and {summary.Online} online chapters.")));
         fields.Children.Add(Text(L($"收藏夹 {summary.Folders} 个，收藏 {summary.Favorites} 条，图片 {summary.Pictures} 张，下载计划 {summary.Downloads} 条。",
             $"{summary.Folders} folders, {summary.Favorites} favorites, {summary.Pictures} pictures and {summary.Downloads} download plans.")));
+        if (plan.Data.Skipped > 0) fields.Children.Add(Text(L($"跳过 {plan.Data.Skipped} 项未选中或重复的内容。",
+            $"Excluded or duplicate items skipped: {plan.Data.Skipped}.")));
         if (plan.Missing > 0) fields.Children.Add(Text(L($"其中 {plan.Missing} 本缺少对应副本，保留记录等待导入原件。",
             $"{plan.Missing} missing books. Reading positions are retained until you import them.")));
         bool partial = remote && (plan.Missing > 0 || plan.OmitsData);
-        if (partial) fields.Children.Add(Text(L("有未勾选的远端数据或缺少本地副本。本次合并后可新建备份，无法替换远端文件。",
-            "Some remote data is excluded or local copies are missing. You can create a new file but cannot replace this one.")));
+        if (partial) fields.Children.Add(Text(L("远端数据未完整合并。本次合并后可新建备份，无法替换远端文件。",
+            "Some remote data will be skipped. You can create a new file but cannot replace this one.")));
         fields.Children.Add(Text(L("同一本书的进度和所选设置将按备份更新。收藏会合并，现有文件保留，新下载任务保持暂停。请只导入可信备份。",
             "Matching progress and selected settings will be updated. Favorites will merge. Existing files stay intact and new downloads start paused. Use trusted backups only.")));
         if (!await Ask(L("恢复前确认", "Review before restoring"), fields, L("合并并恢复", "Merge and restore"), token) || covered) return null;

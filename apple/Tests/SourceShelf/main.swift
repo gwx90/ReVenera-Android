@@ -580,11 +580,11 @@ do {
     precondition(noHistory.host.preferences == nil && noHistory.localFavorites == [local.id])
     let inspect = SourceRequest(op: "backupInspect", content: saved.content)
     let plan: BackupPreview = try receiver.perform(inspect)
-    precondition(!plan.omitsData)
+    precondition(!plan.omitsData && plan.skipped == 0)
     for section in ["history", "favorites", "pictures", "downloads", "preferences"] {
         let filtered: BackupPreview = try receiver.perform(
             SourceRequest(op: "backupInspect", content: saved.content, exclude: [section]))
-        precondition(filtered.omitsData)
+        precondition(filtered.omitsData && (filtered.skipped ?? 0) > 0)
     }
     precondition(plan.host.local == [point] && plan.host.online == [mark] && plan.host.pictures == [point])
     let _: SavedLibrary = try receiver.perform(SourceRequest(op: "folder", folder: "已修改"))

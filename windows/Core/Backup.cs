@@ -11,7 +11,7 @@ internal sealed record PortableSettings(string? Start, string? Theme, string? Mo
 internal sealed record HostData(PortablePage[]? Local, OnlineMark[]? Online, PortableSettings? Preferences, PortablePage[]? Pictures);
 internal sealed record BackupCounts(int Local, int Online, int Folders, int Favorites, int Downloads, int Pictures = 0);
 internal sealed record Inspection(HostData Host, long Revision, BackupCounts Summary, string[]? LocalFavorites,
-    bool OmitsData, Dictionary<string, string>? FileHints = null);
+    bool OmitsData, Dictionary<string, string>? FileHints = null, int Skipped = 0);
 internal sealed record RestorePlan(Inspection Data, string Content, Preferences Before, Preferences Next,
     Dictionary<string, string> LocalMap, int Missing, string[] Exclude, bool OmitsData)
 {

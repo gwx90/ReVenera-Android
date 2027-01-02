@@ -89,6 +89,8 @@ pub struct Inspection {
     file_hints: BTreeMap<String, String>,
     #[serde(default)]
     pub omits_data: bool,
+    #[serde(default)]
+    pub skipped: usize,
     host: Host,
     pub revision: u64,
     pub summary: Summary,
@@ -111,6 +113,7 @@ pub struct Plan {
     pub map: BTreeMap<String, String>,
     fingerprints: BTreeMap<String, String>,
     pub missing: usize,
+    pub skipped: usize,
     pub summary: Summary,
 }
 
@@ -223,6 +226,7 @@ impl Library {
             mut host,
             revision,
             summary,
+            skipped,
             local_favorites,
             file_hints,
             ..
@@ -364,6 +368,7 @@ impl Library {
             next,
             revision,
             summary,
+            skipped,
             map,
             missing: missing.len(),
         })
@@ -460,6 +465,7 @@ mod tests {
             local_favorites: vec!["Travel.cbz".into()],
             file_hints: BTreeMap::new(),
             omits_data: false,
+            skipped: 0,
         }
     }
     #[test]

@@ -223,12 +223,15 @@ private struct RestoreConfirmation: View {
                 LabeledContent("收藏作品", value: "\(totals.favorites)")
                 LabeledContent("图片收藏", value: "\(totals.pictures)")
                 LabeledContent("下载任务", value: "\(totals.downloads)")
+                if let skipped = plan.preview.skipped, skipped > 0 {
+                    LabeledContent("不在所选范围内或重复的项目", value: "\(skipped)")
+                }
                 if plan.preview.host.preferences != nil { Label("含阅读与外观偏好", systemImage: "gear") }
                 if plan.missingCopies {
                     Text("缺少本地漫画副本，请先将副本加入书库再恢复。")
                 }
                 if plan.omittedRemoteData {
-                    Text("远程备份包含未选择的数据。请扩大同步范围后重新拉取，或上传为新文件。")
+                    Text("部分远程数据将被跳过，无法覆盖原文件。请检查传输范围和重复项，或上传为新文件。")
                 }
                 if plan.unmatched > 0 {
                     Text("有 \(plan.unmatched) 条进度或书签尚未匹配文件，导入漫画后请重新恢复。")
