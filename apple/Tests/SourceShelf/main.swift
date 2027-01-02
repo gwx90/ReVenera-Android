@@ -64,6 +64,11 @@ do {
     let applied: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: change.ticket,
                                                               origins: change.origins))
     precondition(applied.current?.logged == false && applied.current?.granted == false)
+    var prior = LocalModule(.sourceDaily)
+    prior.chooseSource(first, period: nil)
+    prior.approveScript(restored.current?.scriptDigest)
+    precondition(prior.approves(restored.current?.scriptDigest))
+    precondition(!prior.approves(applied.current?.scriptDigest))
     try expect("older_version", fixture, on: shelf)
     let _: SourceState = try shelf.perform(SourceRequest(op: "enable", key: first, value: false))
     try expect("disabled", rank, on: shelf)
@@ -217,9 +222,65 @@ do {
     precondition(reverse.comics.first?.title == "风向")
     let ranking = SourceRequest(op: "feed", key: source, kind: "rank", channel: "day", page: 1)
     try expect("denied", ranking, on: shelf)
-    let _: SourceState = try shelf.perform(SourceRequest(op: "grant", key: source, value: true))
+    let allowed: SourceState = try shelf.perform(SourceRequest(op: "grant", key: source, value: true))
     let feed: BrowsePage = try shelf.perform(ranking)
     precondition(feed.comics.first?.identity == book.identity)
+
+    // Exercise two live source instances with the same ID, actual discovery,
+    // the ranking gate, filters, page order and independent revocation.
+    let active = allowed.item(source)!
+    var home = LocalLayout([])
+    home.add(.sourceDaily)
+    home.add(.sourceRanking)
+    home.slots[0].chooseSource(source, period: nil)
+    home.slots[0].limit = 1
+    home.slots[1].chooseSource(source, period: "day")
+    home.slots[0].approveScript(active.scriptDigest)
+    home.slots[1].approveScript(active.scriptDigest)
+    home.duplicate(home.slots[1].id)
+    precondition(home.slots.count == 3 && !home.slots[2].authorized && home.slots[2].period == "day")
+    home.slots[2].approveScript(active.scriptDigest)
+    let encoded = try JSONEncoder().encode(home)
+    let decoded = try JSONDecoder().decode(LocalLayout.self, from: encoded)
+    precondition(decoded == home && decoded.visible.count == 3)
+    let panels = home.slots.map { HomeSourceFeed(slot: $0, revision: 2, day: 20_000) }
+    func permit(_ i: Int, _ action: String, _ state: ManagedSource? = nil, revision: Int = 2) -> Bool {
+        panels[i].permits(action, layout: home, editing: false, source: state ?? active, revision: revision, day: 20_000)
+    }
+    precondition(permit(0, "read") && !permit(0, "query-ranking"))
+    precondition(!permit(1, "query-ranking", selected.item(source)))
+    precondition(!permit(1, "open-details", revision: 3))
+    precondition(permit(1, "query-ranking") && permit(2, "query-ranking"))
+    var moduleList = BrowseListing()
+    let moduleStart = moduleList.begin(try panels[1].query(), lane: "module-rank")
+    let rows: BrowsePage = try shelf.perform(moduleStart.request)
+    precondition(moduleList.accept(rows, for: moduleStart))
+    let chapter = BrowseChapter(id: "1", title: "", group: "")
+    var progress = BrowsePreferences()
+    progress.record(book.identity, chapter: chapter, page: 2)
+    let downloaded = SavedDownload(job: "job", book: book, chapter: chapter, status: "complete", error: "",
+                                    done: 2, total: 2, bytes: 104)
+    let chart = panels[1].select(moduleList.books, blocked: "", progress: progress, downloads: [downloaded], batch: 0)
+    precondition(chart.rows.first?.id == book.identity && chart.rows.first?.rank == 1)
+    let discoveryQuery = try panels[0].query(discover: menu.discover)
+    precondition(discoveryQuery.key == source && discoveryQuery.channel == menu.discover[0].id)
+    func picks(_ batch: Int32, blocked: String = "", read: BrowsePreferences = BrowsePreferences(),
+               downloads: [SavedDownload] = []) -> HomeSourceFeed.Result {
+        panels[0].select(listing.books + [alternate], blocked: blocked, progress: read, downloads: downloads, batch: batch)
+    }
+    precondition(picks(0).more && picks(0).rows[0].id != picks(1).rows[0].id)
+    precondition(picks(0, blocked: "风眼").rows.first?.id == listing.books[1].identity)
+    precondition(picks(0, read: progress).rows.first?.id == listing.books[1].identity)
+    precondition(picks(0, downloads: [downloaded]).rows.first?.id == listing.books[1].identity)
+    home.slots[1].approveScript(nil)
+    precondition(!permit(1, "open-details") && permit(2, "open-details"))
+    home.slots[1].approveScript(active.scriptDigest)
+    precondition(!permit(1, "open-details"))
+    home.slots[2].chooseSource(source, period: "week")
+    precondition(!home.slots[2].authorized && !permit(2, "query-ranking"))
+    home.setEnabled(false, for: home.slots[0].id)
+    precondition(!permit(0, "refresh") && !permit(0, "open-details"))
+    print("Home source: explicit consent, script, period, instance, refresh, stale actions and online picks passed.")
 
     let detail: BrowseDetail = try shelf.perform(SourceRequest(op: "detail", key: source, id: book.id))
     precondition(detail.author == "林舟" && detail.book.tags.contains("冒险"))

@@ -157,7 +157,7 @@ final class ReaderLibrary: ObservableObject {
     // The Mac editor owns a separate layout, shared across all its windows.
     // Check the live instance before reading any collection or opening a card.
     func titles(in slot: LocalModule, current: LocalLayout, day: Int32, batch: Int32) -> HomeTitles {
-        guard current.permits("read", for: slot) else { return HomeTitles() }
+        guard !slot.kind.online, current.permits("read", for: slot) else { return HomeTitles() }
         let items = visible
         let history = Set(preferences.history)
         let candidates = items.map {

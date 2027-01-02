@@ -229,6 +229,33 @@ enum ReaderReview {
         try await MacReview.capture("OnlineDetail", sheet)
     }
 
+    private static func checkHomeSources(_ window: NSWindow, _ reader: MacReader) async throws {
+        let store = SourceStore.shared
+        guard let source = store.state?.item("f5_a"), let digest = source.scriptDigest else {
+            throw Failure(step: "Missing source identity")
+        }
+        let original = reader.editor.store.current.modules
+        func show(_ layout: LocalLayout) throws {
+            var draft = reader.editor.store.current
+            draft.configure(layout)
+            try reader.editor.store.save(draft)
+        }
+        var daily = LocalModule(.sourceDaily)
+        daily.style = .list
+        daily.chooseSource(source.key, period: nil)
+        daily.approveScript(digest)
+        try show(LocalLayout([daily]))
+        try await inspect(window, expecting: "module.book." + daily.id + ".007")
+        try await MacReview.capture("HomeSource", window)
+        let rendered = daily
+        daily.approveScript(nil)
+        try show(LocalLayout([daily]))
+        try await inspect(window, expecting: "module.configure." + daily.id)
+        try require(!reader.editor.store.current.modules.permits("open-details", for: rendered),
+                    "Revocation disabled the previous Home card")
+        try show(original)
+    }
+
     private static func checkSaved(_ window: NSWindow, _ reader: MacReader) async throws {
         let source = SourceStore.shared
         let store = SavedStore.shared
@@ -341,6 +368,7 @@ enum ReaderReview {
         try await MacReview.capture("LibraryEmpty", window)
         try await checkBrowse(window, reader)
         try await MacReview.settle()
+        try await checkHomeSources(window, reader)
         try await checkSaved(window, reader)
         try await MacReview.settle()
         let a = try await add("远行", ["42", "90"], library: library)

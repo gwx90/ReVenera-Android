@@ -1,4 +1,5 @@
 "%@ · %lld" = "%@ · %lld";
+"%lld 本" = "%lld";
 "%lld 秒" = "%lld seconds";
 "Cookie 登录" = "Cookie sign-in";
 "HTTPS 文件地址" = "HTTPS file URL";
@@ -40,6 +41,7 @@
 "从文件导入…" = "Import from file…";
 "从漫画源删除这个文件夹？" = "Delete this folder from the source?";
 "从脚本添加" = "Add script";
+"从首个发现频道推荐，排除已读、已下载和屏蔽的作品。更换漫画源或脚本后需重新授权。" = "Uses the first Discover channel and excludes read, downloaded and blocked titles. Changing the source or script requires new permission.";
 "优先下载" = "Download first";
 "作品详情" = "Book details";
 "使用 Cookie 登录" = "Sign in with cookies";
@@ -54,8 +56,12 @@
 "偏好设置" = "Preferences";
 "允许" = "Allow";
 "允许后，发现页可向此源请求榜单。关闭后将停止该源的榜单请求。" = "Allow Discover to request charts from this source. Turn off to stop requests.";
+"允许排行榜使用%@" = "Allow charts to use %@";
 "允许排行榜使用此漫画源" = "Allow this source for charts";
+"允许每日推荐读取%@" = "Allow Daily Picks to read %@";
 "允许访问的网站" = "Allowed websites";
+"允许这份榜单读取%@和阅读次数" = "Allow this chart to read %@ and open counts";
+"允许这份模块使用%@" = "Allow this module to use %@";
 "全局阅读" = "Default reading settings";
 "全选" = "Select all";
 "全部收藏" = "All favorites";
@@ -75,6 +81,7 @@
 "分类" = "Categories";
 "分组" = "Group";
 "切换场景" = "Switch scene";
+"列表" = "List";
 "创建" = "Create";
 "删除" = "Delete";
 "删除书库副本" = "Delete local copy";
@@ -83,6 +90,7 @@
 "删除漫画源" = "Delete source";
 "删除网络文件夹" = "Delete remote folder";
 "刷新" = "Refresh";
+"刷新%@" = "Refresh %@";
 "前往" = "Go";
 "前往所选页" = "Go to page";
 "加入" = "Add";
@@ -105,6 +113,7 @@
 "取消收藏" = "Remove favorite";
 "取消网络收藏" = "Remove remote favorite";
 "取消追更" = "Unfollow";
+"变更漫画源、脚本或周期后需重新授权。漫画源的排行权限由源管理单独控制。" = "Changing the source, script or period requires new permission. The source also needs permission to provide charts.";
 "另一个窗口已更改首页，请重新载入后再编辑。" = "The home layout changed in another window. Reload before editing.";
 "只更改书库中显示的名称。原文件名、收藏和阅读进度都会保留。" = "Only the name in your library will change. The original filename, favorites and progress are preserved.";
 "可以重新打开已隐藏的模块，或切换场景。" = "Unhide modules or switch scenes.";
@@ -166,6 +175,7 @@
 "已按之前保存的页码打开最接近的页面。" = "Opened the nearest available page to your last position.";
 "已收藏" = "Favorited";
 "已登录，继续" = "Signed in, continue";
+"已达 %lld 个模块的上限。移除后可继续添加。" = "The limit is %lld modules. Remove a module to add another.";
 "已阅读" = "Read";
 "已隐藏所有首页模块。" = "All home modules are hidden.";
 "应用语言" = "App language";
@@ -245,7 +255,9 @@
 "无法读取目录，请检查书库副本。" = "Unable to read contents. Check the local copy.";
 "日语" = "Japanese";
 "显示收藏状态" = "Show favorite status";
+"显示数量" = "Items per batch";
 "显示方式" = "Display";
+"显示更多" = "Show more";
 "显示阅读状态" = "Show reading status";
 "显示页码" = "Show page numbers";
 "暂停" = "Pause";
@@ -253,6 +265,7 @@
 "暂无支持搜索的漫画源。" = "No sources support search.";
 "暂无更新" = "No updates";
 "暂无漫画源" = "No sources";
+"暂无符合条件的作品。" = "No matching titles.";
 "暂无网络收藏" = "No remote favorites";
 "更新" = "Update";
 "更新优先" = "Updates first";
@@ -283,6 +296,7 @@
 "检查更新" = "Check for updates";
 "检查脚本" = "Check script";
 "模块" = "Modules";
+"横向书架" = "Horizontal shelf";
 "橙色" = "Orange";
 "正在加载" = "Loading";
 "正在加载图片" = "Loading image";
@@ -328,6 +342,7 @@
 "清空搜索" = "Clear search";
 "清空搜索历史" = "Clear search history";
 "清空搜索历史？" = "Clear search history?";
+"清除不可用的来源和授权" = "Remove unavailable source and permission";
 "清除内存中的图片缓存，保留下载、书库与图片收藏。" = "Clears cached images in memory. Downloads, local books and saved images are preserved.";
 "清除图片缓存" = "Clear image cache";
 "清除所选" = "Clear selection";
@@ -339,6 +354,8 @@
 "漫画源" = "Comic source";
 "漫画源已停用或删除。" = "Source disabled or removed.";
 "漫画源已删除。" = "Source removed.";
+"漫画源排行" = "Source chart";
+"漫画源推荐" = "Source picks";
 "漫画源目录" = "Source catalog";
 "漫画源脚本" = "Source script";
 "漫画页面" = "Comic page";
@@ -368,6 +385,8 @@
 "章节" = "Chapters";
 "章节和页码" = "Chapters and pages";
 "章节进度" = "Chapter progress";
+"第 %lld 名 · 打开 %lld 次" = "Rank %lld · Opened %lld times";
+"第 %lld 名" = "Rank %lld";
 "第 %lld 话" = "Chapter %lld";
 "简洁列表" = "Compact list";
 "管理" = "Manage";
@@ -386,6 +405,7 @@
 "编辑首页布局（⇧⌘L）" = "Edit home layout (⇧⌘L)";
 "缩小" = "Zoom out";
 "缺少本地漫画副本，请先将副本加入书库再恢复。" = "Some local comics are missing. Add them to the library before restoring.";
+"网格" = "Grid";
 "网络与存储" = "Network and storage";
 "网络列表" = "Online list";
 "网络收藏" = "Remote favorites";
@@ -403,6 +423,8 @@
 "评论" = "Comments";
 "评论屏蔽词，每行一个" = "Blocked comment terms, one per line";
 "语言" = "Language";
+"请先启用提供发现频道的漫画源。" = "Enable a source with a Discover channel first.";
+"请先启用提供排行的漫画源。" = "Enable a source that provides charts first.";
 "请启用支持网络收藏的漫画源。" = "Enable a source with remote favorites.";
 "请在漫画源管理中启用并选择漫画源。" = "Enable and select a source in Manage sources.";
 "请在登录后返回原网站再继续。" = "Return to the original website after signing in.";
@@ -428,6 +450,7 @@
 "还没有阅读历史" = "No reading history yet";
 "这个漫画源已不可用。" = "Source unavailable.";
 "这个漫画源没有发现频道或排行榜。" = "This source has no Discover channels or charts.";
+"这个漫画源没有发现频道，请更换漫画源。" = "This source has no Discover channel. Choose a different source.";
 "这个漫画源没有可用分类。" = "No categories available.";
 "这个漫画源没有可用设置。" = "No settings available.";
 "这个漫画源没有排行榜。" = "No charts available.";
@@ -442,11 +465,14 @@
 "退出登录" = "Sign out";
 "选择全部漫画源" = "Select all sources";
 "选择文件夹" = "Choose folder";
+"选择漫画源并授权" = "Choose a source and grant access";
+"配置读取权限" = "Configure read access";
 "配置这份榜单的读取权限" = "Set chart access";
 "重命名文件夹" = "Rename folder";
 "重新检查" = "Check again";
 "重新载入" = "Reload";
 "重新载入布局" = "Reload layout";
+"重新选择排行周期" = "Choose a new chart period";
 "重置单本设置" = "Reset book settings";
 "重置此层设置" = "Reset these settings";
 "重试" = "Retry";

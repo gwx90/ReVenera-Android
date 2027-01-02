@@ -5,12 +5,12 @@ struct ModuleForm: View {
     @Binding var layout: LocalLayout
 
     var body: some View {
-        let canAddRanking = layout.canAdd(.ranking)
+        let canCopy = layout.canAdd(.ranking)
         Form {
             Section {
                 Menu {
                     ForEach(LocalLayout.registered, id: \.self) { kind in
-                        Button(kind.label) { layout.add(kind) }.disabled(!layout.canAdd(kind))
+                        Button(LocalizedStringKey(kind.label)) { layout.add(kind) }.disabled(!layout.canAdd(kind))
                     }
                 } label: { Label("添加模块", systemImage: "plus") }
                 .disabled(layout.slots.count >= LocalLayout.maximumInstances)
@@ -24,19 +24,26 @@ struct ModuleForm: View {
                 Section {
                     Toggle(slot.heading, isOn: Binding(get: { slot.enabled }, set: { layout.setEnabled($0, for: slot.id) }))
                         .accessibilityIdentifier("edit." + slot.kind.rawValue)
-                    if slot.kind == .ranking || slot.kind == .daily {
+                    if slot.kind.online {
+                        HomeSourceSettings(slot: $slot)
+                    } else if slot.kind == .ranking || slot.kind == .daily {
                         Picker("来源", selection: $slot.collection) {
-                            ForEach(LocalModule.Collection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            ForEach(LocalModule.Collection.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                         }
+                    }
+                    if slot.kind.online || slot.kind == .ranking || slot.kind == .daily {
                         Picker("显示方式", selection: $slot.style) {
-                            ForEach(LocalModule.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                            ForEach(LocalModule.Style.allCases, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
                         }
                         Picker("显示数量", selection: $slot.limit) {
                             ForEach(LocalModule.limits, id: \.self) { Text("\($0) 本").tag($0) }
                         }
-                        let name = slot.collection.rawValue
-                        Toggle(slot.kind == .ranking ? "允许这份榜单读取\(name)和阅读次数" : "允许每日推荐读取\(name)",
-                               isOn: Binding(get: { slot.authorized }, set: { slot.authorize($0) }))
+                    }
+                    if slot.kind == .ranking || slot.kind == .daily {
+                        let name = NSLocalizedString(slot.collection.rawValue, comment: "")
+                        let prompt: LocalizedStringKey = slot.kind == .ranking ?
+                            "允许这份榜单读取\(name)和阅读次数" : "允许每日推荐读取\(name)"
+                        Toggle(prompt, isOn: Binding(get: { slot.authorized }, set: { slot.authorize($0) }))
                         if slot.kind == .ranking {
                             Text("按本机打开次数排序。更换来源后需重新授权。").font(.footnote).foregroundStyle(.secondary)
                         } else if slot.collection != .history {
@@ -51,10 +58,10 @@ struct ModuleForm: View {
                             Label("下移", systemImage: "arrow.down").frame(minWidth: Metric.target, minHeight: Metric.target)
                         }.disabled(layout.slots.last?.id == slot.id)
                         Spacer()
-                        if slot.kind == .ranking {
+                        if slot.kind.repeatable {
                             Button { layout.duplicate(slot.id) } label: {
                                 Label("复制", systemImage: "doc.on.doc").frame(minWidth: Metric.target, minHeight: Metric.target)
-                            }.disabled(!slot.enabled || !canAddRanking)
+                            }.disabled(!slot.enabled || !canCopy)
                         }
                         Button(role: .destructive) {
                             layout.remove(slot.id)
@@ -111,6 +118,37 @@ struct LocalCover: View {
     }
 }
 
+/// Both local books and source results keep the same Dynamic Type layout.
+struct ModuleBooks<Book: Identifiable, Item: View>: View {
+    let style: LocalModule.Style
+    let books: [Book]
+    @ViewBuilder let item: (Book) -> Item
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        switch style {
+        case .list:
+            VStack(spacing: 0) {
+                ForEach(books) { book in
+                    if book.id != books.first?.id { Divider() }
+                    item(book)
+                }
+            }.readingSurface()
+        case .grid:
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 220 : 140),
+                                        spacing: Space.inset)], spacing: Space.inset) {
+                ForEach(books) { item($0) }
+            }
+        case .carousel:
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: Space.item) {
+                    ForEach(books) { item($0).frame(width: textSize.isAccessibilitySize ? 220 : 144) }
+                }
+            }
+        }
+    }
+}
+
 struct LocalPanel: View {
     let slot: LocalModule
     @ObservedObject var library: ReaderLibrary
@@ -121,7 +159,6 @@ struct LocalPanel: View {
     @State private var batch: Int32 = 0
     @State private var day = LocalModule.day(Date())
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let result = library.titles(in: slot, current: current(), day: day, batch: batch)
@@ -146,25 +183,8 @@ struct LocalPanel: View {
                 Text("当前来源中没有符合条件的漫画。").foregroundStyle(.secondary)
                 Button("修改来源", action: edit)
             } else {
-                switch slot.style {
-                case .list:
-                    VStack(spacing: 0) {
-                        ForEach(titles) { book in
-                            if book.id != titles.first?.id { Divider() }
-                            item(book, titles: titles, list: true)
-                        }
-                    }.readingSurface()
-                case .grid:
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 220 : 140),
-                                                    spacing: Space.inset)], spacing: Space.inset) {
-                        ForEach(titles) { item($0, titles: titles, list: false) }
-                    }
-                case .carousel:
-                    ScrollView(.horizontal) {
-                        LazyHStack(alignment: .top, spacing: Space.item) {
-                            ForEach(titles) { item($0, titles: titles, list: false).frame(width: 144) }
-                        }
-                    }
+                ModuleBooks(style: slot.style, books: titles) { book in
+                    item(book, titles: titles, list: slot.style == .list)
                 }
             }
         }

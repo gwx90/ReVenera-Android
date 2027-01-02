@@ -129,6 +129,7 @@ struct SourceFailure: Error, Equatable {
     var message: String {
         switch code {
         case "no_source": return "暂无漫画源"
+        case "no_discovery": return NSLocalizedString("这个漫画源没有发现频道，请更换漫画源。", comment: "")
         case "disabled": return "漫画源已停用，请先启用。"
         case "login_required": return "需要登录漫画源才能继续。"
         case "login_expired": return "登录已过期，请重新登录。"
@@ -177,6 +178,7 @@ struct ManagedSource: Decodable, Identifiable, Equatable {
     let search: Bool
     let builtin: String
     let origins: [String]
+    var scriptDigest: String?
 
     var id: String { key }
     var canLogin: Bool { login || !cookies.isEmpty || !website.isEmpty }

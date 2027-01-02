@@ -19,6 +19,8 @@
 		F47000000000000000000000 /* SourceTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = F47000000000000000000001 /* SourceTools.swift */; };
 		F51000000000000000000000 /* BrowseDetail.swift in Sources */ = {isa = PBXBuildFile; fileRef = F51000000000000000000001 /* BrowseDetail.swift */; };
 		F52000000000000000000000 /* BrowseFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F52000000000000000000001 /* BrowseFeed.swift */; };
+		F57000000000000000000000 /* HomeSourceFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57000000000000000000001 /* HomeSourceFeed.swift */; };
+		F58000000000000000000000 /* HomeSourcePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58000000000000000000001 /* HomeSourcePanel.swift */; };
 		F53000000000000000000000 /* BrowseModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F53000000000000000000001 /* BrowseModels.swift */; };
 		F54000000000000000000000 /* BrowseReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54000000000000000000001 /* BrowseReader.swift */; };
 		F55000000000000000000000 /* BrowseSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = F55000000000000000000001 /* BrowseSearch.swift */; };
@@ -81,6 +83,8 @@
 		F47000000000000000000001 /* SourceTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SourceTools.swift; path = ../Shared/Sources/SourceTools.swift; sourceTree = "<group>"; };
 		F51000000000000000000001 /* BrowseDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BrowseDetail.swift; path = ../Shared/Sources/BrowseDetail.swift; sourceTree = "<group>"; };
 		F52000000000000000000001 /* BrowseFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BrowseFeed.swift; path = ../Shared/Sources/BrowseFeed.swift; sourceTree = "<group>"; };
+		F57000000000000000000001 /* HomeSourceFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeSourceFeed.swift; path = ../Shared/Sources/HomeSourceFeed.swift; sourceTree = "<group>"; };
+		F58000000000000000000001 /* HomeSourcePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HomeSourcePanel.swift; path = ../Shared/Sources/HomeSourcePanel.swift; sourceTree = "<group>"; };
 		F53000000000000000000001 /* BrowseModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BrowseModels.swift; path = ../Shared/Sources/BrowseModels.swift; sourceTree = "<group>"; };
 		F54000000000000000000001 /* BrowseReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BrowseReader.swift; path = ../Shared/Sources/BrowseReader.swift; sourceTree = "<group>"; };
 		F55000000000000000000001 /* BrowseSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BrowseSearch.swift; path = ../Shared/Sources/BrowseSearch.swift; sourceTree = "<group>"; };
@@ -167,6 +171,8 @@
 				F47000000000000000000001 /* SourceTools.swift */,
 				F51000000000000000000001 /* BrowseDetail.swift */,
 				F52000000000000000000001 /* BrowseFeed.swift */,
+				F57000000000000000000001 /* HomeSourceFeed.swift */,
+				F58000000000000000000001 /* HomeSourcePanel.swift */,
 				F53000000000000000000001 /* BrowseModels.swift */,
 				F54000000000000000000001 /* BrowseReader.swift */,
 				F55000000000000000000001 /* BrowseSearch.swift */,
@@ -297,6 +303,8 @@
 				F47000000000000000000000 /* SourceTools.swift in Sources */,
 				F51000000000000000000000 /* BrowseDetail.swift in Sources */,
 				F52000000000000000000000 /* BrowseFeed.swift in Sources */,
+				F57000000000000000000000 /* HomeSourceFeed.swift in Sources */,
+				F58000000000000000000000 /* HomeSourcePanel.swift in Sources */,
 				F53000000000000000000000 /* BrowseModels.swift in Sources */,
 				F54000000000000000000000 /* BrowseReader.swift in Sources */,
 				F55000000000000000000000 /* BrowseSearch.swift in Sources */,

@@ -16,7 +16,7 @@ VIEWS = {"Home", "HomeDark", "Resume", "Details", "Narrow", "Empty", "Denied", "
 
 
 READER = {"LibraryEmpty", "LibraryPage", "LibraryHome", "LibraryFind", "LibraryStars", "LibraryNarrow",
-          "OnlineDiscover", "OnlineDetail", "SavedDownloads"}
+          "OnlineDiscover", "OnlineDetail", "HomeSource", "SavedDownloads"}
 
 
 def stop_review(output, token):

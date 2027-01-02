@@ -158,6 +158,8 @@ struct LibraryScreens: View {
                             GroupTitle("我的漫画")
                             TitleRow(book: first).readingSurface()
                         }
+                    case .sourceDaily, .sourceRanking:
+                        HomeSourcePanel(slot: slot, edit: edit, current: { library.layout }, editing: { editing })
                     case .daily, .ranking:
                         LocalPanel(slot: slot, library: library, open: { trail.path.append(.work($0.id)) },
                                    edit: edit, current: { library.layout }, editing: { editing })

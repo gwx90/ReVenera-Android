@@ -271,6 +271,9 @@ struct ReaderShelf: View {
                     if slot.kind == .shortcuts {
                         heading("快捷入口")
                         shortcuts(columns: layout.contentWidth < 600 ? 2 : 4)
+                    } else if slot.kind.online {
+                        HomeSourcePanel(slot: slot, edit: reader.editor.edit,
+                                        current: { reader.editor.store.current.modules }, editing: { reader.editor.draft != nil })
                     } else if slot.kind == .daily || slot.kind == .ranking {
                         LocalPanel(slot: slot, library: library, open: reader.show, edit: reader.editor.edit,
                                    current: { reader.editor.store.current.modules }, editing: { reader.editor.draft != nil })
