@@ -61,6 +61,7 @@
 "允许访问的网站" = "Allowed websites";
 "允许这份榜单读取%@和阅读次数" = "Allow this chart to read %@ and open counts";
 "允许这份模块使用%@" = "Allow this module to use %@";
+"允许这份模块使用所选的 %lld 个漫画源" = "Allow this module to use the selected sources (%lld)";
 "全局阅读" = "Default reading settings";
 "全选" = "Select all";
 "全部收藏" = "All favorites";
@@ -148,6 +149,7 @@
 "备份超出限制，请减少数据范围或排除图片收藏。" = "Backup too large. Reduce the selection or exclude images.";
 "复制" = "Copy";
 "复制到" = "Copy to";
+"多个标签用逗号分隔。填写后按分类推荐，没有匹配的分类时会将标签发送给所选漫画源进行搜索。" = "Separate tags with commas. Tags select matching categories. If none match, the selected sources receive the tags as search terms.";
 "好" = "OK";
 "完成" = "Done";
 "密码" = "Password";
@@ -213,8 +215,9 @@
 "排序" = "Sort";
 "排序和文件夹" = "Sort and folders";
 "排行榜" = "Charts";
-"排除已读、已下载和屏蔽的作品。更换漫画源、频道或脚本后需重新授权。" = "Excludes read, downloaded and blocked titles. Changing the source, channel or script requires new permission.";
+"排除已读、已下载和屏蔽的作品。更换漫画源、频道、标签或脚本后需重新授权。" = "Excludes read, downloaded and blocked titles. Changing a source, channel, tag or script requires new permission.";
 "接着读" = "Resume";
+"推荐标签（可选）" = "Recommendation tags (optional)";
 "搜索" = "Search";
 "搜索 xkcd 可输入期号，例如 614。关键词仅匹配最新一期的标题与简介。" = "Enter an xkcd number such as 614. Keywords only match the latest title and description.";
 "搜索书名、标签或章节" = "Search titles, tags or chapters";
@@ -276,7 +279,9 @@
 "更新通知" = "Update notifications";
 "替换" = "Replace";
 "替换远程备份？" = "Replace remote backup?";
+"最多 32 个标签，每个标签不得超过 4096 字节。" = "Enter up to 32 tags of at most 4,096 bytes each.";
 "最多同步 %lld 页" = "Sync up to %lld pages";
+"最多选择 64 个漫画源。不填标签时，附加漫画源使用各自的首个发现频道。" = "Choose up to 64 sources. Without tags, each additional source uses its first Discover channel.";
 "最近阅读" = "Recent books";
 "有更新" = "Updates";
 "未获通知权限，仍可手动检查。" = "Notifications are off. You can still check manually.";
@@ -382,6 +387,7 @@
 "移动" = "Move";
 "移动到" = "Move to";
 "移除" = "Remove";
+"移除不可用的漫画源 %@" = "Remove unavailable source %@";
 "立即锁定" = "Lock now";
 "章节" = "Chapters";
 "章节和页码" = "Chapters and pages";
@@ -424,7 +430,7 @@
 "评论" = "Comments";
 "评论屏蔽词，每行一个" = "Blocked comment terms, one per line";
 "语言" = "Language";
-"请先启用提供发现频道的漫画源。" = "Enable a source with a Discover channel first.";
+"请先启用提供发现频道、分类或搜索的漫画源。" = "Enable a source with Discover, categories or search first.";
 "请先启用提供排行的漫画源。" = "Enable a source that provides charts first.";
 "请启用支持网络收藏的漫画源。" = "Enable a source with remote favorites.";
 "请在漫画源管理中启用并选择漫画源。" = "Enable and select a source in Manage sources.";
@@ -490,6 +496,7 @@
 "阅读模式、启动页与主题" = "Reading mode, start page and theme";
 "阅读设置" = "Reading settings";
 "阅读进度" = "Reading progress";
+"附加漫画源（已选 %lld 个）" = "Additional sources (%lld selected)";
 "限制数量" = "Limit results";
 "隐私与安全" = "Privacy and security";
 "隐藏后台内容" = "Hide app contents in background";

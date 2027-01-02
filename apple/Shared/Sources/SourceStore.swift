@@ -64,6 +64,19 @@ final class SourceStore: ObservableObject {
         return result
     }
 
+    /// Mixed feeds have no single source key. The Home feed rechecks the
+    /// revision and script of every participating source across this await.
+    func homeDaily(_ request: HomeDailyRequest) async throws -> BrowsePage {
+        guard let client else { throw SourceFailure("storage") }
+        try Task.checkCancellation()
+        let page = try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try client.perform(request)
+        }.value
+        try Task.checkCancellation()
+        return page
+    }
+
     func perform<T: Decodable>(_ request: SourceRequest) async throws -> T {
         guard let client else { throw SourceFailure("storage") }
         var refresh = ["enable", "grant", "setting", "login", "cookies", "web", "logout", "remove",

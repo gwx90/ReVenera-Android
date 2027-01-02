@@ -17,6 +17,13 @@ struct SourceClient {
         try SourceReply<T>.decode(shelf.perform(requestJson: try request.json()))
     }
 
+    func perform(_ request: HomeDailyRequest) throws -> BrowsePage {
+        let json = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+        let page = try SourceReply<BrowsePage>.decode(shelf.perform(requestJson: json))
+        guard request.accepts(page) else { throw SourceFailure("wrong_source") }
+        return page
+    }
+
     #if canImport(Security)
     static func open(reviewDirectory: URL? = nil) throws -> Self {
         #if REVENERA_STORE || (os(iOS) && !DEBUG)

@@ -107,6 +107,30 @@ struct SourceRequest: Encodable {
     }
 }
 
+/// A different wire type keeps approved source identities separate from the
+/// list of allowed network origins in an installation request.
+struct HomeDailyRequest: Encodable {
+    struct Origin: Encodable, Hashable {
+        let key, scriptDigest, channel: String
+        let logged: Bool
+    }
+
+    let op = "homeDaily"
+    let lane: String
+    let origins: [Origin]
+    let tags: [String]
+    let day: Int32
+    let language: String
+    let seed: Int32 = 0
+    let batch: Int32
+
+    func accepts(_ page: BrowsePage) -> Bool {
+        let keys = Set(origins.map(\.key))
+        return !page.more && page.cursor.isEmpty && page.comics.count <= 24 &&
+            page.comics.allSatisfy { keys.contains($0.key) }
+    }
+}
+
 struct SourceReply<Output: Decodable>: Decodable {
     let ok: Bool
     let data: Output?

@@ -243,12 +243,13 @@ do {
     let encoded = try JSONEncoder().encode(home)
     let decoded = try JSONDecoder().decode(LocalLayout.self, from: encoded)
     precondition(decoded == home && decoded.visible.count == 3)
-    let panels = home.slots.map { HomeSourceFeed(slot: $0, revision: 2, day: 20_000) }
-    func permit(_ i: Int, _ action: String, _ state: ManagedSource? = nil, revision: Int = 2) -> Bool {
-        panels[i].permits(action, layout: home, editing: false, source: state ?? active, revision: revision, day: 20_000)
+    let panels = home.slots.map { HomeSourceFeed(slot: $0, state: allowed, revisions: [source: 2], day: 20_000)! }
+    func permit(_ i: Int, _ action: String, _ state: SourceState? = nil, revision: Int = 2) -> Bool {
+        panels[i].permits(action, layout: home, editing: false, state: state ?? allowed,
+                          revisions: [source: revision], day: 20_000)
     }
     precondition(permit(0, "read") && !permit(0, "query-ranking"))
-    precondition(!permit(1, "query-ranking", selected.item(source)))
+    precondition(!permit(1, "query-ranking", selected))
     precondition(!permit(1, "open-details", revision: 3))
     precondition(permit(1, "query-ranking") && permit(2, "query-ranking"))
     var moduleList = BrowseListing()
@@ -269,7 +270,7 @@ do {
     var menus = HomeSourceMenus()
     var menuLayout = home
     func choices(_ revision: Int = 2) -> [BrowseChoice] {
-        menus.choices(menuLayout.slots[0], in: menuLayout, source: active, revision: revision, day: 20_000)
+        menus.choices(menuLayout.slots[0], in: menuLayout, state: allowed, revisions: [source: revision], day: 20_000)
     }
     let nextChannel = BrowseChoice(id: "custom/2", title: "本月精选")
     let channels = menu.discover + [nextChannel]
@@ -279,7 +280,7 @@ do {
     precondition(choices().isEmpty && !menuLayout.slots[0].authorized)
     precondition(!menuLayout.permits("open-details", for: panels[0].slot))
     menuLayout.slots[0].approveScript(active.scriptDigest)
-    let chosen = HomeSourceFeed(slot: menuLayout.slots[0], revision: 2, day: 20_000)
+    let chosen = HomeSourceFeed(slot: menuLayout.slots[0], state: allowed, revisions: [source: 2], day: 20_000)!
     let channelQuery = try chosen.query(discover: channels)
     precondition(channelQuery.channel == nextChannel.id && choices().isEmpty)
     do {
@@ -308,6 +309,8 @@ do {
     precondition(picks(0, blocked: "风眼").rows.first?.id == listing.books[1].identity)
     precondition(picks(0, read: progress).rows.first?.id == listing.books[1].identity)
     precondition(picks(0, downloads: [downloaded]).rows.first?.id == listing.books[1].identity)
+    try checkMixedHome(shelf, state: allowed, primary: book, second: alternate, channel: menu.discover[0].id,
+                       read: progress, download: downloaded)
     home.slots[1].approveScript(nil)
     precondition(!permit(1, "open-details") && permit(2, "open-details"))
     home.slots[1].approveScript(active.scriptDigest)
@@ -340,6 +343,99 @@ do {
     try expect("disabled", ranking, on: shelf)
 }
 print("Browse bridge: simultaneous scopes, filters, cursor, rankings, details and four image pages passed.")
+
+private func checkMixedHome(_ shelf: SourceClient, state: SourceState, primary: BrowseBook, second: BrowseBook,
+                            channel: String, read: BrowsePreferences, download: SavedDownload) throws {
+    var slot = LocalModule(.sourceDaily)
+    slot.chooseSource(primary.key, period: nil)
+    slot.chooseChannel(channel)
+    let revisions = [primary.key: 1, second.key: 3]
+    func authorize() -> HomeSourceFeed {
+        let selected = HomeSourceSelection(slot: slot, state: state)!
+        selected.approve(&slot)
+        return HomeSourceFeed(slot: slot, state: state, revisions: revisions, day: 20_000)!
+    }
+    let original = authorize()
+    precondition(!slot.mixed)
+    slot.includeSource(second.key, enabled: true)
+    precondition(slot.mixed && !slot.authorized && !LocalLayout([slot]).permits("open-details", for: original.slot))
+    let discover = authorize()
+    let discovery = try discover.daily(lane: "home-both", batch: 0)
+    precondition(discovery.origins.map(\.channel) == [channel, ""])
+    let firstPage = try shelf.perform(discovery)
+    precondition(firstPage.comics.map(\.identity) == [primary.identity])
+    slot.tagInput = " 冒险，冒险,  "
+    precondition(slot.tags == ["冒险"] && !slot.authorized)
+    let category = try authorize().daily(lane: "home-tags", batch: 0)
+    precondition(category.origins.allSatisfy { $0.channel.isEmpty })
+    let byCategory = try shelf.perform(category)
+    precondition(byCategory.comics.map(\.identity) == [primary.identity])
+    slot.tagInput = "风"
+    let both = authorize()
+    let request = try both.daily(lane: "home-tags", batch: 1, language: "zh")
+    precondition(request.batch == 1 && request.language == "zh" && request.seed == 0)
+    let page = try shelf.perform(request)
+    let identities = Set(page.comics.map(\.identity))
+    precondition(identities == [primary.identity, second.identity] && both.revision(for: second.key) == 3)
+    func cards(_ blocked: String = "", _ history: BrowsePreferences = BrowsePreferences(),
+               _ downloads: [SavedDownload] = []) -> Set<BrowseIdentity> {
+        Set(both.select(page.comics, blocked: blocked, progress: history, downloads: downloads, batch: 1).rows.map(\.id))
+    }
+    precondition(cards() == identities && cards("风眼") == [second.identity])
+    precondition(cards("", read) == [second.identity] && cards("", BrowsePreferences(), [download]) == [second.identity])
+    // Simulate a second candidate becoming available between batches. Even
+    // when rotation would repeat the first candidate, prefer the unseen one.
+    var compact = slot
+    compact.limit = 1
+    let narrow = HomeSourceFeed(slot: compact, state: state, revisions: revisions, day: 20_000)!
+    func next(_ pool: [BrowseBook], _ previous: [BrowseIdentity] = []) -> HomeSourceFeed.Row {
+        narrow.select(pool, blocked: "", progress: BrowsePreferences(), downloads: [],
+                      batch: 1, previous: previous).rows[0]
+    }
+    let repeatCandidate = next(page.comics)
+    precondition(next(page.comics, [repeatCandidate.id]).id != repeatCandidate.id)
+    precondition(next([repeatCandidate.book], [repeatCandidate.id]).id == repeatCandidate.id)
+    let alien = BrowseBook(key: "not-allowed", id: primary.id, title: "", subtitle: "", cover: "", tags: [], details: true)
+    precondition(!request.accepts(BrowsePage(comics: [alien], more: false, cursor: "")))
+    let restored = try JSONDecoder().decode(LocalModule.self, from: JSONEncoder().encode(slot))
+    precondition(restored == slot && HomeSourceSelection(slot: restored, state: state)?.approved(by: restored) == true)
+    var layout = LocalLayout([slot])
+    layout.duplicate(slot.id)
+    precondition(layout.slots[1].sourceKeys == slot.sourceKeys && layout.slots[1].tags == ["风"] && !layout.slots[1].authorized)
+    func permits(_ live: SourceState, _ versions: [String: Int]) -> Bool {
+        both.permits("open-details", layout: layout, editing: false, state: live, revisions: versions, day: 20_000)
+    }
+    precondition(permits(state, revisions))
+    precondition(!permits(state, [primary.key: 1, second.key: 4]))
+    var changed = state.items
+    changed[changed.firstIndex(where: { $0.key == second.key })!].scriptDigest = String(repeating: "0", count: 64)
+    let replaced = SourceState(external: state.external, persistent: state.persistent, selected: state.selected, items: changed)
+    precondition(!permits(replaced, revisions))
+    let disabled: SourceState = try shelf.perform(SourceRequest(op: "enable", key: second.key, value: false))
+    precondition(!permits(disabled, revisions) && HomeSourceSelection(slot: slot, state: disabled) == nil)
+    do {
+        _ = try shelf.perform(request)
+        preconditionFailure("A disabled source must stop mixed requests")
+    } catch let failure as SourceFailure { precondition(failure.code == "disabled") }
+    let _: SourceState = try shelf.perform(SourceRequest(op: "enable", key: second.key, value: true))
+    slot.tagInput = "error"
+    let partial = try shelf.perform(authorize().daily(lane: "home-error", batch: 0))
+    precondition(partial.comics.map(\.identity) == [second.identity])
+    slot.includeSource(second.key, enabled: false)
+    precondition(!slot.authorized && slot.mixed)
+    slot.tagInput = "风"
+    let only = try shelf.perform(authorize().daily(lane: "home-one", batch: 0))
+    precondition(only.comics.map(\.identity) == [primary.identity])
+    slot.tagInput = (0...32).map(String.init).joined(separator: ",")
+    precondition(!slot.validTags && HomeSourceSelection(slot: slot, state: state) == nil)
+    slot.tagInput = String(repeating: "风", count: 1400)
+    precondition(!slot.validTags)
+    slot.tagInput = ""
+    precondition(!slot.mixed && !slot.authorized)
+    for number in 0..<70 { slot.includeSource("other-\(number)", enabled: true) }
+    precondition(slot.sourceKeys.count == 64)
+    print("Mixed Home: Discover, tags, two source IDs, live grants, downloads, history and limits passed.")
+}
 
 let saved = directory.appendingPathComponent("collection")
 let cloud = "f5_a"

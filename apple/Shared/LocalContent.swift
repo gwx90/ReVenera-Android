@@ -81,6 +81,52 @@ struct LocalModule: Identifiable, Codable, Hashable {
     private(set) var period: String?
     private(set) var channel: String?
     private var approvedScript: String?
+    private var extraSources: [String]?
+    private var extraScripts: [String: String]?
+    private var tagText: String?
+
+    static let maxSources = 64
+    static let maxTags = 32
+
+    var additionalSources: [String] { extraSources ?? [] }
+    var sourceKeys: [String] { (sourceKey.map { [$0] } ?? []) + additionalSources }
+    var tagInput: String {
+        get { tagText ?? "" }
+        set {
+            guard kind == .sourceDaily, newValue != tagInput else { return }
+            tagText = newValue.isEmpty ? nil : newValue
+            approveScript(nil)
+        }
+    }
+
+    var tags: [String] {
+        var seen = Set<String>()
+        return tagInput.split { $0 == "," || $0 == "，" || $0.isNewline }.compactMap {
+            let tag = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !tag.isEmpty && seen.insert(tag).inserted ? tag : nil
+        }
+    }
+
+    var validTags: Bool {
+        let labels = tags
+        return labels.count <= Self.maxTags && labels.allSatisfy { $0.utf8.count <= 4096 }
+    }
+
+    var mixed: Bool { kind == .sourceDaily && (!additionalSources.isEmpty || !tags.isEmpty) }
+
+    mutating func includeSource(_ key: String, enabled: Bool) {
+        guard kind == .sourceDaily, sourceKey != nil, key != sourceKey, !key.isEmpty,
+              additionalSources.contains(key) != enabled else { return }
+        var chosen = additionalSources
+        if enabled {
+            guard sourceKeys.count < Self.maxSources else { return }
+            chosen.append(key)
+        } else {
+            chosen.removeAll { $0 == key }
+        }
+        extraSources = chosen.isEmpty ? nil : chosen
+        approveScript(nil)
+    }
 
     init(_ kind: Kind, enabled: Bool = true) {
         id = kind.repeatable ? UUID().uuidString : kind.moduleID
@@ -93,7 +139,12 @@ struct LocalModule: Identifiable, Codable, Hashable {
     }
 
     var authorized: Bool {
-        if kind.online { return approvedScript != nil && grantRevision != nil }
+        if kind.online {
+            let keys = sourceKeys
+            return approvedScript?.utf8.count == 64 && grantRevision != nil && validTags &&
+                !keys.isEmpty && keys.count <= Self.maxSources && Set(keys).count == keys.count &&
+                additionalSources.allSatisfy { extraScripts?[$0]?.utf8.count == 64 }
+        }
         return (kind == .daily && grantRevision == nil) || grant == collection
     }
 
@@ -106,6 +157,7 @@ struct LocalModule: Identifiable, Codable, Hashable {
     mutating func chooseSource(_ key: String?, period: String?) {
         guard kind.online, key != sourceKey || period != self.period else { return }
         sourceKey = key
+        extraSources = nil
         channel = nil
         self.period = kind == .sourceRanking ? period : nil
         approveScript(nil)
@@ -117,14 +169,16 @@ struct LocalModule: Identifiable, Codable, Hashable {
         approveScript(nil)
     }
 
-    mutating func approveScript(_ digest: String?) {
+    mutating func approveScript(_ digest: String?, additional: [String: String] = [:]) {
         guard kind.online else { return }
         grantRevision = UUID()
         approvedScript = digest
+        extraScripts = digest == nil || additional.isEmpty ? nil : additional
     }
 
-    func approves(_ digest: String?) -> Bool {
-        kind.online && authorized && approvedScript == digest && digest?.utf8.count == 64
+    func approves(_ digest: String?, additional: [String: String] = [:]) -> Bool {
+        kind.online && authorized && approvedScript == digest && digest?.utf8.count == 64 &&
+            (extraScripts ?? [:]) == additional
     }
 
     fileprivate var access: ModuleAccess {
@@ -255,6 +309,8 @@ struct LocalLayout: Codable, Equatable {
         var copy = LocalModule(source.kind)
         copy.chooseSource(source.sourceKey, period: source.period)
         copy.chooseChannel(source.channel)
+        for key in source.additionalSources { copy.includeSource(key, enabled: true) }
+        copy.tagInput = source.tagInput
         copy.collection = source.collection
         copy.style = source.style
         copy.limit = source.limit

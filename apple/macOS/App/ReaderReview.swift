@@ -235,7 +235,7 @@ enum ReaderReview {
             throw Failure(step: "Missing source identity")
         }
         let original = reader.editor.store.current.modules
-        func show(_ layout: LocalLayout) throws {
+        @MainActor func show(_ layout: LocalLayout) throws {
             var draft = reader.editor.store.current
             draft.configure(layout)
             try reader.editor.store.save(draft)
@@ -247,6 +247,20 @@ enum ReaderReview {
         try show(LocalLayout([daily]))
         try await inspect(window, expecting: "module.book." + daily.id + ".007")
         try await MacReview.capture("HomeSource", window)
+
+        // The two offline fixtures both use 007. The accessible cards must
+        // remain distinct and display their actual source names.
+        daily.includeSource("b2_other", enabled: true)
+        daily.tagInput = "风"
+        guard let selection = HomeSourceSelection(slot: daily, state: store.state) else {
+            throw Failure(step: "Missing second source identity")
+        }
+        selection.approve(&daily)
+        try show(LocalLayout([daily]))
+        for key in ["f5_a", "b2_other"] {
+            try await inspect(window, expecting: "module.book." + daily.id + "." + key + ".007")
+        }
+        try await MacReview.capture("HomeSourceMixed", window)
         let rendered = daily
         daily.approveScript(nil)
         try show(LocalLayout([daily]))
