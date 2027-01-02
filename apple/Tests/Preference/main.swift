@@ -103,26 +103,11 @@ session.preview(request: stale, id: reviewID, etag: tag, excluding: ["pictures"]
 session.applied(reviewID, excluding: ["pictures"])
 precondition(session.etag(excluding: ["pictures"]) == nil)
 print("WebDAV replacement requires a complete, successful merge for the same request, destination and selection.")
-let emptyCoverage = #"{"host":{},"folders":[],"pictures":[],"downloads":[],"favorites":[]}"#
-precondition(WebDAVSession.covers(emptyCoverage, excluding: ["history", "favorites", "pictures", "downloads", "preferences"]))
-for (scope, content) in [
-    ("history", #"{"host":{"local":[{"id":"a"}]}}"#),
-    ("history", #"{"host":{"online":[{"book":"a"}]}}"#),
-    ("preferences", #"{"host":{},"order":"first"}"#),
-    ("preferences", #"{"host":{"local":[{"mode":"rtl"}]}}"#),
-    ("preferences", #"{"host":{"preferences":{"theme":"dark"}}}"#),
-    ("pictures", #"{"host":{"pictures":[{}]}}"#),
-    ("pictures", #"{"host":{},"pictures":[{}]}"#),
-    ("favorites", #"{"host":{},"favorites":[{}]}"#),
-    ("favorites", #"{"host":{},"folders":["shelf"]}"#),
-    ("downloads", #"{"host":{},"downloads":[{}]}"#)
-] {
-    precondition(!WebDAVSession.covers(content, excluding: [scope]))
-}
 let previewData = BackupPreview(host: BackupHost(local: [LocalPosition(id: "a.cbz", page: 1)],
                                                 pictures: [LocalPosition(id: "b.pdf", page: 3)]),
                                 localFavorites: ["a.cbz", "c.cbz"], revision: 3,
-                                summary: .init(local: 1, online: 0, folders: 1, favorites: 2, downloads: 0, pictures: 1))
+                                summary: .init(local: 1, online: 0, folders: 1, favorites: 2, downloads: 0, pictures: 1),
+                                omitsData: false)
 let required = previewData.requiredCopies(mapping: ["a.cbz": "renamed.cbz"])
 precondition(required == ["renamed.cbz", "b.pdf", "c.cbz"])
 session.preview(request: session.begin(), id: reviewID, etag: tag, excluding: [], complete: true, copies: required)

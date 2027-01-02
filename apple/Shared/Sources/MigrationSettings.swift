@@ -83,7 +83,7 @@ struct MigrationSettings: View {
         }
         .alert(LocalizedStringKey(etag == nil ? "新建远程备份？" : "替换远程备份？"), isPresented: $pushing) {
             Button(LocalizedStringKey(etag == nil ? "新建" : "替换"), role: .destructive) { push() }
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) { session.invalidate() }
         } message: {
             Text("远程文件将包含所选数据，系统不会自动合并未导入的远程内容。")
         }
@@ -145,7 +145,7 @@ struct MigrationSettings: View {
         let scope = excluded
         let required = session.requiredCopies
         let target = SourceRequest(op: "syncPush", url: webAddress, username: session.user,
-                                   password: session.password, etag: etag ?? "")
+                                   password: session.password, exclude: scope, etag: etag ?? "")
         // Spend the approval once, including when export or PUT fails.
         let generation = session.begin()
         run {

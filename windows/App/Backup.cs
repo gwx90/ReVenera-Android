@@ -210,7 +210,7 @@ internal sealed partial class ReaderWindow
             var content = await ExportBackup(token);
             if (generation != review.Generation || covered) return;
             await shelf.Run<Backup>(new { op = "syncPush", url = address, username,
-                password = password.Password, content, etag = expected }, token, "@sync");
+                password = password.Password, content, etag = expected, exclude = library.State.Exclude }, token, "@sync");
             Inform(L("已上传备份。", "Backup uploaded."));
         }
         var network = new Grid { ColumnSpacing = 12, RowSpacing = 8 };

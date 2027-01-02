@@ -1,4 +1,5 @@
 mod archives;
+mod dav;
 mod favorites;
 mod images;
 
@@ -603,7 +604,9 @@ fn webdav_never_overwrites_a_newer_copy_or_reuses_credentials_in_a_source() {
         assert!(!req.headers().contains_key("cookie"));
         let mut body = remote.lock().unwrap();
         if req.method() == "GET" {
-            assert!(!req.headers().contains_key("authorization"));
+            if let Some(auth) = req.headers().get("authorization") {
+                assert_eq!(auth, "Basic cmVhZGVyOnBhc3M=");
+            }
         } else {
             assert_eq!(req.method(), "PUT");
             assert_eq!(req.headers()["authorization"], "Basic cmVhZGVyOnBhc3M=");
@@ -631,6 +634,17 @@ fn webdav_never_overwrites_a_newer_copy_or_reuses_credentials_in_a_source() {
     push["etag"] = json!("*");
     assert_eq!(s.execute(&push), Err("conflict"));
     push["etag"] = read["etag"].clone();
+    assert_eq!(s.execute(&push), Err("conflict")); // no confirmed import yet
+    let read = s
+        .execute(&json!({"op":"syncPull","url":url,"username":"reader","password":"pass"}))
+        .unwrap();
+    let inspected = s
+        .execute(&json!({"op":"backupInspect","content":read["content"]}))
+        .unwrap();
+    s.execute(
+        &json!({"op":"backupApply","content":read["content"],"revision":inspected["revision"]}),
+    )
+    .unwrap();
     s.execute(&push).unwrap();
     for bad in [
         "http://dav.invalid/file",

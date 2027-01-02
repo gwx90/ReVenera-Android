@@ -10,45 +10,13 @@ internal sealed record PortablePage(string Id, uint Page, string Digest = "", st
 internal sealed record PortableSettings(string? Start, string? Theme, string? Mode);
 internal sealed record HostData(PortablePage[]? Local, OnlineMark[]? Online, PortableSettings? Preferences, PortablePage[]? Pictures);
 internal sealed record BackupCounts(int Local, int Online, int Folders, int Favorites, int Downloads, int Pictures = 0);
-internal sealed record Inspection(HostData Host, long Revision, BackupCounts Summary, string[]? LocalFavorites);
+internal sealed record Inspection(HostData Host, long Revision, BackupCounts Summary, string[]? LocalFavorites,
+    bool OmitsData, Dictionary<string, string>? FileHints = null);
 internal sealed record RestorePlan(Inspection Data, string Content, Preferences Before, Preferences Next,
     Dictionary<string, string> LocalMap, int Missing, string[] Exclude, bool OmitsData);
 internal sealed record Backup(string Content, string Etag = "")
 {
     internal const int Maximum = 16 << 20;
-
-    // Inspect the original remote document. The filtered preview alone cannot
-    // distinguish an empty category from one deliberately left out.
-    internal static bool Omits(string content, string[] exclude)
-    {
-        using var document = JsonDocument.Parse(content);
-        var root = document.RootElement;
-        var host = root.GetProperty("host");
-        static bool Has(JsonElement parent, string name)
-        {
-            if (!parent.TryGetProperty(name, out var value)) return false;
-            return value.ValueKind switch
-            {
-                JsonValueKind.Array => value.GetArrayLength() > 0,
-                JsonValueKind.Object => value.EnumerateObject().Any(field => Has(value, field.Name)),
-                JsonValueKind.String => !string.IsNullOrEmpty(value.GetString()),
-                JsonValueKind.Null => false,
-                _ => true
-            };
-        }
-        bool Modes(string name) => host.TryGetProperty(name, out var rows) && rows.ValueKind == JsonValueKind.Array &&
-            rows.EnumerateArray().Any(row => Has(row, "mode"));
-        return exclude.Any(category => category switch
-        {
-            "history" => Has(host, "local") || Has(host, "online"),
-            "favorites" => Has(root, "folders") || Has(root, "favorites"),
-            "pictures" => Has(root, "pictures") || Has(host, "pictures"),
-            "downloads" => Has(root, "downloads"),
-            "preferences" => Has(root, "order") || Has(root, "insert") || Has(host, "preferences") ||
-                Modes("local") || Modes("pictures"),
-            _ => true
-        });
-    }
 
     internal static string Decode(byte[] data)
     {
@@ -285,9 +253,8 @@ internal sealed partial class Library
             }
         }
         if (!next.ValidOptions || !Enum.IsDefined(next.Theme)) throw new SourceFailure("invalid_arguments");
-        var omitted = exclude.Length > 0 && await Task.Run(() => Backup.Omits(content, exclude), token);
         if (before != state) throw new SourceFailure("conflict");
-        return new(data, content, before, next, map, missing, exclude, omitted);
+        return new(data, content, before, next, map, missing, exclude, data.OmitsData);
     }
 
     private bool restoring;

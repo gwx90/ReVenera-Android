@@ -3,6 +3,7 @@
 mod browse;
 mod catalog;
 mod daily;
+mod dav;
 mod media;
 mod network;
 mod personal;
@@ -148,6 +149,7 @@ impl Registry {
 }
 
 struct Inner {
+    review: Option<dav::Review>,
     registry: Registry,
     media: media::References,
     pending: HashMap<String, Item>,
@@ -163,6 +165,9 @@ impl Inner {
     }
 
     fn cancel(&mut self, key: &str) {
+        if key.is_empty() || key == "@sync" {
+            self.review = None;
+        }
         self.cancel_requests(key, !key.is_empty());
     }
     fn cancel_requests(&mut self, key: &str, include_work: bool) {
@@ -265,6 +270,7 @@ impl SourceShelf {
             vault,
             backend,
             inner: Mutex::new(Inner {
+                review: None,
                 registry,
                 media: media::References::default(),
                 pending: HashMap::new(),

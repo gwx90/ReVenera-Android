@@ -35,6 +35,8 @@ mod source_media;
 pub use source_media::*;
 mod source_host;
 pub use source_host::*;
+mod sync;
+pub use sync::*;
 mod rules;
 pub use rules::*;
 use std::collections::HashSet;

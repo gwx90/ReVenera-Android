@@ -7,6 +7,7 @@ import com.github.gwx90.revenera.core.network.OverrideDns
 import com.github.gwx90.revenera.core.network.ProxySpecParser
 import com.github.gwx90.revenera.core.network.ReVeneraProxyAuthenticator
 import com.github.gwx90.revenera.core.network.ReVeneraProxySelector
+import com.github.gwx90.revenera.core.rustbridge.syncWriteCondition
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -86,7 +87,7 @@ class WebDavClient(
             signal.invokeOnCompletion { if (it != null) call.cancel() }
             try {
                 call.execute().use { response ->
-                    if (response.code == 412) throw BackupProblem("远端文件已变化，请先下载核对")
+                    if (response.code == 409 || response.code == 412) throw BackupProblem("远端文件已变化，请先下载核对")
                     if (!response.isSuccessful) throw BackupProblem("WebDAV 请求失败（HTTP ${response.code}）")
                     consume(response)
                 }
@@ -106,17 +107,15 @@ class WebDavClient(
         return exchange(exchangeRequest()) { response ->
             val bytes = ByteArrayOutputStream()
             response.body.byteStream().transfer(bytes, TEXT_LIMIT, checkActive = job::ensureActive)
-            bytes.toByteArray() to response.header("ETag").orEmpty().takeIf(::strongTag).orEmpty()
+            val tag = response.headers("ETag").singleOrNull()?.takeIf { syncWriteCondition(it) != null }
+            bytes.toByteArray() to tag.orEmpty()
         }
     }
 
-    private fun strongTag(value: String) = value.length in 2..512 && value.first() == '"' && value.last() == '"' &&
-        value.drop(1).dropLast(1).all { it.code in 33..126 && it != '"' }
-
     internal fun libraryWrite(bytes: ByteArray, etag: String): Request.Builder {
-        require(bytes.size <= TEXT_LIMIT && (etag.isEmpty() || strongTag(etag)))
-        val builder = exchangeRequest()
-        if (etag.isEmpty()) builder.header("If-None-Match", "*") else builder.header("If-Match", etag)
+        require(bytes.size <= TEXT_LIMIT)
+        val condition = requireNotNull(syncWriteCondition(etag))
+        val builder = exchangeRequest().header(condition.header, condition.value)
         return builder.put(bytes.toRequestBody("application/json".toMediaType()))
     }
 

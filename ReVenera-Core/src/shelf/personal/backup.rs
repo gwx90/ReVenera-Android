@@ -196,22 +196,39 @@ impl SourceShelf {
         }
         if matches!(op, "syncPull" | "syncPush") {
             let push = op == "syncPush";
-            let body = if push {
-                Archive::reviewed(text(req, "content"), &excluded)?.content()?
-            } else {
-                String::new()
+            let (review, token) = {
+                let mut inner = self.inner.lock().map_err(|_| "storage")?;
+                (inner.review.take(), inner.begin("@sync"))
             };
-            let token = self.inner.lock().map_err(|_| "storage")?.begin("@sync");
-            let reply = network::dav(self.backend.as_ref(), req, body, push, &token);
-            drop(self.finish("@sync", &token)?);
-            let (etag, data) = reply?;
-            if push {
-                return Ok(json!({"etag":etag}));
-            }
-            let content = Archive::reviewed(&data, &excluded)?.content()?;
-            return Ok(json!({"etag":etag,"content":content}));
+            let result: Result<_> = (|| {
+                let body = if push {
+                    Archive::reviewed(text(req, "content"), &excluded)?.content()?
+                } else {
+                    String::new()
+                };
+                let (etag, data) =
+                    network::dav(self.backend.as_ref(), req, body, push, review, &token)?;
+                if push {
+                    return Ok((json!({"etag":etag}), None));
+                }
+                let archive = Archive::reviewed(&data, &excluded)?;
+                let content = archive.content()?;
+                let etag = if archive.omits_data() { "" } else { &etag };
+                let next =
+                    (!etag.is_empty()).then(|| crate::shelf::dav::Review::new(req, &content, etag));
+                Ok((json!({"etag":etag,"content":content}), next))
+            })();
+            let mut inner = self.finish("@sync", &token)?;
+            let (reply, next) = result?;
+            inner.review = next;
+            return Ok(reply);
         }
         let archive = Archive::reviewed(text(req, "content"), &excluded)?;
+        let approval = if op == "backupApply" {
+            self.prepare_sync(req, archive.omits_data())?
+        } else {
+            None
+        };
         let cache = self.cache_size()?;
         let mut work = self.personal.lock()?;
         let revision = crate::backup::review_revision(
@@ -238,6 +255,9 @@ impl SourceShelf {
                 blob.remove(&self.personal);
             }
             return Err(error);
+        }
+        if let Some(approval) = approval {
+            approval.commit();
         }
         Ok(work.library().view(cache))
     }

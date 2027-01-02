@@ -8,6 +8,8 @@ import com.github.gwx90.revenera.core.rustbridge.backupPlan
 import com.github.gwx90.revenera.core.datastore.AppSettings
 import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.model.*
+import com.github.gwx90.revenera.core.rustbridge.syncCovers
+import com.github.gwx90.revenera.core.rustbridge.syncInventory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -107,38 +109,15 @@ suspend fun resolvePortableProgress(
 class PortableReplacement internal constructor(
     internal val tag: String, plan: PortablePreview, private val excluded: Set<String>,
 ) {
-    private val copies = plan.mapped.mapValues { it.value.name }
-    private val marks = plan.host.rows("local").associate { copies.getValue(it.str("id")) to it.str("digest") }
-    private val online = plan.host.rows("online").map { it.str("book") }.toSet()
-    private val downloads = plan.data.rows("downloads").map { it.downloadKey() }.toSet()
-    private val favorites = plan.data.rows("favorites").map { it.favoriteKey(copies) }.toSet()
-    private val folders = plan.data["folders"]?.jsonArray.orEmpty().toSet()
-    private val fields = plan.host["preferences"]?.jsonObject.orEmpty().filterValues { it.jsonPrimitive.content.isNotEmpty() }.keys
+    private val inventory = requireNotNull(syncInventory(
+        plan.data.toString(), plan.mapped.mapValues { it.value.name }, plan.scope.toList(),
+    ))
 
     // Room cannot queue a second job for an already queued book. Verify
     // the actual export, even when the source looked complete in preview.
-    internal fun checkExport(data: JsonObject, settings: AppSettings) {
-        val host = data.getValue("host").jsonObject
-        val present = host.rows("local").associate { it.str("id") to it.str("digest") }
+    internal fun checkExport(data: JsonObject, settings: AppSettings, scope: Set<String> = emptySet()) {
         if (excluded != settings.customSyncExcludedKeys ||
-            !host["preferences"]?.jsonObject.orEmpty().keys.containsAll(fields) ||
-            !data["folders"]?.jsonArray.orEmpty().toSet().containsAll(folders) ||
-            marks.any { (name, hash) -> name !in present || hash.isNotEmpty() && present[name] != hash } ||
-            !host.rows("online").map { it.str("book") }.toSet().containsAll(online) ||
-            !data.rows("favorites").map { it.favoriteKey(emptyMap()) }.toSet().containsAll(favorites) ||
-            !data.rows("downloads").map { it.downloadKey() }.toSet().containsAll(downloads)
+            !syncCovers(inventory, data.toString(), scope.toList())
         ) throw BackupProblem("同步范围已变化或书库未完整合并，已保留远端文件。请核对后重新下载")
-    }
-
-    private fun JsonObject.favoriteKey(names: Map<String, String>): Triple<String, String, String> {
-        val book = getValue("book").jsonObject
-        val id = book.str("id")
-        return Triple(str("folder"), book.str("key"), if (book.str("key") == LOCAL) names[id] ?: id else id)
-    }
-
-    private fun JsonObject.downloadKey(): List<String> {
-        val book = getValue("book").jsonObject
-        val chapter = getValue("chapter").jsonObject
-        return listOf(book.str("key"), book.str("id"), chapter.str("group"), chapter.str("id"))
     }
 }

@@ -575,10 +575,17 @@ do {
     let saved: BackupText = try source.perform(SourceRequest(op: "backupExport", host: data, exclude: []))
     let noHistory: BackupPreview = try receiver.perform(
         SourceRequest(op: "backupInspect", content: saved.content, exclude: ["history", "preferences", "pictures"]))
+    precondition(noHistory.omitsData)
     precondition(noHistory.host.local == nil && noHistory.host.online == nil && noHistory.host.pictures == nil)
     precondition(noHistory.host.preferences == nil && noHistory.localFavorites == [local.id])
     let inspect = SourceRequest(op: "backupInspect", content: saved.content)
     let plan: BackupPreview = try receiver.perform(inspect)
+    precondition(!plan.omitsData)
+    for section in ["history", "favorites", "pictures", "downloads", "preferences"] {
+        let filtered: BackupPreview = try receiver.perform(
+            SourceRequest(op: "backupInspect", content: saved.content, exclude: [section]))
+        precondition(filtered.omitsData)
+    }
     precondition(plan.host.local == [point] && plan.host.online == [mark] && plan.host.pictures == [point])
     let _: SavedLibrary = try receiver.perform(SourceRequest(op: "folder", folder: "已修改"))
     try expect("conflict", SourceRequest(op: "backupApply", content: saved.content, revision: plan.revision), on: receiver)

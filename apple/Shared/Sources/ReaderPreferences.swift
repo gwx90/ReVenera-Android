@@ -193,6 +193,8 @@ struct BackupPreview: Decodable {
     let localFavorites: [String]?
     let revision: Int
     let summary: Summary
+    let omitsData: Bool
+    var fileHints: [String: String]?
 
     func requiredCopies(mapping: [String: String]) -> Set<String> {
         let entries = (host.local ?? []) + (host.pictures ?? [])
@@ -261,9 +263,7 @@ struct WebDAVSession {
                           complete: Bool, copies: Set<String> = []) {
         guard request == generation else { return }
         pending = nil
-        guard complete, let etag, (2...512).contains(etag.utf8.count),
-              etag.utf8.first == 34, etag.utf8.last == 34,
-              etag.utf8.dropFirst().dropLast().allSatisfy({ $0 == 33 || (35...126).contains($0) }) else { return }
+        guard complete, let etag, !etag.isEmpty, syncWriteCondition(etag: etag) != nil else { return }
         pending = Version(plan: id, tag: etag, excluded: excluding, copies: copies)
     }
 
@@ -282,29 +282,4 @@ struct WebDAVSession {
     }
 
     var requiredCopies: Set<String> { appliedVersion?.copies ?? [] }
-
-    // syncPull returns the complete, core-validated archive. A filtered
-    // import must not authorize a PUT that would erase unselected data.
-    static func covers(_ content: String, excluding: [String]) -> Bool {
-        guard !excluding.isEmpty else { return true }
-        guard let raw = try? JSONSerialization.jsonObject(with: Data(content.utf8)),
-              let file = raw as? [String: Any], let host = file["host"] as? [String: Any] else { return false }
-        func has(_ key: String, in object: [String: Any]) -> Bool {
-            (object[key] as? [Any])?.isEmpty == false
-        }
-        return excluding.allSatisfy { key in
-            switch key {
-            case "history": return !has("local", in: host) && !has("online", in: host)
-            case "favorites": return !has("favorites", in: file) && !has("folders", in: file)
-            case "pictures": return !has("pictures", in: host) && !has("pictures", in: file)
-            case "downloads": return !has("downloads", in: file)
-            case "preferences":
-                guard host["preferences"] == nil, file["order"] == nil, file["insert"] == nil else { return false }
-                return ["local", "pictures"].allSatisfy { key in
-                    (host[key] as? [[String: Any]])?.allSatisfy { $0["mode"] == nil } ?? true
-                }
-            default: return false
-            }
-        }
-    }
 }

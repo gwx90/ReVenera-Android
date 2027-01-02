@@ -46,39 +46,6 @@ impl Revision {
     }
 }
 
-// Inspect the original server response before the selected sections are
-// filtered out. A smaller selection can still update its own smaller file.
-fn omitted_sections(content: &str, exclude: &[String]) -> bool {
-    if exclude.is_empty() {
-        return false;
-    }
-    let Ok(data) = serde_json::from_str::<Value>(content) else {
-        return true;
-    };
-    let host = &data["host"];
-    let any = |v: &Value| v.as_array().is_some_and(|rows| !rows.is_empty());
-    exclude.iter().any(|key| match key.as_str() {
-        "history" => any(&host["local"]) || any(&host["online"]),
-        "pictures" => any(&host["pictures"]) || any(&data["pictures"]),
-        "favorites" => any(&data["favorites"]) || any(&data["folders"]),
-        "downloads" => any(&data["downloads"]),
-        "preferences" => {
-            data.get("order").is_some()
-                || data.get("insert").is_some()
-                || host["preferences"]
-                    .as_object()
-                    .is_some_and(|p| !p.is_empty())
-                || ["local", "pictures"].iter().any(|key| {
-                    host[*key].as_array().is_some_and(|rows| {
-                        rows.iter()
-                            .any(|row| row["mode"].as_str().is_some_and(|mode| !mode.is_empty()))
-                    })
-                })
-        }
-        _ => true,
-    })
-}
-
 pub(super) struct Pending {
     content: String,
     exclude: Vec<String>,
@@ -312,6 +279,7 @@ impl Ui {
         let target = Revision::target(&request, &exclude)?;
         if matches!(op, Operation::Export | Operation::Push) {
             let etag = (op == Operation::Push).then(|| self.desk().take_upload_tag(&target));
+            request["exclude"] = json!(exclude);
             let lib = self.library.borrow().clone();
             let export = shelf.clone();
             self.toast(tr("正在准备备份…"));
@@ -435,10 +403,10 @@ impl Ui {
         let inspect = shelf.clone();
         let from_server = remote.is_some();
         let (plan, request, partial) = gio::spawn_blocking(move || {
-            let omitted = from_server && omitted_sections(&content, &exclude);
             let mut req = json!({"op":"backupInspect","exclude":exclude});
             req["content"] = Value::String(content);
             let inspection = perform::<Inspection>(&inspect, req.clone())?;
+            let omitted = inspection.omits_data;
             let plan = lib.plan(inspection)?;
             req["op"] = json!("backupApply");
             req["revision"] = json!(plan.revision);
@@ -565,14 +533,20 @@ fn each_remote_merge_authorizes_only_one_upload_attempt() {
 
 #[test]
 fn omitting_server_data_does_not_authorize_a_smaller_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let shelf = SourceShelf::new(root.path().display().to_string(), true, vec![]).unwrap();
+    let omitted_sections = |content: &str, exclude: &[String]| {
+        let request = json!({"op":"backupInspect","content":content,"exclude":exclude});
+        perform::<Inspection>(&shelf, request).unwrap().omits_data
+    };
     let content = include_str!("../../../../../protocol/library/v1/reading.json");
     for section in ["history", "downloads", "favorites", "preferences"] {
         assert!(omitted_sections(content, &[section.into()]));
     }
     assert!(!omitted_sections(content, &["pictures".into()]));
-    let marks = r#"{"host":{"pictures":[{"id":"a.cbz","page":1}]}}"#;
+    let marks = r#"{"format":"revenera.portable","version":1,"host":{"pictures":[{"id":"a.cbz","page":1}]}}"#;
     assert!(omitted_sections(marks, &["pictures".into()]));
-    let mode = r#"{"host":{"local":[{"id":"a.cbz","page":1,"mode":"rtl"}]}}"#;
+    let mode = r#"{"format":"revenera.portable","version":1,"host":{"local":[{"id":"a.cbz","page":1,"mode":"rtl"}]}}"#;
     assert!(omitted_sections(mode, &["preferences".into()]));
 }
 

@@ -510,6 +510,7 @@ pub(super) fn dav(
     req: &Value,
     content: String,
     push: bool,
+    review: Option<super::dav::Review>,
     token: &SourceCancellation,
 ) -> Result<(String, String)> {
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -518,25 +519,15 @@ pub(super) fn dav(
     if url.query().is_some() || url.fragment().is_some() || url.path().ends_with('/') {
         return Err("invalid_origin");
     }
-    fn strong(tag: &str) -> bool {
-        (2..=512).contains(&tag.len())
-            && tag.starts_with('"')
-            && tag.ends_with('"')
-            && tag.as_bytes()[1..tag.len() - 1]
-                .iter()
-                .all(|b| *b == 33 || (35..=126).contains(b))
-    }
     let mut request = if push {
-        let tag = text(req, "etag");
-        let put = Request::put(url.as_str())
-            .header(header::CONTENT_TYPE, "application/json; charset=utf-8");
-        if tag.is_empty() {
-            put.header(header::IF_NONE_MATCH, "*")
-        } else if strong(tag) {
-            put.header(header::IF_MATCH, tag)
-        } else {
-            return Err("conflict");
+        let etag = text(req, "etag");
+        let condition = crate::sync_write_condition(etag.into()).ok_or("conflict")?;
+        if !etag.is_empty() {
+            review.ok_or("conflict")?.check(req, &content)?;
         }
+        Request::put(url.as_str())
+            .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+            .header(condition.header, condition.value)
     } else {
         Request::get(url.as_str())
     };
@@ -573,11 +564,16 @@ pub(super) fn dav(
     }
     let tag = response
         .headers()
-        .get(header::ETAG)
-        .and_then(|v| v.to_str().ok())
-        .filter(|s| strong(s))
-        .unwrap_or_default()
-        .to_owned();
+        .get_all(header::ETAG)
+        .iter()
+        .collect::<Vec<_>>();
+    let tag = match tag.as_slice() {
+        [single] => single.to_str().ok(),
+        _ => None,
+    }
+    .filter(|s| crate::sync::strong_tag(s))
+    .unwrap_or_default()
+    .to_owned();
     let data = if push {
         String::new()
     } else {
