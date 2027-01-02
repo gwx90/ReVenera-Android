@@ -384,6 +384,7 @@ impl SourceShelf {
                 | "feed"
                 | "detail"
                 | "pages"
+                | "archives"
                 | "image"
                 | "remoteFolders"
                 | "remoteFavorite"

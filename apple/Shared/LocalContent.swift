@@ -324,6 +324,7 @@ struct LocalLayout: Codable, Equatable {
 struct ComicIndex: Decodable, Equatable {
     struct Page: Decodable, Equatable {
         let key, group, chapter: String
+        let chapterStart: Bool
         var heading: String { [group, chapter].filter { !$0.isEmpty }.joined(separator: " · ") }
     }
 
@@ -333,10 +334,7 @@ struct ComicIndex: Decodable, Equatable {
     let pages: [Page]
 
     var chapters: [Int] {
-        pages.indices.filter { index in
-            index == 0 || pages[index - 1].group != pages[index].group ||
-                pages[index - 1].chapter != pages[index].chapter
-        }
+        pages.indices.filter { pages[$0].chapterStart }
     }
 
     func spread(at index: Int, chapters: [Int], paired: Bool = true) -> ReaderSpread {

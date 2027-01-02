@@ -1,6 +1,6 @@
 //! Import one selected directory as one CBZ. Paths inside the CBZ never include the selected root.
-use super::{comic_index, Contents, Request, ENTRIES};
-use crate::ComicError::{self, InvalidArchive, Limit, Unavailable};
+use super::{comic_index, Contents, Request};
+use crate::ComicError::{self, InvalidArchive, Unavailable};
 use std::fs::{self, File, Metadata};
 use std::io::{self, BufWriter, Read};
 use std::path::Path;
@@ -40,9 +40,6 @@ fn add_directory(
         let info = fs::symlink_metadata(entry.path()).map_err(|_| Unavailable)?;
         if linked(&info) || (!info.is_dir() && !info.is_file()) {
             return Err(InvalidArchive);
-        }
-        if contents.seen.len() >= ENTRIES {
-            return Err(Limit);
         }
         if info.is_dir() {
             contents.select(&key, true, 0, Request::Index { verify: true })?;

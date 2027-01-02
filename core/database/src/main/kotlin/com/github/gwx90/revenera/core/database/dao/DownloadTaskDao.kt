@@ -12,6 +12,8 @@ data class QueueProgress(
     val downloadedCount: Int, val totalCount: Int, val downloadedBytes: Long, val totalBytes: Long?,
 )
 
+data class QueueSlot(val taskId: String, val status: String)
+
 @Dao
 interface DownloadTaskDao {
     @Query("SELECT task_id AS taskId, task_type AS taskType, title, status, error_message AS errorMessage, " +
@@ -63,8 +65,8 @@ interface DownloadTaskDao {
     @Query("SELECT COUNT(*) FROM download_tasks WHERE status = :status")
     suspend fun countByStatus(status: String): Int
 
-    @Query("SELECT * FROM download_tasks WHERE status IN ('QUEUED','RUNNING') ORDER BY queue_order, task_id LIMIT 1")
-    suspend fun next(): DownloadTaskEntity?
+    @Query("SELECT task_id AS taskId, status FROM download_tasks ORDER BY queue_order, task_id")
+    suspend fun slots(): List<QueueSlot>
 
     @Query("SELECT task_id FROM download_tasks")
     suspend fun ids(): List<String>
@@ -72,17 +74,17 @@ interface DownloadTaskDao {
     @Query("SELECT EXISTS(SELECT 1 FROM download_tasks WHERE source_key=:key AND comic_id=:id)")
     suspend fun contains(key: String, id: String): Boolean
 
-    @Query("UPDATE download_tasks SET status='QUEUED' WHERE status='RUNNING'")
-    suspend fun recover()
+    @Query("UPDATE download_tasks SET status=:status WHERE status='RUNNING'")
+    suspend fun recover(status: String)
 
-    @Query("UPDATE download_tasks SET status='ERROR', error_message=:message WHERE status='QUEUED'")
-    suspend fun scheduleFailed(message: String)
+    @Query("UPDATE download_tasks SET status=:status, error_message=:message WHERE status='QUEUED'")
+    suspend fun scheduleFailed(status: String, message: String)
 
     @Query("UPDATE download_tasks SET job_id=:jobId, last_scheduled_at=:now WHERE status='QUEUED'")
     suspend fun scheduled(jobId: Int?, now: Long)
 
-    @Query("UPDATE download_tasks SET queue_order=(SELECT MIN(queue_order)-1 FROM download_tasks) WHERE task_id=:id")
-    suspend fun prioritize(id: String)
+    @Query("UPDATE download_tasks SET queue_order=:rank WHERE task_id=:id")
+    suspend fun rank(id: String, rank: Int)
 
     @Query("UPDATE download_tasks SET downloaded_bytes=:bytes, total_bytes=:total, downloaded_count=:done, " +
         "current_chapter_index=:chapter, current_image_index=:page WHERE task_id=:id AND status='RUNNING'")

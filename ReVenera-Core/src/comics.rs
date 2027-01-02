@@ -2,6 +2,8 @@
 mod folder;
 pub use folder::comic_from_folder;
 
+use crate::archive::{auxiliary, plan, split, ArchiveChapter, Directory, Problem, ENTRIES, INDEX};
+use crate::reader::saved_position;
 use image::{ImageFormat, ImageReader};
 use serde::{Deserialize, Serialize};
 use sevenz_rust2::{Archive, BlockDecoder, Password};
@@ -13,8 +15,6 @@ use zip::ZipArchive;
 const BOOK: u64 = 8 << 30;
 const MEMBER: u64 = 256 << 20;
 const META: u64 = 4 << 20;
-const ENTRIES: usize = 65_536;
-const INDEX: usize = 32 << 20;
 
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -38,6 +38,8 @@ struct Page<'a> {
     key: &'a str,
     group: &'a str,
     chapter: &'a str,
+    #[serde(rename = "chapterStart")]
+    chapter_start: bool,
 }
 
 #[derive(Serialize)]
@@ -52,14 +54,16 @@ struct Index<'a> {
 #[derive(Default, Deserialize)]
 struct Metadata {
     title: Option<String>,
-    chapters: Option<Vec<Range>>,
+    chapters: Option<Vec<ArchiveChapter>>,
 }
 
-#[derive(Deserialize)]
-struct Range {
-    title: String,
-    start: usize,
-    end: usize,
+impl From<Problem> for ComicError {
+    fn from(problem: Problem) -> Self {
+        match problem {
+            Problem::Invalid => InvalidArchive,
+            Problem::Limit => Limit,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -67,8 +71,7 @@ struct Contents {
     images: Vec<String>,
     metadata: Option<Metadata>,
     page: Option<Vec<u8>>,
-    seen: HashSet<String>,
-    name_bytes: usize,
+    directory: Directory,
     total: u64,
 }
 
@@ -76,29 +79,6 @@ struct Contents {
 enum Request<'a> {
     Index { verify: bool },
     Page(&'a str),
-}
-
-fn split(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
-}
-
-// Match the Android reader's directory-first order, including ties such as 2.png / 02.png.
-fn natural(path: &str) -> String {
-    let mut output = String::with_capacity(path.len());
-    let mut rest = path;
-    while !rest.is_empty() {
-        let digits = rest.as_bytes()[0].is_ascii_digit();
-        let len = rest
-            .bytes()
-            .take_while(|b| b.is_ascii_digit() == digits)
-            .count();
-        if digits {
-            output.extend(std::iter::repeat_n('0', 20usize.saturating_sub(len)));
-        }
-        output.push_str(&rest[..len]);
-        rest = &rest[len..];
-    }
-    output
 }
 
 impl Contents {
@@ -109,28 +89,13 @@ impl Contents {
         } else {
             raw
         };
-        self.name_bytes += name.len();
-        if name.len() > 4096 || self.name_bytes > 8 << 20 || name.matches('/').count() > 64 {
-            return Err(Limit);
-        }
-        if name.contains('\\')
-            || name.chars().any(char::is_control)
-            || name.split('/').any(|s| {
-                s.trim().is_empty()
-                    || s == "."
-                    || s == ".."
-                    || (s.len() == 2 && s.ends_with(':') && s.as_bytes()[0].is_ascii_alphabetic())
-            })
-            || !self.seen.insert(name.to_lowercase())
-        {
-            return Err(InvalidArchive);
-        }
+        self.directory.register(name)?;
         if size > MEMBER || self.total + size > BOOK {
             return Err(Limit);
         }
         self.total += size;
         let leaf = split(name).1;
-        if dir || name.starts_with("__MACOSX/") || leaf.starts_with("._") {
+        if dir || auxiliary(name) {
             return Ok(false);
         }
         if leaf.eq_ignore_ascii_case("metadata.json") {
@@ -168,6 +133,7 @@ impl Contents {
         size: u64,
         reader: &mut dyn Read,
         request: Request<'_>,
+        visitor: &mut Option<&mut Visit<'_>>,
     ) -> Result<()> {
         let mut data = Vec::new();
         reader
@@ -181,67 +147,57 @@ impl Contents {
             if self.metadata.is_some() {
                 return Err(InvalidArchive);
             }
-            self.metadata = Some(serde_json::from_slice(&data).map_err(|_| InvalidArchive)?);
+            // Android falls back to directory titles for broken optional
+            // metadata. Parsed chapter tables still require exact coverage.
+            self.metadata = Some(match serde_json::from_slice(&data) {
+                Ok(meta) => meta,
+                Err(error) if error.is_syntax() || error.is_eof() => Metadata::default(),
+                Err(_) => return Err(InvalidArchive),
+            });
+        } else if let Some(visit) = visitor {
+            let bytes = decode(data, true)?.ok_or(InvalidImage)?;
+            if !visit(name, bytes) {
+                return Err(Unavailable);
+            }
         } else {
-            let output = matches!(request, Request::Page(_));
-            self.page = decode(data, output)?;
+            self.page = decode(data, matches!(request, Request::Page(_)))?;
         }
         Ok(())
     }
 
-    fn index(mut self, saved: &str, fallback: u32) -> Result<String> {
-        // A cover in an individual chapter is a page unless it wraps the whole book.
-        let common = self.images.first().ok_or(InvalidArchive)?;
-        let mut parent = split(common).0;
-        for name in &self.images {
-            while !parent.is_empty()
-                && !name
-                    .strip_prefix(parent)
-                    .is_some_and(|s| s.starts_with('/'))
-            {
-                parent = split(parent).0;
-            }
-        }
-        let mut cover = None;
-        for (i, name) in self.images.iter().enumerate() {
-            let (folder, leaf) = split(name);
-            if (folder.is_empty() || folder == parent)
-                && leaf
-                    .rsplit_once('.')
-                    .is_some_and(|(stem, _)| stem.eq_ignore_ascii_case("cover"))
-                && cover.replace(i).is_some()
-            {
-                return Err(InvalidArchive);
-            }
-        }
-        let cover = cover.map(|i| self.images.swap_remove(i));
-        let mut names: Vec<_> = self.images.iter().map(String::as_str).collect();
-        names.sort_by_cached_key(|&name| {
-            let (dir, file) = split(name);
-            (natural(dir), dir, natural(file), file)
-        });
-        let first = *names.first().ok_or(InvalidArchive)?;
-        let mut pages: Vec<_> = names
-            .iter()
-            .map(|&key| {
-                let (group, chapter) = split(split(key).0);
-                Page {
-                    key,
-                    group,
-                    chapter: if chapter.is_empty() {
-                        "正文"
-                    } else {
-                        chapter
-                    },
-                }
-            })
-            .collect();
+    fn index(self, saved: &str, fallback: u32) -> Result<String> {
         let metadata = self.metadata.unwrap_or_default();
-        assign_chapters(&mut pages, metadata.chapters.as_deref().unwrap_or_default())?;
-        let found = pages.iter().position(|page| page.key == saved);
+        let ranges = metadata.chapters.unwrap_or_default();
+        let explicit = !ranges.is_empty();
+        let layout = plan(&self.images, ranges)?;
+        let mut chapters = layout.chapters.iter().peekable();
+        let mut pages = Vec::with_capacity(layout.pages.len());
+        for (offset, &i) in layout.pages.iter().enumerate() {
+            let key = self.images[i as usize].as_str();
+            let (group, leaf) = split(split(key).0);
+            let mut chapter = if leaf.is_empty() { "正文" } else { leaf };
+            let page = offset as i32 + 1;
+            let mut chapter_start = offset == 0;
+            if let Some(&range) = chapters.peek() {
+                chapter_start = range.start == page;
+                if explicit && !range.title.trim().is_empty() {
+                    chapter = &range.title;
+                }
+                if range.end == page {
+                    chapters.next();
+                }
+            }
+            pages.push(Page {
+                key,
+                group,
+                chapter,
+                chapter_start,
+            });
+        }
+        let found = saved_position(pages.iter().map(|p| p.key), saved);
         let index = Index {
             title: metadata.title.as_deref().unwrap_or_default().trim(),
-            cover: cover.as_deref().unwrap_or(first),
+            cover: &self.images[layout.cover as usize],
             resume: found.unwrap_or_else(|| (fallback as usize).min(pages.len() - 1)),
             missing: !saved.is_empty() && found.is_none(),
             pages,
@@ -252,39 +208,6 @@ impl Contents {
         }
         Ok(json)
     }
-}
-
-fn assign_chapters<'a>(pages: &mut [Page<'a>], ranges: &'a [Range]) -> Result<()> {
-    if !ranges.is_empty() {
-        // Early Flutter exports wrote a chapter ordinal as "start". Accept only complete coverage.
-        let ordinal = ranges.iter().enumerate().all(|(i, ch)| ch.start == i + 1);
-        let mut next = 0;
-        let mut bytes = 0;
-        for ch in ranges {
-            if ch.start == 0
-                || ch.start > ch.end
-                || ch.end > pages.len()
-                || (!ordinal && ch.start != next + 1)
-            {
-                return Err(InvalidArchive);
-            }
-            let end = next + (ch.end - ch.start + 1);
-            bytes += ch.title.len() * (end - next);
-            if bytes > INDEX {
-                return Err(Limit);
-            }
-            for page in pages.get_mut(next..end).ok_or(InvalidArchive)? {
-                if !ch.title.trim().is_empty() {
-                    page.chapter = &ch.title;
-                }
-            }
-            next = end;
-        }
-        if next != pages.len() {
-            return Err(InvalidArchive);
-        }
-    }
-    Ok(())
 }
 
 fn decode(bytes: Vec<u8>, output: bool) -> Result<Option<Vec<u8>>> {
@@ -315,13 +238,38 @@ fn decode(bytes: Vec<u8>, output: bool) -> Result<Option<Vec<u8>>> {
 
 fn scan(path: &str, request: Request<'_>) -> Result<Contents> {
     // Contain decoder errors at the same boundary for native Rust, Swift and C callers.
-    std::panic::catch_unwind(|| read_archive(path, request)).unwrap_or(Err(InvalidArchive))
+    std::panic::catch_unwind(|| {
+        let file = File::open(path).map_err(|_| Unavailable)?;
+        if !file.metadata().map_err(|_| Unavailable)?.is_file() {
+            return Err(Limit);
+        }
+        read_archive(file, request, None)
+    })
+    .unwrap_or(Err(InvalidArchive))
 }
 
-fn read_archive(path: &str, request: Request<'_>) -> Result<Contents> {
-    let mut file = BufReader::new(File::open(path).map_err(|_| Unavailable)?);
-    let stat = file.get_ref().metadata().map_err(|_| Unavailable)?;
-    if !stat.is_file() || stat.len() > BOOK {
+type Visit<'a> = dyn FnMut(&str, Vec<u8>) -> bool + 'a;
+
+/// Forward validated images (including the cover) once, in physical archive
+/// order. The caller must stage them until the *whole* index validates. A false
+/// return aborts the scan before the next image, including within a solid block.
+#[cfg(feature = "shelf")]
+pub(crate) fn comic_unpack(reader: impl Read + Seek, visit: &mut Visit<'_>) -> Result<String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        read_archive(reader, Request::Index { verify: true }, Some(visit))?.index("", 0)
+    }))
+    .unwrap_or(Err(InvalidArchive))
+}
+
+fn read_archive(
+    reader: impl Read + Seek,
+    request: Request<'_>,
+    mut visitor: Option<&mut Visit<'_>>,
+) -> Result<Contents> {
+    let mut file = BufReader::new(reader);
+    let size = file.seek(io::SeekFrom::End(0)).map_err(|_| Unavailable)?;
+    file.rewind().map_err(|_| Unavailable)?;
+    if size > BOOK {
         return Err(Limit);
     }
     let mut header = [0; 6];
@@ -346,7 +294,7 @@ fn read_archive(path: &str, request: Request<'_>) -> Result<Contents> {
             if contents.select(&name, entry.is_dir(), entry.size(), request)? {
                 let name = name.into_owned();
                 let mut stream = zip.by_index(i).map_err(|_| InvalidArchive)?;
-                contents.consume(&name, stream.size(), &mut stream, request)?;
+                contents.consume(&name, stream.size(), &mut stream, request, &mut visitor)?;
             }
         }
     } else if header == *b"7z\xbc\xaf\x27\x1c" {
@@ -363,7 +311,7 @@ fn read_archive(path: &str, request: Request<'_>) -> Result<Contents> {
         if length == 0
             || offset
                 .checked_add(length)
-                .is_none_or(|end| end > stat.len().saturating_sub(32))
+                .is_none_or(|end| end > size.saturating_sub(32))
         {
             return Err(InvalidArchive);
         }
@@ -399,7 +347,7 @@ fn read_archive(path: &str, request: Request<'_>) -> Result<Contents> {
                 .for_each_entries(&mut |entry, stream| {
                     if wanted.remove(entry.name.as_str()) {
                         if let Err(error) =
-                            contents.consume(&entry.name, entry.size, stream, request)
+                            contents.consume(&entry.name, entry.size, stream, request, &mut visitor)
                         {
                             failure = Some(error);
                             return Ok(false);
@@ -433,4 +381,33 @@ pub fn comic_index(path: String, verify: bool, saved_key: String, fallback: u32)
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn comic_page(path: String, key: String) -> Result<Vec<u8>> {
     scan(&path, Request::Page(&key))?.page.ok_or(MissingPage)
+}
+
+#[cfg(all(test, feature = "shelf"))]
+#[test]
+fn download_unpack_preserves_keys_and_aborts_on_cancel() {
+    use std::collections::HashMap;
+    let book = "../protocol/reading/chapters.cbz";
+    let mut staged = HashMap::new();
+    let json = comic_unpack(File::open(book).unwrap(), &mut |key, img| {
+        staged.insert(key.to_owned(), img).is_none()
+    })
+    .unwrap();
+    assert_eq!(
+        json,
+        comic_index(book.into(), true, String::new(), 0).unwrap()
+    );
+    assert_eq!(staged.len(), 5);
+    for (key, bytes) in staged {
+        assert_eq!(bytes, comic_page(book.into(), key).unwrap());
+    }
+    let mut calls = 0;
+    assert_eq!(
+        comic_unpack(File::open(book).unwrap(), &mut |_, _| {
+            calls += 1;
+            false
+        }),
+        Err(Unavailable)
+    );
+    assert_eq!(calls, 1);
 }

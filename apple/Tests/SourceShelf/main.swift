@@ -475,6 +475,15 @@ do {
     precondition(result.saved)
     let list: BrowsePage = try shelf.perform(SourceRequest(op: "remoteList", key: cloud, page: 1, folder: "later"))
     precondition(list.comics.contains { $0.identity == book.identity })
+    precondition(detail.archives == true)
+    let archives: ArchiveChoices = try shelf.perform(SourceRequest(op: "archives", key: cloud, id: book.id))
+    precondition(archives.items.map(\.id) == ["007"])
+    let archive: SavedLibrary = try shelf.perform(archives.enqueue(archives.items[0], book: book))
+    let package = archive.pending[0]
+    precondition(package.archive == true && package.bytes == 0 && archive.offline(book) == nil)
+    let stopped: SavedLibrary = try shelf.perform(package.command("pause"))
+    precondition(stopped.queuedJobs == [] && stopped.pending.isEmpty)
+    let _: SavedLibrary = try shelf.perform(package.command("cancelDownload"))
     let started: SavedLibrary = try shelf.perform(SourceRequest(op: "enqueue", book: book, chapters: [chapter]))
     let id = started.downloads[0].job
     let part: SavedLibrary = try shelf.perform(SourceRequest(op: "step", job: id))

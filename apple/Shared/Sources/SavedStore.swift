@@ -70,7 +70,7 @@ final class SavedStore: ObservableObject {
         }
         local.onRead = { [weak self, weak local] book in
             guard local?.isFavorite(book.id) == true else { return }
-            self?.send(book.savedBook.readRequest)
+            self?.send(book.savedBook.readRequest())
         }
         if SourceStore.shared.state != nil { load() }
     }
@@ -165,13 +165,25 @@ final class SavedStore: ObservableObject {
 
     func reschedule() { schedule() }
 
+    // A single archive step streams many blocks. Only observe the manifest
+    // while Downloads is visible, without rescheduling or clearing failures.
+    func observeProgress() async {
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                let snapshot: SavedLibrary = try await SourceStore.shared.perform(SourceRequest(op: "library"))
+                if snapshot.revision > (value?.revision ?? 0) { value = snapshot }
+            } catch { return }
+        }
+    }
+
     private func schedule() {
         let policy = PreferenceCenter.shared.model
         guard !suspended, !policy.offline, let value else { return }
         let capacity = min(4, max(1, policy.parallel))
         // Reconsider ordering after every page. Never schedule two writers
         // for one job, or retry an uncommitted storage failure in a hot loop.
-        for item in value.downloads where running.count < capacity && item.status == "queued" {
+        for item in value.pending where running.count < capacity {
             guard !stalled.contains(item.job), running.insert(item.job).inserted else { continue }
             Task {
                 do { try await apply(item.command("step")) }

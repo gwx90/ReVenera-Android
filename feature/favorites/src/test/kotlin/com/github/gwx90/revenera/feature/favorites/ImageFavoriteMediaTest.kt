@@ -20,6 +20,7 @@ import com.github.gwx90.revenera.core.common.text.EhTagAssetLoader
 import com.github.gwx90.revenera.core.database.di.DatabaseModule
 import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
 import com.github.gwx90.revenera.core.image.BitmapImageCanvasBridge
+import com.github.gwx90.revenera.core.image.ComicImage
 import com.github.gwx90.revenera.core.image.ImageDownloader
 import com.github.gwx90.revenera.core.jsengine.*
 import com.github.gwx90.revenera.core.model.ImageFavoriteComic
@@ -165,6 +166,29 @@ class ImageFavoriteMediaTest {
         assertFalse(Files.isSameFile(dir.resolve("images/2/1.png").toPath(), stage.resolve("images/1/1.png").toPath()))
         val record = Json.parseToJsonElement(stage.resolve("record.json").readText()).jsonObject
         assertEquals(listOf("2", "3"), record.getValue("chapterIds").jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun refreshedPictureUsesTheOriginalSourceIdOrResolvesTheLegacyOrdinal() = runBlocking {
+        sources.install("""
+            class Volumes extends ComicSource {
+                name = "Volumes"
+                key = "volumes"
+                version = "1.0.0"
+                comic = {
+                    loadInfo() { return {title:'Book', cover:'', chapters:{A:{x:'One'},B:{y:'Two'}}} },
+                    loadEp(id,eid) {
+                        if (eid !== 'y') throw Error('Wrong chapter')
+                        return {images:['https://example.test/first','https://example.test/second']}
+                    }
+                }
+            }
+        """.trimIndent(), "volumes.js")
+        val entry = item.copy(sourceKey = "volumes", eid = "y", page = 2, imageKey = "expired")
+        val expected = ComicImage("https://example.test/second", "volumes", "book", "y")
+        assertEquals(expected, media.model(entry.forGroup("B"), refresh = true).data)
+        assertEquals(expected, media.model(entry.copy(eid = ""), refresh = true).data)
+        assertTrue(runCatching { media.model(entry.copy(eid = "", ep = 3), refresh = true) }.isFailure)
     }
 
     @Test fun downloadedFavoriteUsesDiskIdsWithoutTheSource() = runBlocking {

@@ -41,6 +41,7 @@ pub(super) struct Reader {
     spread: Cell<Option<revenera_core::ReaderSpread>>,
     ready: Cell<bool>,
     opened: Cell<bool>,
+    visit: glib::GString,
     auto_hide: bool,
     limit_width: bool,
     long_zoom: bool,
@@ -177,6 +178,7 @@ impl Reader {
             hovering: Cell::new(false),
             ready: Cell::new(false),
             opened: Cell::new(false),
+            visit: glib::uuid_string_random(),
             page: Cell::new(0),
             spread: Cell::new(None),
         });
@@ -738,7 +740,7 @@ impl Reader {
             let mut reading = remote.borrow_mut();
             reading.page = current;
             if !reader.opened.replace(true) {
-                ui.collection_read(&reading.work.key, &reading.work.id);
+                ui.collection_read(&reading.work.key, &reading.work.id, &reader.visit);
             }
             ui.nav.borrow_mut().page = Page::OnlineRead(reading.clone());
             if let Err(msg) = ui
@@ -767,7 +769,7 @@ impl Reader {
             drop(lib);
             ui.nav.borrow().browse.borrow_mut().bookmark = None;
             if !reader.opened.replace(true) {
-                ui.collection_read(crate::collection::LOCAL, id);
+                ui.collection_read(crate::collection::LOCAL, id, &reader.visit);
             }
         }
     }

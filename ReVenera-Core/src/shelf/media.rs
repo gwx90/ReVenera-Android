@@ -13,11 +13,18 @@ const MAX_REFERENCE_BYTES: usize = 16 << 20;
 pub(super) const MAX_IMAGE: usize = 16 << 20;
 
 #[derive(Clone)]
+pub(super) struct Page {
+    pub chapter: String,
+    pub group: Option<String>,
+    pub index: usize,
+}
+
+#[derive(Clone)]
 pub(super) struct Media {
     key: String,
     pub url: String,
     pub id: String,
-    pub chapter: Option<String>,
+    pub page: Option<Page>,
     cache_key: String,
 }
 
@@ -27,7 +34,9 @@ impl Media {
             + self.cache_key.len()
             + self.key.len()
             + self.id.len()
-            + self.chapter.as_ref().map_or(0, String::len)
+            + self.page.as_ref().map_or(0, |p| {
+                p.chapter.len() + p.group.as_ref().map_or(0, String::len)
+            })
     }
 
     fn original(&self) -> String {
@@ -79,8 +88,8 @@ impl Media {
             json!([
                 self.original(),
                 self.id,
-                self.chapter,
-                self.chapter.is_none()
+                self.page.as_ref().map(|p| &p.chapter),
+                self.page.is_none()
             ]),
         )?;
         let mut attempt = 0;
@@ -233,7 +242,7 @@ pub(super) struct Batch {
 }
 
 impl Batch {
-    pub fn add(&mut self, key: &str, id: &str, chapter: Option<&str>, url: &str) -> Result<String> {
+    pub fn add(&mut self, key: &str, id: &str, page: Option<Page>, url: &str) -> Result<String> {
         if url.is_empty() {
             return Ok(String::new());
         }
@@ -243,7 +252,7 @@ impl Batch {
         let mut media = Media {
             key: key.into(),
             id: id.into(),
-            chapter: chapter.map(String::from),
+            page,
             url: url.into(),
             cache_key: String::new(),
         };
@@ -252,8 +261,12 @@ impl Batch {
             Some(id.into()),
             // The shelf represents an unchaptered page with an empty ID.
             // Android uses null and distinguishes covers by the thumbnail flag.
-            media.chapter.clone().filter(|id| !id.is_empty()),
-            chapter.is_none(),
+            media
+                .page
+                .as_ref()
+                .map(|p| p.chapter.clone())
+                .filter(|id| !id.is_empty()),
+            media.page.is_none(),
             media.original(),
         );
         self.bytes += media.size();

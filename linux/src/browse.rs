@@ -79,6 +79,8 @@ pub struct Detail {
     pub update_time: String,
     #[serde(default)]
     pub remote: bool,
+    #[serde(default)]
+    pub archives: bool,
     pub book: Book,
     pub author: String,
     pub description: String,

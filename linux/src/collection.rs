@@ -34,6 +34,8 @@ pub struct Collection {
     pub favorites: Vec<Favorite>,
     pub pictures: Vec<Picture>,
     pub downloads: Vec<Job>,
+    #[serde(rename = "queuedJobs")]
+    queued_jobs: Option<Vec<String>>,
     #[serde(rename = "cacheBytes")]
     pub cache_bytes: u64,
     #[serde(default)]
@@ -76,11 +78,17 @@ pub struct Job {
     pub total: u32,
     pub error: String,
     pub bytes: u64,
+    #[serde(default)]
+    pub archive: bool,
+    #[serde(default, rename = "totalBytes")]
+    pub total_bytes: u64,
 }
 
 impl Job {
     pub fn readable(&self) -> bool {
-        self.status == Status::Complete && self.total > 0 && self.done == self.total
+        !self.archive
+            && self.status == Status::Complete
+            && revenera_core::download_complete(self.done.into(), self.total.into())
     }
 }
 
@@ -126,10 +134,18 @@ impl Collection {
     }
 
     pub fn pending(&self) -> Option<String> {
-        self.downloads
+        let mut queued = self
+            .downloads
             .iter()
-            .find(|j| j.status == Status::Queued)
-            .map(|j| j.job.clone())
+            .filter(|job| job.status == Status::Queued);
+        let Some(order) = &self.queued_jobs else {
+            return queued.next().map(|job| job.job.clone());
+        };
+        // An empty core schedule is intentional. Never promote a paused job.
+        order
+            .iter()
+            .find(|id| queued.clone().any(|job| &job.job == *id))
+            .cloned()
     }
 }
 
@@ -226,6 +242,30 @@ impl Reading {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queue_order_uses_only_core_scheduled_runnable_jobs() {
+        let job = |id: &str, status: &str| {
+            json!({
+                "job":id,"book":local("id","title"),"chapter":{"group":"","id":id,"title":id},
+                "status":status,"done":0,"total":0,"bytes":0,"error":""
+            })
+        };
+        let mut data = json!({
+            "revision":1,"folders":[],"order":"default","favorites":[],"pictures":[],"cacheBytes":0,
+            "downloads":[job("a","queued"),job("b","paused"),job("c","complete"),job("d","failed"),job("e","queued")],
+        });
+        let pending = |data| {
+            serde_json::from_value::<Collection>(data)
+                .unwrap()
+                .pending()
+        };
+        assert_eq!(pending(data.clone()).as_deref(), Some("a"));
+        data["queuedJobs"] = json!(["missing", "b", "c", "d", "e", "a"]);
+        assert_eq!(pending(data.clone()).as_deref(), Some("e"));
+        data["queuedJobs"] = json!([]);
+        assert!(pending(data).is_none());
+    }
+
     #[test]
     fn selected_picture_and_partial_download_never_open_the_wrong_chapter() {
         let detail = || {

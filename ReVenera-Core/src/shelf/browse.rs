@@ -30,7 +30,7 @@ fn scalar(v: &Value) -> String {
 
 fn update_time(info: &Value) -> String {
     let stamp = scalar(&info["updateTime"]);
-    if super::personal::calendar(&stamp).is_some() || stamp.parse::<u64>().is_ok() {
+    if crate::follow_day(stamp.clone(), String::new()).is_some() || stamp.parse::<u64>().is_ok() {
         return stamp;
     }
     info["tags"]
@@ -38,20 +38,11 @@ fn update_time(info: &Value) -> String {
         .into_iter()
         .flatten()
         .find_map(|(name, values)| {
-            if !matches!(
-                name.to_ascii_lowercase().as_str(),
-                "更新"
-                    | "更新时间"
-                    | "更新時間"
-                    | "最后更新"
-                    | "最後更新"
-                    | "update"
-                    | "last update"
-            ) {
+            if name.is_empty() {
                 return None;
             }
             let first = values.as_str().or_else(|| values[0].as_str())?;
-            super::personal::calendar(first).map(|_| first.to_owned())
+            crate::follow_day(first.into(), name.clone()).map(|_| first.to_owned())
         })
         .unwrap_or_default()
 }
@@ -329,7 +320,7 @@ impl Browser<'_> {
         }
         let (namespaces, entries) = detail_tags(&info["tags"]);
         Ok(
-            json!({"book":book,"tagNamespaces":namespaces,"tagEntries":entries,"tagTarget":self.capabilities["tagTarget"],"author":author,"description":text(&info,"description"),"rating":rating,
+            json!({"book":book,"tagNamespaces":namespaces,"tagEntries":entries,"archives":self.capabilities["archives"],"tagTarget":self.capabilities["tagTarget"],"author":author,"description":text(&info,"description"),"rating":rating,
             "remote":self.capabilities["remote"],"updateTime":update_time(&info),"chapters":chapters,"related":related,"thumbnails":thumbs,"comments":comments}),
         )
     }
@@ -337,7 +328,8 @@ impl Browser<'_> {
     fn pages(&mut self, req: &Value) -> Result<Value> {
         let id = field(req, "id")?;
         let chapter = text(req, "chapter");
-        if chapter.len() > 8192 {
+        let group = req.get("group").and_then(Value::as_str);
+        if chapter.len() > 8192 || group.is_some_and(|v| v.len() > 8192) {
             return Err("invalid_arguments");
         }
         let result = (self.invoke)(
@@ -351,7 +343,12 @@ impl Browser<'_> {
                 .as_str()
                 .filter(|v| !v.trim().is_empty())
                 .ok_or("source_error")?;
-            images.push(self.media.add(self.key, id, Some(chapter), url)?);
+            let position = media::Page {
+                chapter: chapter.to_owned(),
+                group: group.map(str::to_owned),
+                index: images.len(),
+            };
+            images.push(self.media.add(self.key, id, Some(position), url)?);
         }
         if images.is_empty() {
             return Err("source_error");
@@ -381,6 +378,11 @@ impl SourceShelf {
             {
                 return Err("no_ranking");
             }
+        }
+        if op == "archiveEndpoint"
+            && (!background || text(req, "scriptDigest") != item.script_digest())
+        {
+            return Err("stale");
         }
         let asset = if op == "image" {
             let ticket = field(req, "url")?;
@@ -535,6 +537,39 @@ impl SourceShelf {
             "tagTarget" => browser.tag_target(req)?,
             "feed" => browser.feed(req)?,
             "detail" => browser.detail(req)?,
+            "archives" | "archiveEndpoint" if browser.capabilities["archives"] == true => {
+                let id = field(req, "id")?;
+                let list = invoke("comic.archive.getArchives", json!([id]))?;
+                let mut seen = HashSet::new();
+                let mut rows = Vec::new();
+                for row in list.as_array().ok_or("source_error")? {
+                    let aid = scalar(&row["id"]);
+                    if aid.trim().is_empty() || aid.len() > 8192 || !seen.insert(aid.clone()) {
+                        continue;
+                    }
+                    let title = row["title"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or(&aid);
+                    rows.push(
+                        json!({"id":aid,"title":title,"description":text(row,"description")}),
+                    );
+                    if rows.len() > 256 {
+                        return Err("limit");
+                    }
+                }
+                if op == "archives" {
+                    json!({"items":rows,"scriptDigest":item.script_digest()})
+                } else {
+                    // Only a queued transfer can resolve a URL. Never send it
+                    // back to native clients or store it with a reading list.
+                    let aid = field(req, "archive")?;
+                    if !seen.contains(aid) {
+                        return Err("stale");
+                    }
+                    invoke("comic.archive.getDownloadUrl", json!([id, aid]))?
+                }
+            }
             "pages" => browser.pages(req)?,
             _ => return Err("unsupported"),
         };

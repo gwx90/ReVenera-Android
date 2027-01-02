@@ -3,7 +3,7 @@ package com.github.gwx90.revenera.feature.follow
 import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.FollowBook
 import com.github.gwx90.revenera.core.model.FollowSource
-import java.time.DateTimeException
+import com.github.gwx90.revenera.core.rustbridge.followDay
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 
@@ -15,22 +15,11 @@ internal suspend inline fun <T> tryFollow(block: () -> T): Result<T> = try {
     Result.failure(failure)
 }
 
-private val calendarDay = Regex("""(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})(?!\d)""")
-private val dateKeys = setOf("更新", "更新时间", "更新時間", "最后更新", "最後更新", "update", "last update")
-
 internal fun ComicDetails.updateDay(): LocalDate? {
-    fun parse(value: String?): LocalDate? {
-        if (value == null || value.length > 32 || value.toByteArray().size > 32) return null
-        val (year, month, day) = calendarDay.find(value)?.destructured ?: return null
-        return try {
-            LocalDate.of(year.toInt(), month.toInt(), day.toInt())
-        } catch (_: DateTimeException) {
-            null
-        }
+    val day = updateTime?.let { followDay(it, "") } ?: tags.entries.firstNotNullOfOrNull { (label, values) ->
+        if (label.isEmpty()) null else values.firstOrNull()?.let { followDay(it, label) }
     }
-    return parse(updateTime) ?: tags.entries.firstNotNullOfOrNull { (label, values) ->
-        if (label.lowercase() in dateKeys) parse(values.firstOrNull()) else null
-    }
+    return day?.let(LocalDate::parse)
 }
 
 private val picaToken = Regex("[a-zA-Z0-9._~-]{16,4096}")

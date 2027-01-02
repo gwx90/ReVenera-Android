@@ -1,3 +1,5 @@
+mod archives;
+mod favorites;
 mod images;
 
 use super::*;
@@ -577,7 +579,14 @@ fn large_pages_are_decoded_individually_and_cache_is_bounded() {
     let payload = json!({"bytes":"A".repeat(2<<20)});
     for i in 0..24 {
         let mut batch = media::Batch::default();
-        let ticket = batch.add("key", "book", Some("c"), &i.to_string()).unwrap();
+        let page = media::Page {
+            chapter: "c".into(),
+            group: None,
+            index: i,
+        };
+        let ticket = batch
+            .add("key", "book", Some(page), &i.to_string())
+            .unwrap();
         refs.publish(batch, &Item::default());
         refs.cache(&ticket, &payload);
     }

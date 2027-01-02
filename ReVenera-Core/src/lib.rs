@@ -1,11 +1,17 @@
 //! Layout and content rules operate on snapshots. Optional features read
 //! host-selected books or run a source with host-provided I/O.
+mod archive;
+pub use archive::*;
 #[cfg(feature = "comics")]
 mod comics;
 #[cfg(feature = "comics")]
 pub use comics::{comic_from_folder, comic_index, comic_page, ComicError};
 mod daily;
 pub use daily::*;
+mod downloads;
+pub use downloads::*;
+mod favorites;
+pub use favorites::*;
 mod home;
 pub use home::*;
 mod layout_editor;

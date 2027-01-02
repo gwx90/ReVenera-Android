@@ -60,21 +60,24 @@ B3、F6 和 F7 复用同一个 `SourceShelf`。每个应用数据目录只打开
 
 | 请求 | 输入和结果 |
 |---|---|
-| `library` | 返回文件夹、收藏、图片、下载、阅读后顺序、新增位置和内存缓存字节数。`@local` 保留给宿主本地书库 |
+| `library` | 返回文件夹、收藏、图片、下载、按优先级排列的可运行任务 ID `queuedJobs`、阅读后顺序、新增位置和内存缓存字节数。`@local` 保留给宿主本地书库 |
 | `folder`、`removeFolder` | 传 `folder` 创建，另传 `name` 改名。删除时合并到「默认收藏」，不删除漫画文件 |
 | `favorite`、`unfavorite` | 添加时传 F5 的 `book`、`chapters`、`updateTime` 和目标 `folder`。指定 `from` 移动，`copy` 为真则保留原记录。移除时使用来源、作品编号和文件夹 |
 | `transfer`、`reorder` | 在一个文件夹内批量选择 `books` 的来源与编号，传 `from`、`folder` 和 `copy`。调整顺序时使用从 0 开始的文件夹内索引 |
-| `order`、`insert`、`read` | `order` 取 `first`、`last` 或 `keep`。`insert` 的 `value` 取 `first` 或 `last`。首次成功显示正文后发送一次 `read`，按来源与作品编号调整所有所属文件夹的顺序 |
+| `order`、`insert`、`read` | `order` 取 `first`、`last` 或 `keep`。`insert` 的 `value` 取 `first` 或 `last`。首次成功显示正文后发送一次 `read`，按来源与作品编号调整所有所属文件夹的顺序。每次打开创建一个 `visit`，同一次换章复用。进程内记住最近 256 个访问标识 |
 | `follow`、`checkUpdates`、`markRead` | 按来源、作品编号启停追更。可按 `folder` 检查，空字符串表示全部。记录新章节或更新日期，失败数见 `failures`。标为已读不触发重排 |
 | `remoteFolders`、`remoteList` | 返回来源实际提供的文件夹、成员状态及可用操作。按页码或游标列出作品，保留可选的 `favoriteId` |
 | `remoteFavorite`、`remoteCreate`、`remoteDelete` | 使用来源脚本回调修改服务端，宿主先确认。无相应能力时不应提供入口 |
 | `syncFolder` | 传来源、远程文件夹编号和本地 `name`，可用 `limit` 限制到 1–200 页，省略则读取全部。逐页核对关联再写入，返回 `added`。无关同名文件夹返回 `conflict` |
 | `exportFolder`、`importFolder` | 交换 `content` 字符串，参照 [Android JSON](../protocol/source/v1/favorites.json)。导入创建独立文件夹，返回 `imported`。不采用导入文件中的封面路径 |
 | `picture`、`removePicture` | 保存时传作品、分卷章节、0 起始页码和正在显示的图片引用。独立副本可在移除下载后查看 |
-| `enqueue`、`step` | 传 `book` 和选中的 `chapters` 入队。分批选章时另传 `positions`，与所选各章一一对应，值为完整目录中从 0 开始的位置。离线目录按原顺序排列。宿主选取首个 `queued` 任务，每次用 `job` 推进一步。暂停、失败和完成状态不会被自动取走 |
+| `archives` | 详情中 `archives` 为真时传入来源 `key` 和作品 `id`。返回 `items` 和 `scriptDigest`。整包入队传 `book`、所选 `archive` ID 和该摘要。签名地址只在核心内解析。已有同书下载时无法加入整包 |
+| `enqueue`、`step` | 传 `book` 和选中的 `chapters` 入队。分批选章时另传 `positions`，与所选各章一一对应，值为完整目录中从 0 开始的位置。离线目录按原顺序排列。宿主按 `queuedJobs` 选择任务，传 `job` 推进一页或流式接收一个整包。暂停、失败和完成状态不会被自动取走 |
 | `pause`、`resume`、`prioritize`、`cancelDownload` | 按 `job` 暂停、恢复或重试、提前、取消或移除。已完成的章节只有显式删除才清理 |
 | `offlineDetail`、`offlinePages`、`image` | 使用 `key` 和 `id` 查已完成的章节。按 `chapter` 与 `group` 获取本地图片引用，读图仍校验来源。无需登录或运行脚本 |
 | `clearCache` | 清空临时图片，保留个人数据。各平台另外释放自己的解码缓存 |
+
+[整包下载](./src/shelf/personal/transfers/archive.rs)只接受已授权的 HTTPS 地址，最多 8 GiB。宿主读取 `archive`、`bytes` 和 `totalBytes` 显示进度，长度未知时总量为 0。断点由原地址、最终地址、长度和强 ETag 的摘要标识。核心直接在已校验的块上定位和解码，验证完整目录后一次替换为各章的离线记录。重试损坏的章节只替换对应章节。书库交换 v1 与 Android 一致，排除整包和本地生成的章节 ID。
 
 [队列](./src/shelf/personal/transfers.rs)先[写页文件](./src/shelf/personal/files.rs)，再原子替换 `personal/library.json`。文件名由本机随机生成。重启后清理未提交的孤立文件，缺页或读图校验失败时从受影响的页恢复。仅在内存中保存在线图片引用。若重新请求得到的图片列表摘要改变，重新下载这一章，避免新旧页面混排。个人目录包含书目、来源与章节标识和已保存的图片，按应用私有数据管理。此目录不写 Android 的 Room 数据库。
 
@@ -82,7 +85,7 @@ B3、F6 和 F7 复用同一个 `SourceShelf`。每个应用数据目录只打开
 
 ## 书库迁移与手动同步
 
-[书库交换 v1](../protocol/library/v1/README.md)分开可迁移记录和设备权限。宿主通过 `backupExport`、`backupInspect`、`backupApply` 交换进度和存储清单，预览修订号过期时拒绝写入。重试合并不会重复添加同一作品或下载。已完成的下载在另一设备恢复为暂停计划，需自行恢复来源与授权。
+[书库交换 v1](../protocol/library/v1/README.md)分开可迁移记录和设备权限。宿主通过 `backupExport`、`backupInspect`、`backupApply` 交换进度和存储清单，预览修订号过期时拒绝写入。重试合并不会重复添加同一作品或下载。按源章节创建的下载在另一设备恢复为暂停计划，需自行恢复来源与授权。
 
 `syncPull`、`syncPush` 使用单个 HTTPS 文件和条件请求，不使用来源 Cookie，不跟随跳转。离线开关和网络超时在网络层检查。应用锁、系统凭据与文件选择由客户端负责。Android 的 Room 数据库只由 Android 写入。样本和故障注入用例见 [shelf.rs](./tests/shelf.rs)。
 

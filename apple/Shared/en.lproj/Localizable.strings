@@ -524,3 +524,9 @@
 "显示" = "Visible";
 "已隐藏" = "Hidden";
 "%@ · %@" = "%@ · %@";
+"下载整包" = "Download archive";
+"整包" = "Archive";
+"没有可用的下载" = "No downloads available";
+"下载方式" = "Download format";
+"按章节下载" = "By chapter";
+"正在读取下载选项" = "Loading download options";

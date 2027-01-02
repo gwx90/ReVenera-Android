@@ -7,10 +7,11 @@ mod files;
 mod transfers;
 
 use super::{storage, text, Result, SourceShelf};
+use crate::{favorite_edge, favorite_folder, favorite_insertions, RuleBookKey};
 use files::Blob;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use transfers::{Job, Plan};
@@ -81,6 +82,12 @@ fn book(req: &Value) -> Result<Book> {
     Ok(book)
 }
 impl Book {
+    fn identity(&self) -> RuleBookKey {
+        RuleBookKey {
+            source_key: self.key.clone(),
+            id: self.id.clone(),
+        }
+    }
     fn matches(&self, key: &str, id: &str) -> bool {
         self.key == key && self.id == id
     }
@@ -127,37 +134,6 @@ struct Favorite {
     stamp: String,
     revision: u64,
 }
-// Match FollowChecks.kt. Some sources put the day in a localized tag
-// and some use non-padded numbers, so plain string comparison is unsafe.
-pub(super) fn calendar(value: &str) -> Option<(u16, u8, u8)> {
-    if value.len() > 32 {
-        return None;
-    }
-    static DAY: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
-        regex_lite::Regex::new(r"([0-9]{4})[-/.年]([0-9]{1,2})[-/.月]([0-9]{1,2})(?:$|[^0-9])")
-            .expect("calendar pattern")
-    });
-    let parts = DAY.captures(value)?;
-    let year: u16 = parts[1].parse().ok()?;
-    let month: u8 = parts[2].parse().ok()?;
-    let day: u8 = parts[3].parse().ok()?;
-    let max = match month {
-        2 if year % 400 == 0 || year % 4 == 0 && year % 100 != 0 => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        _ => return None,
-    };
-    (1..=max).contains(&day).then_some((year, month, day))
-}
-
-fn newer(next: &str, old: &str) -> bool {
-    if let (Some(a), Some(b)) = (calendar(next), calendar(old)) {
-        return a > b;
-    }
-    matches!((next.parse::<u64>(),old.parse::<u64>()),(Ok(a),Ok(b)) if a>b)
-}
-
 impl Favorite {
     fn new(book: Book, folder: &str, revision: u64, follow: bool) -> Self {
         Self {
@@ -177,16 +153,11 @@ impl Favorite {
             .iter()
             .map(|c| files::hash(json!([c.group, c.id]).to_string().as_bytes()))
             .collect();
-        let old: HashSet<_> = self.known.iter().collect();
-        if !baseline
-            && ((!old.is_empty() && known.iter().any(|id| !old.contains(id)))
-                || newer(stamp, &self.stamp))
-        {
-            self.updated = true;
-        }
-        if self.stamp.is_empty() || newer(stamp, &self.stamp) {
-            self.stamp = stamp.into();
-        }
+        let plan =
+            crate::favorites::follow_delta(&self.stamp, stamp, None, None, &self.known, &known)
+                .expect("a local check has no relay revision");
+        self.updated |= !baseline && plan.updated;
+        self.stamp = plan.stamp;
         self.known = known;
         self.latest = chapters
             .last()
@@ -250,7 +221,7 @@ impl Library {
         }).collect();
         let pictures:Vec<_>=self.pictures.iter().map(|p|json!({"book":p.book.view(),"chapter":p.chapter,"page":p.page,"cover":p.blob.reference()})).collect();
         let downloads: Vec<_> = self.downloads.iter().map(Job::view).collect();
-        json!({"revision":self.revision,"folders":self.folders,"order":self.order,"insert":self.insert,"favorites":favorites,"pictures":pictures,"downloads":downloads,"cacheBytes":cache})
+        json!({"revision":self.revision,"folders":self.folders,"order":self.order,"insert":self.insert,"favorites":favorites,"pictures":pictures,"downloads":downloads,"queuedJobs":self.queued_jobs(),"cacheBytes":cache})
     }
     fn folder(&mut self, req: &Value) -> Result<()> {
         let name = text(req, "folder").trim();
@@ -262,12 +233,8 @@ impl Library {
         } else {
             name
         };
-        if target.is_empty()
-            || target.encode_utf16().count() > 128
-            || target.chars().any(char::is_control)
-        {
-            return Err("invalid_arguments");
-        }
+        let canonical = favorite_folder(target.into(), None).ok_or("invalid_arguments")?;
+        let target = canonical.as_str();
         if !remove && self.folders.iter().any(|n| n == target) {
             return Err("duplicate");
         }
@@ -287,23 +254,44 @@ impl Library {
             }
             if remove {
                 self.folders.remove(i);
+                let moved = self
+                    .favorites
+                    .extract_if(.., |f| f.folder == name)
+                    .collect();
+                self.append_unique(target, moved);
             } else {
                 self.folders[i] = target.into();
-            }
-            for f in self.favorites.iter_mut().filter(|f| f.folder == name) {
-                f.folder = target.into();
-            }
-            if remove {
-                let mut seen = HashSet::new();
-                self.favorites.retain(|f| {
-                    seen.insert((f.folder.clone(), f.book.key.clone(), f.book.id.clone()))
-                });
+                for f in self.favorites.iter_mut().filter(|f| f.folder == name) {
+                    f.folder = target.into();
+                    f.revision = self.revision + 1;
+                }
             }
         } else {
             self.folders.push(target.into());
         }
         Ok(())
     }
+    fn append_unique(&mut self, target: &str, entries: Vec<Favorite>) -> usize {
+        let existing = self
+            .favorites
+            .iter()
+            .filter(|f| f.folder == target)
+            .map(|f| f.book.identity())
+            .collect();
+        let keys = entries.iter().map(|f| f.book.identity()).collect();
+        let indices = favorite_insertions(keys, existing);
+        let count = indices.len();
+        let mut next = indices.into_iter().peekable();
+        for (i, mut f) in entries.into_iter().enumerate() {
+            if next.next_if_eq(&(i as i32)).is_some() {
+                f.revision = self.revision + 1;
+                f.folder = target.to_owned();
+                self.favorites.push(f);
+            }
+        }
+        count
+    }
+
     fn favorite(&mut self, req: &Value) -> Result<()> {
         let book = book(req)?;
         let folder = text(req, "folder");
@@ -345,7 +333,7 @@ impl Library {
             new
         };
         f.revision = self.revision + 1;
-        if self.insert == "first" {
+        if favorite_edge(self.insert.clone(), false) == Some(true) {
             self.favorites.insert(0, f)
         } else {
             self.favorites.push(f)
@@ -398,17 +386,19 @@ impl Library {
                 let read = text(req, "op") == "read";
                 for f in self.favorites.iter_mut().filter(|f| matches(f)) {
                     if !read {
-                        f.following =
-                            req["enabled"].as_bool().ok_or("invalid_arguments")? && key != "@local";
+                        f.following = req["enabled"].as_bool().ok_or("invalid_arguments")?
+                            && key != "@local"
+                            && f.book.details;
                     }
                     if read || !f.following {
                         f.updated = false;
                     }
                     f.revision = self.revision + 1;
                 }
-                if read && self.order != "keep" {
-                    self.favorites
-                        .sort_by_key(|f| matches(f) == (self.order == "last"));
+                if read {
+                    if let Some(first) = favorite_edge(self.order.clone(), false) {
+                        self.favorites.sort_by_key(|f| matches(f) != first);
+                    }
                 }
             }
             "removePicture" => {
@@ -439,6 +429,8 @@ fn picture_location(req: &Value) -> Result<(Chapter, usize)> {
 #[derive(Default)]
 struct Work {
     state: Option<Library>,
+    // Reader windows share this process, and can report the same visit on every chapter change.
+    visits: VecDeque<String>,
     plans: HashMap<String, Plan>,
     active: HashMap<String, String>,
 }
@@ -484,7 +476,8 @@ impl SourceShelf {
             {
                 // A read, remove, move or unfollow while checking wins.
                 if entries.iter().any(|old| {
-                    old.revision == item.revision
+                    old.following
+                        && old.revision == item.revision
                         && old.folder == item.folder
                         && old.book.matches(&item.book.key, &item.book.id)
                 }) {
@@ -519,25 +512,50 @@ impl SourceShelf {
                     None
                 };
                 let mut work = self.personal.lock()?;
-                if op == "read"
-                    && !work
-                        .library()
-                        .favorites
-                        .iter()
-                        .any(|f| f.book.matches(text(req, "key"), text(req, "id")))
-                {
-                    return Ok(work.library().view(self.cache_size()?));
+                let mut visit = None;
+                if op == "read" {
+                    let (key, book) = (text(req, "key"), text(req, "id"));
+                    if let Some(value) = req.get("visit") {
+                        let token = value
+                            .as_str()
+                            .filter(|v| !v.is_empty() && v.len() <= 256)
+                            .ok_or("invalid_arguments")?;
+                        visit = Some(crate::reader::pair(&crate::reader::pair(key, book), token));
+                    }
+                    if visit.as_ref().is_some_and(|v| work.visits.contains(v))
+                        || !work
+                            .library()
+                            .favorites
+                            .iter()
+                            .any(|f| f.book.matches(key, book))
+                    {
+                        drop(work);
+                        return self.library_view(0);
+                    }
                 }
-                let interrupted = if matches!(op, "pause" | "cancelDownload") {
+                // A disk repair may have invalidated a queued job without an
+                // explicit pause. Retrying it must also drop its old cursor.
+                let interrupted = if matches!(op, "pause" | "resume" | "cancelDownload") {
                     work.library()
                         .downloads
                         .iter()
                         .find(|j| j.id() == id)
-                        .map(|j| format!("@work:{}:{id}", j.book.key))
+                        .map(|j| {
+                            let lane = work.active.get(id).map_or(id, String::as_str);
+                            format!("@work:{}:{lane}", j.book.key)
+                        })
                 } else {
                     None
                 };
                 let mut state = work.library().clone();
+                if op == "enqueue" && !req["archive"].is_null() {
+                    let key = text(&req["book"], "key");
+                    let inner = self.inner.lock().map_err(|_| "storage")?;
+                    let item = &inner.registry.items[inner.registry.lookup(key, self.external)?];
+                    if !item.enabled || text(req, "scriptDigest") != item.script_digest() {
+                        return Err("stale");
+                    }
+                }
                 state.change(req)?;
                 let mut saved = None;
                 if let Some(bytes) = cover {
@@ -557,6 +575,12 @@ impl SourceShelf {
                     }
                     return Err(reason);
                 }
+                if let Some(visit) = visit {
+                    if work.visits.len() == 256 {
+                        work.visits.pop_front();
+                    }
+                    work.visits.push_back(visit);
+                }
                 if let Some(lane) = interrupted {
                     self.inner.lock().map_err(|_| "storage")?.cancel(&lane);
                     work.active.remove(id);
@@ -564,6 +588,10 @@ impl SourceShelf {
                 }
             }
         }
+        self.library_view(failures)
+    }
+
+    fn library_view(&self, failures: usize) -> Result<Value> {
         let cache = self.cache_size()?;
         let mut value = self.personal.lock()?.library().view(cache);
         value["failures"] = json!(failures);

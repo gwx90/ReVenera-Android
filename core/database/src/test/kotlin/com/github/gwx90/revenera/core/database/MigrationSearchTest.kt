@@ -49,6 +49,46 @@ class MigrationSearchTest {
     }
 
     @Test
+    fun v3FavoriteMembershipSurvivesReopenAndKeepsSearchAndRollbackWorking() = runBlocking {
+        DatabaseModule.provideDatabase(context).use { db ->
+            val old = db.openHelper.writableDatabase
+            assertEquals(3, old.version)
+            old.execSQL("INSERT INTO favorite_folders(folder_name) VALUES('A')")
+            old.execSQL("INSERT INTO favorite_items(rowid,folder_name,comic_id,source_key,name,cover_path,added_time," +
+                "display_order,has_new_update,last_remote_update) VALUES(42,'A','1','s','AutumnBook','','old',-2,1,100)")
+        }
+        DatabaseModule.provideDatabase(context).use { db ->
+            val dao = db.favoriteDao()
+            val row = dao.folderItems("A").single()
+            assertEquals(42L, dao.followPage("A", null, null).single().membershipRevision)
+            assertEquals(-2, row.displayOrder)
+            assertTrue(row.hasNewUpdate)
+            assertEquals(100L, row.lastRemoteUpdate)
+            dao.deleteItem("A", "1", "s")
+            dao.addItemAtomic(row)
+            val inserted = dao.followPage("A", null, null).single()
+            assertTrue(inserted.membershipRevision < -1)
+            assertEquals("1", search(db).search("AutumnBook", "favorite_items").single().comic)
+            dao.refreshMetadata(row.copy(name = "WinterBook"))
+            assertEquals(inserted.membershipRevision, dao.followPage("A", null, null).single().membershipRevision)
+            assertTrue(search(db).search("AutumnBook").isEmpty())
+        }
+        DatabaseModule.provideDatabase(context).use { db ->
+            val sql = db.openHelper.readableDatabase
+            assertEquals(3, sql.version)
+            val oldSchema = File("schemas/${ReVeneraDatabase::class.java.name}/3.json")
+            val identity = JSONObject(oldSchema.readText()).getJSONObject("database").getString("identityHash")
+            sql.query("SELECT identity_hash FROM room_master_table WHERE id=42").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(identity, cursor.getString(0))
+            }
+            assertEquals("A", search(db).search("WinterBook", "favorite_items").single().folder)
+            db.favoriteDao().deleteFolder("A")
+            assertTrue(search(db).search("WinterBook").isEmpty())
+        }
+    }
+
+    @Test
     fun migrateV2AndReopenWithStableChapterId() = runBlocking {
         createOldDatabase(2) { old ->
             old.execSQL("INSERT INTO history(comic_id,source_key,title,cover,updated_at,ep,page,read_episodes) " +

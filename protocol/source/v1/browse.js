@@ -83,6 +83,10 @@ class BrowseShelf extends ComicSource {
         }
     }
     comic = {
+        archive: {
+            getArchives: id => id === "007" ? [{ id: "007", title: "Original", description: "Four pages" }] : [],
+            getDownloadUrl: () => "https://books.invalid/chapters.cbz"
+        },
         onClickTag: (namespace, tag) => (namespace === '题材' && tag === '冒险') ||
             (namespace === '风格' && tag === '海洋')
             ? { page: 'category', attributes: { category: tag, param: 'genre', options: ['reverse'] } }

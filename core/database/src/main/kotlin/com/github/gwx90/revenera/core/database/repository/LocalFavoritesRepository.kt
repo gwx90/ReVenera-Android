@@ -4,10 +4,15 @@ import com.github.gwx90.revenera.core.database.dao.FavoriteDao
 import com.github.gwx90.revenera.core.database.entity.FavoriteItemEntity
 import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.database.mapper.toModel
+import com.github.gwx90.revenera.core.datastore.AppSettingsStore
 import com.github.gwx90.revenera.core.model.Comic
 import com.github.gwx90.revenera.core.model.FavoriteComic
 import com.github.gwx90.revenera.core.model.FavoriteFolder
 import com.github.gwx90.revenera.core.model.FollowBook
+import com.github.gwx90.revenera.core.model.NewFavoritePosition
+import com.github.gwx90.revenera.core.rustbridge.favoriteEdge
+import com.github.gwx90.revenera.core.rustbridge.favoriteFolder
+import com.github.gwx90.revenera.core.rustbridge.followChange
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -21,9 +26,18 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 @Singleton
-class LocalFavoritesRepository @Inject constructor(
+class LocalFavoritesRepository internal constructor(
     private val dao: FavoriteDao,
+    private val placement: suspend () -> NewFavoritePosition,
 ) {
+    @Inject constructor(dao: FavoriteDao, settings: AppSettingsStore) :
+        this(dao, { settings.current().newFavoriteAddTo })
+
+    constructor(dao: FavoriteDao) : this(dao, { NewFavoritePosition.END })
+
+    // Read DataStore before Room starts a write transaction.
+    private suspend fun insertFirst() = favoriteEdge(placement().key, false) == true
+
     fun observeFolders(): Flow<List<FavoriteFolder>> =
         dao.observeFolders().map { rows -> rows.map { it.toModel() } }
 
@@ -61,26 +75,26 @@ class LocalFavoritesRepository @Inject constructor(
 
     suspend fun markFollowRead(book: FollowBook) = dao.markFollowRead(
         book.folderName, book.comicId, book.sourceKey, book.addedTime, book.lastUpdateTime, book.lastRemoteUpdate,
+        book.membershipRevision,
     )
 
     suspend fun removeFollow(book: FollowBook) =
-        dao.deleteMembership(book.comicId, book.sourceKey, book.folderName, book.addedTime)
+        dao.deleteMembership(book.comicId, book.sourceKey, book.folderName, book.addedTime, book.membershipRevision)
 
     /** A first local date is a baseline. A confirmed remote revision can advance even on the same day. */
     suspend fun recordCheck(
         book: FollowBook, date: LocalDate?, remoteSeconds: Long? = null,
     ): Boolean {
-        val previous = book.lastUpdateTime?.let { runCatching { LocalDate.parse(it, SOURCE_DATE) }.getOrNull() }
-        val newer = date != null && (previous == null || date > previous)
-        val remote = remoteSeconds != null && remoteSeconds > (book.lastRemoteUpdate ?: 0)
-        if (remoteSeconds != null && !remote) return false
-        val markNew = remote || newer && previous != null
+        val plan = followChange(
+            book.lastUpdateTime.orEmpty(), date?.toString().orEmpty(), book.lastRemoteUpdate, remoteSeconds,
+            emptyList(), emptyList(),
+        ) ?: return false
         val written = dao.commitCheck(
             book.folderName, book.comicId, book.sourceKey, book.addedTime, book.lastUpdateTime, book.lastRemoteUpdate,
-            if (newer) date.toString() else book.lastUpdateTime, remoteSeconds ?: book.lastRemoteUpdate,
-            markNew, System.currentTimeMillis(),
+            plan.stamp.ifEmpty { book.lastUpdateTime }, plan.remote, plan.updated, System.currentTimeMillis(),
+            book.membershipRevision,
         )
-        return written == 1 && markNew
+        return written == 1 && plan.updated
     }
 
     suspend fun orderFolders(names: List<String>) = dao.orderFolders(names)
@@ -89,8 +103,7 @@ class LocalFavoritesRepository @Inject constructor(
         dao.orderItems(folder, items.map { it.toEntity() })
 
     suspend fun importFolder(name: String, items: List<FavoriteComic>): String {
-        val base = name.trim()
-        require(validFolderName(base))
+        val base = requireNotNull(favoriteFolder(name, null))
         return dao.importFolder(base, items.map { it.toEntity() })
     }
 
@@ -106,44 +119,44 @@ class LocalFavoritesRepository @Inject constructor(
 
     /** Creates the default folder once; safe to call on every screen start. */
     suspend fun ensureDefaultFolder(name: String = DEFAULT_FOLDER): FavoriteFolder {
-        require(validFolderName(name))
-        return dao.ensureFolderAtomic(name).toModel()
+        return dao.ensureFolderAtomic(requireNotNull(favoriteFolder(name, null))).toModel()
     }
 
     suspend fun createFolder(name: String): Boolean {
-        val trimmed = name.trim()
-        if (!validFolderName(trimmed)) return false
+        val trimmed = favoriteFolder(name, null) ?: return false
         return dao.createFolderAtomic(trimmed)
     }
 
     /** Returns false for blank names, a missing source folder or a name clash. */
     suspend fun renameFolder(oldName: String, newName: String): Boolean {
-        val name = newName.trim()
-        return validFolderName(name) && dao.renameFolderAtomic(oldName, name)
+        val name = favoriteFolder(newName, null) ?: return false
+        return dao.renameFolderAtomic(oldName, name)
     }
 
     suspend fun deleteFolder(name: String): Boolean = dao.deleteFolder(name) == 1
 
     /** Adds the comic, creating the folder when missing; re-adding keeps its order. */
     suspend fun addToFolder(folderName: String, comic: Comic): FavoriteComic =
-        dao.addItemAtomic(itemFor(folderName, comic)).toModel()
+        dao.addItemAtomic(itemFor(folderName, comic), insertFirst()).toModel()
 
     suspend fun removeFromFolder(folderName: String, comicId: String, sourceKey: String): Boolean =
         dao.deleteItem(folderName, comicId, sourceKey) > 0
 
     /** Adds when absent, removes when present; returns true when now favorited. */
     suspend fun toggleInFolder(folderName: String, comic: Comic): Boolean =
-        dao.toggleItemAtomic(itemFor(folderName, comic))
+        dao.toggleItemAtomic(itemFor(folderName, comic), insertFirst())
 
     /**
      * Adds to [preferredFolderName] when it exists, otherwise to the default
      * folder. Returns the folder that now holds the comic.
      */
     suspend fun quickFavorite(comic: Comic, preferredFolderName: String? = null): String =
-        dao.quickFavoriteAtomic(preferredFolderName?.trim().orEmpty(), DEFAULT_FOLDER, itemFor(DEFAULT_FOLDER, comic))
+        dao.quickFavoriteAtomic(
+            preferredFolderName?.trim().orEmpty(), DEFAULT_FOLDER, itemFor(DEFAULT_FOLDER, comic), insertFirst(),
+        )
 
     private fun itemFor(folderName: String, comic: Comic): FavoriteItemEntity = FavoriteComic(
-        folderName = folderName.trim().ifEmpty { DEFAULT_FOLDER }.also { require(validFolderName(it)) },
+        folderName = requireNotNull(favoriteFolder(folderName.ifBlank { DEFAULT_FOLDER }, null)),
         comicId = comic.id,
         name = comic.title,
         coverPath = comic.cover,
@@ -159,9 +172,8 @@ class LocalFavoritesRepository @Inject constructor(
     companion object {
         const val DEFAULT_FOLDER: String = "默认"
 
-        fun validFolderName(name: String) = name.isNotBlank() && name.length <= 128
+        fun validFolderName(name: String) = favoriteFolder(name, null) != null
 
-        private val SOURCE_DATE = DateTimeFormatter.ofPattern("uuuu-M-d")
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     }
 }

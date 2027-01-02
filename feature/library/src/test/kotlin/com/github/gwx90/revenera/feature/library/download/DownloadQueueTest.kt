@@ -75,6 +75,47 @@ class DownloadQueueTest {
         assertNull(shadowOf(app).nextStartedService)
     }
 
+    @Test fun priorityCompactsOldRanksWithoutStartingPausedOrFailedDownloads() = runBlocking {
+        val queue = queue()
+        queue.enqueueImages("s", "1", "start")
+        queue.enqueueImages("s", "2", "paused")
+        queue.enqueueImages("s", "3", "failed")
+        val (one, paused, failed) = dao.observeAll().first()
+        dao.upsert(one.copy(queueOrder = Int.MIN_VALUE))
+        dao.upsert(failed.copy(queueOrder = Int.MAX_VALUE, status = "ERROR", errorMessage = "offline"))
+        queue.pause(paused.taskId)
+        // A click from an old UI snapshot cannot erase a more recent failure.
+        queue.pause(failed.taskId)
+        assertEquals("ERROR", dao.find(failed.taskId)?.status)
+        assertEquals("offline", dao.find(failed.taskId)?.errorMessage)
+        queue.enqueueImages("s", "4", "last")
+        queue.prioritize(paused.taskId)
+        assertEquals(listOf("2", "1", "3", "4"), dao.observeAll().first().map { it.comicId })
+        val ran = mutableListOf<String>()
+        queue.drain({}) { task, _, _, _ -> ran.add(task.comicId); throw IOException("offline") }
+        assertEquals(listOf("1", "4"), ran)
+        queue.resume(failed.taskId)
+        queue.resume(paused.taskId)
+        queue.drain({}) { task, _, _, _ -> ran.add(task.comicId); throw IOException("offline") }
+        assertEquals(listOf("1", "4", "2", "3"), ran)
+    }
+
+    @Test fun pagePlanSurvivesRestartButNeverSplicesDifferentLists() {
+        val dir = app.filesDir.resolve("downloads/plan").apply { mkdirs() }
+        val first = listOf("private?t=one", "two")
+        preparePageCheckpoint(dir, first)
+        dir.resolve("0").writeBytes(png)
+        preparePageCheckpoint(dir, first)
+        assertTrue(dir.resolve("0").isFile)
+        assertFalse(dir.resolve("plan").readText().contains("private"))
+        preparePageCheckpoint(dir, first.reversed())
+        assertFalse(dir.resolve("0").exists())
+        dir.resolve("0").writeBytes(png)
+        dir.resolve("plan").writeText("truncated")
+        preparePageCheckpoint(dir, first.reversed())
+        assertFalse(dir.resolve("0").exists())
+    }
+
     @Test fun restartRestoresBothKindsAndSkipsPausedOrFailed() = runBlocking {
         val queue = queue()
         queue.enqueueImages("source", "i", "图片", chapters = listOf("c2"))

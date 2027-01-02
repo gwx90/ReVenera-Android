@@ -266,3 +266,82 @@ fn rejects_oversize_or_incomplete_archive_headers_and_damaged_page_streams() {
     std::fs::write(file.path(), bytes).unwrap();
     assert!(comic_index(path(&file).into(), true, String::new(), 0).is_err());
 }
+
+#[test]
+fn equal_titles_still_start_separate_chapters_and_appledouble_is_not_a_page() {
+    let png = picture();
+    let metadata =
+        r#"{"chapters":[{"title":"序","start":1,"end":1},{"title":"序","start":2,"end":3}]}"#;
+    let file = zip(&[
+        ("9.png", &png),
+        ("10.png", &png),
+        ("2.png", &png),
+        ("._3.png", b"metadata"),
+        ("__MACOSX/6.png", b"metadata"),
+        ("metadata.json", metadata.as_bytes()),
+    ]);
+    let book = index(path(&file), "9.png", 0);
+    assert_eq!(book["resume"], 1);
+    assert_eq!(book["pages"].as_array().unwrap().len(), 3);
+    assert_eq!(book["pages"][0]["chapterStart"], true);
+    assert_eq!(book["pages"][1]["chapterStart"], true);
+    assert_eq!(book["pages"][2]["chapterStart"], false);
+}
+
+#[test]
+fn broken_optional_metadata_keeps_the_same_fallback_as_android() {
+    let png = picture();
+    let file = zip(&[("a/1.png", &png), ("metadata.json", b"{")]);
+    let book = index(path(&file), "", 0);
+    assert_eq!(book["title"], "");
+    assert_eq!(book["pages"][0]["chapter"], "a");
+}
+
+// Run this test alone so VmHWM includes only this process' writer, import
+// validation, exact-key resume and the single requested page, never Cargo.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "writes a temporary 385 MiB uncompressed CBZ and reads Linux /proc"]
+fn large_archive_peak_rss() {
+    use image::{Rgb, RgbImage};
+    const LAST: &str = "64/64.bmp";
+    let file = NamedTempFile::new().unwrap();
+    let mut bmp = Cursor::new(Vec::new());
+    RgbImage::from_pixel(256, 128, Rgb([1, 2, 3]))
+        .write_to(&mut bmp, ImageFormat::Bmp)
+        .unwrap();
+    let mut zip = ZipWriter::new(file.as_file());
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for chapter in (1..=64).rev() {
+        for page in (1..=64).rev() {
+            zip.start_file(format!("{chapter}/{page}.bmp"), options)
+                .unwrap();
+            zip.write_all(bmp.get_ref()).unwrap();
+        }
+    }
+    zip.finish().unwrap();
+    let size = file.as_file().metadata().unwrap().len();
+    let book = index(path(&file), LAST, 0);
+    let pages = book["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 4096);
+    assert_eq!(
+        pages.iter().filter(|p| p["chapterStart"] == true).count(),
+        64
+    );
+    assert_eq!(book["resume"], 4095);
+    let page = comic_page(path(&file).into(), LAST.into()).unwrap();
+    let image = image::load_from_memory(&page).unwrap().into_rgb8();
+    assert_eq!(image.get_pixel(0, 0), &Rgb([1, 2, 3]));
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let hwm: u64 = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    println!("CBZ {size} bytes, {} pages, VmHWM {hwm} KiB", pages.len());
+    assert!(hwm * 1024 < size / 2, "archive was buffered in memory");
+}

@@ -132,9 +132,20 @@ struct DownloadSelection: View {
     @StateObject private var job = SourceJob()
     @State private var selection = Set<Int>()
 
+    @ObservedObject private var source = SourceStore.shared
+    @State private var archives: ArchiveChoices?
+    @State private var archiveID = ""
+    @State private var loading = false
+    @State private var failure: SourceFailure?
+    @State private var retry = 0
+
+    private var downloads: [SavedDownload] {
+        (store.value?.downloads ?? []).filter { $0.book.identity == detail.book.identity }
+    }
+
     private var available: [Int] {
-        let existing = Set((store.value?.downloads ?? []).filter { $0.book.identity == detail.book.identity }
-            .map { $0.chapter.positionKey })
+        guard !downloads.contains(where: { $0.archive == true }) else { return [] }
+        let existing = Set(downloads.map(\.chapter.positionKey))
         return detail.chapters.indices.filter {
             let chapter = detail.chapters[$0]
             return !existing.contains(chapter.positionKey)
@@ -145,9 +156,36 @@ struct DownloadSelection: View {
         let choices = available
         let positions = choices.filter { selection.contains($0) }
         let chapters = positions.map { detail.chapters[$0] }
+        let canChoose = detail.archives == true && downloads.isEmpty
+        let chosen = canChoose ? archives?.items.first { $0.id == archiveID } : nil
         List {
+            if canChoose {
+                if loading {
+                    ProgressView("正在读取下载选项")
+                } else if let failure {
+                    BrowseProblem(key: detail.book.key, problem: failure) { retry += 1 }
+                } else if let archives, !archives.items.isEmpty {
+                    Section {
+                        Picker("下载方式", selection: $archiveID) {
+                            if !choices.isEmpty { Text("按章节下载").tag("") }
+                            ForEach(archives.items) { item in Text(item.title).tag(item.id) }
+                        }.accessibilityIdentifier("download.format")
+                        if let chosen, !chosen.description.isEmpty {
+                            Text(chosen.description).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
             Section {
-                if choices.isEmpty {
+                if let chosen, let archives {
+                    SourcePrimary(title: String(localized: "下载整包"), symbol: "archivebox") {
+                        job.start({ try await store.apply(archives.enqueue(chosen, book: detail.book)) }) { _ in dismiss() }
+                    }
+                    .disabled(job.busy)
+                    .accessibilityIdentifier("download.confirm")
+                } else if choices.isEmpty && downloads.isEmpty {
+                    if !loading && failure == nil { Text("没有可用的下载") }
+                } else if choices.isEmpty {
                     Label("所有章节已加入下载", systemImage: "checkmark.circle")
                 } else {
                     SourcePrimary(title: "下载所选章节（\(chapters.count)）", symbol: "arrow.down.circle") {
@@ -163,17 +201,42 @@ struct DownloadSelection: View {
                 NavigationLink { SavedDownloads() } label: { Label("下载管理", systemImage: "tray.full") }
                 SourceActivity(job: job)
             }
-            Section(detail.book.title) {
-                ForEach(choices, id: \.self) { index in
-                    let chapter = detail.chapters[index]
-                    Toggle(chapter.label.isEmpty ? "第 \(index + 1) 话" : chapter.label,
-                           isOn: Binding(get: { selection.contains(index) }, set: { selected in
-                        if selected { selection.insert(index) } else { selection.remove(index) }
-                    })).accessibilityIdentifier("download.chapter.\(index)")
-                }
+            if chosen == nil && !choices.isEmpty {
+                chapterList(choices)
             }
         }
         .onAppear { if choices.count == 1 { selection = Set(choices) } }
+        .task(id: "\(canChoose)-\(source.revision(detail.book.key))-\(retry)") {
+            archives = nil
+            archiveID = ""
+            failure = nil
+            loading = canChoose
+            guard canChoose else { return }
+            let book = detail.book
+            do {
+                let request = SourceRequest(op: "archives", key: book.key, id: book.id, lane: "archive-" + UUID().uuidString)
+                let list: ArchiveChoices = try await source.browse(request, revision: source.revision(book.key))
+                try Task.checkCancellation()
+                archives = list
+                if choices.isEmpty { archiveID = list.items.first?.id ?? "" }
+            } catch {
+                guard !Task.isCancelled else { return }
+                failure = error as? SourceFailure ?? SourceFailure("source_error")
+            }
+            loading = false
+        }
+    }
+
+    private func chapterList(_ choices: [Int]) -> some View {
+        Section(detail.book.title) {
+            ForEach(choices, id: \.self) { index in
+                let chapter = detail.chapters[index]
+                Toggle(chapter.label.isEmpty ? "第 \(index + 1) 话" : chapter.label,
+                       isOn: Binding(get: { selection.contains(index) }, set: { selected in
+                    if selected { selection.insert(index) } else { selection.remove(index) }
+                })).accessibilityIdentifier("download.chapter.\(index)")
+            }
+        }
     }
 }
 
@@ -182,6 +245,10 @@ struct SavedDownloads: View {
     @ObservedObject private var sources = SourceStore.shared
     @State private var reading: SavedLaunch?
     @State private var removing: SavedDownload?
+
+    private var streaming: Bool {
+        store.value?.downloads.contains { $0.archive == true && store.running.contains($0.job) } == true
+    }
 
     var body: some View {
         List {
@@ -210,6 +277,7 @@ struct SavedDownloads: View {
             }
         }
         .navigationTitle("下载管理")
+        .task(id: streaming) { if streaming { await store.observeProgress() } }
         .onAppear { if store.value != nil { store.send(SourceRequest(op: "library")) } }
         .savedReader($reading)
         .alert(item: $removing) { job in
@@ -227,9 +295,16 @@ struct SavedDownloads: View {
     private func row(_ job: SavedDownload) -> some View {
         VStack(alignment: .leading, spacing: Space.related) {
             Text(job.book.title).font(ReadingFont.title)
-            Text(job.chapter.label + " · " + (sources.state?.item(job.book.key)?.name ?? job.book.key)).font(ReadingFont.metadata).foregroundStyle(.secondary)
+            Text((job.archive == true ? String(localized: "整包") : job.chapter.label) + " · " + (sources.state?.item(job.book.key)?.name ?? job.book.key)).font(ReadingFont.metadata).foregroundStyle(.secondary)
             if !job.complete {
-                if job.total > 0 {
+                if job.archive == true {
+                    if let length = job.totalBytes, length > 0 {
+                        ProgressView(value: Double(job.bytes), total: Double(length))
+                            .accessibilityLabel(status(job))
+                    } else if store.running.contains(job.id) {
+                        ProgressView("下载整包")
+                    }
+                } else if job.total > 0 {
                     ProgressView(value: Double(job.done), total: Double(job.total))
                         .accessibilityLabel("已下载 \(job.done) / \(job.total) 页")
                 }
@@ -259,7 +334,13 @@ struct SavedDownloads: View {
     }
 
     private func status(_ job: SavedDownload) -> String {
-        let suffix = job.total > 0 ? " · \(job.done) / \(job.total) 页" : ""
+        let suffix: String
+        if job.archive == true {
+            let expected = job.totalBytes ?? 0
+            suffix = " · " + bytes(job.bytes) + (expected > 0 ? " / " + bytes(expected) : "")
+        } else {
+            suffix = job.total > 0 ? " · \(job.done) / \(job.total) 页" : ""
+        }
         switch job.status {
         case "paused": return "已暂停" + suffix
         case "failed": return SourceFailure(job.error).message + suffix

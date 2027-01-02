@@ -152,6 +152,7 @@ impl Store {
                 || !state.folders.iter().any(|f| f == DEFAULT)
                 || state.blobs().any(|b| !ticket(&b.token))
                 || state.downloads.iter().any(|j| !j.valid())
+                || state.download_order(None).is_none()
             {
                 return Err("storage");
             }
@@ -187,11 +188,11 @@ impl Store {
         }
         storage::atomic(&self.path(), &data)?;
         if let Some(old) = work.state.replace(state) {
-            if old.blobs().count() >= work.library().blobs().count() {
-                let keep: HashSet<_> = work.library().blobs().map(|b| &b.token).collect();
-                for blob in old.blobs().filter(|b| !keep.contains(&b.token)) {
-                    blob.remove(self);
-                }
+            // Replacing a damaged prefix or an entire archive can both add
+            // and discard pages in the same manifest transaction.
+            let keep: HashSet<_> = work.library().blobs().map(|b| &b.token).collect();
+            for blob in old.blobs().filter(|b| !keep.contains(&b.token)) {
+                blob.remove(self);
             }
         }
         Ok(())
@@ -258,7 +259,7 @@ impl SourceShelf {
         let (media, data) = {
             let inner = self.inner.lock().ok()?;
             let media = inner.media.get(text(book, "key"), url).ok()?;
-            if media.id != text(book, "id") || media.chapter.is_some() {
+            if media.id != text(book, "id") || media.page.is_some() {
                 return None;
             }
             (media, inner.media.cached(url)?)
@@ -295,7 +296,15 @@ impl SourceShelf {
                 .map_err(|_| "storage")?
                 .media
                 .get(&book.key, url)?;
-            if media.id != book.id || media.chapter.as_deref() != Some(chapter.id.as_str()) {
+            let position = media.page.as_ref().ok_or("stale")?;
+            if media.id != book.id
+                || position.chapter != chapter.id
+                || position.index != page
+                || position
+                    .group
+                    .as_ref()
+                    .is_some_and(|group| group != &chapter.group)
+            {
                 return Err("stale");
             }
         }

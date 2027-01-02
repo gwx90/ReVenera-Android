@@ -97,7 +97,7 @@ internal class ReaderPageActions @Inject constructor(
 
         if (offline(item, ::copy)) return@withContext
         check(item.sourceKey != SourceKeys.LOCAL) { "本地页面不存在" }
-        val eid = item.eid.ifBlank { null }
+        val eid = item.sourceEpisode
         val image = if (item.imageKey.isNotBlank()) {
             ComicImage(item.imageKey, item.sourceKey, item.comicId, eid)
         } else {

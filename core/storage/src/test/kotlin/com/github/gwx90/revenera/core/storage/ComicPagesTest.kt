@@ -39,6 +39,23 @@ class ComicPagesTest {
         }
     }
 
+    @Test fun archiveLayoutSkipsAppleDoubleAndHandlesLongNumbersAndRepeatedTitles() {
+        val metadata = """{"chapters":[{"title":"序","start":1,"end":1},{"title":"序","start":2,"end":3}]}"""
+        val bookFile = archive(
+            "v/cover.png" to png, "v/100000000000000000000.png" to png,
+            "v/99999999999999999999.png" to png, "v/9.png" to png,
+            "v/._1.png" to byteArrayOf(), "__MACOSX/v/1.png" to byteArrayOf(),
+            "metadata.json" to metadata.toByteArray(),
+        )
+        ComicPages.open(bookFile).use { book ->
+            book.verify()
+            assertEquals("v/cover.png", book.cover.path)
+            assertEquals(listOf("v/9.png", "v/99999999999999999999.png", "v/100000000000000000000.png"),
+                book.pages.map(Part::path))
+            assertEquals(listOf(BookChapter("序", 1, 1), BookChapter("序", 2, 3)), book.chapters)
+        }
+    }
+
     @Test fun materializedArchivePageOutlivesBookUntilReleased() = runBlocking {
         val cache = temp.newFolder()
         val input = archive("1/1.png" to png, "2/1.png" to (png + 2))

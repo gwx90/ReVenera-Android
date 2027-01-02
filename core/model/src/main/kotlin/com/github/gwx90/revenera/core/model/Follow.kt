@@ -138,6 +138,7 @@ data class FollowBook(
     val lastUpdateTime: String?,
     val hasNewUpdate: Boolean,
     val lastRemoteUpdate: Long?,
+    val membershipRevision: Long = 0,
 ) {
     // Same identity as the favorites page, so both views share pending removals.
     val itemKey: String get() = "${folderName.length}:$folderName${sourceKey.length}:$sourceKey$comicId"

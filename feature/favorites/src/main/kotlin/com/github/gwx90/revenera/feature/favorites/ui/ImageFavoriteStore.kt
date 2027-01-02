@@ -51,15 +51,12 @@ class ImageFavoriteStore @Inject constructor(private val dao: ImageFavoriteDao) 
     internal suspend fun remove(items: List<ImageFavoriteItem>) = dao.removePages(items.map { it.toEntity() })
 }
 
-private val ImageFavoriteItem.chapterKey: String
-    get() = "${eid.length}:$eid:${if (eid.isBlank()) ep else 0}"
-
 val ImageFavoriteItem.key: String
-    get() = "${sourceKey.length}:$sourceKey${comicId.length}:$comicId$chapterKey:$page"
+    get() = pictureKey()
 
 internal data class ImageGroup(val comic: ImageFavoriteComic, val pages: List<ImageFavoriteItem>) {
     val key = "${comic.sourceKey.length}:${comic.sourceKey}${comic.comicId}"
-    val total = pages.distinctBy { it.chapterKey }.sumOf { it.epMaxPage }.takeIf { it > 0 } ?: comic.maxPage
+    val total = pages.distinctBy { it.pictureKey(0) }.sumOf { it.epMaxPage }.takeIf { it > 0 } ?: comic.maxPage
     val ratio get() = if (total > 0) pages.size.toDouble() / total else 0.0
     val tags = comic.tags.map { it.substringAfterLast(':').trim() }.filter { it.isNotEmpty() }.distinct()
 }

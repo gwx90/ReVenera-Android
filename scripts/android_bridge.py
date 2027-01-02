@@ -15,6 +15,8 @@ UNIFFI_CLASSES = (
     "SourceCatalogRow", "SourceCatalogException", "SourceWrite", "BrowseJump", "BrowseContinuation",
     "MediaRequest", "MediaSprite",
     "ReaderChapter", "ReaderMark", "ReaderTarget", "ReaderSpread",
+    "FavoriteLocation", "FollowChange", "DownloadRow", "DownloadOrder",
+    "DownloadCheckpoint", "ArchiveCheckpoint", "ArchiveLayout", "ArchiveChapter",
 )
 BRIDGE_CLASSES = {"com.github.gwx90.revenera.core.rustbridge." + name for name in UNIFFI_CLASSES}
 BRIDGE_CLASSES.add("com.sun.jna.Native")
@@ -28,7 +30,11 @@ CORE_EXPORTS = ("locate_chapter", "register_layout", "resolve_layout", "layout_c
                 "source_web_allowed", "source_write", "source_relogin",
                 "browse_request", "browse_page", "browse_jump",
                 "media_request", "media_cache_key", "media_scope_key", "media_retry", "media_sprite",
-                "reader_target", "reader_step", "reader_spread", "reader_preferences")
+                "reader_target", "reader_step", "reader_spread", "reader_preferences",
+                "favorite_folder", "favorite_edge", "favorite_insertions", "favorite_episode", "favorite_source_id",
+                "favorite_picture_key", "favorite_location", "follow_day", "follow_change", "download_order",
+                "download_transition", "download_complete", "download_checkpoint", "download_block_size",
+                "download_archive_plan", "download_keep_file", "archive_layout")
 
 
 def check_core(data):

@@ -1,5 +1,11 @@
 package com.github.gwx90.revenera.core.model
 
+import com.github.gwx90.revenera.core.rustbridge.ReaderChapter
+import com.github.gwx90.revenera.core.rustbridge.RuleBookKey as NativeKey
+import com.github.gwx90.revenera.core.rustbridge.favoriteEpisode
+import com.github.gwx90.revenera.core.rustbridge.favoriteLocation
+import com.github.gwx90.revenera.core.rustbridge.favoritePictureKey
+import com.github.gwx90.revenera.core.rustbridge.favoriteSourceId
 import kotlinx.serialization.json.JsonElement
 
 /** Comic level row of the image favorites feature. */
@@ -42,36 +48,39 @@ data class ImageFavoriteItem(
     val epMaxPage: Int = 0,
     val isAutoFavorite: Boolean = false,
 ) {
+    /** Keep the group only when IDs repeat. The script receives the original ID. */
+    fun forGroup(group: String?) = copy(eid = favoriteEpisode(eid, group))
+    val sourceEpisode: String? get() = favoriteSourceId(eid).ifBlank { null }
+
+    fun pictureKey(number: Int = page) =
+        favoritePictureKey(NativeKey(sourceKey, comicId), eid, ep, number)
+
     /** Resolve against the full source index, never the list of files left on disk. */
     fun positionIn(chapters: ComicChapters?): FavoritePosition? {
-        if (chapters == null || chapters.isEmpty) {
-            return if (ep == 1 && (eid.isBlank() || eid == "0" || eid == "1")) FavoritePosition(null, 1, null, 1)
-            else null
-        }
-        // Legacy local favorites stored the original numeric chapter ID only in ep.
-        val id = eid.ifBlank {
-            if (sourceKey == SourceKeys.LOCAL) ep.toString() else chapters.chapterIds.getOrNull(ep - 1) ?: return null
-        }
-        val index = ReaderRules.bookmark(chapters.chapterIds, id) ?: return null
-        if (chapters is ComicChapters.Grouped) {
-            var offset = index
-            chapters.groups.values.forEachIndexed { group, entries ->
-                if (offset < entries.size) return FavoritePosition(id, index + 1, group + 1, offset + 1)
-                offset -= entries.size
+        val directory = when (chapters) {
+            is ComicChapters.Flat -> chapters.chapters.keys.map { ReaderChapter("", it, "") }
+            is ComicChapters.Grouped -> chapters.groups.flatMap { (group, entries) ->
+                entries.keys.map { ReaderChapter(group, it, "") }
             }
-            return null
+            null -> emptyList()
         }
-        return FavoritePosition(id, index + 1, null, index + 1)
+        val target = favoriteLocation(directory, eid, ep, sourceKey == SourceKeys.LOCAL) ?: return null
+        val chapter = directory.getOrNull(target.index)
+        // The reader also counts empty groups, which have no rows in the flat directory.
+        val group = if (chapters is ComicChapters.Grouped && chapter != null) {
+            chapters.groups.keys.indexOf(chapter.group) + 1
+        } else null
+        return FavoritePosition(chapter?.id, target.index + 1, group, target.ep)
     }
 
     companion object {
         /** Groups flat item rows into the episode tree the favorites UI renders. */
         fun groupByEpisode(items: List<ImageFavoriteItem>): List<ImageFavoriteEpisode> =
-            items.groupBy { Triple(it.comicId, it.sourceKey, it.eid) }
-                .map { (key, rows) ->
+            items.groupBy { it.pictureKey(0) }
+                .map { (_, rows) ->
                     val first = rows.first()
                     ImageFavoriteEpisode(
-                        eid = key.third,
+                        eid = first.eid,
                         ep = first.ep,
                         epName = first.epName,
                         epMaxPage = first.epMaxPage,

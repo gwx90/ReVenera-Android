@@ -4,6 +4,7 @@ import android.content.Context
 import com.github.gwx90.revenera.core.database.entity.*
 import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.datastore.*
+import com.github.gwx90.revenera.core.model.ReaderRules
 import com.github.gwx90.revenera.core.model.SourceKeys
 import java.io.File
 import java.security.MessageDigest
@@ -69,7 +70,9 @@ internal class PortableBooks(private val context: Context, rows: List<LocalComic
 
         fun history(mark: JsonObject, now: Long, old: HistoryEntity?): HistoryEntity = read { book ->
             val pageKey = mark.str("pageKey")
-            val page = if (pageKey.isNotEmpty()) book.pages.indexOfFirst { it.path == pageKey } + 1 else mark.number("page")!!
+            val page = if (pageKey.isNotEmpty()) {
+                ReaderRules.bookmark(book.pages.map(Part::path), pageKey)?.plus(1) ?: 0
+            } else mark.number("page")!!
             if (page !in 1..book.count) throw BackupProblem("未找到原始漫画页，请核对本机文件")
             val index = book.chapters.indexOfFirst { page in it.start..it.end }
             val chapter = book.chapters.getOrNull(index)

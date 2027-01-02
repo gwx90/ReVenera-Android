@@ -94,7 +94,8 @@ class MeasurementTest(unittest.TestCase):
             for root in (before, after):
                 apk = root / "app-fcm-x86_64-release-unsigned.apk"
                 for missing in ("edit_slots", "daily_refresh", "home_permits", "rvp_verify",
-                                "source_write", "source_install", "browse_page", "media_scope_key"):
+                                "source_write", "source_install", "browse_page", "media_scope_key",
+                                "favorite_location", "follow_change", "download_archive_plan", "archive_layout"):
                     write_split(apk, "x86_64", exports=[key for key in CORE_EXPORTS if key != missing])
                     with self.assertRaisesRegex(ValueError, missing):
                         package_sizes(root)

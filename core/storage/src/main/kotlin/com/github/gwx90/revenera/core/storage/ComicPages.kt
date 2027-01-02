@@ -2,6 +2,8 @@ package com.github.gwx90.revenera.core.storage
 
 import android.graphics.ImageDecoder
 import com.github.gwx90.revenera.core.common.io.FileMagicDetector
+import com.github.gwx90.revenera.core.rustbridge.ArchiveChapter
+import com.github.gwx90.revenera.core.rustbridge.archiveLayout
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -106,19 +108,9 @@ class TemporaryPage internal constructor(val file: File) : Closeable {
 
 /** Blocking, 1-based. Keep this handle open while consuming streams. */
 class ComicPages private constructor(parts: List<Part>, fallback: String, private val zip: ZipFile?, record: JsonObject?) : Closeable {
-    private val images = parts.filter { it.path.imageName() }
-    private val covers = images.filter { part ->
-        val folder = part.path.substringBeforeLast('/', "")
-        part.path.substringAfterLast('/').substringBeforeLast('.').equals("cover", true) &&
-            (folder.isEmpty() || images.all { it.path.startsWith("$folder/") })
-    }
-    private val groups = (images - covers.toSet()).groupBy { it.path.substringBeforeLast('/', "") }
-        .toSortedMap(compareBy({ natural(it) }, { it }))
-    internal val pages = groups.values.flatMap { group ->
-        group.sortedWith(compareBy({ natural(it.path) }, { it.path }))
-    }
+    internal val pages: List<Part>
+    internal val cover: Part
     val count get() = pages.size
-    internal val cover = covers.singleOrNull() ?: pages.firstOrNull() ?: error("没有可读图片")
     internal val original = parts.singleNamed("metadata.json")?.bytes()
     internal val meta = original?.let {
         try {
@@ -146,30 +138,20 @@ class ComicPages private constructor(parts: List<Part>, fallback: String, privat
     }
 
     init {
-        require(count > 0 && covers.size <= 1) { "缺少正文或封面重名" }
-        val ranges = meta?.get("chapters")?.takeUnless { it is JsonNull }?.jsonArray.orEmpty()
-        if (ranges.isNotEmpty()) {
-            val parsed = ranges.map { entry ->
-                val row = entry.jsonObject
-                BookChapter(row.getValue("title").jsonPrimitive.content, row.getValue("start").jsonPrimitive.int,
-                    row.getValue("end").jsonPrimitive.int)
-            }
-            // Flutter wrote the chapter ordinal as start. Recover only if all lengths cover every page.
-            var next = 1
-            val ordinal = parsed.withIndex().all { (i, ch) -> ch.start == i + 1 }
-            chapters = parsed.map { ch ->
-                require(ch.start > 0 && ch.end in ch.start..count && (ordinal || ch.start == next)) { "章节页码无效" }
-                val start = next
-                next += ch.end - ch.start + 1
-                BookChapter(ch.title, start, next - 1)
-            }
-            require(next == count + 1) { "章节范围未覆盖全部图片" }
-        } else {
-            var start = 1
-            chapters = if (groups.size == 1 && "" in groups) emptyList() else groups.map { (name, group) ->
-                val n = group.size
-                BookChapter(name.ifBlank { title }, start, start + n - 1).also { start += n }
-            }
+        val ranges = meta?.get("chapters")?.takeUnless { it is JsonNull }?.jsonArray.orEmpty().map { entry ->
+            val row = entry.jsonObject
+            ArchiveChapter(row.getValue("title").jsonPrimitive.content, row.getValue("start").jsonPrimitive.int,
+                row.getValue("end").jsonPrimitive.int)
+        }
+        // Only pass the directory. Android retains the streams, CRC verification and codecs.
+        val images = parts.filter { it.path.imageName() }
+        val layout = requireNotNull(archiveLayout(images.map(Part::path), ranges)) {
+            "图片目录、封面或章节页码无效"
+        }
+        pages = layout.pages.map(images::get)
+        cover = images[layout.cover]
+        chapters = layout.chapters.map {
+            BookChapter(if (ranges.isEmpty() && it.title.isBlank()) title else it.title, it.start, it.end)
         }
     }
 
@@ -206,7 +188,7 @@ class ComicPages private constructor(parts: List<Part>, fallback: String, privat
     fun verify() = verify(null)
 
     internal fun verify(scratch: File?) {
-        for (part in images) {
+        for (part in if (cover in pages) pages else pages + cover) {
             val header = part.open().use { it.readNBytes(64) }
             require(FileMagicDetector.detect(header).isImage) { "图片格式不支持或已损坏：${part.path}" }
             if (scratch == null) part.copy(OutputStream.nullOutputStream())
@@ -220,10 +202,8 @@ class ComicPages private constructor(parts: List<Part>, fallback: String, privat
     override fun close() { zip?.close() }
 
     companion object {
-        private val digits = Regex("[0-9]+")
-        private fun natural(path: String) = digits.replace(path) { it.value.padStart(20, '0') }
         private fun List<Part>.singleNamed(name: String): Part? {
-            val matches = filter { it.path.substringAfterLast('/').equals(name, true) }
+            val matches = filter { !it.path.startsWith("__MACOSX/") && it.path.substringAfterLast('/').equals(name, true) }
             require(matches.size <= 1) { "元数据重名：$name" }
             return matches.firstOrNull()
         }

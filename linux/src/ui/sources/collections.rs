@@ -437,19 +437,23 @@ impl Ui {
             });
             bar.append(&remote);
         }
-        if read && !d.chapters.is_empty() {
+        if d.archives || (read && !d.chapters.is_empty()) {
             let book = d.book.clone();
-            let chapters = d.chapters.clone();
-            bar.append(
-                &self.tool("folder-download-symbolic", tr("下载章节"), move |ui| {
-                    ui.choose_download(&book, &chapters)
-                }),
-            );
+            let chapters = if read { d.chapters.clone() } else { vec![] };
+            let archives = d.archives;
+            let title = if chapters.is_empty() {
+                tr("整包下载")
+            } else {
+                tr("下载章节")
+            };
+            bar.append(&self.tool("folder-download-symbolic", title, move |ui| {
+                ui.choose_download(&book, &chapters, archives, title)
+            }));
         }
         body.append(&bar);
     }
 
-    pub(in crate::ui) fn collection_read(self: &Rc<Self>, key: &str, id: &str) {
+    pub(in crate::ui) fn collection_read(self: &Rc<Self>, key: &str, id: &str, visit: &str) {
         if key == LOCAL && !self.library.borrow().state.favorites.contains(id) {
             return;
         }
@@ -461,7 +465,7 @@ impl Ui {
         {
             return;
         }
-        self.edit(json!({"op":"read","key":key,"id":id}));
+        self.edit(json!({"op":"read","key":key,"id":id,"visit":visit}));
     }
 
     pub(in crate::ui) fn refresh_downloads(self: &Rc<Self>) {
@@ -520,7 +524,12 @@ impl Ui {
     }
 }
 
-fn checklist(labels: &[String], title: &str) -> (gtk::Box, Rc<RefCell<Vec<bool>>>) {
+fn checklist(
+    labels: &[String],
+    title: &str,
+    changed: impl Fn(bool) + 'static,
+) -> (gtk::Box, Rc<RefCell<Vec<bool>>>) {
+    let changed = Rc::new(changed);
     // A ListView recycles off-screen checkboxes even for long series.
     let titles = gtk::StringList::new(&[]);
     for label in labels {
@@ -529,6 +538,8 @@ fn checklist(labels: &[String], title: &str) -> (gtk::Box, Rc<RefCell<Vec<bool>>
     let selected = Rc::new(RefCell::new(vec![false; labels.len()]));
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(glib::clone!(
+        #[strong]
+        changed,
         #[strong]
         selected,
         move |_, obj| {
@@ -543,9 +554,18 @@ fn checklist(labels: &[String], title: &str) -> (gtk::Box, Rc<RefCell<Vec<bool>>
                 item,
                 #[strong]
                 selected,
+                #[strong]
+                changed,
                 move |check| {
-                    if let Some(value) = selected.borrow_mut().get_mut(item.position() as usize) {
-                        *value = check.is_active();
+                    let mut values = selected.borrow_mut();
+                    let Some(value) = values.get_mut(item.position() as usize) else {
+                        return;
+                    };
+                    let active = check.is_active();
+                    // Recycling a list item binds its previous selection to the widget.
+                    if *value != active {
+                        *value = active;
+                        changed(active || values.contains(&true));
                     }
                 }
             ));
@@ -581,6 +601,7 @@ fn checklist(labels: &[String], title: &str) -> (gtk::Box, Rc<RefCell<Vec<bool>>
         selected,
         move |check| {
             selected.borrow_mut().fill(check.is_active());
+            changed(check.is_active());
             titles.items_changed(0, titles.n_items(), titles.n_items());
         }
     ));

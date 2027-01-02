@@ -141,15 +141,20 @@ pub fn reader_bookmark_key(book: String, key: String, page: i32) -> String {
 
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn reader_bookmark(keys: Vec<String>, saved: String) -> Option<i32> {
+    saved_position(keys.iter().map(String::as_str), &saved).map(|i| i as i32)
+}
+
+pub(crate) fn saved_position<'a>(
+    keys: impl Iterator<Item = &'a str>,
+    saved: &str,
+) -> Option<usize> {
     if saved.is_empty() {
         return None;
     }
     unique(
-        keys.iter()
-            .enumerate()
-            .filter_map(|(i, key)| (key == &saved).then_some(i)),
+        keys.enumerate()
+            .filter_map(|(i, key)| (key == saved).then_some(i)),
     )
-    .map(|i| i as i32)
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export)]

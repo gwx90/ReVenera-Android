@@ -75,7 +75,7 @@ Android 在每日推荐中选源和标签，通过签名模块配置排行。iPh
 
 ### 从样例过渡到真实页面
 
-[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。[F6 和 F7](./collections.md)支持收藏与追更、图片管理和按章离线阅读。[Rust 4](../TODO.md#rust-4-验收记录) 后，各端共用漫画源安装、会话写入、标签跳转、分页、图片请求和缓存规则。Android 保留 JNI 和原有存储，Apple、Windows 和 Linux 用 SourceShelf 管理漫画源与下载。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
+[内容规则](../protocol/rules/v1/README.md)已覆盖推荐、搜索和章节定位。[漫画源接口](../protocol/source/v1/README.md)已用离线脚本验证两源同 ID、账号隔离与取消。[F4](./sources.md) 已将管理、登录和授权接到各端原生入口。[F5](./browse.md) 在这些来源上支持找书、查看详情和按章阅读。[F6 和 F7](./collections.md)支持收藏与追更、图片管理和离线阅读。[Rust 5](../TODO.md#rust-5-验收记录) 加入整包选项、共用下载队列规则和归档分章。[Rust 4](../TODO.md#rust-4-验收记录) 后，各端共用漫画源安装、会话写入、标签跳转、分页、图片请求和缓存规则。Android 保留 JNI 和原有存储，Apple、Windows 和 Linux 用 SourceShelf 管理漫画源与下载。受限构建只显示随包源，详见[分发渠道](./distribution.md)。
 
 ### F4 验证记录
 
@@ -133,7 +133,7 @@ iPhone 在[拆分后的首次运行](https://github.com/gwx90/ReVenera-Android/a
 
 iPhone 的[后续构建](https://github.com/gwx90/ReVenera-Android/actions/runs/53164235945/job/164631507026)通过了离线重启和原页收藏检查。另一个在线跨卷用例在等待下卷第 1 页时超时。录屏显示的是绿色三条纹，XCTest 在超时后取得的辅助功能标签同样为「下卷 · 归途 · 第 1 / 2 页」。iPad 使用相同的应用和测试代码通过了这两项。[iPhone 保留原断言重跑](https://github.com/gwx90/ReVenera-Android/actions/runs/53167800687/job/164659276666)也通过全部 15 项。
 
-**仍需在目标设备验收。** 真机测试按计划暂缓。联网用例没有访问私人 Komga 或个人网络收藏账号。真实账号、系统通知投递和冷启动点击、后台时间耗尽、用户文件选择与系统分享面板等按平台留在 C6。移动商店构建不加载云帆脚本。Android 的推送中继和整包归档下载仍为 Android 专有，其他客户端使用应用内检查和按章下载。
+**仍需在目标设备验收。** 真机测试按计划暂缓。联网用例没有访问私人 Komga 或个人网络收藏账号。真实账号、系统通知投递和冷启动点击、后台时间耗尽、用户文件选择与系统分享面板等按平台留在 C6。移动商店构建不加载云帆脚本。Android 继续支持推送中继，其他客户端使用应用内检查。各端可选按章或整包下载，具体选项取决于漫画源。整包传输用本地响应和真实归档验证，第三方整包服务仍需单独复查。
 
 ### 后续页面检查
 

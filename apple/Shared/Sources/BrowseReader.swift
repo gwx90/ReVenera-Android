@@ -6,6 +6,7 @@ import ReVeneraCore
 struct BrowseReader: View {
     let detail: BrowseDetail
     let offline: Bool
+    @State private var visit = UUID()
     @State private var recordedRead = false
     @State private var displayed: String?
     @ObservedObject private var store = SourceStore.shared
@@ -112,7 +113,7 @@ struct BrowseReader: View {
                     displayed = references[index]
                     if !recordedRead {
                         recordedRead = true
-                        SavedStore.shared.send(book.readRequest)
+                        SavedStore.shared.send(book.readRequest(visit: visit))
                     }
                     history.value.record(book.identity, chapter: detail.chapters[episode], page: index)
                 }

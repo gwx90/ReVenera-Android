@@ -110,17 +110,17 @@ jobs:
           python3 -B compatibility/gradle_ci.py ./gradlew --max-workers=2 \
             :core:rustbridge:testDebugUnitTest \
             :core:model:testDebugUnitTest \
-            :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' \
+            :core:storage:testDebugUnitTest --tests '*PortableBackupTest*' --tests '*WebDavTest*' --tests '*LibraryBackupTest*' --tests '*FavoriteBackupTest*' --tests '*ComicPagesTest*' \
             :feature:settings:testDebugUnitTest \
             :core:jsengine:testDebugUnitTest \
             :feature:details:testDebugUnitTest \
             :feature:sources:testDebugUnitTest \
             :feature:explore:testDebugUnitTest \
             :feature:search:testDebugUnitTest \
-            :core:database:testDebugUnitTest --tests '*Favorite*' --tests '*DownloadTask*' \
+            :core:database:testDebugUnitTest --tests '*Favorite*' --tests '*DownloadTask*' --tests '*MigrationSearchTest*' \
             :feature:favorites:testDebugUnitTest \
             :feature:follow:testDebugUnitTest --tests '*FollowUpdatesTest*' --tests '*FollowChecksTest*' \
-            :feature:library:testDebugUnitTest --tests '*Download*' \
+            :feature:library:testDebugUnitTest --tests '*Download*' --tests '*ArchiveTransferTest*' \
             :feature:reader:testDebugUnitTest --tests '*ReaderStateMachineTest*' \
             --tests '*readingMovesOnlyMatchingFavoritesOncePerEntry*' --tests '*imageFavoriteRestoresOriginalPage*' \
             --tests '*offlineFavoriteUsesPhysicalOrder*' --tests '*directReadingResolvesImportedChapter*' \

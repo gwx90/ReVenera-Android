@@ -273,7 +273,7 @@ impl Ui {
             );
             books.push(json!({"key":book.key,"id":book.id}));
         }
-        let (content, selected) = checklist(&titles, tr("选择全部漫画"));
+        let (content, selected) = checklist(&titles, tr("选择全部漫画"), |_| {});
         let rows = list();
         let picker = adw::ComboRow::builder()
             .title(tr("目标收藏夹"))

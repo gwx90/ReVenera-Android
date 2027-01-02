@@ -8,6 +8,10 @@ import com.github.gwx90.revenera.core.database.entity.LocalComicEntity
 import com.github.gwx90.revenera.core.database.mapper.toEntity
 import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.model.*
+import com.github.gwx90.revenera.core.rustbridge.DownloadRow
+import com.github.gwx90.revenera.core.rustbridge.downloadKeepFile
+import com.github.gwx90.revenera.core.rustbridge.downloadOrder
+import com.github.gwx90.revenera.core.rustbridge.downloadTransition
 import com.github.gwx90.revenera.feature.library.ui.shelfMutations
 import com.github.gwx90.revenera.feature.library.ui.purge
 import dagger.Lazy
@@ -63,6 +67,9 @@ class DownloadQueue @Inject constructor(
     private suspend fun enqueue(batch: List<DownloadTask>) = commands.withLock {
         db.withTransaction {
             var order = dao.maxQueueOrder()
+            if (order > Int.MAX_VALUE - batch.size) {
+                order = compact(checkNotNull(queueOrder(null)).ordered)
+            }
             for (task in batch) {
                 require(task.sourceKey.isNotBlank() && task.sourceKey != SourceKeys.LOCAL && task.comicId.isNotBlank())
                 if (dao.contains(task.sourceKey, task.comicId)) continue
@@ -72,21 +79,53 @@ class DownloadQueue @Inject constructor(
         requestRun()
     }
 
-    suspend fun prioritize(id: String) = commands.withLock { dao.prioritize(id) }
+    // Only the small scheduling projection crosses the binding. Chapter
+    // URLs, large source snapshots and credentials stay in platform storage.
+    private suspend fun queueOrder(promote: String?) =
+        downloadOrder(dao.slots().map { DownloadRow(it.taskId, it.status) }, promote)
+
+    private suspend fun compact(ids: List<String>): Int {
+        ids.forEachIndexed { index, id -> dao.rank(id, index + 1) }
+        return ids.size
+    }
+
+    suspend fun prioritize(id: String) = commands.withLock {
+        db.withTransaction {
+            queueOrder(id)?.let { compact(it.ordered) }
+            Unit
+        }
+    }
+
+    private suspend fun recover() = dao.recover(checkNotNull(downloadTransition("RUNNING", "recover")))
 
     suspend fun pause(id: String) = commands.withLock {
-        dao.updateStatus(id, "PAUSED")
+        val current = dao.find(id)?.status ?: return@withLock
+        dao.updateStatus(id, downloadTransition(current, "pause") ?: return@withLock)
         active?.takeIf { it.first == id }?.second?.cancel()
     }
 
     suspend fun resume(id: String) = commands.withLock {
-        if (dao.find(id)?.status in setOf("PAUSED", "ERROR")) dao.updateStatus(id, "QUEUED")
+        val current = dao.find(id) ?: return@withLock
+        val next = downloadTransition(current.status, "resume") ?: return@withLock
+        if (current.status == "ERROR" && current.taskType == DownloadTaskType.IMAGES.key) {
+            // An explicit retry must resolve expired image links again. Keep
+            // downloaded pages until the new plan can be compared with them.
+            val dir = workRoot.resolve(key(id))
+            withContext(Dispatchers.IO) {
+                check(!Files.isSymbolicLink(workRoot.toPath()) && !Files.isSymbolicLink(dir.toPath()))
+                Files.deleteIfExists(dir.resolve("images.json").toPath())
+            }
+            dao.upsert(current.copy(status = next, errorMessage = null, imagesMapJson = null, totalCount = 0))
+        } else {
+            dao.updateStatus(id, next)
+        }
         requestRun()
     }
 
     suspend fun cancel(id: String) {
         val job = commands.withLock {
-            if (dao.delete(id) == 0) return
+            val current = dao.find(id)?.status ?: return
+            if (downloadTransition(current, "cancelDownload") == null || dao.delete(id) == 0) return
             active?.takeIf { it.first == id }?.second?.also { it.cancel() }
         }
         withContext(NonCancellable + Dispatchers.IO) {
@@ -104,7 +143,7 @@ class DownloadQueue @Inject constructor(
             }
         } catch (e: RuntimeException) {
             if (e is CancellationException) throw e
-            dao.scheduleFailed("请在前台重试下载")
+            dao.scheduleFailed(checkNotNull(downloadTransition("QUEUED", "scheduleFailed")), "请在前台重试下载")
             throw e
         }
         dao.scheduled(scheduledId, System.currentTimeMillis())
@@ -137,7 +176,7 @@ class DownloadQueue @Inject constructor(
                 if (dir.exists() && !local.references(dir.path) && !Files.isSymbolicLink(shelf.toPath())) dir.purge()
             }
         }
-        dao.recover()
+        recover()
     }
 
     // Only renamed pages, the image plan and archive checkpoints survive a stopped transfer.
@@ -148,12 +187,12 @@ class DownloadQueue @Inject constructor(
         for (file in checkNotNull(work.listFiles())) {
             when {
                 Files.isSymbolicLink(file.toPath()) -> file.purge()
-                file.isFile && (file.name == "cover" || file.name == "images.json") -> continue
-                file.isFile && (file.name == "archive.part" || file.name == "archive.offsets") -> if (complete) file.purge()
-                file.name == "archive.zip" || file.name == "archive.complete" -> if (!complete) file.purge()
-                file.isDirectory && file.name.startsWith("pages-") && file.name.drop(6).toIntOrNull() != null -> {
+                file.isFile && downloadKeepFile(file.name, complete) -> continue
+                file.isDirectory && downloadKeepFile("${file.name}/", complete) -> {
                     for (page in checkNotNull(file.listFiles())) {
-                        if (page.name.toIntOrNull() == null || !Files.isRegularFile(page.toPath(), NOFOLLOW_LINKS)) page.purge()
+                        if (!Files.isRegularFile(page.toPath(), NOFOLLOW_LINKS) ||
+                            !downloadKeepFile("${file.name}/${page.name}", complete)
+                        ) page.purge()
                     }
                 }
                 else -> file.purge()
@@ -198,15 +237,17 @@ class DownloadQueue @Inject constructor(
                 supervisorScope {
                     while (isActive) {
                         val next = commands.withLock {
-                            val row = dao.next()
+                            val id = checkNotNull(queueOrder(null)).queuedJobs.firstOrNull()
+                            val row = id?.let { dao.find(it) }
                             if (row == null) {
                                 runnerState = Runner.RETIRING
                                 withContext(Dispatchers.Main.immediate) { finish() }
                                 requestRun()
                                 return@supervisorScope
                             }
-                            dao.updateStatus(row.taskId, "RUNNING")
-                            val task = row.copy(status = "RUNNING").toModel()
+                            val status = checkNotNull(downloadTransition(row.status, "start"))
+                            dao.updateStatus(row.taskId, status)
+                            val task = row.copy(status = status).toModel()
                             val job = async(start = CoroutineStart.LAZY) {
                                 val work = workRoot.resolve(key(task.taskId)).apply { mkdirs() }
                                 check(!Files.isSymbolicLink(workRoot.toPath()) && !Files.isSymbolicLink(work.toPath()))
@@ -238,8 +279,8 @@ class DownloadQueue @Inject constructor(
                             currentCoroutineContext().ensureActive()
                             commands.withLock {
                                 val id = checkNotNull(active).first
-                                if (dao.find(id)?.status == "RUNNING") {
-                                    dao.updateStatus(id, "ERROR", e.message?.take(256) ?: "下载失败")
+                                dao.find(id)?.status?.let { downloadTransition(it, "fail") }?.let { failed ->
+                                    dao.updateStatus(id, failed, e.message?.take(256) ?: "下载失败")
                                 }
                             }
                         } finally {
@@ -252,7 +293,7 @@ class DownloadQueue @Inject constructor(
                     commands.withLock {
                         active = null
                         if (runnerState == Runner.DRAINING) runnerState = Runner.IDLE
-                        dao.recover()
+                        recover()
                     }
                 }
             }
@@ -262,7 +303,8 @@ class DownloadQueue @Inject constructor(
     private suspend fun publish(task: DownloadTask, old: LocalComicEntity?, work: File, row: LocalComicEntity) {
         commands.withLock {
             currentCoroutineContext().ensureActive()
-            if (dao.find(task.taskId)?.status != "RUNNING") return
+            val current = dao.find(task.taskId)?.status ?: return
+            if (downloadTransition(current, "publish") == null) return
             withContext(NonCancellable) {
                 shelfMutations.withLock {
                     val dest = target(work.name)

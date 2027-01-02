@@ -51,14 +51,14 @@ internal sealed partial class ReaderWindow
     // A rapid Back followed by opening another title must observe visits in
     // display order, even if the first disk write is still in progress.
     private Task lastRead = Task.CompletedTask;
-    private async Task MarkRead(Task previous, OnlineBook book)
+    private async Task MarkRead(Task previous, OnlineBook book, string visit)
     {
         try
         {
             await previous;
             var shelf = await OpenShelf();
             if (book.Local) await shelf.SyncLocal(library, lifetime.Token);
-            await shelf.Collection(new { op = "read", book.Key, book.Id }, lifetime.Token);
+            await shelf.Collection(new { op = "read", book.Key, book.Id, visit }, lifetime.Token);
         }
         catch (Exception e) { if (!lifetime.IsCancellationRequested) Warn(SourceMessage(e)); }
     }
@@ -181,8 +181,8 @@ internal sealed partial class ReaderWindow
             tools.Children.Add(owner.ActionButton(L("收藏到文件夹", "Add to folder"), "\uE734",
                 () => owner.ChooseFolder(detail.Book, detail.Chapters, updateTime: detail.UpdateTime), "online.favorite"));
             if (detail.Remote) tools.Children.Add(Command(L("网络收藏", "Remote favorites"), "online.remote", () => RemoteDialog(detail.Book)));
-            if (detail.Chapters.Length != 0)
-                tools.Children.Add(Command(L("下载章节", "Download chapters"), "online.download", () => ChooseChapters(detail)));
+            if (detail.Archives || detail.Chapters.Length != 0)
+                tools.Children.Add(Command(L("下载", "Download"), "online.download", () => ChooseChapters(detail)));
             Arrange(tools, 160, 3);
             body.Children.Add(tools);
         }

@@ -179,7 +179,7 @@ internal sealed partial class ReaderWindow
                     {
                         Option(item.Following ? L("停止追更", "Stop following") : L("开启追更", "Follow"), () => Run(() =>
                             Apply(new { op = "follow", book.Key, book.Id, enabled = !item.Following }), id));
-                        Option(L("下载章节…", "Download chapters…"), () => Run(async () => await ChooseChapters(await shelf.Browse<OnlineDetails>(
+                        Option(L("下载…", "Download…"), () => Run(async () => await ChooseChapters(await shelf.Browse<OnlineDetails>(
                             new { op = "detail", book.Key, book.Id }, token)), id));
                     }
                     if (owner.favoriteSort == 0 && current.Length > 0 && string.IsNullOrWhiteSpace(owner.favoritesQuery))

@@ -84,20 +84,11 @@ impl Library {
             return Err("limit");
         }
         let file: Value = serde_json::from_str(content).map_err(|_| "invalid_arguments")?;
-        let base = text(&file, "name").trim();
-        let mut name = base.to_owned();
+        let base = favorite_folder(text(&file, "name").into(), None).ok_or("invalid_arguments")?;
+        let mut name = base.clone();
         let mut suffix = 0;
         while self.folders.contains(&name) {
-            let tail = format!("({suffix})");
-            let mut chars = 0;
-            name = base
-                .chars()
-                .take_while(|c| {
-                    chars += c.len_utf16();
-                    chars + tail.len() <= 128
-                })
-                .collect();
-            name.push_str(&tail);
+            name = favorite_folder(base.clone(), Some(suffix)).ok_or("invalid_arguments")?;
             suffix += 1;
         }
         self.folder(&json!({"folder":name}))?;
@@ -136,31 +127,22 @@ impl Library {
             .iter()
             .map(|b| (text(b, "key"), text(b, "id")))
             .collect();
-        let mut present: HashSet<_> = self
-            .favorites
-            .iter()
-            .filter(|f| f.folder == target)
-            .map(|f| (f.book.key.clone(), f.book.id.clone()))
-            .collect();
-        let mut entries = vec![];
-        let mut count = 0;
-        self.favorites.retain(|f| {
-            if f.folder != from || !selected.contains(&(f.book.key.as_str(), f.book.id.as_str())) {
-                return true;
-            }
-            count += 1;
-            if present.insert((f.book.key.clone(), f.book.id.clone())) {
-                let mut new = f.clone();
-                new.folder = target.into();
-                new.revision = self.revision + 1;
-                entries.push(new);
-            }
-            copy
-        });
-        if count == 0 || count != selected.len() {
+        let matches = |f: &Favorite| {
+            f.folder == from && selected.contains(&(f.book.key.as_str(), f.book.id.as_str()))
+        };
+        let entries: Vec<_> = if copy {
+            self.favorites
+                .iter()
+                .filter(|f| matches(f))
+                .cloned()
+                .collect()
+        } else {
+            self.favorites.extract_if(.., |f| matches(f)).collect()
+        };
+        if entries.is_empty() || entries.len() != selected.len() {
             return Err("stale");
         }
-        self.favorites.extend(entries);
+        self.append_unique(target, entries);
         Ok(())
     }
 }
@@ -269,25 +251,16 @@ impl SourceShelf {
             } else if state.links.get(target) != Some(&link) {
                 return Err("conflict");
             }
-            let mut existing: HashSet<_> = state
-                .favorites
-                .iter()
-                .filter(|f| f.folder == target)
-                .map(|f| (f.book.key.clone(), f.book.id.clone()))
-                .collect();
             let before = added;
+            let mut entries = vec![];
             for row in reply["comics"].as_array().ok_or("source_error")? {
                 let book = book(&json!({"book":row}))?;
                 if book.key != key {
                     return Err("stale");
                 }
-                if existing.insert((book.key.clone(), book.id.clone())) {
-                    state
-                        .favorites
-                        .push(Favorite::new(book, target, state.revision + 1, false));
-                    added += 1;
-                }
+                entries.push(Favorite::new(book, target, state.revision + 1, false));
             }
+            added += state.append_unique(target, entries);
             if first || before != added {
                 self.personal.commit(&mut work, state)?;
             }

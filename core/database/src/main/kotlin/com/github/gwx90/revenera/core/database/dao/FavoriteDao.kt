@@ -9,13 +9,23 @@ import androidx.room.Upsert
 import com.github.gwx90.revenera.core.database.entity.FavoriteFolderEntity
 import com.github.gwx90.revenera.core.database.entity.FavoriteItemEntity
 import com.github.gwx90.revenera.core.model.FollowBook
+import com.github.gwx90.revenera.core.rustbridge.RuleBookKey
+import com.github.gwx90.revenera.core.rustbridge.favoriteFolder
+import com.github.gwx90.revenera.core.rustbridge.favoriteInsertions
+import java.util.concurrent.ThreadLocalRandom
 import kotlinx.coroutines.flow.Flow
 
 data class FavoriteStamp(val folder: String, val addedTime: String)
 
+// The v3 table has a composite primary key and an implicit SQLite rowid. Use
+// that rowid only to guard in-flight checks, never as a portable identifier.
+// Leave room below -1 for older APKs inserting with the default MAX(rowid) + 1.
+fun newMembershipRevision(): Long = ThreadLocalRandom.current().nextLong(Long.MIN_VALUE, -(1L shl 32))
+
 private const val FOLLOW_ROWS = "SELECT folder_name AS folderName, comic_id AS comicId, source_key AS sourceKey, " +
     "added_time AS addedTime, name, cover_path AS coverPath, last_update_time AS lastUpdateTime, " +
-    "has_new_update AS hasNewUpdate, last_remote_update AS lastRemoteUpdate FROM favorite_items WHERE folder_name=:folder "
+    "has_new_update AS hasNewUpdate, last_remote_update AS lastRemoteUpdate, " +
+    "rowid AS membershipRevision FROM favorite_items WHERE folder_name=:folder "
 
 @Dao
 abstract class FavoriteDao {
@@ -42,19 +52,20 @@ abstract class FavoriteDao {
     abstract suspend fun markAllFollowRead(folder: String)
 
     @Query("UPDATE favorite_items SET has_new_update=0 WHERE folder_name=:folder AND comic_id=:id " +
-        "AND source_key=:source AND added_time=:added AND last_update_time IS :date AND last_remote_update IS :remote")
+        "AND source_key=:source AND added_time=:added AND last_update_time IS :date AND last_remote_update IS :remote " +
+        "AND rowid=:revision")
     abstract suspend fun markFollowRead(
-        folder: String, id: String, source: String, added: String, date: String?, remote: Long?,
+        folder: String, id: String, source: String, added: String, date: String?, remote: Long?, revision: Long,
     )
 
     // Preserve a read action racing this check. A re-added or refreshed book is a different snapshot.
     @Query("UPDATE favorite_items SET last_update_time=:date, last_remote_update=:remote, " +
         "last_check_time=:checkedAt, has_new_update=has_new_update OR :markNew " +
         "WHERE folder_name=:folder AND comic_id=:id AND source_key=:source AND added_time=:added " +
-        "AND last_update_time IS :previousDate AND last_remote_update IS :previousRemote")
+        "AND last_update_time IS :previousDate AND last_remote_update IS :previousRemote AND rowid=:revision")
     abstract suspend fun commitCheck(
         folder: String, id: String, source: String, added: String, previousDate: String?, previousRemote: Long?,
-        date: String?, remote: Long?, markNew: Boolean, checkedAt: Long,
+        date: String?, remote: Long?, markNew: Boolean, checkedAt: Long, revision: Long,
     ): Int
 
     @Query("SELECT * FROM favorite_folders ORDER BY order_value ASC, folder_name ASC")
@@ -118,15 +129,15 @@ abstract class FavoriteDao {
 
     @Transaction
     open suspend fun importFolder(name: String, items: List<FavoriteItemEntity>): String {
-        var target = name
+        var target = requireNotNull(favoriteFolder(name, null))
         var suffix = 0
         while (findFolder(target) != null) {
-            val tail = "(${suffix++})"
-            target = name.take(128 - tail.length) + tail
+            target = requireNotNull(favoriteFolder(name, suffix++))
         }
         createNewFolder(FavoriteFolderEntity(target))
         items.forEachIndexed { index, row ->
-            check(insertItemIfAbsent(row.copy(folderName = target, displayOrder = index)) != -1L)
+            val entry = row.copy(folderName = target, displayOrder = index)
+            check(insertMembership(entry))
         }
         return target
     }
@@ -147,32 +158,37 @@ abstract class FavoriteDao {
         } else if (current.syncSourceKey != link.syncSourceKey ||
             current.syncSourceFolder.orEmpty() != link.syncSourceFolder.orEmpty()
         ) return null
-        var order = maxDisplayOrder(name)
-        var added = 0
-        for (item in items) {
-            require(item.folderName == name && item.sourceKey == link.syncSourceKey)
-            if (insertItemIfAbsent(item.copy(displayOrder = order + 1)) != -1L) {
-                order++
-                added++
-            }
-        }
-        return added
+        require(items.all { it.folderName == name && it.sourceKey == link.syncSourceKey })
+        return appendUnique(items, name)
     }
 
     @Transaction
     open suspend fun transfer(items: List<FavoriteItemEntity>, target: String?, remove: Boolean) {
         require(remove || target != null)
         if (target != null) requireNotNull(findFolder(target))
-        var order = target?.let { maxDisplayOrder(it) } ?: -1
-        for (item in items) {
-            if (item.folderName == target) continue
-            val row = findItem(item.folderName, item.comicId, item.sourceKey) ?: continue
-            if (row.addedTime != item.addedTime) continue
-            if (target != null && insertItemIfAbsent(row.copy(folderName = target, displayOrder = order + 1)) != -1L) {
-                order++
-            }
-            if (remove) deleteItem(row.folderName, row.comicId, row.sourceKey)
+        val current = items.mapNotNull { item ->
+            if (item.folderName == target) null
+            else findItem(item.folderName, item.comicId, item.sourceKey)?.takeIf { it.addedTime == item.addedTime }
         }
+        if (target != null) appendUnique(current, target)
+        if (remove) current.forEach { deleteItem(it.folderName, it.comicId, it.sourceKey) }
+    }
+
+    // A sync page can be tiny compared to the folder. SQLite's unique index rejects
+    // existing memberships without reading the entire destination for each page.
+    private suspend fun appendUnique(items: List<FavoriteItemEntity>, target: String): Int {
+        if (items.isEmpty()) return 0
+        val indices = favoriteInsertions(items.map { RuleBookKey(it.sourceKey, it.comicId) }, emptyList())
+        var order = nextOrder(target, first = false, count = indices.size)
+        var added = 0
+        for (i in indices) {
+            val row = items[i].copy(folderName = target, displayOrder = order)
+            if (insertMembership(row)) {
+                order++
+                added++
+            }
+        }
+        return added
     }
 
     @Transaction
@@ -201,8 +217,10 @@ abstract class FavoriteDao {
     abstract suspend fun memberships(comicId: String, sourceKey: String): List<FavoriteStamp>
 
     @Query("DELETE FROM favorite_items WHERE comic_id = :comicId AND source_key = :sourceKey " +
-        "AND folder_name = :folder AND added_time = :addedTime")
-    abstract suspend fun deleteMembership(comicId: String, sourceKey: String, folder: String, addedTime: String)
+        "AND folder_name = :folder AND added_time = :addedTime AND (:revision IS NULL OR rowid=:revision)")
+    abstract suspend fun deleteMembership(
+        comicId: String, sourceKey: String, folder: String, addedTime: String, revision: Long? = null,
+    )
 
     @Query("SELECT * FROM favorite_items WHERE folder_name=:folderName AND comic_id=:comicId AND source_key=:sourceKey")
     abstract suspend fun findItem(folderName: String, comicId: String, sourceKey: String): FavoriteItemEntity?
@@ -212,6 +230,18 @@ abstract class FavoriteDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     internal abstract suspend fun insertItemIfAbsent(entity: FavoriteItemEntity): Long
+
+    @Query("UPDATE favorite_items SET rowid = :revision WHERE rowid = :inserted")
+    internal abstract suspend fun assignMembership(inserted: Long, revision: Long): Int
+
+    // Every caller holds a write transaction. Only a genuinely new row gets
+    // a fresh ID, even when added_time is identical down to the second.
+    private suspend fun insertMembership(row: FavoriteItemEntity): Boolean {
+        val inserted = insertItemIfAbsent(row)
+        if (inserted == -1L) return false
+        check(assignMembership(inserted, newMembershipRevision()) == 1)
+        return true
+    }
 
     @Query("DELETE FROM favorite_items WHERE folder_name=:folderName AND comic_id=:comicId AND source_key=:sourceKey")
     abstract suspend fun deleteItem(folderName: String, comicId: String, sourceKey: String): Int
@@ -241,6 +271,9 @@ abstract class FavoriteDao {
         lastCheckTime: Long?,
         lastRemoteUpdate: Long?,
     )
+
+    @Query("SELECT COALESCE(MIN(display_order), 1) FROM favorite_items WHERE folder_name = :folderName")
+    internal abstract suspend fun minDisplayOrder(folderName: String): Int
 
     @Query("SELECT COALESCE(MAX(display_order), -1) FROM favorite_items WHERE folder_name = :folderName")
     abstract suspend fun maxDisplayOrder(folderName: String): Int
@@ -278,13 +311,13 @@ abstract class FavoriteDao {
     }
 
     @Transaction
-    open suspend fun addItemAtomic(item: FavoriteItemEntity): FavoriteItemEntity =
-        findItem(item.folderName, item.comicId, item.sourceKey) ?: appendItem(item)
+    open suspend fun addItemAtomic(item: FavoriteItemEntity, first: Boolean = false): FavoriteItemEntity =
+        findItem(item.folderName, item.comicId, item.sourceKey) ?: appendItem(item, first)
 
     @Transaction
-    open suspend fun toggleItemAtomic(item: FavoriteItemEntity): Boolean {
+    open suspend fun toggleItemAtomic(item: FavoriteItemEntity, first: Boolean = false): Boolean {
         if (deleteItem(item.folderName, item.comicId, item.sourceKey) != 0) return false
-        appendItem(item)
+        appendItem(item, first)
         return true
     }
 
@@ -293,17 +326,31 @@ abstract class FavoriteDao {
         preferredFolderName: String,
         defaultFolderName: String,
         item: FavoriteItemEntity,
+        first: Boolean = false,
     ): String {
         val target = preferredFolderName.takeIf { it.isNotEmpty() && findFolder(it) != null }
             ?: defaultFolderName
-        addItemAtomic(item.copy(folderName = target))
+        addItemAtomic(item.copy(folderName = target), first)
         return target
     }
 
-    private suspend fun appendItem(item: FavoriteItemEntity): FavoriteItemEntity {
+    private suspend fun nextOrder(folder: String, first: Boolean, count: Int = 1): Int {
+        if (first) {
+            val min = minDisplayOrder(folder)
+            if (min > Int.MIN_VALUE) return min - 1
+        } else {
+            val max = maxDisplayOrder(folder)
+            if (max <= Int.MAX_VALUE - count) return max + 1
+        }
+        val current = folderItems(folder)
+        orderItems(folder, current)
+        return if (first) -1 else current.size
+    }
+
+    private suspend fun appendItem(item: FavoriteItemEntity, first: Boolean): FavoriteItemEntity {
         ensureFolderAtomic(item.folderName)
-        val ordered = item.copy(displayOrder = maxDisplayOrder(item.folderName) + 1)
-        upsertItem(ordered)
+        val ordered = item.copy(displayOrder = nextOrder(item.folderName, first))
+        check(insertMembership(ordered))
         return ordered
     }
 }

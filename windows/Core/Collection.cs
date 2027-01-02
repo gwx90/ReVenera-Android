@@ -7,14 +7,14 @@ internal sealed record LocalPicture(string Book, string Key, uint Page, string L
 }
 internal sealed record SavedPicture(OnlineBook Book, OnlineChapter Chapter, uint Page, string Cover);
 internal sealed record DownloadJob(string Job, OnlineBook Book, OnlineChapter Chapter, string Status,
-                                    int Done, int Total, string Error, long Bytes);
+                                    int Done, int Total, string Error, long Bytes, bool Archive = false, long TotalBytes = 0);
 internal sealed record RemoteFolder(string Id, string Title, bool Selected);
 internal sealed record RemoteFolders(RemoteFolder[] Folders, bool Multiple, bool CanCreate, bool CanDelete, bool CanModify, string? AllId = null);
 internal sealed record RemoteChange(bool Saved);
 internal sealed record ExportedFolder(string Content);
 
 internal sealed record CollectionState(string[] Folders, string Order, SavedBook[] Favorites,
-    SavedPicture[] Pictures, DownloadJob[] Downloads, long CacheBytes, long Revision, int Failures = 0,
+    SavedPicture[] Pictures, DownloadJob[] Downloads, long CacheBytes, long Revision, string[] QueuedJobs, int Failures = 0,
     string Insert = "last", string Imported = "", int Added = 0)
 {
     internal const string DefaultFolder = "默认收藏";
@@ -125,7 +125,8 @@ internal sealed partial class SourceShelf
         finally { localSync.Release(); }
     }
 
-    // One window owns the queue. Each job can only have one page in flight.
+    // Rust chooses the next eligible IDs. The window limits concurrency
+    // and forwards every resulting snapshot to the visible Downloads page.
     internal async Task Drain(CancellationToken token, Action<CollectionState> changed,
                               Func<int>? concurrency = null, Func<bool>? offline = null)
     {
@@ -133,19 +134,18 @@ internal sealed partial class SourceShelf
         while (offline?.Invoke() != true)
         {
             token.ThrowIfCancellationRequested();
-            var queued = state.Downloads.Where(job => job.Status == "queued")
-                .Take(Math.Clamp(concurrency?.Invoke() ?? 1, 1, 4)).ToArray();
+            var queued = state.QueuedJobs.Take(Math.Clamp(concurrency?.Invoke() ?? 1, 1, 4)).ToArray();
             if (queued.Length == 0) return;
 
-            async Task Advance(DownloadJob job)
+            async Task Advance(string job)
             {
                 CollectionState result;
-                try { result = await Collection(new { op = "step", job.Job }, token); }
+                try { result = await Collection(new { op = "step", job }, token); }
                 catch (SourceFailure)
                 {
                     // Pause and deletion can win the race with the in-flight step.
                     result = await Collection(new { op = "library" }, token);
-                    if (result.Downloads.Any(d => d.Job == job.Job && d.Status == "queued")) throw;
+                    if (result.QueuedJobs.Contains(job)) throw;
                 }
                 changed(result);
             }

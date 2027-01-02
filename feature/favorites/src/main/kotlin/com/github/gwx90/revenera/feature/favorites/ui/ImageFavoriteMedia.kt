@@ -21,6 +21,7 @@ import com.github.gwx90.revenera.core.storage.ShelfFiles
 import com.github.gwx90.revenera.core.storage.publish
 import com.github.gwx90.revenera.core.storage.transfer
 import com.github.gwx90.revenera.feature.details.data.call
+import com.github.gwx90.revenera.feature.details.data.loadDetails
 import com.github.gwx90.revenera.feature.library.download.writeOfflinePage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -43,14 +44,20 @@ internal class ImageFavoriteMedia @Inject constructor(
 ) {
     private suspend fun remote(item: ImageFavoriteItem, refresh: Boolean): ComicImage {
         sources.initialize()
-        val episode = item.eid.ifBlank { null }
-        val key = if (refresh || item.imageKey.isBlank()) {
-            val source = checkNotNull(sources.find(item.sourceKey))
-            source.call("comic.loadEp", listOf(item.comicId, episode)) { result ->
-                val images = (result as? Map<*, *>)?.get("images") as? List<*>
-                requireNotNull(images?.getOrNull(item.page - 1) as? String)
-            }
-        } else item.imageKey
+        if (!refresh && item.imageKey.isNotBlank()) {
+            return ComicImage(item.imageKey, item.sourceKey, item.comicId, item.sourceEpisode)
+        }
+        val source = checkNotNull(sources.find(item.sourceKey))
+        // Some older bookmarks have only a flat position. Sending null for a
+        // later chapter can silently fetch the first volume instead.
+        val episode = item.sourceEpisode ?: if (item.ep > 1) {
+            val directory = source.loadDetails(item.comicId).chapters
+            checkNotNull(item.positionIn(directory)?.eid) { "找不到收藏的章节" }
+        } else null
+        val key = source.call("comic.loadEp", listOf(item.comicId, episode)) { result ->
+            val images = (result as? Map<*, *>)?.get("images") as? List<*>
+            requireNotNull(images?.getOrNull(item.page - 1) as? String)
+        }
         return ComicImage(key, item.sourceKey, item.comicId, episode)
     }
 

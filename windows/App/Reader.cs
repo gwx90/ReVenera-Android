@@ -15,8 +15,7 @@ internal sealed partial class ReaderWindow
 
         internal async Task<Reading> Open(CancellationToken token)
         {
-            var reply = await Shelf.Browse<OnlinePages>(new { op = Offline ? "offlinePages" : "pages", key = Detail.Book.Key,
-                id = Detail.Book.Id, chapter = Chapter.Id, group = Chapter.Group }, token);
+            var reply = await Shelf.Browse<OnlinePages>(Chapter.Pages(Detail.Book, Offline), token);
             if (reply.Images.Length == 0) throw new InvalidDataException(L("此章节暂时没有可读的页面。", "No pages available in this chapter."));
             images = reply.Images;
             return new((uint)images.Length, null);
@@ -327,10 +326,13 @@ internal sealed partial class ReaderWindow
                 if (controls.Remove("retry", out var retry)) page.Children.Remove(retry);
                 bool firstPage = !opened;
                 opened = true;
-                if (!here.Recorded && (online != null || library.Favorites.Contains(book)))
+                if (here.Visit == null && (online != null || library.Favorites.Contains(book)))
                 {
-                    here = here with { Recorded = true };
-                    lastRead = MarkRead(lastRead, online?.Detail.Book ?? library.LocalBook(book));
+                    // Chapter changes use a copy of the current location.
+                    // Only opening a new reader creates a fresh visit.
+                    var visit = Guid.NewGuid().ToString("N");
+                    here = here with { Visit = visit };
+                    lastRead = MarkRead(lastRead, online?.Detail.Book ?? library.LocalBook(book), visit);
                 }
                 if (missing == requested)
                     Warn(L("原来的章节或页面已缺失，已按保存的页码定位。翻页后会更新阅读记录。", "The original chapter or page is missing. Using the saved page number until you turn the page."));

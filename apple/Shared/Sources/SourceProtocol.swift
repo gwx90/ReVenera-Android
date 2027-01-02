@@ -40,7 +40,9 @@ struct SourceRequest: Encodable {
     var chapter: ChapterArgument?
     var group: String?
     var lane: String?
+    var visit: String?
     var book: BrowseBook?
+    var archive: String?
     var chapters: [BrowseChapter]?
     var positions: [Int]?
     var folder: String?

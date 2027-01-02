@@ -387,6 +387,9 @@ impl Store {
             a.downloads = db
                 .downloads
                 .iter()
+                // Android v1 transfers are source episode IDs. Neither an
+                // archive option nor a host-generated chapter is an episode.
+                .filter(|j| j.archive.is_none() && j.published_from.is_none())
                 .map(|j| Transfer {
                     book: j.book.clone(),
                     chapter: j.chapter.clone(),
@@ -448,7 +451,16 @@ impl Store {
             .map(|j| (&j.book.key, &j.book.id, &j.chapter.group, &j.chapter.id))
             .map(|(k, b, g, c)| (k.clone(), b.clone(), g.clone(), c.clone()))
             .collect();
+        let packages: HashSet<_> = state
+            .downloads
+            .iter()
+            .filter(|j| j.archive.is_some())
+            .map(|j| (j.book.key.clone(), j.book.id.clone()))
+            .collect();
         for d in archive.downloads {
+            if packages.contains(&(d.book.key.clone(), d.book.id.clone())) {
+                continue;
+            }
             if jobs.insert((
                 d.book.key.clone(),
                 d.book.id.clone(),

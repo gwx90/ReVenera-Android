@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.github.gwx90.revenera.core.database.dao.newMembershipRevision
 import java.io.File
 
 // Explicit projection prevents future private tables and columns from silently joining backups.
@@ -106,6 +107,7 @@ internal fun SupportSQLiteDatabase.replaceRows(file: File, tables: Set<String>, 
         for (table in tables.reversed()) execSQL("DELETE FROM $table")
         for (table in tables) {
             source.rawQuery("SELECT ${backupTables.getValue(table)} FROM $table", null).copyRows(check) {
+                if (table == "favorite_items") it.put("rowid", newMembershipRevision())
                 insert(table, SQLiteDatabase.CONFLICT_ABORT, it)
             }
         }

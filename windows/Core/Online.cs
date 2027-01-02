@@ -18,12 +18,23 @@ internal sealed record OnlineBook(string Key, string Id, string Title, string Su
 internal sealed record OnlineChapter(string Id, string Title, string Group)
 {
     internal bool Same(OnlineChapter other) => (Group, Id) == (other.Group, other.Id);
+    internal object Pages(OnlineBook book, bool offline) => new
+    {
+        op = offline ? "offlinePages" : "pages", book.Key, book.Id, chapter = Id, Group
+    };
     internal string Label => string.IsNullOrWhiteSpace(Title) ? "单话" : Group.Length == 0 ? Title : $"{Group} · {Title}";
+}
+internal sealed record OnlineArchive(string Id, string Title, string Description);
+internal sealed record OnlineArchives(OnlineArchive[] Items, string ScriptDigest)
+{
+    internal object Enqueue(OnlineBook book, int index) =>
+        new { op = "enqueue", book, archive = Items[index].Id, ScriptDigest };
 }
 internal sealed record OnlineTag(string Keyword, string Namespace, string Label);
 internal sealed record OnlineDetails(OnlineBook Book, string Author, string Description, string Rating,
     OnlineChapter[] Chapters, OnlineBook[] Related, string[] Thumbnails, string[] Comments, bool Remote = false, string UpdateTime = "",
-    bool TagTarget = false, Dictionary<string, string>? TagNamespaces = null, OnlineTag[]? TagEntries = null)
+    bool TagTarget = false, Dictionary<string, string>? TagNamespaces = null, OnlineTag[]? TagEntries = null,
+    bool Archives = false)
 {
     internal OnlineTag[] DisplayTags => TagEntries is { Length: > 0 } entries ? entries :
         Book.Tags.Select(tag => new OnlineTag(tag, TagNamespaces?.GetValueOrDefault(tag) ?? "", tag)).ToArray();

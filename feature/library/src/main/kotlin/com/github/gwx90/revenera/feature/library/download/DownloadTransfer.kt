@@ -16,6 +16,8 @@ import com.github.gwx90.revenera.core.jsengine.ComicSourceManager
 import com.github.gwx90.revenera.core.model.DownloadTask
 import com.github.gwx90.revenera.core.model.LocalComic
 import com.github.gwx90.revenera.core.model.ComicChapters
+import com.github.gwx90.revenera.core.rustbridge.downloadCheckpoint
+import com.github.gwx90.revenera.core.rustbridge.downloadComplete
 import com.github.gwx90.revenera.core.storage.ShelfFiles
 import com.github.gwx90.revenera.core.storage.prepareDownloadedBook
 import com.github.gwx90.revenera.core.storage.transfer
@@ -28,6 +30,7 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -54,6 +57,24 @@ internal suspend fun parallelPages(count: Int, threads: Int, save: suspend (Int)
         }
     }.awaitAll()
     Unit
+}
+
+// A checkpoint must be bound to the ordered list before replacing the saved
+// URLs. Only a legacy download with its original snapshot can lack a marker.
+internal fun preparePageCheckpoint(dir: File, pages: List<String>, legacySnapshot: Boolean = false) {
+    check(!Files.isSymbolicLink(dir.toPath()))
+    val marker = dir.resolve("plan")
+    val saved = if (Files.isRegularFile(marker.toPath(), NOFOLLOW_LINKS) && marker.length() == 43L) {
+        marker.readText()
+    } else null
+    val plan = checkNotNull(downloadCheckpoint(pages, saved)) { "无效的章节图片列表" }
+    if (plan.reuse) return
+    if (!legacySnapshot || Files.exists(marker.toPath(), NOFOLLOW_LINKS)) dir.purge()
+    check(dir.isDirectory || dir.mkdirs())
+    val tmp = dir.resolve("plan.tmp")
+    Files.deleteIfExists(tmp.toPath())
+    tmp.outputStream().use { it.write(plan.signature.toByteArray()); it.fd.sync() }
+    Files.move(tmp.toPath(), marker.toPath(), ATOMIC_MOVE)
 }
 
 // A long series can exceed a CursorWindow. Keep large URL snapshots with their resumable pages.
@@ -152,6 +173,8 @@ class DownloadTransfer @Inject constructor(
                 values.map { url -> require(url is String && url.isNotBlank()) { "无效图片地址" }; url }
             }
             require(pages.isNotEmpty()) { "章节暂无图片" }
+            val cache = work.resolve("pages-${ordinals.getValue(id)}")
+            runInterruptible { preparePageCheckpoint(cache, pages, legacySnapshot = cached[id] == pages) }
             urls[id] = pages
         }
         if (task.comicDetails == null || task.totalCount == 0 || cached != urls) {
@@ -195,7 +218,7 @@ class DownloadTransfer @Inject constructor(
                     }
                 } else {
                     count = pages.size
-                    val cache = work.resolve("pages-${ordinals.getValue(id)}").apply { mkdirs() }
+                    val cache = work.resolve("pages-${ordinals.getValue(id)}")
                     parallelPages(count, threads) { i ->
                         val image = ComicImage(pages[i], task.sourceKey, task.comicId, id.takeIf { chapters != null })
                         val size = save(image, cache.resolve("$i"), folder, (i + 1).toString())
@@ -207,7 +230,7 @@ class DownloadTransfer @Inject constructor(
                 }
                 // A flat book has no chapter ranges to detect missing staged pages.
                 val expected = count + if (chapters == null && cover.isNotBlank()) 1 else 0
-                check(folder.list()?.size == expected) { "暂存页数不完整" }
+                check(downloadComplete(folder.list()?.size?.toLong() ?: 0, expected.toLong())) { "暂存页数不完整" }
                 if (chapters != null) ranges.add(buildJsonObject {
                     put("title", chapters.chapterName(id) ?: id)
                     put("start", start)
@@ -217,7 +240,7 @@ class DownloadTransfer @Inject constructor(
             }
         }
         currentCoroutineContext().ensureActive()
-        check(done == urls.values.sumOf { it.size }) { "下载页数不完整" }
+        check(downloadComplete(done.toLong(), urls.values.sumOf { it.size.toLong() })) { "下载页数不完整" }
         val meta = buildJsonObject {
             put("title", details.title)
             put("author", details.subtitle.orEmpty())

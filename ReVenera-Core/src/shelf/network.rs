@@ -4,6 +4,7 @@ use super::{text, Item, Result, SourceCancellation, SourceError, MAX_SCRIPT};
 use crate::SourceTransport;
 use cookie_store::{serde::json as jar, CookieStore};
 use serde_json::{json, Value};
+use std::io::Read;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -29,6 +30,18 @@ pub(super) fn https(input: &str) -> Result<Url> {
 /// Trusted host adapter. Send one request without automatic redirects, retries
 /// or an ambient cookie jar. Only stable error codes may cross the boundary.
 pub trait Backend: Send + Sync {
+    /// Stream a book without buffering a whole response in the HTTP adapter.
+    /// In-memory backends can use their normal fixture responses.
+    fn open_archive(
+        &self,
+        request: Request<Vec<u8>>,
+        cancel: &SourceCancellation,
+    ) -> Result<Response<Box<dyn Read + Send>>> {
+        self.send(request, cancel).map(|reply| {
+            reply.map(|bytes| Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>)
+        })
+    }
+
     fn configure(&self, _req: &Value) -> Result<Value> {
         Err("unsupported")
     }
@@ -101,6 +114,41 @@ fn failure(e: ureq::Error) -> &'static str {
     }
 }
 impl Backend for Http {
+    fn open_archive(
+        &self,
+        req: Request<Vec<u8>>,
+        cancel: &SourceCancellation,
+    ) -> Result<Response<Box<dyn Read + Send>>> {
+        if cancel.is_cancelled() {
+            return Err("cancelled");
+        }
+        let (agent, timeout) = {
+            let state = self.0.lock().map_err(|_| "storage")?;
+            if state.offline {
+                return Err("offline");
+            }
+            (
+                state.agent.clone(),
+                Some(Duration::from_secs(state.timeout)),
+            )
+        };
+        // Bound connection and idle time while allowing a large, progressing book.
+        let req = agent
+            .configure_request(req)
+            .timeout_global(None)
+            .timeout_resolve(timeout)
+            .timeout_connect(timeout)
+            .timeout_recv_response(timeout)
+            .timeout_per_read(timeout)
+            .timeout_per_write(timeout)
+            .build();
+        let reply = agent.run(req).map_err(failure)?;
+        if reply.status().is_redirection() {
+            return Err("invalid_origin");
+        }
+        Ok(reply.map(|body| Box::new(body.into_reader()) as Box<dyn Read + Send>))
+    }
+
     fn configure(&self, req: &Value) -> Result<Value> {
         let mut state = self.0.lock().map_err(|_| "storage")?;
         let offline = if req["offline"].is_null() {
@@ -260,6 +308,35 @@ impl Transport {
                 .map_err(|_| "invalid_arguments")?;
         }
         Ok(())
+    }
+    pub(super) fn archive(
+        &self,
+        address: &str,
+        offset: u64,
+        cancel: &SourceCancellation,
+    ) -> Result<Response<Box<dyn Read + Send>>> {
+        let url = self.scoped(address)?;
+        let mut request = Request::get(url.as_str()).header("Accept-Encoding", "identity");
+        if offset > 0 {
+            request = request.header("Range", format!("bytes={offset}-"));
+        }
+        if let Some(store) = self
+            .stores
+            .lock()
+            .map_err(|_| "storage")?
+            .get(&url.origin().ascii_serialization())
+        {
+            let cookies = store
+                .get_request_values(&url)
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; ");
+            if !cookies.is_empty() {
+                request = request.header("Cookie", cookies);
+            }
+        }
+        self.backend
+            .open_archive(request.body(vec![]).map_err(|_| "invalid_origin")?, cancel)
     }
     pub fn image(&self, config: &Value, cancel: &SourceCancellation) -> Result<Vec<u8>> {
         let headers =

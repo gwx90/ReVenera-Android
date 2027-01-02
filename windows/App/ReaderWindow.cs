@@ -40,7 +40,7 @@ internal sealed partial class ReaderWindow : Window
     private sealed record Location(Section Section, string Query = "", string? Book = null, bool Reading = false,
                                    bool Origin = false, BrowseView? Browse = null, Work? Online = null,
                                    OnlineChapter? Chapter = null, bool FromEnd = false,
-                                   uint? GoToPage = null, string PageKey = "", bool Recorded = false, string SettingsPage = "");
+                                   uint? GoToPage = null, string PageKey = "", string? Visit = null, string SettingsPage = "");
     private Location here = new(Section.Home);
     private readonly Stack<(Location Place, double Offset, string? Focus)> trail = new();
     private readonly Dictionary<string, Control> controls = [];

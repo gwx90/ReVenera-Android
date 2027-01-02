@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace ReVenera;
 
-internal sealed record ComicPage(string Key, string Group, string Chapter)
+internal sealed record ComicPage(string Key, string Group, string Chapter, bool ChapterStart)
 {
     public string Label => string.Join(" · ", new[] { Group, Chapter }.Where(s => !string.IsNullOrWhiteSpace(s)));
 }
@@ -11,7 +11,7 @@ internal sealed record ComicIndex(string Title, string Cover, uint Resume, Comic
 {
     // The reader, PDF backend and old preferences all use zero-based absolute pages.
     public IEnumerable<int> Chapters => Enumerable.Range(0, Pages.Length)
-        .Where(i => i == 0 || Pages[i].Group != Pages[i - 1].Group || Pages[i].Chapter != Pages[i - 1].Chapter);
+        .Where(i => Pages[i].ChapterStart);
 }
 
 internal static partial class Archive

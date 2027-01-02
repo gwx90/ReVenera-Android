@@ -15,6 +15,8 @@ struct Sheet {
     key: String,
     group: String,
     chapter: String,
+    #[serde(rename = "chapterStart")]
+    chapter_start: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -77,12 +79,10 @@ impl Index {
         let mut index: Self = serde_json::from_str(&json).map_err(|_| "无法读取漫画目录。")?;
         index.starts = index
             .pages
-            .windows(2)
+            .iter()
             .enumerate()
-            .filter_map(|(i, pages)| {
-                (pages[0].chapter != pages[1].chapter || pages[0].group != pages[1].group)
-                    .then_some(i as i32 + 1)
-            })
+            .skip(1)
+            .filter_map(|(i, page)| page.chapter_start.then_some(i as i32))
             .collect();
         Ok(index)
     }
@@ -254,6 +254,14 @@ mod tests {
         let copy = library.path(&name);
         assert!(import(&library.import_folder(), &original).is_err());
         let index = Index::open(&copy, false, String::new(), 0).unwrap();
+        assert_eq!(
+            index
+                .pages
+                .iter()
+                .map(|p| p.chapter_start)
+                .collect::<Vec<_>>(),
+            [true, false, true, false]
+        );
         let chapters = index.chapters(4);
         assert_eq!(chapters.len(), 2);
         assert_eq!((chapters[1].start, chapters[1].end), (2, 4));

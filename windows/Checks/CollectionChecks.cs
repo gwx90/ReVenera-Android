@@ -60,8 +60,11 @@ internal static class CollectionChecks
             foreach (var (order, index) in new[] { ("first", 0), ("last", 1), ("keep", 1) })
             {
                 await Call<CollectionState>(new { op = "order", order });
-                state = await Call<CollectionState>(new { op = "read", key, id });
+                var visit = Guid.NewGuid().ToString("N");
+                state = await Call<CollectionState>(new { op = "read", key, id, visit });
                 Check(state.Favorites[index].Book.Id == id && state.Favorites.Length == 2);
+                var repeated = await Call<CollectionState>(new { op = "read", key, id, visit });
+                Check(repeated.Revision == state.Revision);
             }
             state = await Call<CollectionState>(new { op = "reorder", key, id, folder, index = 0 });
             Check(state.Filter(folder, "海洋", 0).Single().Book.Title == "风眼");
@@ -128,23 +131,39 @@ internal static class CollectionChecks
             await Call<CollectionState>(new { op = "markRead", folder });
             foreach (string duplicate in new[] { importedFolder, "同步" })
                 await Call<CollectionState>(new { op = "unfavorite", folder = duplicate, key, id });
-            var pages = await Call<OnlinePages>(new { op = "pages", key, id, chapter = chapter.Id, group = chapter.Group });
+            var pages = await Call<OnlinePages>(chapter.Pages(book, offline: false));
             var url = pages.Images[1];
             expected = (await Call<OnlineImage>(new { op = "image", key, url })).Bytes;
             state = await Call<CollectionState>(new { op = "picture", book, chapter, page = 1, url });
             Check(state.Pictures.Single() is { Page: 1, Chapter.Group: "下卷" });
+            // No step is sent for the package, so the fixture URL stays inert.
+            Check(detail.Archives);
+            var packages = await Call<OnlineArchives>(new { op = "archives", key, id });
+            Check(packages.Items is [{ Id: "007", Title: "Original", Description: "Four pages" }] &&
+                packages.ScriptDigest.Length > 0);
+            state = await Call<CollectionState>(packages.Enqueue(book, 0));
+            var package = state.Downloads.Single();
+            Check(package is { Archive: true, Status: "queued", Bytes: 0, TotalBytes: 0 } &&
+                state.QueuedJobs.SequenceEqual([package.Job]));
+            state = await Call<CollectionState>(new { op = "pause", package.Job });
+            Check(state.QueuedJobs.Length == 0 && state.Downloads.Single() is { Archive: true, Status: "paused" });
+            state = await Call<CollectionState>(new { op = "resume", package.Job });
+            Check(state.QueuedJobs.SequenceEqual([package.Job]));
+            state = await Call<CollectionState>(new { op = "cancelDownload", package.Job });
+            Check(state.QueuedJobs.Length == 0 && state.Downloads.Length == 0);
+
             state = await Call<CollectionState>(new { op = "enqueue", book, chapters = detail.Chapters });
-            Check(state.Downloads.Length == 2);
+            Check(state.Downloads.Length == 2 && state.Downloads.All(d => !d.Archive));
             var unwanted = state.Downloads[0].Job;
             job = state.Downloads[1].Job;
             state = await Call<CollectionState>(new { op = "prioritize", job });
-            Check(state.Downloads[0].Chapter == chapter);
+            Check(state.Downloads[0].Chapter == chapter && state.QueuedJobs.SequenceEqual([job, unwanted]));
             state = await Call<CollectionState>(new { op = "cancelDownload", job = unwanted });
             Check(state.Downloads.Single().Job == job);
             state = await Call<CollectionState>(new { op = "step", job });
             Check(state.Downloads.Single() is { Done: 1, Total: 2, Status: "queued" } && !state.Downloaded(book, chapter));
             state = await Call<CollectionState>(new { op = "pause", job });
-            Check(state.Downloads.Single().Status == "paused");
+            Check(state.Downloads.Single().Status == "paused" && state.QueuedJobs.Length == 0);
         }
         using (var shelf = new SourceShelf(library.SourceRoot, true, keyBytes))
         {
@@ -158,15 +177,14 @@ internal static class CollectionChecks
             await shelf.Collection(new { op = "resume", job });
             await shelf.Drain(default, _ => { });
             state = await shelf.Collection(new { op = "clearCache" });
-            Check(state.CacheBytes == 0 && state.Downloaded(book, chapter));
+            Check(state.CacheBytes == 0 && state.Downloaded(book, chapter) && state.QueuedJobs.Length == 0);
             await shelf.Browse<ShelfState>(new { op = "remove", key }, default);
         }
         using (var shelf = new SourceShelf(library.SourceRoot, false, keyBytes))
         {
             var detail = await shelf.Browse<OnlineDetails>(new { op = "offlineDetail", key, id }, default);
             Check(detail.Chapters.Single() == chapter && detail.Book.Title == book.Title);
-            var pages = await shelf.Browse<OnlinePages>(new { op = "offlinePages", key, id,
-                chapter = chapter.Id, group = chapter.Group }, default);
+            var pages = await shelf.Browse<OnlinePages>(chapter.Pages(book, offline: true), default);
             var image = await shelf.Browse<OnlineImage>(new { op = "image", key, url = pages.Images[1] }, default);
             Check(expected.SequenceEqual(image.Bytes));
             var state = await shelf.Collection(new { op = "picture", detail.Book, chapter, page = 0, url = pages.Images[0] });
@@ -184,6 +202,6 @@ internal static class CollectionChecks
             Check(library.State.LocalPictures.Length == 0);
             Check((await shelf.SyncLocal(library, default)).Favorites.Single().Book.Id == id);
         }
-        Console.WriteLine("Windows favorites, ordering, remote folders, pictures, interrupted download, cache and offline reopen without source passed");
+        Console.WriteLine("Windows favorites, ordering, remote folders, pictures, archive selection, interrupted download, cache and offline reopen without source passed");
     }
 }

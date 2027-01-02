@@ -111,6 +111,11 @@ print("Rust Home: civil day, batches, ties, filter, legacy access and stale gran
 let file = URL(fileURLWithPath: CommandLine.arguments[1])
 let catalog = try ComicFile.index(file, verify: true)
 precondition(catalog.cover == "cover.png" && catalog.pages.count == 4 && catalog.chapters == [0, 2])
+precondition(catalog.pages.map(\.chapterStart) == [true, false, true, false])
+let repeatedHeadings = ComicIndex(title: "", cover: "", missing: false, resume: 0, pages: catalog.pages.map {
+    ComicIndex.Page(key: $0.key, group: "", chapter: "序", chapterStart: $0.chapterStart)
+})
+precondition(repeatedHeadings.chapters == [0, 2])
 precondition(catalog.pages.map(\.key) == ["卷一/第2话/1.png", "卷一/第2话/2.png", "卷二/第10话/2.png", "卷二/第10话/10.png"])
 precondition(catalog.position(at: 2, chapters: catalog.chapters) == "卷二 · 第10话 · 第 1 / 2 页")
 let images = try catalog.pages.map { try ComicFile.bytes(file, key: $0.key) }

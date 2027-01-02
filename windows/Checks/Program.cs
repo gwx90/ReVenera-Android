@@ -147,6 +147,9 @@ try
     var comic = restart.Index(book, default);
     Check(comic.Cover == "cover.png" && comic.Resume == 0 && !comic.Missing);
     Check(comic.Chapters.SequenceEqual([0, 2]) && comic.Pages.Length == 4);
+    Check(comic.Pages.Select(p => p.ChapterStart).SequenceEqual([true, false, true, false]));
+    var repeatedHeadings = comic with { Pages = comic.Pages.Select(p => p with { Group = "", Chapter = "序" }).ToArray() };
+    Check(repeatedHeadings.Chapters.SequenceEqual([0, 2]));
     var page = comic.Pages[2];
     Check(page.Label == "卷二 · 第10话" && page.Key == "卷二/第10话/2.png");
     var bytes = Archive.Image(path, page.Key, default);

@@ -1513,6 +1513,57 @@ def exchange_review():
           "folder exchange produced no GTK diagnostics")
 
 
+def archive_review():
+    """Exercise the native archive picker without contacting the test host."""
+    script = (Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js").read_text()
+    fixture = WORK / "archives.js"
+
+    def show(source, action):
+        fixture.write_text(source)
+        make(DATA / "Books")
+        resize(750, 720)
+        start()
+        ctrl("3")
+        press("管理漫画源")
+        source_file(fixture)
+        respond("确认安装")
+        ctrl("4")
+        press("打开 风眼，云帆")
+        press(action)
+        control("alert", action)
+
+    # A source can offer archives without implementing chapter loading. An
+    # invalid endpoint deliberately exercises the failure path before HTTP.
+    show(script.replace("loadEp:", "disabledEp:").replace('"https://books.invalid/chapters.cbz"', 'null'), "整包下载")
+    control("combo box", "下载方式", Atspi.StateType.SENSITIVE)
+    check(not control("button", "加入队列").get_state_set().contains(Atspi.StateType.SENSITIVE),
+          "an archive-only source requires an explicit choice")
+    source_focus("下载方式", "combo box")
+    select_row("下载方式", 1)
+    check(control("label", "Four pages") and not find("check box", "上卷"),
+          "the selected package description replaces the chapter controls")
+    respond("加入队列")
+    ctrl("j")
+    check(control("button", "重试下载 风眼"), "a rejected archive offers retry")
+    press("取消下载 风眼")
+    respond("取消下载")
+    check(control("label", "还没有下载"), "the incomplete archive can be removed")
+    stop()
+    DATA.rename(WORK / "archive-only")
+
+    show(script.replace("getArchives: id =>", 'getArchives: () => {throw new Error()}, unused: id =>'), "下载章节")
+    check(control("label", "整包暂时不可用"), "the unavailable package has an explanation")
+    source_focus("上卷", "check box")
+    key("space")
+    control("button", "加入队列", Atspi.StateType.SENSITIVE)
+    respond("加入队列")
+    ctrl("j")
+    check(control("button", "离线阅读 风眼"), "chapter downloads still work when the package list fails")
+    stop()
+    check(not any(x in LOG.read_text() for x in ("CRITICAL", "WARNING", "panicked")),
+          "no GTK diagnostics in archive dialogs")
+
+
 def collection_review():
     """Run against a private profile and an offline source; no test-only UI hooks."""
     fixture = Path(__file__).resolve().parents[2] / "protocol/source/v1/browse.js"
@@ -1636,6 +1687,17 @@ def collection_review():
     key("Escape")
     press("下载章节")
     control("alert", "下载章节")
+    control("combo box", "下载方式", Atspi.StateType.SENSITIVE)
+    check(control("check box", "上卷") and
+          not control("button", "加入队列").get_state_set().contains(Atspi.StateType.SENSITIVE),
+          "chapter selection is the default and an empty selection cannot be queued")
+    source_focus("下载方式", "combo box")
+    select_row("下载方式", 1)
+    check(control("alert", "整包下载") and control("label", "Four pages") and
+          control("button", "加入队列", Atspi.StateType.SENSITIVE) and not find("check box", "上卷"),
+          "selecting the whole archive shows the source description and hides chapter selection")
+    source_focus("下载方式", "combo box")
+    select_row("下载方式", 0)
     source_focus("上卷", "check box")
     key("Down")
     control("check box", "下卷", Atspi.StateType.FOCUSED)
@@ -2355,6 +2417,8 @@ def main():
             notification_review()
         elif os.environ.get("REVENERA_EXCHANGE_ONLY"):
             exchange_review()
+        elif os.environ.get("REVENERA_ARCHIVE_ONLY"):
+            archive_review()
         elif os.environ.get("REVENERA_COLLECTION_ONLY"):
             collection_review()
         elif os.environ.get("REVENERA_MIXED_ONLY"):

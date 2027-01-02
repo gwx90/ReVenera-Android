@@ -20,6 +20,7 @@ struct SavedLibrary: Decodable {
     var insert: String?
     var imported: String?
     var added: Int?
+    var queuedJobs: [String]?
 
     func inFolder(_ folder: String) -> [SavedFavorite] {
         if !folder.isEmpty { return favorites.filter { $0.folder == folder } }
@@ -59,7 +60,26 @@ struct SavedLibrary: Decodable {
 
     var updates: [SavedFavorite] { unread(in: "") }
 
-    var queued: SavedDownload? { downloads.first { $0.status == "queued" } }
+    var pending: [SavedDownload] {
+        let waiting = downloads.filter { $0.status == "queued" }
+        guard let queuedJobs else { return waiting }
+        var byID = Dictionary(waiting.map { ($0.job, $0) }, uniquingKeysWith: { item, _ in item })
+        return queuedJobs.compactMap { byID.removeValue(forKey: $0) }
+    }
+
+    var queued: SavedDownload? { pending.first }
+}
+
+struct ArchiveChoices: Decodable {
+    struct Item: Decodable, Identifiable {
+        let id, title, description: String
+    }
+    let items: [Item]
+    let scriptDigest: String
+
+    func enqueue(_ item: Item, book: BrowseBook) -> SourceRequest {
+        SourceRequest(op: "enqueue", scriptDigest: scriptDigest, book: book, archive: item.id)
+    }
 }
 
 struct SavedFavorite: Decodable {
@@ -94,6 +114,8 @@ struct SavedDownload: Decodable, Identifiable {
     let chapter: BrowseChapter
     let status, error: String
     let done, total, bytes: Int
+    var archive: Bool?
+    var totalBytes: Int?
 
     var id: String { job }
     var complete: Bool { status == "complete" && total > 0 && done == total }
@@ -120,7 +142,9 @@ extension BrowseChapter {
 
 extension BrowseBook {
     var local: Bool { key == "@local" }
-    var readRequest: SourceRequest { SourceRequest(op: "read", key: key, id: id) }
+    func readRequest(visit: UUID = UUID()) -> SourceRequest {
+        SourceRequest(op: "read", key: key, id: id, visit: visit.uuidString)
+    }
 
     func matches(_ search: String, origin: String) -> Bool {
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)

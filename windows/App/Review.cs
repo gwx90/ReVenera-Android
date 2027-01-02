@@ -352,10 +352,17 @@ internal sealed partial class ReaderWindow
         await Invoke(await Ready("next"));
         await Ready("jump");
         Require(((NumberBox)controls["jump"]).Value == 2, "Second online page");
+        var firstVisit = here.Visit;
+        Require(firstVisit is { Length: 32 }, "A visible page starts a reading visit");
         Back();
         await Invoke(await Ready("online.read"));
         await Ready("jump");
         Require(((NumberBox)controls["jump"]).Value == 2 && here.Chapter?.Id == "e/2", "Resume the same online chapter");
+        var resumedVisit = here.Visit;
+        Require(resumedVisit != null && resumedVisit != firstVisit, "Reopening starts a distinct reading visit");
+        ((ComboBox)controls["chapter"]).SelectedIndex = 0;
+        await Ready("jump");
+        Require(here.Chapter?.Id == "01" && here.Visit == resumedVisit, "Changing chapters keeps the reading visit");
         Back();
         await Ready("online.read");
         Back();
@@ -413,7 +420,15 @@ internal sealed partial class ReaderWindow
             tree.OfType<ComboBox>().Single(b => b.Header as string == "网络收藏文件夹").SelectedIndex = 1);
         await Invoke(await Ready("online.download"));
         await ConfirmDialog("开始下载", tree =>
-            tree.OfType<ListView>().Single(b => b.SelectionMode == ListViewSelectionMode.Multiple).SelectedIndex = 1);
+        {
+            var type = tree.OfType<ComboBox>().Single(b => b.Header as string == "下载方式");
+            Require(type.SelectedIndex == 0 && type.Items.Count == 2, "Default to chapters and offer a package");
+            var chapters = tree.OfType<ListView>().Single(b => b.SelectionMode == ListViewSelectionMode.Multiple);
+            type.SelectedIndex = 1;
+            Require(chapters.Visibility == Visibility.Collapsed, "Package download replaces chapter selection");
+            type.SelectedIndex = 0;
+            chapters.SelectedIndex = 1;
+        });
         Select(Section.Downloads);
         await Ready("saved.job.0.read");
         await Capture("Downloads");

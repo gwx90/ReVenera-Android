@@ -87,6 +87,8 @@
                 info: typeof source.comic?.loadInfo === "function",
                 thumbnails: typeof source.comic?.loadThumbnails === "function",
                 comments: typeof source.comic?.loadComments === "function",
+                archives: typeof source.comic?.archive?.getArchives === "function" &&
+                          typeof source.comic?.archive?.getDownloadUrl === "function",
                 pages: typeof source.comic?.loadEp === "function",
                 login: typeof source.account?.login === "function",
             }

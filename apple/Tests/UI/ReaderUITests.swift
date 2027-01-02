@@ -404,6 +404,7 @@ final class ReaderUITests: XCTestCase {
         tap("browse.book.f5_a.007")
         addToDefaultFolder(app)
         tap("saved.download")
+        XCTAssertTrue(element("download.format").waitForExistence(timeout: 12), app.debugDescription)
         tap("download.all")
         tap("download.confirm")
         XCTAssertTrue(element("browse.read").waitForExistence(timeout: 10))

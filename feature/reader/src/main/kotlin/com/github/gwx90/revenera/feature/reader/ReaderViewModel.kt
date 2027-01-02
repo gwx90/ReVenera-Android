@@ -18,7 +18,6 @@ import com.github.gwx90.revenera.core.model.ComicDetails
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.ImageFavoriteComic
 import com.github.gwx90.revenera.core.model.ImageFavoriteItem
-import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
 import com.github.gwx90.revenera.core.model.ReaderMode
 import com.github.gwx90.revenera.core.model.SourceKeys
 import com.github.gwx90.revenera.core.storage.ShelfFiles
@@ -80,7 +79,7 @@ internal sealed interface ReaderState {
         fun item(number: Int) = ImageFavoriteItem(
             history.comicId, history.sourceKey, chapter.id.orEmpty(), book.chapters.indexOf(chapter) + 1,
             chapter.title, number, pages.key(number), pages.count,
-        )
+        ).forGroup(chapter.groupName.takeIf { chapter.repeated })
     }
 }
 
@@ -281,8 +280,7 @@ class ReaderViewModel @Inject internal constructor(
                 }
             }
             if (!restoring) writes.withLock {
-                val move = if (from == null) prefs.moveFavoriteAfterRead else MoveFavoriteAfterRead.NONE
-                history.recordVisit(record, move)
+                history.recordVisit(record, prefs.moveFavoriteAfterRead, firstVisit = from == null)
             }
             currentCoroutineContext().ensureActive()
             val state = ReaderState.Reading(book, record, favoriteComic, chapter, pages, config,

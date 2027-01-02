@@ -1,4 +1,33 @@
 use super::*;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Archive {
+    id: String,
+    title: String,
+    description: String,
+}
+
+#[derive(Deserialize)]
+struct Archives {
+    items: Vec<Archive>,
+    #[serde(rename = "scriptDigest")]
+    script_digest: String,
+}
+
+impl Archives {
+    // Row zero always keeps the existing chapter picker.
+    fn selected(&self, row: u32) -> Option<&Archive> {
+        self.items.get(row.checked_sub(1)? as usize)
+    }
+
+    fn enqueue(&self, book: &Book, row: u32) -> Option<Value> {
+        let archive = self.selected(row)?;
+        Some(
+            json!({"op":"enqueue","book":book,"archive":archive.id,"scriptDigest":self.script_digest}),
+        )
+    }
+}
 
 fn size(bytes: u64) -> String {
     glib::format_size(bytes).to_string()
@@ -6,13 +35,20 @@ fn size(bytes: u64) -> String {
 
 fn progress(job: &Job) -> String {
     let status = match job.status {
-        Status::Queued if job.done == 0 => tr("等待下载"),
+        Status::Queued if job.done == 0 && job.bytes == 0 => tr("等待下载"),
         Status::Queued => tr("正在下载"),
         Status::Complete => tr("下载完成"),
         Status::Paused => tr("已暂停"),
         Status::Failed if job.error == "storage" => tr("保存失败，请检查磁盘空间和目录权限后重试"),
         Status::Failed => message(&job.error),
     };
+    if job.archive {
+        return if job.total_bytes == 0 {
+            format!("{status} · {}", size(job.bytes))
+        } else {
+            format!("{status} · {} / {}", size(job.bytes), size(job.total_bytes))
+        };
+    }
     if job.total == 0 {
         return status.to_owned();
     }
@@ -28,16 +64,147 @@ fn progress(job: &Job) -> String {
 }
 
 impl Ui {
-    pub(super) fn choose_download(self: &Rc<Self>, book: &Book, chapters: &[Chapter]) {
+    // A slow, unavailable or empty archive list must not block chapter selection.
+    fn archive_picker(
+        self: &Rc<Self>,
+        book: &Book,
+        chapters: &gtk::Box,
+        selected: Rc<RefCell<Option<Value>>>,
+        dialog: &adw::AlertDialog,
+        checked: Rc<RefCell<Vec<bool>>>,
+    ) -> gtk::ListBox {
+        let rows = list();
+        let has_chapters = !checked.borrow().is_empty();
+        let picker = adw::ComboRow::builder()
+            .title(tr("下载方式"))
+            .subtitle(tr("正在读取整包选项…"))
+            .subtitle_lines(3)
+            .use_markup(false)
+            .sensitive(false)
+            .build();
+        rows.append(&picker);
+        let request = json!({"op":"archives","key":book.key,"id":book.id});
+        let book = book.clone();
+        self.request(
+            request,
+            glib::clone!(
+                #[weak]
+                picker,
+                #[weak]
+                rows,
+                #[weak]
+                chapters,
+                #[weak]
+                dialog,
+                move |_, result: Result<Archives, String>| {
+                    let options = match result {
+                        Ok(options) if !options.items.is_empty() => options,
+                        Ok(_) if has_chapters => return rows.set_visible(false),
+                        _ => {
+                            rows.remove(&picker);
+                            let explanation = if has_chapters {
+                                tr("整包暂时不可用，可按章节下载。")
+                            } else {
+                                tr("暂无可用的整包。")
+                            };
+                            return rows.append(&row(explanation, ""));
+                        }
+                    };
+                    let initial = if has_chapters {
+                        tr("按章节下载")
+                    } else {
+                        tr("选择整包")
+                    };
+                    let names = gtk::StringList::new(&[initial]);
+                    for choice in &options.items {
+                        names.append(&format!("{} · {}", tr("整包下载"), choice.title));
+                    }
+                    picker.set_model(Some(&names));
+                    picker.set_selected(0);
+                    picker.set_subtitle("");
+                    picker.set_sensitive(true);
+                    picker.connect_selected_notify(glib::clone!(
+                        #[weak]
+                        dialog,
+                        move |row| {
+                            let index = row.selected();
+                            let option = options.selected(index);
+                            dialog.set_heading(Some(if has_chapters && option.is_none() {
+                                tr("下载章节")
+                            } else {
+                                tr("整包下载")
+                            }));
+                            dialog.set_response_enabled(
+                                "apply",
+                                option.is_some() || checked.borrow().contains(&true),
+                            );
+                            chapters.set_visible(has_chapters && option.is_none());
+                            row.set_subtitle(option.map_or("", |item| item.description.as_str()));
+                            selected.replace(options.enqueue(&book, index));
+                        }
+                    ));
+                }
+            ),
+        );
+        rows
+    }
+
+    pub(super) fn choose_download(
+        self: &Rc<Self>,
+        book: &Book,
+        chapters: &[Chapter],
+        archives: bool,
+        title: &str,
+    ) {
+        let mut offer_archives = archives;
+        if let Some(state) = self.snapshot() {
+            for job in &state.downloads {
+                if job.book.key == book.key && job.book.id == book.id {
+                    if job.archive || chapters.is_empty() {
+                        self.select(Section::Downloads);
+                        return;
+                    }
+                    offer_archives = false;
+                }
+            }
+        }
         let labels = chapters.iter().map(Chapter::label).collect::<Vec<_>>();
-        let (box_, selected) = checklist(&labels, tr("选择全部章节"));
-        let d = dialog(tr("下载章节"), &box_, tr("加入队列"));
+        let contents = gtk::Box::new(Vertical, 12);
+        let archive = Rc::new(RefCell::new(None));
+        let d = dialog(title, &contents, tr("加入队列"));
+        d.set_response_enabled("apply", false);
+        let (checks, selected) = checklist(
+            &labels,
+            tr("选择全部章节"),
+            glib::clone!(
+                #[weak]
+                d,
+                #[strong]
+                archive,
+                move |active| d.set_response_enabled("apply", active || archive.borrow().is_some())
+            ),
+        );
+        checks.set_visible(!chapters.is_empty());
+        if offer_archives {
+            contents.append(&self.archive_picker(
+                book,
+                &checks,
+                archive.clone(),
+                &d,
+                selected.clone(),
+            ));
+        }
+        contents.append(&checks);
         d.set_body(&book.title);
         let chapters = chapters.to_vec();
         let book = book.clone();
         let ui = self.clone();
         glib::spawn_future_local(async move {
             if d.choose_future(Some(&ui.window)).await != "apply" || ui.closed.get() {
+                return;
+            }
+            if let Some(request) = archive.take() {
+                ui.enqueue(request);
                 return;
             }
             // Offline reading follows source order, regardless of which
@@ -52,17 +219,18 @@ impl Ui {
                 ui.toast(tr("请至少选择一个章节。"));
                 return;
             }
-            ui.change_library(
-                json!({"op":"enqueue","book":book,"chapters":subset,"positions":positions}),
-                |ui, _| {
-                    let toast = adw::Toast::builder()
-                        .title(tr("已加入下载队列"))
-                        .button_label(tr("查看下载"))
-                        .action_name("win.downloads")
-                        .build();
-                    ui.overlay.add_toast(toast);
-                },
-            );
+            ui.enqueue(json!({"op":"enqueue","book":book,"chapters":subset,"positions":positions}));
+        });
+    }
+
+    fn enqueue(self: &Rc<Self>, request: Value) {
+        self.change_library(request, |ui, _| {
+            let toast = adw::Toast::builder()
+                .title(tr("已加入下载队列"))
+                .button_label(tr("查看下载"))
+                .action_name("win.downloads")
+                .build();
+            ui.overlay.add_toast(toast);
         });
     }
 
@@ -156,7 +324,12 @@ impl Ui {
         queue.set_visible(state.downloads.iter().any(|j| !j.readable()));
         done.set_visible(state.downloads.iter().any(Job::readable));
         for job in &state.downloads {
-            let title = format!("{} · {}", job.book.title, job.chapter.label());
+            let label = if job.archive {
+                tr("整包下载").into()
+            } else {
+                job.chapter.label()
+            };
+            let title = format!("{} · {}", job.book.title, label);
             let line = row(&title, &progress(job));
             name(&line, &title);
             if job.readable() {
@@ -231,6 +404,55 @@ impl Ui {
         }
     }
 
+    fn update_transfer(&self, job: &Job) {
+        if let Some(row) = self
+            .desk()
+            .progress
+            .borrow()
+            .get(&job.job)
+            .and_then(|r| r.upgrade())
+        {
+            row.set_subtitle(&progress(job));
+        }
+    }
+
+    // A single archive step spans all its checkpoints. Poll the shared shelf
+    // only while the queue is visible. Stop with the step or the window.
+    fn watch_archive(self: &Rc<Self>, shelf: Arc<SourceShelf>, id: String) -> glib::JoinHandle<()> {
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            loop {
+                glib::timeout_future_seconds(1).await;
+                let Some(ui) = weak.upgrade().filter(|ui| !ui.closed.get()) else {
+                    return;
+                };
+                if ui.nav.borrow().page != Page::List(Section::Downloads) {
+                    continue;
+                }
+                let source = shelf.clone();
+                let Ok(Ok(state)) = gio::spawn_blocking(move || {
+                    perform::<Collection>(&source, json!({"op":"library"}))
+                })
+                .await
+                else {
+                    continue;
+                };
+                ui.publish(Rc::new(state));
+                let Some(snapshot) = ui.snapshot() else {
+                    return;
+                };
+                let Some(job) = snapshot
+                    .downloads
+                    .iter()
+                    .find(|j| j.job == id && j.status == Status::Queued)
+                else {
+                    return;
+                };
+                ui.update_transfer(job);
+            }
+        })
+    }
+
     // Commit each page before requesting the next. A terminal storage error
     // stops scheduling until the user retries. Cancellations can race a step.
     pub(super) fn run_download(self: &Rc<Self>) {
@@ -241,19 +463,25 @@ impl Ui {
         {
             return;
         }
-        let Some(id) = self.snapshot().and_then(|s| s.pending()) else {
+        let Some(snapshot) = self.snapshot() else {
             return;
         };
+        let Some(id) = snapshot.pending() else { return };
+        let archive = snapshot.downloads.iter().any(|j| j.archive && j.job == id);
         let Some(shelf) = self.sources.shelf.borrow().clone() else {
             return;
         };
         self.desk().downloading.set(true);
         let ui = self.clone();
         glib::spawn_future_local(async move {
+            let watcher = archive.then(|| ui.watch_archive(shelf.clone(), id.clone()));
             let req = json!({"op":"step","job":id});
             let result = gio::spawn_blocking(move || perform::<Collection>(&shelf, req))
                 .await
                 .unwrap_or_else(|_| Err("storage".into()));
+            if let Some(watcher) = watcher {
+                watcher.abort();
+            }
             ui.desk().downloading.set(false);
             if ui.closed.get() {
                 return;
@@ -262,23 +490,18 @@ impl Ui {
                 Ok(state) => {
                     ui.publish(Rc::new(state));
                     if let Some(state) = ui.snapshot() {
-                        if let Some(job) = state.downloads.iter().find(|j| j.job == id) {
-                            if job.status == Status::Queued {
-                                if let Some(line) = ui
-                                    .desk()
-                                    .progress
-                                    .borrow()
-                                    .get(&id)
-                                    .and_then(|r| r.upgrade())
-                                {
-                                    line.set_subtitle(&progress(job));
-                                }
-                            } else if matches!(
-                                ui.nav.borrow().page,
-                                Page::List(Section::Downloads | Section::Local)
-                            ) {
-                                ui.refresh_collection();
-                            }
+                        if let Some(job) = state
+                            .downloads
+                            .iter()
+                            .find(|j| j.job == id && j.status == Status::Queued)
+                        {
+                            ui.update_transfer(job);
+                        } else if matches!(
+                            ui.nav.borrow().page,
+                            Page::List(Section::Downloads | Section::Local)
+                        ) {
+                            // Publication replaces one archive job with individual chapters.
+                            ui.refresh_collection();
                         }
                     }
                 }
@@ -301,5 +524,46 @@ impl Ui {
             }
             ui.run_download();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sources::Preview;
+
+    #[test]
+    fn archive_choice_queues_only_a_bound_id_and_can_be_paused_then_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let shelf = SourceShelf::new(root.path().display().to_string(), true, vec![]).unwrap();
+        let script = include_str!("../../../../../protocol/source/v1/browse.js");
+        let source: Preview = perform(&shelf, json!({"op":"prepare","script":script})).unwrap();
+        perform::<Value>(&shelf, json!({"op":"commit","ticket":source.ticket})).unwrap();
+        let detail: Detail =
+            perform(&shelf, json!({"op":"detail","key":source.key,"id":"007"})).unwrap();
+        assert!(detail.archives);
+        let choices: Archives =
+            perform(&shelf, json!({"op":"archives","key":source.key,"id":"007"})).unwrap();
+        assert_eq!(choices.items[0].title, "Original");
+        assert_eq!(choices.items[0].description, "Four pages");
+        assert!(choices.selected(0).is_none());
+        let request = choices.enqueue(&detail.book, 1).unwrap();
+        assert_eq!(request["archive"], "007");
+        assert_eq!(request["scriptDigest"], choices.script_digest);
+        assert!(
+            request.get("chapters").is_none() && !request.to_string().contains("books.invalid")
+        );
+        let mut state: Collection = perform(&shelf, request).unwrap();
+        let id = state.pending().unwrap();
+        let job = &mut state.downloads[0];
+        assert!(job.archive && !job.readable());
+        job.bytes = 12345;
+        assert!(progress(job).contains(&size(job.bytes)));
+        job.total_bytes = 98765;
+        assert!(progress(job).contains(&size(job.total_bytes)));
+        let paused: Collection = perform(&shelf, json!({"op":"pause","job":id})).unwrap();
+        assert!(paused.pending().is_none() && paused.downloads[0].status == Status::Paused);
+        let removed: Collection = perform(&shelf, json!({"op":"cancelDownload","job":id})).unwrap();
+        assert!(removed.downloads.is_empty() && removed.pending().is_none());
     }
 }

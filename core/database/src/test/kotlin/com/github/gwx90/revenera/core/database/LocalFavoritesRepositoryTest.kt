@@ -1,7 +1,12 @@
 package com.github.gwx90.revenera.core.database
 
+import com.github.gwx90.revenera.core.database.entity.FavoriteFolderEntity
+import com.github.gwx90.revenera.core.database.repository.HistoryRepository
 import com.github.gwx90.revenera.core.database.repository.LocalFavoritesRepository
 import com.github.gwx90.revenera.core.model.Comic
+import com.github.gwx90.revenera.core.model.HistoryRecord
+import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
+import com.github.gwx90.revenera.core.model.NewFavoritePosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -38,6 +43,42 @@ class LocalFavoritesRepositoryTest {
 
     private fun comic(id: String, title: String = "comic-$id", sourceKey: String = "picacg") =
         Comic(id = id, title = title, sourceKey = sourceKey, cover = "https://example.com/$id.jpg")
+
+    @Test
+    fun newFavoritePlacementAndReadingAreAppliedOnlyOnce() = runBlocking {
+        var placement = NewFavoritePosition.START
+        val favorites = LocalFavoritesRepository(db.favoriteDao()) { placement }
+        suspend fun order() = favorites.folderItems("F").map { it.comicId }
+        favorites.addToFolder("F", comic("1"))
+        favorites.toggleInFolder("F", comic("2"))
+        favorites.quickFavorite(comic("3"), "F")
+        favorites.addToFolder("F", comic("1"))
+        assertEquals(listOf("3", "2", "1"), order())
+        placement = NewFavoritePosition.END
+        favorites.addToFolder("F", comic("4"))
+        val history = HistoryRepository(db.historyDao())
+        val book = HistoryRecord("2", "two", "", 200L, sourceKey = "picacg")
+        history.recordVisit(book, MoveFavoriteAfterRead.START)
+        assertEquals(listOf("2", "3", "1", "4"), order())
+        favorites.orderItems("F", favorites.folderItems("F").reversed())
+        history.recordVisit(book.copy(ep = 2), MoveFavoriteAfterRead.START, firstVisit = false)
+        assertEquals(listOf("4", "1", "3", "2"), order())
+        assertEquals(2, history.find("2", "picacg")?.ep)
+    }
+
+    @Test
+    fun transferRetainsDestinationAndMovesDistinctSourcesInSelectionOrder() = runBlocking {
+        val dest = repository.addToFolder("F", comic("1", "original"))
+        val first = repository.addToFolder("A", comic("1"))
+        val other = repository.addToFolder("A", comic("1", sourceKey = "other"))
+        val second = repository.addToFolder("A", comic("2"))
+        repository.transfer(listOf(first, second, other, second), "F", remove = true)
+        assertEquals(emptyList<String>(), repository.folderItems("A").map { it.name })
+        val result = repository.folderItems("F")
+        assertEquals(dest, result.first())
+        assertEquals(listOf("1", "2", "1"), result.map { it.comicId })
+        assertEquals("other", result.last().sourceKey)
+    }
 
     @Test
     fun unreadCountFollowsOnlyTheSelectedFolderAndResetsWhenCleared() = runBlocking {
@@ -102,6 +143,52 @@ class LocalFavoritesRepositoryTest {
         repository.markFollowRead(current())
         assertFalse(current().hasNewUpdate)
         assertTrue(repository.folderItems("F").single().lastCheckTimeEpochMs!! > 0L)
+    }
+
+    @Test
+    fun sameSecondRefavoriteRejectsLateChecksAndOldRemoval() = runBlocking {
+        repository.addToFolder("F", comic("1"))
+        val stale = repository.followPage("F", null).single()
+        val dao = db.favoriteDao()
+        val row = dao.folderItems("F").single()
+        repository.removeFollow(stale)
+        dao.addItemAtomic(row)
+        assertFalse(repository.recordCheck(stale, null, 1_800_000_000L))
+        repository.removeFollow(stale)
+        val current = repository.followPage("F", null).single()
+        assertTrue(stale.membershipRevision < -1)
+        assertTrue(current.membershipRevision < -1)
+        assertTrue(current.membershipRevision != stale.membershipRevision)
+        assertFalse(current.hasNewUpdate)
+        assertTrue(repository.recordCheck(current, null, 1_800_000_000L))
+    }
+
+    @Test
+    fun copyingMovingImportingAndSyncingUseNewMembershipsOnlyOnInsert() = runBlocking {
+        val dao = db.favoriteDao()
+        val source = repository.addToFolder("source", comic("1"))
+        val entry = dao.folderItems("source").single()
+        val revisions = mutableSetOf<Long>()
+        suspend fun capture(folder: String) {
+            val revision = repository.followPage(folder, null).single().membershipRevision
+            assertTrue(revision < -1)
+            assertTrue(revisions.add(revision))
+        }
+        capture("source")
+        repository.createFolder("copy")
+        repository.transfer(listOf(source), "copy", remove = false)
+        capture("copy")
+        repository.createFolder("move")
+        repository.transfer(listOf(source), "move", remove = true)
+        capture("move")
+        capture(repository.importFolder("imported", listOf(source)))
+        val link = FavoriteFolderEntity("sync", syncSourceKey = entry.sourceKey, syncSourceFolder = "remote")
+        val items = listOf(entry.copy(folderName = link.folderName))
+        assertEquals(1, dao.appendSyncedPage(link, true, items))
+        capture("sync")
+        val before = repository.followPage("sync", null).single()
+        assertEquals(0, dao.appendSyncedPage(link, false, items))
+        assertEquals(before, repository.followPage("sync", null).single())
     }
 
     @Test

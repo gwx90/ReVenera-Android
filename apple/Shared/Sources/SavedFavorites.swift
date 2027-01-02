@@ -14,7 +14,7 @@ struct SavedActions: View {
                 } label: { Label("网络收藏", systemImage: "cloud") }
                 .accessibilityIdentifier("saved.remote")
             }
-            if !detail.chapters.isEmpty {
+            if detail.archives == true || !detail.chapters.isEmpty {
                 Button { downloading = true } label: {
                     Label("下载章节", systemImage: "arrow.down.circle")
                 }

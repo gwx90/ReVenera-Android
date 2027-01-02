@@ -2,6 +2,10 @@ package com.github.gwx90.revenera.feature.library.download
 
 import com.github.gwx90.revenera.core.network.OkHttpClientProvider
 import com.github.gwx90.revenera.core.network.UserAgentInterceptor
+import com.github.gwx90.revenera.core.rustbridge.ArchiveCheckpoint
+import com.github.gwx90.revenera.core.rustbridge.downloadArchivePlan
+import com.github.gwx90.revenera.core.rustbridge.downloadBlockSize
+import com.github.gwx90.revenera.core.rustbridge.downloadComplete
 import com.github.gwx90.revenera.core.storage.ARCHIVE_LIMIT
 import java.io.File
 import java.io.IOException
@@ -26,13 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okio.ByteString.Companion.encodeUtf8
 
-private const val MIB = 1024L * 1024
-
-internal fun archiveBlockSize(size: Long): Long = when {
-    size > 1024 * MIB -> 64 * MIB
-    size > 512 * MIB -> 32 * MIB
-    else -> 16 * MIB
-}
+internal fun archiveBlockSize(size: Long): Long = downloadBlockSize(size)
 
 class ArchiveTransfer @Inject constructor(private val clients: OkHttpClientProvider) {
     suspend fun fetch(
@@ -59,12 +57,16 @@ class ArchiveTransfer @Inject constructor(private val clients: OkHttpClientProvi
         val remote = client.read(request.newBuilder().head().build()) { response ->
             val size = response.header("Content-Length")?.toLongOrNull()
             if (response.code == 200 && size != null && size > ARCHIVE_LIMIT) throw IOException("归档超过 8 GiB")
-            val tag = response.headers("ETag").singleOrNull()?.takeIf(STRONG_TAG::matches)
-                ?: return@read null
+            val tag = response.headers("ETag").singleOrNull() ?: return@read null
             val ranges = response.headers("Accept-Ranges")
             if (ranges.isNotEmpty() && !ranges.singleOrNull().equals("bytes", true)) return@read null
             if (response.code == 200 && size != null && size > 0 && response.identity()) {
-                Remote(response.request.url.toString(), size, tag, ranges.isNotEmpty())
+                val target = response.request.url.toString()
+                val saved = if (partial.length() == size && state.isFile && state.length() <= 65_536L) {
+                    state.readLines()
+                } else emptyList()
+                val plan = downloadArchivePlan(size, request.url.toString(), target, tag, saved) ?: return@read null
+                Remote(target, size, tag, ranges.isNotEmpty(), plan)
             } else null
         }
         val ranged = if (remote == null) false else try {
@@ -91,6 +93,7 @@ class ArchiveTransfer @Inject constructor(private val clients: OkHttpClientProvi
                             last = now
                         }
                     }
+                    file.fd.sync()
                 }
             }
         }
@@ -103,7 +106,6 @@ class ArchiveTransfer @Inject constructor(private val clients: OkHttpClientProvi
     }
 }
 
-private val STRONG_TAG = Regex("\"[!#-~]*\"")
 private class RangeUnsupported : IOException()
 
 private class Remote(
@@ -111,9 +113,10 @@ private class Remote(
     val size: Long,
     val etag: String,
     val advertised: Boolean,
+    private val plan: ArchiveCheckpoint,
 ) {
-    private val block = archiveBlockSize(size)
-    private val count = Math.toIntExact((size - 1) / block + 1)
+    private val block = plan.block
+    private val count = plan.offsets.size
     private fun length(index: Int) = minOf(block, size - index * block)
 
     suspend fun download(
@@ -123,20 +126,22 @@ private class Remote(
         state: File,
         progress: suspend (Long, Long?) -> Unit,
     ) {
-        // Bind offsets to both URLs without storing signed links in the checkpoint.
-        val key = "${request.url}\n$target\n$size\n$etag".encodeUtf8().sha256().hex()
-        val saved = if (partial.length() == size && state.isFile) state.readLines() else emptyList()
-        val resume = saved.size == count + 1 && saved.first() == key
-        val offsets = AtomicLongArray(count)
-        if (resume) repeat(count) { i ->
-            saved[i + 1].toLongOrNull()?.takeIf { it in 0..length(i) }?.let { offsets.set(i, it) }
-        }
+        val resume = plan.offsets.any { it > 0L }
+        val offsets = AtomicLongArray(plan.offsets.toLongArray())
         fun downloaded() = (0 until count).sumOf { offsets.get(it) }
         fun checkpoint() {
             val temp = File(state.parentFile, "archive.offsets.tmp")
-            temp.bufferedWriter().use { out ->
-                out.appendLine(key)
-                repeat(count) { out.appendLine(offsets.get(it).toString()) }
+            // Capture first. New writes during sync belong to the next
+            // checkpoint, never mark bytes durable before the payload.
+            val saved = LongArray(count) { offsets.get(it) }
+            RandomAccessFile(partial, "rw").use { it.fd.sync() }
+            temp.outputStream().use { out ->
+                val data = buildString {
+                    appendLine(plan.signature)
+                    saved.forEach { appendLine(it) }
+                }
+                out.write(data.toByteArray())
+                out.fd.sync()
             }
             Files.move(temp.toPath(), state.toPath(), ATOMIC_MOVE)
         }
@@ -145,7 +150,7 @@ private class Remote(
             RandomAccessFile(partial, "rw").use { it.setLength(size) }
         }
         var reported = downloaded()
-        if (reported == size) return
+        if (downloadComplete(reported, size)) return
         progress(reported, size)
         // Without Accept-Ranges, the first outstanding block doubles as the probe.
         val confirmed = if (advertised || count == 1) null else CompletableDeferred<Unit>()
@@ -220,7 +225,7 @@ private suspend fun Response.copyTo(file: RandomAccessFile, expected: Long?, upd
         file.write(buffer, 0, read)
         if (bytes != expected) update(bytes)
     }
-    if (bytes == 0L || expected != null && bytes != expected) throw IOException("归档不完整")
+    if (!downloadComplete(bytes, expected ?: bytes)) throw IOException("归档不完整")
 }
 
 private suspend fun <T> OkHttpClient.read(request: Request, consume: suspend (Response) -> T): T {

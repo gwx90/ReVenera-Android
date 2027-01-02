@@ -6,6 +6,7 @@ import com.github.gwx90.revenera.core.database.mapper.toModel
 import com.github.gwx90.revenera.core.model.HistoryRecord
 import com.github.gwx90.revenera.core.model.MoveFavoriteAfterRead
 import com.github.gwx90.revenera.core.model.ReadEpisodesCodec
+import com.github.gwx90.revenera.core.rustbridge.favoriteEdge
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -68,8 +69,13 @@ class HistoryRepository @Inject constructor(
     )
 
     /** Opens a history entry, replacing metadata kept from an earlier visit. */
-    suspend fun recordVisit(record: HistoryRecord, move: MoveFavoriteAfterRead = MoveFavoriteAfterRead.NONE) =
-        dao.recordVisit(record.toEntity(), move)
+    suspend fun recordVisit(
+        record: HistoryRecord, move: MoveFavoriteAfterRead = MoveFavoriteAfterRead.NONE, firstVisit: Boolean = true,
+    ) = dao.recordVisit(record.toEntity(), when (favoriteEdge(move.key, !firstVisit)) {
+        true -> MoveFavoriteAfterRead.START
+        false -> MoveFavoriteAfterRead.END
+        null -> MoveFavoriteAfterRead.NONE
+    })
 
     /**
      * Hot path write; indices stay 1-based. When the entry does not exist yet a

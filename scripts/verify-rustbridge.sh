@@ -8,6 +8,11 @@ checks=(
     :core:jsengine:testDebugUnitTest --tests '*ComicSourceContractTest'
     :core:image:testDebugUnitTest --tests '*ImageDownloaderTest'
     :feature:sources:testDebugUnitTest --tests '*SourceSourcesContractTest'
+    :core:database:testDebugUnitTest
+    :core:storage:testDebugUnitTest
+    :feature:favorites:testDebugUnitTest
+    :feature:follow:testDebugUnitTest
+    :feature:library:testDebugUnitTest
     :feature:details:testDebugUnitTest
     :feature:search:testDebugUnitTest
     :feature:explore:testDebugUnitTest

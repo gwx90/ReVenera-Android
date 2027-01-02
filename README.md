@@ -103,7 +103,7 @@ Android 使用 Kotlin、Compose 和 Material 3 Expressive。iPhone、iPad 和 Ma
 - [x] **Rust 2**　[书目与阅读](./ReVenera-Core/src/reader.rs)。统一续读定位、已读标记、书签、翻页和偏好继承。双页不混排两个章节。原章缺失或分卷不明时不把进度带到其他章节。
 - [x] **Rust 3**　[首页内容与模块](./TODO.md#rust-3-验收记录)。共享本地与在线推荐、排行、换批和过滤规则。Rust 校验签名包、升级版本和每份模块的操作权限。[各端验收记录](./TODO.md#各端验证)涵盖跨源同编号、重启恢复、撤销授权和损坏的升级包。
 - [x] **Rust 4**　[漫画源与媒体](./TODO.md#rust-4-验收记录)。共享目录安装、登录过期、浏览分页和取图规则。详情标签可按来源指定的分类和排序打开。[各端验证](./TODO.md#rust-4-各端验证)覆盖切换账号、更新脚本、同名标签跳转和离线重连。
-- [ ] **Rust 5**　个人书库与离线。统一收藏、追更、下载队列、归档分章和页标识。
+- [x] **Rust 5**　[个人书库与离线](./TODO.md#rust-5-验收记录)。一次阅读只调整一次收藏顺序，图片收藏区分同编号的分卷。各端共用追更、下载队列和归档目录规则。支持整包的漫画源可在[下载方式](./docs/collections.md#下载与存储)中选择版本。
 - [ ] **Rust 6**　数据迁移与同步。统一备份预览、合并、回滚、同步范围及冲突处理。
 
 ### 首页与模块
@@ -152,7 +152,7 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 - [x] **F4**　[管理漫画源与账号](./docs/sources.md)，按源启停、登录、退出、更新和授权。Apple、Windows 和 Linux 可用 xkcd 测试连接，或接入自己的 Komga 服务器，在「发现」查看最近入库和更新。外部脚本入口取决于分发渠道。查看[各端截图](./docs/sources.md#操作截图)和[实测记录](./docs/client-coverage.md#f4-验证记录)。
 - [x] **F5**　[在线找书与阅读](./docs/browse.md)。从发现、分类、排行、搜索结果或标签打开作品。支持多源搜索、各源独立筛选和翻页、按卷选章、返回原列表和重开续读。添加 xkcd 后可搜索期号 `614` 试读。查看[各端界面](./docs/browse.md#界面截图)和[实测记录](./docs/client-coverage.md#f5-验证记录)。
 - [x] **F6**　[收藏与追更](./docs/collections.md#收藏夹和追更)。按文件夹检索、批量整理和直接阅读，选择阅读后移到开头、末尾或保持原位。可以从图片收藏回到原页，按来源能力管理网络收藏、同步书目和手动检查更新。
-- [x] **F7**　[按章下载与离线阅读](./docs/collections.md#试读与离线重开)。可暂停、继续、优先下载、重试或取消。只有完整章节才可离线打开，清缓存会保留下载和图片收藏。查看[各端截图](./docs/collections.md#界面截图)和[实测范围与差异](./docs/client-coverage.md#b3f6f7-验证记录)。
+- [x] **F7**　[按章或整包下载与离线阅读](./docs/collections.md#试读与离线重开)。可暂停、继续、优先下载、重试或取消。只有完整章节才可离线打开，清缓存会保留下载和图片收藏。查看[各端截图](./docs/collections.md#界面截图)和[实测范围与差异](./docs/client-coverage.md#b3f6f7-验证记录)。
 - [x] **F8**　[设置、隐私与书库迁移](./docs/library-transfer.md)。阅读偏好分全局、设备和单本三层。支持界面锁定、合并前预览和手动 WebDAV 同步。[查看跨平台差异](./docs/client-coverage.md#b4f8b5c6-验证记录)。
 - [ ] **C6**　[逐端验收记录](./docs/client-coverage.md#b4f8b5c6-验证记录)。[Android 13 模拟器](https://github.com/gwx90/ReVenera-Android/actions/runs/53205652227/job/164762640053)、Windows x64 和 ARM64、Linux amd64 已验证本地续读、公开源下载、断网重启和重新联网。Mac 测试版、iPhone 和 iPad 模拟器使用应用内离线模式复查了相同流程。个人账号、系统授权及真机另行复查。
 
@@ -162,7 +162,7 @@ Apple 客户端采用 SwiftUI，在支持的系统上使用原生 Liquid Glass�
 - [ ] **D3**　[各平台渠道初评](./docs/distribution.md)已完成。iOS 与 iPadOS 的 Release 仅开放随包源。Mac、Windows 和 Linux 提供受限构建选项。商店提交和最终签名包验收待完成。
 - [x] **B1**　[共享每日推荐、搜索和章节定位规则](./protocol/rules/v1/README.md)。Android 直接调用共享 Rust 核心，八项规则只维护一份实现。固定样例和 1,000 轮随机输入的结果与旧版 Kotlin 一致。
 - [x] **B2**　[漫画源接口 v1](./protocol/source/v1/README.md)用两个离线模拟源验证搜索、分页、排行、章节和登录。Android、Rust 和 Swift 通过同一批 38 个用例。F4 在此基础上增加有站点限制的网络请求和账号存储。
-- [x] **B3**　[阅读、下载与存储](./ReVenera-Core/README.md#收藏与离线存储)。Apple、Windows 和 Linux 共享逐页保存、断点恢复、网络重试和图片缓存。各端保留自己的文件选择、阅读手势、任务调度和通知。
+- [x] **B3**　[阅读、下载与存储](./ReVenera-Core/README.md#收藏与离线存储)。各端共用队列、断点和归档分章规则。Apple、Windows 和 Linux 还共享逐页保存、整包校验、网络重试和图片缓存。各端保留自己的文件选择、阅读手势、任务调度和通知。
 - [x] **B4**　[书库交换 v1](./protocol/library/v1/README.md)迁移阅读进度、收藏、下载计划和可移植偏好。Android 的数据库仍由 Room 独占写入。发生冲突时重新预览，写入失败时回退。
 - [ ] **B5**　[稳定版本兼容性](./compatibility/README.md)。[Android 13](https://github.com/gwx90/ReVenera-Android/actions/runs/53205731906) 已核对 FOSS 正式签名包从 v0.1.0 到 v0.2.0 的覆盖升级。Android 调试版、iPhone 和 iPad 模拟器、Mac、Windows 和 Linux 已复查书库升级与回退。保留旧版数据读取路径和 Android 首页布局的回退开关。
   - [x] [基础测试](./compatibility/README.md)覆盖版本矩阵、签名模块包互换和 Android 新旧存储实现。[持续集成](https://github.com/gwx90/ReVenera-Android/actions/runs/53217837476)同时检查规则和漫画源。
