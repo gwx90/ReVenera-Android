@@ -12,6 +12,10 @@ import com.github.gwx90.revenera.core.jsengine.JsValues
 import com.github.gwx90.revenera.core.jsengine.QuickJsWorkerPool
 import com.github.gwx90.revenera.core.jsengine.sourceHeaders
 import com.github.gwx90.revenera.core.network.ReVeneraHttpClient
+import com.github.gwx90.revenera.core.rustbridge.mediaCacheKey
+import com.github.gwx90.revenera.core.rustbridge.mediaRequest
+import com.github.gwx90.revenera.core.rustbridge.mediaRetry
+import com.github.gwx90.revenera.core.rustbridge.mediaScopeKey
 import dagger.Lazy
 import java.io.File
 import java.io.IOException
@@ -61,9 +65,9 @@ data class ComicImage(
 ) {
     internal val imageKey = SpriteCropTransformation.strip(url)
 
-    // Source keys can be opaque, signed or contain separators. Only sprite coordinates are shared.
-    val cacheKey = listOf(if (thumbnail) "thumb" else "page", sourceKey, comicId, episodeId, imageKey)
-        .joinToString("") { if (it == null) "-1:" else "${it.length}:$it" }
+    // One original per comic/episode and sprite sheet. Scope metadata binds
+    // disk hits to the installed source and the current account generation.
+    val cacheKey = mediaCacheKey(sourceKey, comicId, episodeId, thumbnail, imageKey)
 }
 
 sealed interface ReaderImageHandle : AutoCloseable {
@@ -100,7 +104,11 @@ class ImageDownloader @Inject constructor(
     internal fun memoryKey(image: ComicImage): String? {
         val sourceKey = image.sourceKey ?: return image.cacheKey
         val source = sources.find(sourceKey) ?: return null
-        return "${image.cacheKey}:${source.version}:${source.scriptDigest}"
+        return mediaScopeKey(image.cacheKey, source.scriptDigest, source.mediaSession)
+    }
+
+    private fun checkCurrent(image: ComicImage, scopeKey: String) {
+        if (memoryKey(image) != scopeKey) throw IOException("漫画源或登录状态已变更，请重试")
     }
 
     suspend fun load(image: ComicImage): ReaderImageHandle {
@@ -112,7 +120,7 @@ class ImageDownloader @Inject constructor(
         val flightKey = memoryKey(image) ?: key
         val flight = synchronized(flights) {
             flights.getOrPut(flightKey) {
-                val task = Flight(scope.async(start = CoroutineStart.LAZY) { prepare(image) })
+                val task = Flight(scope.async(start = CoroutineStart.LAZY) { prepare(image, flightKey) })
                 task.job.invokeOnCompletion { synchronized(flights) { flights.remove(flightKey, task) } }
                 task
             }.also { it.waiters++ }
@@ -126,6 +134,7 @@ class ImageDownloader @Inject constructor(
             }
             if (cancel) flight.job.cancel()
         }
+        checkCurrent(image, flightKey)
         if (bitmap != null) return ReaderImageHandle.DecodedBitmap(bitmap)
         // Each reader needs its own lease, including waiters of the same download.
         var snapshot: DiskCache.Snapshot? = null
@@ -133,6 +142,16 @@ class ImageDownloader @Inject constructor(
             return withContext(Dispatchers.IO) {
                 val entry = disk.get().openSnapshot(key) ?: throw IOException("图片缓存已失效，请重试")
                 snapshot = entry
+                // A replacement may have been published between the shared
+                // download and acquisition of this reader's own disk lease.
+                checkCurrent(image, flightKey)
+                image.sourceKey?.let { sourceKey ->
+                    val current = sources.find(sourceKey) ?: throw IOException("找不到对应的漫画源")
+                    val metadata = entry.metadata.toFile()
+                    if (metadata.length() !in 1L..MAX_METADATA_BYTES ||
+                        metadata.readText() != metadataFor(key, current, flightKey, null)
+                    ) throw IOException("图片缓存已失效，请重试")
+                }
                 ReaderImageHandle.DiskFile(entry, format.mimeType)
             }
         } catch (failure: Throwable) {
@@ -141,7 +160,7 @@ class ImageDownloader @Inject constructor(
         }
     }
 
-    private suspend fun prepare(image: ComicImage): Prepared {
+    private suspend fun prepare(image: ComicImage, scopeKey: String): Prepared {
         val cache = disk.get()
         val key = image.cacheKey
         val source = image.sourceKey?.let { sourceKey ->
@@ -150,6 +169,7 @@ class ImageDownloader @Inject constructor(
                 throw IOException("找不到对应的漫画源")
             }
         }
+        checkCurrent(image, scopeKey)
         val snapshot = cache.openSnapshot(key)
         snapshot?.use { entry ->
             val file = entry.data.toFile()
@@ -161,26 +181,28 @@ class ImageDownloader @Inject constructor(
                 val metadata = entry.metadata.toFile()
                 if (source == null && metadata.length() == 0L) return Prepared(format)
                 if (source != null) {
-                    cachedImage(key, source, metadata, file, format)?.let { return it }
+                    cachedImage(key, source, scopeKey, metadata, file, format)?.let { return it }
                 }
             }
         }
         if (snapshot != null) cache.remove(key)
 
         var next = config(image, source)
-        var retries = 5
+        var attempt = 0
         while (true) {
             val current = next
             try {
                 currentCoroutineContext().ensureActive()
-                val bytes = download(image.imageKey, current)
+                checkCurrent(image, scopeKey)
+                val bytes = download(image, scopeKey, current)
                 val format = imageFormat(bytes)
                 if (!format.isImage) {
                     throw IOException(if (format == DetectedFormat.HTML) "服务器返回了 HTML 网页，无法加载图片" else "服务器未返回有效图片")
                 }
                 val script = (current["modifyImage"] as? String)?.takeIf { it.isNotBlank() }
                 val bitmap = script?.let { modify(ImageDecoder.createSource(bytes), it) }
-                val metadata = source?.let { metadataFor(key, it, script) }.orEmpty().encodeToByteArray()
+                checkCurrent(image, scopeKey)
+                val metadata = source?.let { metadataFor(key, it, scopeKey, script) }.orEmpty().encodeToByteArray()
                 if (metadata.size <= MAX_METADATA_BYTES) {
                     store(cache, key, bytes, metadata)
                 } else if (bitmap == null) {
@@ -194,7 +216,8 @@ class ImageDownloader @Inject constructor(
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
                 val retry = current["onLoadFailed"] as? JsCallbackRef ?: throw failure
-                if (retries-- == 0) throw failure
+                if (!mediaRetry(attempt++)) throw failure
+                checkCurrent(image, scopeKey)
                 next = asConfig(retry.invoke() ?: throw failure)
             } finally {
                 JsValues.releaseAll(current)
@@ -205,6 +228,7 @@ class ImageDownloader @Inject constructor(
     private suspend fun cachedImage(
         key: String,
         source: ComicSource,
+        scopeKey: String,
         metadata: File,
         file: File,
         format: DetectedFormat,
@@ -215,7 +239,7 @@ class ImageDownloader @Inject constructor(
             val value = JSONObject(json).get("modifyImage")
             val script = if (value === JSONObject.NULL) null else (value as? String)?.takeIf { it.isNotBlank() }
             // Rebuild from the installed source to check schema, identity and checksum before execution.
-            if (json != metadataFor(key, source, script)) return null
+            if (json != metadataFor(key, source, scopeKey, script)) return null
             Prepared(format, script?.let { modify(ImageDecoder.createSource(file), it) })
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -229,12 +253,13 @@ class ImageDownloader @Inject constructor(
 
     // Only the app-private Coil cache may supply executable code. CRC detects accidental
     // corruption or misplaced entries, without persisting the request URL or headers.
-    private fun metadataFor(key: String, source: ComicSource, script: String?): String {
+    private fun metadataFor(key: String, source: ComicSource, scopeKey: String, script: String?): String {
         val json = JSONObject()
             .put("version", 1)
             .put("sourceKey", source.key)
             .put("sourceVersion", source.version)
             .put("sourceDigest", source.scriptDigest)
+            .put("scope", scopeKey)
             .put("modifyImage", script ?: JSONObject.NULL)
         val checksum = CRC32().apply {
             update(key.encodeToByteArray())
@@ -284,30 +309,33 @@ class ImageDownloader @Inject constructor(
         }
     }
 
-    private suspend fun download(imageKey: String, config: Map<*, *>): ByteArray {
-        val url = config["url"] as? String ?: imageKey
+    private suspend fun download(image: ComicImage, scopeKey: String, config: Map<*, *>): ByteArray {
+        val url = config["url"] as? String ?: image.imageKey
         val headers = sourceHeaders(config["headers"])
         val data = config["data"]
         val body = when (data) {
             null -> null
             is ByteArray -> data
             is Map<*, *>, is List<*> -> {
-                if (headers.keys.none { it.equals("Content-Type", true) }) headers["Content-Type"] = "application/json"
                 val json = if (data is Map<*, *>) JSONObject(data) else JSONArray(data as List<*>)
                 json.toString().encodeToByteArray()
             }
             else -> data.toString().encodeToByteArray()
         }
-        val response = http.request(
-            method = config["method"] as? String ?: "GET",
-            url = if (url.startsWith("//")) "https:$url" else url,
-            headers = headers,
-            body = body,
-            cacheTimeSeconds = 0,
-        )
-        if (response.statusCode !in 200..299) throw IOException("图片请求失败，状态码 ${response.statusCode}")
-        val transform = config["onResponse"] as? JsCallbackRef ?: return response.bodyBytes
-        val transformed = transform.invoke(response.bodyBytes)
+        val plan = mediaRequest(
+            url, config["method"] as? String ?: "GET", headers,
+            body != null, data is Map<*, *> || data is List<*>,
+        ) ?: throw IOException("图片加载配置无效")
+        val bytes = plan.inlineBytes ?: run {
+            val response = http.request(
+                method = plan.method, url = plan.url, headers = plan.headers, body = body, cacheTimeSeconds = 0,
+            )
+            if (response.statusCode !in 200..299) throw IOException("图片请求失败，状态码 ${response.statusCode}")
+            response.bodyBytes
+        }
+        checkCurrent(image, scopeKey)
+        val transform = config["onResponse"] as? JsCallbackRef ?: return bytes
+        val transformed = transform.invoke(bytes)
         try {
             if (transformed is ByteArray) return transformed
             if (transformed is List<*>) return ByteArray(transformed.size) { (transformed[it] as Number).toByte() }

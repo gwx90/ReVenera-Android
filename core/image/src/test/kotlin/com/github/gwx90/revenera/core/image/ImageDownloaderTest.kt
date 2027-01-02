@@ -30,6 +30,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
 import kotlinx.coroutines.CancellationException
@@ -41,8 +42,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import okhttp3.Call
 import okhttp3.EventListener
@@ -410,6 +413,59 @@ class ImageDownloaderTest {
         withTimeout(2_000) { while (canvas.width(input) != 0) yield() }
         assertEquals(0, canvas.width(copy))
         withFullBudget { assertNull(cache.openSnapshot(image.cacheKey)) }
+    }
+
+    @Test
+    fun inlineImageUsesNoTransportAndNeverNamesTheCacheEntryAfterTheUrl() = runBlocking {
+        val model = ComicImage("data:image/png;base64," + Base64.getEncoder().encodeToString(png))
+        assertTrue(model.cacheKey.matches(Regex("[0-9a-f]{64}")))
+        (downloader.load(model) as ReaderImageHandle.DiskFile).use { assertArrayEquals(png, it.file.readBytes()) }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun accountChangesSeparateCoilMemoryDiskAndActiveRequests() = runBlocking {
+        install("onImageLoad: url => ({url})")
+        val source = requireNotNull(sources.find("pictures"))
+        val image = ComicImage(server.url("/image").toString(), "pictures", "007", "01")
+        val anonymous = downloader.memoryKey(image)
+        respond()
+        downloader.load(image).close()
+        source.saveData("account", listOf("reader", "fixture"))
+        val signedIn = downloader.memoryKey(image)
+        assertFalse(anonymous == signedIn)
+        respond()
+        downloader.load(image).close()
+        newDownloader().load(image).close()
+        assertEquals(2, server.requestCount)
+        cache.openSnapshot(image.cacheKey)!!.use {
+            val metadata = it.metadata.toFile().readText()
+            assertFalse(metadata.contains("reader") || metadata.contains("fixture"))
+        }
+        server.takeRequest()
+        server.takeRequest()
+        val other = image.copy(episodeId = "02")
+        val release = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                check(release.await(10, TimeUnit.SECONDS))
+                return MockResponse.Builder().body(Buffer().write(png)).build()
+            }
+        }
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { downloader.load(other).use {} }.exceptionOrNull()
+        }
+        try {
+            checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            source.deleteData("account")
+        } finally {
+            release.countDown()
+        }
+        assertFalse(signedIn == downloader.memoryKey(image))
+        assertTrue(pending.await() is IOException)
+        assertNull(cache.openSnapshot(other.cacheKey))
+        downloader.load(image).close()
+        assertEquals(4, server.requestCount)
     }
 
     @Test

@@ -7,6 +7,7 @@ import coil3.request.allowHardware
 import coil3.request.transformations
 import coil3.size.Size
 import coil3.transform.Transformation
+import com.github.gwx90.revenera.core.rustbridge.mediaSprite
 
 /** Sprite coordinates use the original bitmap's pixels and exclusive right/bottom edges. */
 class SpriteCropTransformation(
@@ -27,16 +28,11 @@ class SpriteCropTransformation(
     }
 
     companion object {
-        private val suffix = Regex("""@x=([0-9]+)-([0-9]+)&y=([0-9]+)-([0-9]+)\z""")
-
-        fun parse(url: String): SpriteCropTransformation? {
-            val match = suffix.find(url) ?: return null
-            val (left, right, top, bottom) = match.groupValues.drop(1).map { it.toIntOrNull() ?: return null }
-            if (left >= right || top >= bottom) return null
-            return SpriteCropTransformation(left, right, top, bottom)
+        fun parse(url: String): SpriteCropTransformation? = mediaSprite(url)?.let {
+            SpriteCropTransformation(it.left, it.right, it.top, it.bottom)
         }
 
-        fun strip(url: String): String = if (parse(url) == null) url else url.substringBeforeLast('@')
+        fun strip(url: String): String = mediaSprite(url)?.original ?: url
     }
 }
 
