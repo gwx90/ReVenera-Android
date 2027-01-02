@@ -77,14 +77,14 @@ struct SourcePreferences: View {
     }
 
     private func load() {
-        job.send(SourceRequest(op: "settings", key: source.key)) { (items: [SourceSetting]) in
+        job.send(SourceRequest(op: "settings", key: source.key, scriptDigest: source.scriptDigest)) { (items: [SourceSetting]) in
             settings = items
         }
     }
 
     private func save(_ field: SourceSetting, _ input: String) {
         executed = nil
-        job.send(field.saving(input, in: source.key)) { (items: [SourceSetting]) in
+        job.send(field.saving(input, in: source.key, digest: source.scriptDigest)) { (items: [SourceSetting]) in
             if field.type == "callback" { executed = field.key }
             drafts[field.key] = nil
             settings = items
@@ -144,7 +144,7 @@ struct SourceScriptEditor: View {
     }
 
     private func load() {
-        job.send(SourceRequest(op: "script", key: source.key)) { (result: SourceScript) in
+        job.send(SourceRequest(op: "script", key: source.key, scriptDigest: source.scriptDigest)) { (result: SourceScript) in
             original = result.script
             draft = result.script
         }

@@ -163,7 +163,7 @@ internal sealed partial class ReaderWindow
             try
             {
                 if (await Confirm(L("登录 ", "Sign in to ") + item.Name, form, L("登录", "Sign in")))
-                    await CompleteLogin(new { op = "login", key = item.Key, username = user.Text.Trim(),
+                    await CompleteLogin(new { op = "login", key = item.Key, item.ScriptDigest, username = user.Text.Trim(),
                         password = password.Password }, item);
             }
             finally { password.Password = ""; user.Text = ""; }
@@ -177,7 +177,7 @@ internal sealed partial class ReaderWindow
             try
             {
                 if (await Confirm(L("登录 ", "Sign in to ") + item.Name, form, L("提交 Cookie", "Submit cookies")))
-                    await CompleteLogin(new { op = "cookies", key = item.Key,
+                    await CompleteLogin(new { op = "cookies", key = item.Key, item.ScriptDigest,
                         values = fields.Select(field => field.Password).ToArray() }, item);
             }
             finally { foreach (var field in fields) field.Password = ""; }

@@ -370,7 +370,7 @@ impl Ui {
             origins.set_subtitle_lines(0);
             source.add(&origins);
         }
-        source.add(&self.toggle(tr("启用漫画源"), "", "enable", &s.key, s.enabled));
+        source.add(&self.toggle(tr("启用漫画源"), "", "enable", s, s.enabled));
         if s.enabled {
             if state.selected == s.key {
                 source.add(&self.action(
@@ -415,7 +415,7 @@ impl Ui {
                     tr("允许读取排行榜"),
                     tr("仅限此漫画源，可随时撤销。"),
                     "grant",
-                    &s.key,
+                    s,
                     s.granted,
                 ));
             }
@@ -461,6 +461,7 @@ impl Ui {
             }
         }
         let key = s.key.clone();
+        let digest = s.script_digest.clone();
         let remove = self.action(
             tr("移除漫画源"),
             tr("同时清除此源的登录信息和授权"),
@@ -470,7 +471,7 @@ impl Ui {
                     tr("移除漫画源？"),
                     tr("同时清除此源的登录信息和授权。本地漫画会保留。"),
                     tr("确认移除"),
-                    json!({"op":"remove","key":key}),
+                    json!({"op":"remove","key":key,"scriptDigest":digest}),
                 );
             },
         );
@@ -483,7 +484,7 @@ impl Ui {
         title: &str,
         subtitle: &str,
         op: &'static str,
-        key: &str,
+        source: &Source,
         active: bool,
     ) -> adw::SwitchRow {
         let toggle = adw::SwitchRow::builder()
@@ -491,11 +492,12 @@ impl Ui {
             .subtitle(subtitle)
             .active(active)
             .build();
-        let key = key.to_owned();
+        let key = source.key.clone();
+        let digest = source.script_digest.clone();
         let weak = Rc::downgrade(self);
         toggle.connect_active_notify(move |row| {
             if let Some(ui) = weak.upgrade() {
-                ui.change(json!({"op":op,"key":key,"value":row.is_active()}));
+                ui.change(json!({"op":op,"key":key,"scriptDigest":digest,"value":row.is_active()}));
             }
         });
         toggle

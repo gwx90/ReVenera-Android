@@ -266,7 +266,7 @@ internal sealed partial class ReaderWindow
             area.Children.Add(message);
             if (failure.Code == "denied" && item.Ranking.Length > 0 && !item.Granted)
                 area.Children.Add(Command(L("允许排行榜读取此来源", "Allow rankings to read this source"), "sources.allow",
-                    () => Change(new { op = "grant", key, value = true }, key), true));
+                    () => Change(new { op = "grant", key, item.ScriptDigest, value = true }, key), true));
             else if (failure.Code == "disabled")
                 area.Children.Add(Command(L("启用并切换", "Enable and switch"), "sources.enable", () => Choose(item)));
             else if (preview)

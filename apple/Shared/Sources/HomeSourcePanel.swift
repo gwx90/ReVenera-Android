@@ -155,7 +155,7 @@ struct HomeSourcePanel: View {
             Button("允许排行榜使用\(source.name)") {
                 guard current().permits("query-ranking", for: slot, editing: editing()),
                       store.state?.item(source.key) == source else { return }
-                job.change(SourceRequest(op: "grant", key: source.key, value: true))
+                job.change(SourceRequest(op: "grant", key: source.key, scriptDigest: source.scriptDigest, value: true))
             }.disabled(job.busy)
             SourceActivity(job: job)
         } else {

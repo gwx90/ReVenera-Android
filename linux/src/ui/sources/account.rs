@@ -15,6 +15,7 @@ impl Ui {
         let account = group(body, tr("账号"));
         if s.logged {
             let key = s.key.clone();
+            let digest = s.script_digest.clone();
             let state = if persistent {
                 tr("已登录")
             } else {
@@ -29,7 +30,7 @@ impl Ui {
                         tr("退出登录？"),
                         tr("将清除此漫画源的登录信息。"),
                         tr("确认退出"),
-                        json!({"op":"logout","key":key}),
+                        json!({"op":"logout","key":key,"scriptDigest":digest}),
                     );
                 },
             ));
@@ -57,6 +58,7 @@ impl Ui {
                 "avatar-default-symbolic",
                 move |ui| {
                     let key = source.key.clone();
+                    let digest = source.script_digest.clone();
                     ui.source_form(
                         tr("账号登录"),
                         &format!("{} · {}\n{storage}", source.name, key),
@@ -66,6 +68,7 @@ impl Ui {
                             ui.change(json!({
                                 "op": "login",
                                 "key": key,
+                                "scriptDigest": digest,
                                 "username": values[0],
                                 "password": values[1],
                             }));
@@ -82,6 +85,7 @@ impl Ui {
                 "dialog-password-symbolic",
                 move |ui| {
                     let key = source.key.clone();
+                    let digest = source.script_digest.clone();
                     let fields: Vec<_> = source
                         .cookies
                         .iter()
@@ -93,7 +97,7 @@ impl Ui {
                         tr("登录"),
                         &fields,
                         move |ui, values| {
-                            ui.change(json!({"op":"cookies","key":key,"values":values}));
+                            ui.change(json!({"op":"cookies","key":key,"scriptDigest":digest,"values":values}));
                         },
                     );
                 },
@@ -104,12 +108,13 @@ impl Ui {
         }
         if let Some(url) = https(&s.website) {
             let key = s.key.clone();
+            let digest = s.script_digest.clone();
             account.add(&self.action(
                 tr("网页登录"),
                 &format!("{}\n{storage}", url.origin().ascii_serialization()),
                 "web-browser-symbolic",
                 move |ui| {
-                    ui.web_login(key.clone(), url.clone());
+                    ui.web_login(key.clone(), digest.clone(), url.clone());
                 },
             ));
         } else if !s.login && s.cookies.is_empty() {
@@ -198,7 +203,7 @@ impl Ui {
 
     // A separate WebKitGTK process gets one URL via stdin. The only return
     // channel is the user-approved, same-origin result on its private pipe.
-    fn web_login(self: &Rc<Self>, key: String, url: Url) {
+    fn web_login(self: &Rc<Self>, key: String, digest: String, url: Url) {
         let flags = gio::SubprocessFlags::STDIN_PIPE
             | gio::SubprocessFlags::STDOUT_PIPE
             | gio::SubprocessFlags::STDERR_SILENCE;
@@ -251,6 +256,7 @@ impl Ui {
             }
             data["op"] = json!("web");
             data["key"] = json!(key);
+            data["scriptDigest"] = json!(digest);
             ui.change(data);
         });
     }

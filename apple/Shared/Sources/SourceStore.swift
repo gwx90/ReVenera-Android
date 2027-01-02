@@ -40,7 +40,7 @@ final class SourceStore: ObservableObject {
     func ranking(_ source: ManagedSource, period: String) async throws -> SourceRanking {
         try await rankings.load(source, period: period) {
             guard self.state?.current == source else { throw SourceFailure("cancelled") }
-            return try await self.perform(SourceRequest(op: "rank", key: source.key, period: period))
+            return try await self.perform(SourceRequest(op: "rank", key: source.key, scriptDigest: source.scriptDigest, period: period))
         }
     }
 
@@ -58,7 +58,11 @@ final class SourceStore: ObservableObject {
         guard source.enabled else { throw SourceFailure("disabled") }
         try Task.checkCancellation()
         guard self.revision(key) == revision else { throw SourceFailure("stale") }
-        let result: T = try await perform(request)
+        var bound = request
+        // The actor can yield before the worker starts. Pin the script seen by
+        // this window so a replacement never receives the previous query.
+        bound.scriptDigest = source.scriptDigest
+        let result: T = try await perform(bound)
         try Task.checkCancellation()
         guard state?.item(key) == source && self.revision(key) == revision else { throw SourceFailure("stale") }
         return result
@@ -69,12 +73,27 @@ final class SourceStore: ObservableObject {
     func homeDaily(_ request: HomeDailyRequest) async throws -> BrowsePage {
         guard let client else { throw SourceFailure("storage") }
         try Task.checkCancellation()
-        let page = try await Task.detached(priority: .userInitiated) {
+        do {
+            let page = try await Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                return try client.perform(request)
+            }.value
             try Task.checkCancellation()
-            return try client.perform(request)
-        }.value
-        try Task.checkCancellation()
-        return page
+            return page
+        } catch let issue as SourceFailure where issue.code == "login_expired" {
+            // The secondary source may have expired. Read back the core state
+            // instead of showing the primary source's account form.
+            let latest: SourceState = try client.perform(SourceRequest(op: "state"))
+            for origin in request.origins where origin.logged {
+                guard let current = latest.item(origin.key), !current.logged,
+                      current.scriptDigest == origin.scriptDigest,
+                      state?.item(origin.key)?.logged == true else { continue }
+                revisions[origin.key, default: 0] += 1
+                expired.insert(origin.key)
+            }
+            state = latest
+            throw issue
+        }
     }
 
     func perform<T: Decodable>(_ request: SourceRequest) async throws -> T {

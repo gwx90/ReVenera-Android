@@ -46,12 +46,18 @@ def login(app, address):
     toolbar.set_content(view)
     win.set_content(toolbar)
 
+    # A same-address reload still replaces both cookies and local storage.
+    # Never complete a confirmation using pieces of two different documents.
+    document = object()
+
     def ready(uri):
         secure, _, errors = view.get_tls_info()
         return (secure and not errors and not view.is_loading() and uri == view.get_uri()
                 and origin(uri) == trusted)
 
     def changed(*_):
+        nonlocal document
+        document = object()
         uri = view.get_uri()
         title.set_subtitle(urlsplit(uri).netloc if origin(uri) else "")
         finish.set_sensitive(ready(uri))
@@ -69,8 +75,9 @@ def login(app, address):
         hint.set_label("无法读取本站的登录信息，请登录后重试。")
         changed()
 
-    def got_cookies(manager, result, data):
-        if not ready(data["url"]):
+    def got_cookies(manager, result, captured):
+        original, data = captured
+        if original is not document or not ready(data["url"]):
             return
         try:
             cookies = manager.get_cookies_finish(result)
@@ -84,14 +91,15 @@ def login(app, address):
         except GLib.Error:
             failure()
 
-    def got_storage(_, result, uri):
-        if not ready(uri):
+    def got_storage(_, result, captured):
+        original, uri = captured
+        if original is not document or not ready(uri):
             return
         try:
             data = json.loads(view.evaluate_javascript_finish(result).to_string())
             if data["url"] != uri:
                 return failure()
-            session.get_cookie_manager().get_cookies(uri, None, got_cookies, data)
+            session.get_cookie_manager().get_cookies(uri, None, got_cookies, (original, data))
         except (GLib.Error, ValueError, KeyError, TypeError):
             failure()
 
@@ -101,7 +109,7 @@ def login(app, address):
             finish.set_sensitive(False)
             view.evaluate_javascript(
                 "JSON.stringify({url: location.href, storage: {...localStorage}})",
-                -1, "revenera-login", None, None, got_storage, uri)
+                -1, "revenera-login", None, None, got_storage, (document, uri))
 
     view.connect("decide-policy", policy)
     view.connect("notify::uri", changed)

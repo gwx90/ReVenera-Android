@@ -159,7 +159,7 @@ struct SourceDetail: View {
     let key: String
     @ObservedObject private var store = SourceStore.shared
     @StateObject private var job = SourceJob()
-    @State private var confirming = false
+    @State private var removal: ManagedSource?
     @State private var login = false
     @State private var update: SourcePreview?
     @State private var editing: ManagedSource?
@@ -172,18 +172,18 @@ struct SourceDetail: View {
                 Section {
                     LabeledContent("标识", value: source.key)
                     LabeledContent("版本", value: source.version)
-                    Toggle("启用漫画源", isOn: toggle("enable", source.enabled))
+                    Toggle("启用漫画源", isOn: toggle("enable", source.enabled, source))
                         .accessibilityIdentifier("source.enable")
                     if state.selected == key {
                         Label("发现页使用中", systemImage: "checkmark")
                     } else {
-                        Button("在发现页使用") { job.change(SourceRequest(op: "select", key: key)) }
+                        Button("在发现页使用") { job.change(SourceRequest(op: "select", key: key, scriptDigest: source.scriptDigest)) }
                             .disabled(!source.enabled)
                     }
                 }
                 if !source.ranking.isEmpty {
                     Section {
-                        Toggle("允许排行榜使用此漫画源", isOn: toggle("grant", source.granted))
+                        Toggle("允许排行榜使用此漫画源", isOn: toggle("grant", source.granted, source))
                             .disabled(!source.enabled)
                             .accessibilityIdentifier("source.grant")
                     } footer: {
@@ -209,7 +209,7 @@ struct SourceDetail: View {
                         if source.logged && !store.expired.contains(key) {
                             Button("退出登录", role: .destructive) {
                                 verification = nil
-                                job.change(SourceRequest(op: "logout", key: key))
+                                job.change(SourceRequest(op: "logout", key: key, scriptDigest: source.scriptDigest))
                             }.accessibilityIdentifier("source.logout")
                         } else {
                             Button(store.expired.contains(key) ? "重新登录" : "登录") { login = true }.disabled(!source.enabled)
@@ -220,7 +220,7 @@ struct SourceDetail: View {
                 Section {
                     Button("测试连接") {
                         verification = nil
-                        job.send(SourceRequest(op: "probe", key: key)) { (result: SourceComic) in
+                        job.send(SourceRequest(op: "probe", key: key, scriptDigest: source.scriptDigest)) { (result: SourceComic) in
                             verification = result.title.isEmpty ? "连接成功" : "连接成功 · " + result.title
                         }
                     }.disabled(!source.enabled)
@@ -245,7 +245,7 @@ struct SourceDetail: View {
                     }
                 }
                 Section {
-                    Button("删除漫画源", role: .destructive) { confirming = true }
+                    Button("删除漫画源", role: .destructive) { removal = source }
                         .accessibilityIdentifier("source.remove")
                 }
             } else {
@@ -256,10 +256,11 @@ struct SourceDetail: View {
         .disabled(job.busy)
         .onDisappear(perform: job.stop)
         .onChange(of: store.state?.item(key)) { _ in verification = nil }
-        .confirmationDialog("删除漫画源及其登录信息和授权？", isPresented: $confirming,
-                            titleVisibility: .visible) {
+        .confirmationDialog("删除漫画源及其登录信息和授权？", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), titleVisibility: .visible, presenting: removal) { source in
             Button("删除", role: .destructive) {
-                job.change(SourceRequest(op: "remove", key: key)) { dismiss() }
+                job.change(SourceRequest(op: "remove", key: key, scriptDigest: source.scriptDigest)) { dismiss() }
             }
         }
         .sheet(isPresented: $login) {
@@ -273,8 +274,8 @@ struct SourceDetail: View {
         }
     }
 
-    private func toggle(_ op: String, _ value: Bool) -> Binding<Bool> {
-        Binding(get: { value }, set: { job.change(SourceRequest(op: op, key: key, value: .flag($0))) })
+    private func toggle(_ op: String, _ value: Bool, _ source: ManagedSource) -> Binding<Bool> {
+        Binding(get: { value }, set: { job.change(SourceRequest(op: op, key: key, scriptDigest: source.scriptDigest, value: .flag($0))) })
     }
 }
 

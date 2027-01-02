@@ -224,13 +224,7 @@ impl Ui {
             }));
         }
         if kind == Kind::Rank && !s.granted {
-            header.add(&self.toggle(
-                tr("允许读取排行榜"),
-                message("denied"),
-                "grant",
-                &s.key,
-                false,
-            ));
+            header.add(&self.toggle(tr("允许读取排行榜"), message("denied"), "grant", s, false));
             return;
         }
         if kind == Kind::Category && !channel.is_empty() {

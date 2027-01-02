@@ -82,7 +82,7 @@ internal sealed partial class ReaderWindow
                     var cookies = await web.CookieManager.GetCookiesAsync(url);
                     var json = await web.ExecuteScriptAsync("Object.fromEntries(Object.entries(localStorage))");
                     if (navigation != current || web.Source != url) throw new SourceFailure("invalid_origin");
-                    request = new { op = "web", key = item.Key, url, title,
+                    request = new { op = "web", key = item.Key, item.ScriptDigest, url, title,
                         cookies = string.Join("; ", cookies.Select(c => c.Name + "=" + c.Value)),
                         storage = JsonSerializer.Deserialize<Dictionary<string, string>>(json) };
                 }

@@ -25,15 +25,14 @@ impl Ui {
         let Some(state) = self.source_state(body) else {
             return;
         };
-        if !state.external
-            || !state
-                .items
-                .iter()
-                .any(|s| s.key == key && s.enabled && s.builtin.is_empty())
-        {
+        let Some(source) = state
+            .items
+            .into_iter()
+            .find(|s| state.external && s.key == key && s.enabled && s.builtin.is_empty())
+        else {
             self.empty(body, Section::Sources, tr("请先启用对应的脚本漫画源。"));
             return;
-        }
+        };
         let group = group(body, tr("脚本选项"));
         if !state.persistent {
             group.set_description(Some(tr("系统密钥环不可用，设置仅在本次运行有效。")));
@@ -41,20 +40,19 @@ impl Ui {
         // A mutation already returns the updated settings, including any
         // changes made by a callback. Never run a callback while rendering.
         if let Some(settings) = self.sources.settings.take() {
-            self.setting_rows(&group, key, settings);
+            self.setting_rows(&group, &source, settings);
             return;
         }
         let loading = row(tr("正在读取设置…"), "");
         group.add(&loading);
-        let key = key.to_owned();
-        let request = json!({"op":"settings","key":key});
+        let request = json!({"op":"settings","key":key,"scriptDigest":source.script_digest});
         self.source_task(
             false,
             move |shelf| perform(&shelf, request),
             move |ui, result| {
                 group.remove(&loading);
                 match result {
-                    Ok(settings) => ui.setting_rows(&group, &key, settings),
+                    Ok(settings) => ui.setting_rows(&group, &source, settings),
                     Err(code) => group.add(&ui.action(
                         tr("重试"),
                         message(&code),
@@ -69,7 +67,7 @@ impl Ui {
     fn setting_rows(
         self: &Rc<Self>,
         group: &adw::PreferencesGroup,
-        key: &str,
+        source: &Source,
         settings: Vec<Setting>,
     ) {
         if settings.is_empty() {
@@ -77,10 +75,11 @@ impl Ui {
         }
         for field in settings {
             let weak = Rc::downgrade(self);
-            let key = key.to_owned();
+            let key = source.key.clone();
+            let digest = source.script_digest.clone();
             let save = move |input: &str| {
                 if let Some(ui) = weak.upgrade() {
-                    let request = json!({"op":"setting","key":key,"field":field.key,"input":input});
+                    let request = json!({"op":"setting","key":key,"scriptDigest":digest,"field":field.key,"input":input});
                     ui.source_call(request, |ui, settings| {
                         ui.sources.settings.replace(Some(settings));
                         ui.refresh();

@@ -96,9 +96,10 @@ do {
     let script = try String(contentsOf: fixtures.appendingPathComponent("web.js"), encoding: .utf8)
     let preview: SourcePreview = try shelf.perform(SourceRequest(op: "prepare", script: script))
     let account = preview.key
-    let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket,
+    let browser: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: preview.ticket,
         origins: ["https://login.example.invalid", "https://other.example.invalid"]))
-    var web = SourceRequest(op: "web", key: account, url: "https://other.example.invalid/done",
+    var web = SourceRequest(op: "web", key: account, scriptDigest: browser.current!.scriptDigest,
+                            url: "https://other.example.invalid/done",
                             cookies: "session=fixture", title: "Done", storage: ["token": "accepted"])
     try expect("invalid_origin", web, on: shelf)
     web.url = "https://login.example.invalid/done"
@@ -110,6 +111,15 @@ do {
     precondition(expired.current?.logged == false)
     let cookies: SourceState = try shelf.perform(SourceRequest(op: "cookies", key: account, values: ["accepted"]))
     precondition(cookies.current?.logged == true && cookies.current?.cookies == ["token"])
+    // An edit can leave the key, version and website unchanged.
+    let edited: SourcePreview = try shelf.perform(SourceRequest(op: "prepare", script: script + "\n// edited"))
+    let _: SourceState = try shelf.perform(SourceRequest(op: "commit", ticket: edited.ticket))
+    try expect("stale", web, on: shelf)
+    let clean: SourceState = try shelf.perform(SourceRequest(op: "state"))
+    precondition(clean.current?.logged == false)
+    web.scriptDigest = clean.current!.scriptDigest
+    let confirmed: SourceState = try shelf.perform(web)
+    precondition(confirmed.current?.logged == true)
 }
 do {
     let shelf = try SourceClient(directory: directory.appendingPathComponent("prefs"), external: true, vaultKey: key)

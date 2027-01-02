@@ -5,6 +5,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="..\..\protocol\source\v1\web.js" Link="SourceFixtures\web.js" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\protocol\library\v1\reading.json" Link="reading.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

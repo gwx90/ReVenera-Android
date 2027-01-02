@@ -40,7 +40,7 @@ internal sealed partial class ReaderWindow
 
         private async Task EditScript(SourceItem item)
         {
-            var source = await shelf.Run<SourceScript>(new { op = "script", key = item.Key }, token, item.Key);
+            var source = await shelf.Run<SourceScript>(new { op = "script", key = item.Key, item.ScriptDigest }, token, item.Key);
             token.ThrowIfCancellationRequested();
             var editor = new TextBox
             {
@@ -57,8 +57,9 @@ internal sealed partial class ReaderWindow
                 await Install(new { op = "prepare", key = item.Key, script });
         }
 
-        private async Task EditSettings(string key, StackPanel panel)
+        private async Task EditSettings(SourceItem item, StackPanel panel)
         {
+            string key = item.Key;
             string prefix = $"sources.field.{key}.";
             void Clear()
             {
@@ -67,7 +68,7 @@ internal sealed partial class ReaderWindow
                 panel.Children.Clear();
             }
             if (panel.Children.Count > 0) { Clear(); return; }
-            var fields = await shelf.Run<SourceSetting[]>(new { op = "settings", key }, token, key);
+            var fields = await shelf.Run<SourceSetting[]>(new { op = "settings", key, item.ScriptDigest }, token, key);
             token.ThrowIfCancellationRequested();
             // A callback can change the options in other rows. Rebuild from the
             // host response but keep unsaved text in this expanded panel only.
@@ -79,7 +80,7 @@ internal sealed partial class ReaderWindow
                     try
                     {
                         fields = await shelf.Run<SourceSetting[]>(new
-                            { op = "setting", key, field = field.Key, input }, token, key);
+                            { op = "setting", key, item.ScriptDigest, field = field.Key, input }, token, key);
                         owner.sourceRevision[key] = owner.sourceRevision.GetValueOrDefault(key) + 1;
                         drafts.Remove(field.Key);
                     }

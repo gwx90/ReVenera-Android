@@ -115,6 +115,30 @@ internal static class SourceChecks
         }
         using (var restarted = new SourceShelf(volatileStore, true, []))
             Verify(!restarted.Request<ShelfState>(state).Items.Single().Logged);
+        using (var browser = new SourceShelf(Path.Combine(root, "网页登录"), true, []))
+        {
+            string website = File.ReadAllText(Path.Combine(fixture, "web.js"));
+            SourceItem Install(string code)
+            {
+                var preview = browser.Request<InstallPreview>(new { op = "prepare", script = code });
+                return browser.Request<ShelfState>(new { op = "commit", preview.Ticket,
+                    origins = new[] { "https://login.example.invalid", "https://other.example.invalid" } }).Items.Single();
+            }
+            var item = Install(website);
+            var request = new { op = "web", item.Key, item.ScriptDigest, title = "Done",
+                url = "https://login.example.invalid/done", cookies = "session=fixture", storage = new { token = "accepted" } };
+            Expect("invalid_origin", () => browser.Request<ShelfState>(request with { url = "https://other.example.invalid/done" }));
+            Verify(browser.Request<ShelfState>(request).Items.Single().Logged);
+            browser.Request<ShelfState>(new { op = "grant", item.Key, item.ScriptDigest, value = true });
+            Expect("login_expired", () => browser.Request<SourceRanking>(new { op = "rank", item.Key, period = "day" }));
+            Verify(!browser.Request<ShelfState>(state).Items.Single().Logged);
+            Verify(browser.Request<ShelfState>(new { op = "cookies", item.Key, item.ScriptDigest,
+                values = new[] { "accepted" } }).Items.Single().Logged);
+            var updated = Install(website + "\n// edited");
+            Expect("stale", () => browser.Request<ShelfState>(request));
+            Verify(!browser.Request<ShelfState>(state).Items.Single().Logged);
+            Verify(browser.Request<ShelfState>(request with { ScriptDigest = updated.ScriptDigest }).Items.Single().Logged);
+        }
         string optionsRoot = Path.Combine(root, "源设置");
         string marker = Guid.NewGuid().ToString("N");
         var fields = new { op = "settings", key };

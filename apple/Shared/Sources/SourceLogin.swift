@@ -43,7 +43,7 @@ struct SourceLogin: View {
                         SecureField("密码", text: $password)
                             .accessibilityIdentifier("source.password")
                         Button("登录") {
-                            submit(SourceRequest(op: "login", key: key, username: username, password: password))
+                            submit(SourceRequest(op: "login", key: key, scriptDigest: source.scriptDigest, username: username, password: password))
                         }
                         .disabled(username.isEmpty || password.isEmpty)
                         .accessibilityIdentifier("source.submit")
@@ -65,7 +65,7 @@ struct SourceLogin: View {
                             SecureField(source.cookies[index], text: $cookies[index])
                         }
                         Button("使用 Cookie 登录") {
-                            submit(SourceRequest(op: "cookies", key: key, values: cookies))
+                            submit(SourceRequest(op: "cookies", key: key, scriptDigest: source.scriptDigest, values: cookies))
                         }.disabled(cookies.contains(""))
                     }
                 }
@@ -103,7 +103,7 @@ private struct WebLogin: View {
     let done: () -> Void
     @StateObject private var session: LoginBrowser
     @StateObject private var job = SourceJob()
-    @State private var confirming: URL?
+    @State private var confirming: LoginBrowser.Page?
 
     init(source: ManagedSource, done: @escaping () -> Void) {
         self.source = source
@@ -113,8 +113,8 @@ private struct WebLogin: View {
 
     var body: some View {
         VStack(spacing: Space.related) {
-            if let url = session.finished {
-                Text(url.host ?? "").font(ReadingFont.metadata).textSelection(.enabled)
+            if let page = session.finished {
+                Text(page.url.host ?? "").font(ReadingFont.metadata).textSelection(.enabled)
             }
             LoginPage(browser: session.browser)
             if let issue = session.issue {
@@ -122,11 +122,11 @@ private struct WebLogin: View {
                 Button("重试", action: session.load)
             } else {
                 SourceActivity(job: job)
-                if let page = session.finished, !source.allowsLoginCapture(page) {
+                if let page = session.finished, !source.allowsLoginCapture(page.url) {
                     Text("请在登录后返回原网站再继续。").font(ReadingFont.metadata)
                 }
                 Button("已登录，继续") { confirming = session.finished }
-                    .disabled(job.busy || !source.allowsLoginCapture(session.finished))
+                    .disabled(job.busy || !source.allowsLoginCapture(session.finished?.url))
             }
         }
         .padding(.vertical, Space.related)
@@ -134,17 +134,17 @@ private struct WebLogin: View {
         .onDisappear { job.stop(); session.browser.stopLoading() }
         .confirmationDialog("允许将当前网站的 Cookie 和本地存储交给「\(source.name)」验证登录？",
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-                            titleVisibility: .visible, presenting: confirming) { url in
+                            titleVisibility: .visible, presenting: confirming) { page in
             Button("允许") {
                 job.start({
-                    let request = try await session.capture(url)
+                    let request = try await session.capture(page)
                     try Task.checkCancellation()
                     guard SourceStore.shared.state?.item(source.key) == source else { throw SourceFailure("stale") }
                     return try await SourceStore.shared.perform(request) as SourceState
                 }) { _ in done() }
             }
-        } message: { url in
-            Text(url.host ?? "")
+        } message: { page in
+            Text(page.url.host ?? "")
         }
     }
 }
@@ -153,7 +153,12 @@ private struct WebLogin: View {
 private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelegate {
     let browser: WKWebView
     private let source: ManagedSource
-    @Published private(set) var finished: URL?
+    // Reloading the very same URL still invalidates an earlier confirmation.
+    struct Page: Equatable {
+        let url: URL
+        let id = UUID()
+    }
+    @Published private(set) var finished: Page?
     @Published private(set) var issue: SourceFailure?
 
     init(source: ManagedSource) {
@@ -195,7 +200,7 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if source.approved(webView.url) { finished = webView.url }
+        if let url = webView.url, source.approved(url) { finished = Page(url: url) }
         else { issue = SourceFailure("invalid_origin") }
     }
 
@@ -207,8 +212,10 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
         if (error as NSError).code != NSURLErrorCancelled { issue = SourceFailure("offline") }
     }
 
-    func capture(_ expected: URL) async throws -> SourceRequest {
-        guard source.allowsLoginCapture(expected), expected == finished, expected == browser.url else {
+    func capture(_ page: Page) async throws -> SourceRequest {
+        let expected = page.url
+        guard source.allowsLoginCapture(expected), page == finished, expected == browser.url,
+              !browser.isLoading, issue == nil else {
             throw SourceFailure("invalid_origin")
         }
         // No script supplied by the source runs in the privileged content world.
@@ -227,11 +234,11 @@ private final class LoginBrowser: NSObject, ObservableObject, WKNavigationDelega
                 continuation.resume(returning: $0)
             }
         }
-        guard expected == finished, expected == browser.url,
+        guard page == finished, expected == browser.url, !browser.isLoading, issue == nil,
               let object = reply as? [String: Any], let location = object["href"] as? String,
               URL(string: location) == expected,
               let storage = object["storage"] as? [String: String] else { throw SourceFailure("invalid_origin") }
-        return SourceRequest(op: "web", key: source.key, url: location,
+        return SourceRequest(op: "web", key: source.key, scriptDigest: source.scriptDigest, url: location,
                              cookies: WebsiteScope.header(for: expected, cookies: cookies),
                              title: object["title"] as? String ?? "", storage: storage)
     }

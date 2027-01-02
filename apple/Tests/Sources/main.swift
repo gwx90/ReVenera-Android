@@ -44,6 +44,8 @@ precondition(SourceEntry.isNewer("1.0.0", than: "v1.0.0-rc"))
 precondition(SourceEntry.isNewer("1.0.0-rc.11", than: "1.0.0-rc.2"))
 precondition(!SourceEntry.isNewer("v1.0.0+build1", than: "1.0.0+other"))
 precondition(!SourceEntry.isNewer("1.0.0-beta", than: "1.0.0"))
+precondition(SourceEntry.isNewer("1.0.0.hotfix", than: "1.0.0"))
+precondition(!SourceEntry.isNewer("invalid", than: "1.0.0"))
 let request = try SourceRequest(op: "login", key: source.key, username: "a", password: "b\"c").json()
 let json = try JSONSerialization.jsonObject(with: Data(request.utf8)) as! [String: String]
 precondition(json == ["op": "login", "key": "a", "username": "a", "password": "b\"c"])

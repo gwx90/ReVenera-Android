@@ -215,6 +215,48 @@ mod tests {
     }
 
     #[test]
+    fn website_callback_stays_with_the_original_script_and_origin() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let shelf = SourceShelf::new(dir.path().to_str().unwrap().into(), true, vec![]).unwrap();
+        let script = include_str!("../../protocol/source/v1/web.js");
+        let install = |code: &str| {
+            let preview: Preview = perform(&shelf, json!({"op":"prepare","script":code})).unwrap();
+            let installed: State = perform(
+                &shelf,
+                json!({"op":"commit","ticket":preview.ticket,
+                "origins":["https://login.example.invalid","https://other.example.invalid"]}),
+            )
+            .unwrap();
+            installed.items.into_iter().next().unwrap()
+        };
+        let source = install(script);
+        let request = |op: Value| perform::<Value>(&shelf, op);
+        let logged = || request(json!({"op":"state"})).unwrap()["items"][0]["logged"] == true;
+        let mut callback = json!({"op":"web","key":source.key,"scriptDigest":source.script_digest,
+            "url":"https://other.example.invalid/done","title":"Done","cookies":"session=fixture",
+            "storage":{"token":"accepted"}});
+        assert_eq!(request(callback.clone()).unwrap_err(), "invalid_origin");
+        callback["url"] = json!("https://login.example.invalid/done");
+        request(callback.clone()).unwrap();
+        assert!(logged());
+        request(json!({"op":"grant","key":source.key,"value":true})).unwrap();
+        assert_eq!(
+            request(json!({"op":"rank","key":source.key,"period":"day"})).unwrap_err(),
+            "login_expired"
+        );
+        assert!(!logged());
+        request(json!({"op":"cookies","key":source.key,"values":["accepted"]})).unwrap();
+        assert!(logged());
+        let edited = install(&format!("{script}\n// edited"));
+        assert_eq!(request(callback.clone()).unwrap_err(), "stale");
+        assert!(!logged());
+        callback["scriptDigest"] = json!(edited.script_digest);
+        request(callback).unwrap();
+        assert!(logged());
+    }
+
+    #[test]
     fn validate_vault_material_before_use() {
         let key = random_hex(32).unwrap();
         assert_eq!(decode_key(format!("{key}\n").as_bytes()).unwrap().len(), 32);

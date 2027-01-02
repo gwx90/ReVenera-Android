@@ -174,7 +174,7 @@ internal sealed partial class ReaderWindow
                 var enabled = Identify(new ToggleSwitch { Header = L("启用来源", "Enable source"), IsOn = item.Enabled },
                     "sources.enable." + key, L("启用来源 ", "Enable source ") + item.Name);
                 owner.controls["sources.enable." + key] = enabled;
-                enabled.Toggled += (_, _) => Run(() => Change(new { op = "enable", key, value = enabled.IsOn }, key),
+                enabled.Toggled += (_, _) => Run(() => Change(new { op = "enable", key, item.ScriptDigest, value = enabled.IsOn }, key),
                     "sources.enable." + key);
                 details.Children.Add(enabled);
                 if (item.Origins.Length > 0)
@@ -183,7 +183,7 @@ internal sealed partial class ReaderWindow
                 {
                     var grant = Identify(new ToggleSwitch { Header = L("允许排行榜读取此来源", "Allow rankings to read this source"), IsOn = item.Granted,
                         IsEnabled = item.Enabled || item.Granted }, "sources.grant." + key, L("允许排行榜读取 ", "Allow rankings to read ") + item.Name);
-                    grant.Toggled += (_, _) => Run(() => Change(new { op = "grant", key, value = grant.IsOn }, key),
+                    grant.Toggled += (_, _) => Run(() => Change(new { op = "grant", key, item.ScriptDigest, value = grant.IsOn }, key),
                         "sources.grant." + key);
                     owner.controls["sources.grant." + key] = grant;
                     details.Children.Add(grant);
@@ -196,14 +196,14 @@ internal sealed partial class ReaderWindow
                         actions.Children.Add(owner.ButtonFor(L("前往发现", "Explore"), L("前往发现", "Explore"), () => owner.Navigate(
                             new(Section.Explore), "sources.discover"), "sources.discover"));
                     else actions.Children.Add(Command(L("设为当前来源", "Use this source"), "sources.select." + key,
-                        () => Change(new { op = "select", key }, key)));
+                        () => Change(new { op = "select", key, item.ScriptDigest }, key)));
                     if (item.Search || item.Ranking.Length != 0)
                         actions.Children.Add(Command(L("测试连接", "Test connection"), "sources.probe." + key, () => Probe(item)));
                     Accounts(actions, item);
                 }
                 if (item.Logged)
                     actions.Children.Add(Command(L("退出登录", "Sign out"), "sources.logout." + key,
-                        () => Change(new { op = "logout", key }, key)));
+                        () => Change(new { op = "logout", key, item.ScriptDigest }, key)));
                 StackPanel? settings = null;
                 if (state.External && item.Builtin.Length == 0)
                 {
@@ -213,14 +213,14 @@ internal sealed partial class ReaderWindow
                     {
                         settings = new StackPanel { Spacing = 12 };
                         actions.Children.Add(Command(L("源设置", "Source settings"), "sources.settings." + key,
-                            () => EditSettings(key, settings)));
+                            () => EditSettings(item, settings)));
                     }
                     actions.Children.Add(Command(L("编辑脚本", "Edit script"), "sources.edit." + key, () => EditScript(item)));
                 }
                 actions.Children.Add(Command(L("移除", "Remove"), "sources.remove." + key, async () =>
                 {
                     if (await Confirm(L("移除 ", "Remove ") + item.Name + "？", Text(L("将删除此来源、登录信息和读取权限。", "The source, account session and permissions will be removed.")), L("移除", "Remove")))
-                        await Change(new { op = "remove", key }, key);
+                        await Change(new { op = "remove", key, item.ScriptDigest }, key);
                 }));
                 Arrange(actions, 152, 4);
                 details.Children.Add(actions);
@@ -233,7 +233,7 @@ internal sealed partial class ReaderWindow
             retryProbe = null;
             try
             {
-                var book = await shelf.Run<SourceBook>(new { op = "probe", key = item.Key }, token, item.Key);
+                var book = await shelf.Run<SourceBook>(new { op = "probe", key = item.Key, item.ScriptDigest }, token, item.Key);
                 if (!token.IsCancellationRequested)
                     Report(L("已连接 ", "Connected to ") + item.Name + (book.Title.Length == 0 ? "" : " · " + book.Title), true);
             }
@@ -253,9 +253,9 @@ internal sealed partial class ReaderWindow
                     await Redraw();
                     return;
                 }
-                await shelf.Run<ShelfState>(new { op = "enable", key = item.Key, value = true }, token, item.Key);
+                await shelf.Run<ShelfState>(new { op = "enable", key = item.Key, item.ScriptDigest, value = true }, token, item.Key);
             }
-            await Change(new { op = "select", key = item.Key }, item.Key);
+            await Change(new { op = "select", key = item.Key, item.ScriptDigest }, item.Key);
         }
 
     }

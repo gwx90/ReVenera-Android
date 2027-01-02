@@ -1,4 +1,5 @@
 import Foundation
+import ReVeneraCore
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -7,6 +8,7 @@ import FoundationNetworking
 struct SourceRequest: Encodable {
     let op: String
     var key: String?
+    var scriptDigest: String?
     var url: String?
     var minimum: String?
     var script: String?
@@ -257,26 +259,8 @@ struct SourceEntry: Decodable {
         key == installed.key && Self.isNewer(version, than: installed.version)
     }
 
-    /// Match the core's semantic-version precedence for catalog indicators.
-    /// Reinstalling an equal version would unnecessarily discard credentials.
     static func isNewer(_ version: String, than installed: String) -> Bool {
-        func components(_ value: String) -> (String, [Substring]) {
-            let parts = value.drop(while: { $0 == "v" }).prefix(while: { $0 != "+" })
-                .split(separator: "-", maxSplits: 1)
-            let suffix = parts.count == 2 ? parts[1].split(separator: ".") : []
-            return (String(parts.first ?? ""), suffix)
-        }
-        let (next, pre) = components(version)
-        let (old, prior) = components(installed)
-        let order = next.compare(old, options: .numeric)
-        if order != .orderedSame { return order == .orderedDescending }
-        if pre.isEmpty || prior.isEmpty { return pre.isEmpty && !prior.isEmpty }
-        for (a, b) in zip(pre, prior) where a != b {
-            let numeric = a.allSatisfy { $0.isNumber }
-            if numeric != b.allSatisfy({ $0.isNumber }) { return !numeric }
-            return numeric && a.count != b.count ? a.count > b.count : a > b
-        }
-        return pre.count > prior.count
+        sourceNewer(newer: version, older: installed)
     }
 }
 
@@ -289,8 +273,8 @@ struct SourceSetting: Decodable, Identifiable {
     let options: [Option]
     var id: String { key }
 
-    func saving(_ input: String, in source: String) -> SourceRequest {
-        SourceRequest(op: "setting", key: source, field: key, input: input)
+    func saving(_ input: String, in source: String, digest: String? = nil) -> SourceRequest {
+        SourceRequest(op: "setting", key: source, scriptDigest: digest, field: key, input: input)
     }
 }
 

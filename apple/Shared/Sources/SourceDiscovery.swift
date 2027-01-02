@@ -155,7 +155,7 @@ private struct SourceChannels: View {
             Text(problem.message)
             if problem.code == "denied" {
                 Button("允许排行榜使用此漫画源") {
-                    job.change(SourceRequest(op: "grant", key: source.key, value: true))
+                    job.change(SourceRequest(op: "grant", key: source.key, scriptDigest: source.scriptDigest, value: true))
                 }.disabled(job.busy).accessibilityIdentifier("source.allow")
                 SourceActivity(job: job)
             }
