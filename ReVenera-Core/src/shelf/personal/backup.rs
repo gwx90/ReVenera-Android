@@ -100,16 +100,7 @@ fn android_metadata(row: &Value) -> Result<()> {
         }
     }
     let positive = |n: &Value| n.as_u64().is_some_and(|v| v > 0 && v <= i32::MAX as u64);
-    let pair = |a: &str, b: &str| {
-        use ring::digest::{digest, SHA256};
-        use std::fmt::Write;
-        let hash = digest(&SHA256, format!("{}:{a}{b}", a.len()).as_bytes());
-        let mut hex = String::with_capacity(64);
-        for byte in hash.as_ref() {
-            write!(hex, "{byte:02x}").unwrap();
-        }
-        hex
-    };
+    use crate::reader::pair;
     if !positive(&a["ep"])
         || (!a["group"].is_null() && !positive(&a["group"]))
         || text(a, "id").trim().is_empty()
